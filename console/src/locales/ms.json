@@ -1944,5 +1944,13 @@
   "Your account": "Akaun anda",
   "Your account has no security key; use your authenticator app.": "Akaun anda tiada kunci keselamatan; gunakan aplikasi pengesah anda.",
   "Your own sign-in steps: authenticator app, security key, hardware token and recovery codes.": "Langkah log masuk anda sendiri: apl pengesah, kunci keselamatan, token perkakasan dan kod pemulihan.",
-  "Your sign-in steps": "Langkah log masuk anda"
+  "Your sign-in steps": "Langkah log masuk anda",
+  "App store requests": "Permintaan kedai aplikasi",
+  "approved": "diluluskan",
+  "Approved {name}: it is tracked now and follows the usual approval.": "{name} diluluskan: kini dijejak dan mengikut kelulusan biasa.",
+  "denied": "ditolak",
+  "Denied {name}.": "{name} ditolak.",
+  "Note for the user (optional)": "Nota untuk pengguna (pilihan)",
+  "pending": "menunggu",
+  "People ask for apps the store doesn't offer when a policy lets their store list unapproved apps. Approve tracks the package: its newest version waits out the quarantine, then you approve it and offer it with Add to a policy. Every open request for the same app is decided at once.": "Orang meminta aplikasi yang tidak ditawarkan oleh kedai apabila dasar membenarkan kedai mereka menyenaraikan aplikasi yang belum diluluskan. Luluskan menjejak pakej: versi terbaharunya menunggu tempoh kuarantin, kemudian anda meluluskannya dan menawarkannya dengan Tambah pada dasar. Semua permintaan terbuka untuk aplikasi yang sama diputuskan serentak."
 }

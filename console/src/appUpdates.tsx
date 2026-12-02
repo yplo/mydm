@@ -9,6 +9,7 @@ import { fail, Msg, useLoad, type Flash } from "./pages";
 import { Empty, Note, Section, Stat, Status } from "./ui";
 import { t, tj, tn } from "./i18n";
 import { JsonToggle, Paged, usePaged } from "./readable";
+import { StoreRequests } from "./storeRequests";
 
 export interface Feed {
   id: string;
@@ -486,6 +487,7 @@ export function AppUpdates({ go }: { go: (r: string) => void }) {
         <Stat icon={Hourglass} label={t("Versions waiting")} value={waiting} tone={waiting ? "warn" : undefined} />
         <Stat icon={CircleAlert} label={t("Rollouts halted")} value={halted} tone={halted ? "bad" : "ok"} />
       </div>
+      <StoreRequests go={go} />
       <Section
         title={t("Tracked apps")}
         icon={RefreshCw}

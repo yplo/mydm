@@ -7,7 +7,10 @@ android {
     namespace "net.yplo.mydm.testapp"
     compileSdk 35
     defaultConfig {
-        applicationId "net.yplo.mydm.testapp"
+        // Lab runs that need several different apps (the app store screenshots) pass
+        // -PtestappId=… -PtestappLabel=… to build the same app under another name.
+        applicationId project.findProperty("testappId") ?: "net.yplo.mydm.testapp"
+        manifestPlaceholders = [appLabel: project.findProperty("testappLabel") ?: "MyDM test app"]
         minSdk 26
         targetSdk 35
         versionCode Integer.parseInt(project.findProperty("testappVersionCode") ?: "1")

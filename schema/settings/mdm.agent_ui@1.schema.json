@@ -37,6 +37,12 @@
       "title": "Show the app store",
       "description": "Lists apps the policy makes available."
     },
+    "store_show_unapproved": {
+      "type": "boolean",
+      "default": false,
+      "title": "Let people list unapproved apps",
+      "description": "The store gets a \"Show unapproved apps\" switch that searches the server's feed catalogues (Chocolatey, winget, apt, rpm, F-Droid) for this device's platform. Unapproved apps can't be installed, only requested; requests wait under App store requests in the console. Needs the server connection; agents older than 0.4 ignore it."
+    },
     "show_sync_button": {
       "type": "boolean",
       "default": true,

@@ -125,6 +125,31 @@
         "uninstallBlocked": {
           "type": "boolean",
           "title": "Block uninstalling"
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 60,
+          "title": "Category",
+          "description": "Where the app is filed in the store, e.g. Office, Development or Utilities. People can filter the store by category. Empty: no category."
+        },
+        "icon": {
+          "type": "object",
+          "title": "Icon",
+          "description": "Filled in from the app catalogue when the policy is published (apps tracked from a feed, named in mdm.app_id); never set it yourself.",
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "media_type": {
+              "type": "string",
+              "maxLength": 40
+            }
+          }
         }
       },
       "title": "Package details"

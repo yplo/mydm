@@ -398,8 +398,16 @@ unsafe fn command(hwnd: HWND, a: &Action) {
         Action::Hide => {
             DestroyWindow(hwnd);
         }
-        Action::InstallApp(id) => {
-            let _ = app().cmds.lock().unwrap().send(Cmd::InstallApp(id.clone()));
+        Action::OpenStore => {
+            let cmds = app().cmds.lock().unwrap().clone();
+            if let Err(e) = crate::store::open(cmds) {
+                MessageBoxW(
+                    hwnd,
+                    wide(&format!("{e:#}")).as_ptr(),
+                    wide(&tr("App Store")).as_ptr(),
+                    MB_OK | MB_ICONWARNING,
+                );
+            }
         }
         Action::Open(link) if mdm_ui_core::menu::safe_link(link) => {
             ShellExecuteW(

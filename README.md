@@ -36,7 +36,7 @@ Each name links to its description below. Everything listed is built and on `mai
 | [Server and platform](#server-and-platform) | [One container server](#one-container-server) · [Updates from the console](#updates-from-the-console) · [Versioned APIs](#versioned-apis) · [MQTT push](#mqtt-push) · [Languages](#languages) |
 | [Enrollment and provisioning](#enrollment-and-provisioning) | [One-line install for Windows and Linux](#one-line-install-for-windows-and-linux) · [Android enrollment](#android-enrollment) · [Agent self-update](#agent-self-update) · [Unenroll keeping the hardening](#unenroll-keeping-the-hardening) · [Sign in with a MyDM account](#sign-in-with-a-mydm-account) · [Kiosks](#kiosks) |
 | [Network boot](#network-boot) | [Network boot installs](#network-boot-installs) · [Reinstall and recovery](#reinstall-and-recovery) · [Boot menu with IPv4 and IPv6](#boot-menu-with-ipv4-and-ipv6) |
-| [Policies and hardening](#policies-and-hardening) | [Policies and groups](#policies-and-groups) · [Windows and Linux settings](#windows-and-linux-settings) · [Android settings and commands](#android-settings-and-commands) · [Policy templates](#policy-templates) · [CIS hardening templates](#cis-hardening-templates) · [Administrative Templates](#administrative-templates) · [Compare and merge policies](#compare-and-merge-policies) · [Branding images](#branding-images) |
+| [Policies and hardening](#policies-and-hardening) | [Policies and groups](#policies-and-groups) · [Windows and Linux settings](#windows-and-linux-settings) · [Android settings and commands](#android-settings-and-commands) · [Setting types by platform](#setting-types-by-platform) · [Policy templates](#policy-templates) · [CIS hardening templates](#cis-hardening-templates) · [Administrative Templates](#administrative-templates) · [Compare and merge policies](#compare-and-merge-policies) · [Branding images](#branding-images) |
 | [Apps and updates](#apps-and-updates) | [App store and install progress](#app-store-and-install-progress) · [Desktop applications](#desktop-applications) · [Upstream app updates](#upstream-app-updates) · [Package browser](#package-browser) · [F-Droid and Google Play apps](#f-droid-and-google-play-apps) · [Windows updates from the offline catalog](#windows-updates-from-the-offline-catalog) · [Built-in WSUS endpoint](#built-in-wsus-endpoint) · [Driver updates](#driver-updates) · [Nightly cleanup](#nightly-cleanup) |
 | [Security](#security) | [Signing and key rotation](#signing-and-key-rotation) · [Certificates and mutual TLS](#certificates-and-mutual-tls) · [Credential vault](#credential-vault) · [BitLocker recovery keys](#bitlocker-recovery-keys) · [Disk encryption and startup PIN](#disk-encryption-and-startup-pin) · [Temporary admin rights](#temporary-admin-rights) · [App allow and block lists](#app-allow-and-block-lists) · [Access control and sign-in](#access-control-and-sign-in) · [Audit log](#audit-log) · [Quiet to strangers and bans](#quiet-to-strangers-and-bans) |
 | [Inventory and compliance](#inventory-and-compliance) | [Device inventory](#device-inventory) · [Security tools inventory](#security-tools-inventory) · [Container inventory](#container-inventory) · [Compliance profiles](#compliance-profiles) |
@@ -161,6 +161,72 @@ Password and screen lock rules, firewall (Windows Defender Firewall, nftables), 
 
 Passcode, screen lock, restrictions, system updates, Wi-Fi, CA certificates, kiosk mode and silent app installs; lock, reboot, message and wipe commands; offline unlock codes that work without a network; compliance reports. Guide: [Managing Android devices](docs/ANDROID-MANAGEMENT.md).
 
+#### Setting types by platform
+
+Every setting a policy can carry, and where the agents carry it out. Taken from the setting schemas (`schema/settings/`, their `x-platforms`), the desktop agent's plugins (`agent/mdm-agent`, each plugin's `platforms()`) and the Android agent's `DpcBackend`. A device that gets a setting it can't carry out reports it `unsupported`, which counts as compliant, never `failed`; the server also drops settings meant for other platforms when it merges a policy.
+
+✓ supported · ◐ partly, or only where the tools named in the notes are installed · — not available (reported `unsupported`, or not for that platform)
+
+| Setting type | Windows 10/11, Server | Windows 7, 8, 8.1 ¹ | Debian, Ubuntu | RHEL family, Fedora | SUSE | Alpine | Yocto images ² | Android | Notes |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | --- |
+| **Security** | | | | | | | | | |
+| `desktop.password@1` account passwords and lockout | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | — | Windows: local security policy (`secedit`). Linux: pam_pwquality, pwhistory, faillock and login.defs; a rule whose PAM module isn't enabled reports `failed` |
+| `desktop.screen_lock@1` lock when idle | ✓ | ✓ | ◐ | ◐ | ◐ | ◐ | ◐ | — | Linux: GNOME only (locked dconf keys); without dconf `unsupported` |
+| `desktop.credential_rotation@1` rotating local admin password | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | — | Escrowed in the vault before the password changes; Linux needs `chpasswd` |
+| `desktop.temporary_admin@1` temporary admin rights | ✓ | ◐ | ✓ | ✓ | ✓ | ◐ | ◐ | — | Windows: Administrators group, Ask IT tile on the administrator prompt (not on Windows 7 to 8.1). Linux: a sudoers rule, needs `sudo` and `visudo` |
+| `desktop.user_signin@1` sign in with a MyDM account | ✓ | — | ✓ | ✓ | ✓ | — | — | — | Linux: `pam_mydm.so` in GDM, LightDM, SDDM and `login`; the module ships only in the .deb and .rpm packages |
+| `desktop.compliance_profile@1` compliance profile | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | — | Package checks need dpkg or rpm; the rest (files, services, sysctl, registry) work everywhere |
+| `windows.bitlocker@1` BitLocker recovery keys | ✓ | ✓ | — | — | — | — | — | — | Escrows and rotates each encrypted drive's recovery password |
+| `windows.security_policy@1` security settings | ✓ | ✓ | — | — | — | — | — | — | Account policies, user rights, advanced audit policy, security options |
+| `mdm.disk_encryption@1` disk encryption and startup PIN | ✓ | — | ◐ | ◐ | ◐ | — | ◐ | ◐ | Windows: BitLocker turned on after the recovery key is escrowed, TPM or TPM + PIN. Linux: a LUKS2 root that is already encrypted gets its recovery key escrowed and a TPM or TPM + PIN unlock (needs TPM 2.0 and `systemd-cryptenroll`); the agent never encrypts a running system. Android: check only (storage encryption and a secure lock screen) |
+| `mdm.kiosk_unlock@1` offline unlock | — | — | — | — | — | — | — | ✓ | Settings for the offline unlock screen |
+| `android.password@1` passcode | — | — | — | — | — | — | — | ✓ | |
+| `android.screen_lock@1` screen lock | — | — | — | — | — | — | — | ✓ | |
+| `android.user_signin@1` sign in with a MyDM account | — | — | — | — | — | — | — | ✓ | |
+| **Network** | | | | | | | | | |
+| `desktop.firewall@1` firewall | ✓ | — | ✓ | ✓ | ✓ | ✓ | ◐ | — | Windows Defender Firewall; Linux: an nftables table per setting (needs `nft`) |
+| `desktop.ca_certificates@1` trusted CA certificates | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | — | Linux: `update-ca-certificates` or `update-ca-trust` |
+| `desktop.network@1` Wi-Fi and wired 802.1X | ◐ | ◐ | ◐ | ◐ | ◐ | ◐ | ◐ | — | Windows: open, WPA2 and WPA3 personal Wi-Fi only; enterprise Wi-Fi and wired 802.1X `unsupported`. Linux: needs NetworkManager (Ubuntu Server doesn't have it) |
+| `android.wifi@1` Wi-Fi network | — | — | — | — | — | — | — | ◐ | Needs device owner |
+| `android.ca_certificate@1` trusted CA certificate | — | — | — | — | — | — | — | ✓ | |
+| **Device** | | | | | | | | | |
+| `desktop.time@1` time servers and time zone | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | — | Linux: chrony or systemd-timesyncd; the time zone needs `timedatectl` (systemd) |
+| `desktop.branding@1` branding images | ✓ | ✓ | ◐ | ◐ | ◐ | ◐ | ◐ | — | Windows: wallpaper, lock screen, screensaver, About logo; the firmware boot logo is not touched. Linux: GNOME, Cinnamon and MATE (dconf), LightDM GTK greeter, KDE lock screen, Plymouth boot logo |
+| `linux.sysctl@1` kernel parameters | — | — | ✓ | ✓ | ✓ | ✓ | ✓ | — | |
+| `linux.kiosk@1` kiosk | — | — | ◐ | ◐ | ◐ | ◐ | ◐ | — | One app in a `cage` session with automatic sign-in (GDM or LightDM); several apps report `failed` until the MyDM launcher exists |
+| `windows.kiosk@1` kiosk | ◐ | — | — | — | — | — | — | — | Assigned Access on Pro, Enterprise and Education; one app or several; a desktop program as the single app from Windows 11 24H2 |
+| `windows.registry@1` registry values | ✓ | ✓ | — | — | — | — | — | — | |
+| `windows.group_policy@1` local group policy | ✓ | ✓ | — | — | — | — | — | — | Native Registry.pol writer, shows in `gpresult` |
+| `windows.admin_templates@1` Administrative Templates | ✓ | ✓ | — | — | — | — | — | — | Resolved to registry values on the server from imported ADMX files |
+| `android.restrictions@1` device restrictions | — | — | — | — | — | — | — | ✓ | |
+| `android.kiosk@1` kiosk | — | — | — | — | — | — | — | ✓ | |
+| `android.branding@1` wallpaper | — | — | — | — | — | — | — | ✓ | Keeping users from changing it needs device or profile owner |
+| **Apps** | | | | | | | | | |
+| `desktop.applications@1` application | ✓ | ✓ | ✓ | ✓ | ✓ | — | ◐ | — | MSI and silent EXE on Windows; .deb with apt, .rpm with dnf, yum or zypper. Yocto: only images with dpkg or rpm (not ipk). Alpine uses `linux.apk_package@1` |
+| `desktop.store_app@1` app store app | ✓ | ✓ | ✓ | ✓ | ✓ | — | ◐ | — | Same packages as above, installed when a user asks. Store window: WinUI 3 on Windows 10 1809 and later, the tray's web store elsewhere |
+| `desktop.app_upgrade@1` upgrade where installed | ✓ | ✓ | ✓ | ✓ | ✓ | — | ◐ | — | Same packages as above; never installs fresh |
+| `linux.apk_package@1` Alpine package | — | — | — | — | — | ✓ | — | — | `apk add` of a package from an Alpine feed |
+| `desktop.app_control@1` allow and block lists | ✓ | — | ✓ | ✓ | ◐ | ◐ | ◐ | — | Windows: App Control for Business (several policies need 10 1903), or AppLocker (Enterprise, Education, Server and every Windows 11 edition). Linux: fanotify everywhere; package pins only with apt or dnf |
+| `windows.remove_apps@1` remove apps | ✓ | — | — | — | — | — | — | — | Store apps and desktop programs |
+| `windows.pinned_apps@1` taskbar pins | ✓ | — | — | — | — | — | — | — | |
+| `android.applications@1` managed app (APK) | — | — | — | — | — | — | — | ◐ | Silent installs need device owner |
+| `android.play_app@1` app from Google Play | — | — | — | — | — | — | — | ◐ | Needs device owner |
+| `android.app_control@1` allow and block lists | — | — | — | — | — | — | — | ✓ | Suspends, hides or removes apps |
+| **Updates** | | | | | | | | | |
+| `windows.updates@1` Windows updates | ✓ | ✓ | — | — | — | — | — | — | Offline scan against wsusscn2.cab, approved updates installed through Windows Update |
+| `windows.update_source@1` WSUS channel | ✓ | ✓ | — | — | — | — | — | — | Points Windows Update at the built-in WSUS endpoint |
+| `windows.driver_updates@1` driver updates | ✓ | — | — | — | — | — | — | — | Managed by the server (`Drivers: <group>` policy) |
+| `android.system_update@1` system updates | — | — | — | — | — | — | — | ✓ | |
+| **Agent** | | | | | | | | | |
+| `mdm.agent_config@1` agent timing | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | Managed by the server from the Settings page (`Settings: <group>` policy) |
+| `mdm.agent_ui@1` agent app on the device | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | Desktop: needs the tray (Linux add-on package `mydm-agent-desktop`) |
+| `mdm.helpdesk@1` helpdesk details | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | The schema lists Android, but the Android agent reports it `unsupported` for now |
+
+¹ The Windows 7 SP1, 8 and 8.1 agent is on branch `feature/win7-agent`, not on `main` yet and not run in the lab: this column is what that agent reports (settings needing Windows 10 report `unsupported`).
+² Yocto images run the static Linux agent; a setting works where the image has the tools it needs, and with a read-only root file system settings that write to `/etc` need a writable `/etc` (see [`yocto/README.md`](yocto/README.md)).
+
+Android settings apply in offline (device owner) mode only; settings scoped to a work profile report `unsupported`, and the AMAPI mode is designed but not built.
+
 #### Policy templates
 
 Ready-made policies: Windows debloat (remove preinstalled apps, OneDrive/Office/Copilot, telemetry, tips and ads, standard taskbar pins) and Windows and Linux compliance baselines.
@@ -185,7 +251,7 @@ Your organization's wallpaper, lock screen, Windows screensaver, Windows "About"
 
 #### App store and install progress
 
-A company app store on every device for the apps the policy offers, with install progress in each desktop's own notifications (Windows progress toast, KDE Plasma job view, GNOME, Xfce and Android notifications updated in place). Apps built for another processor (an x64-only package on an Arm64 Linux PC, an Arm APK on an x86 tablet) are left out of the store and never installed; the server reads each package's architecture when it publishes the policy. Guide with screenshots for every platform: [App store management](docs/APP-STORE.md#what-users-see).
+A full-screen company app store on every device (WinUI 3 on Windows, a web store from the tray on Linux, the agent app on Android), opened from **Open App Store** in the tray: every offered app, installed or not, with search, filters, categories and paging for thousands of apps; optionally unapproved apps from your feeds that people can request for an admin to approve. Install progress shows in each desktop's own notifications (Windows progress toast, KDE Plasma job view, GNOME, Xfce and Android notifications updated in place). Apps built for another processor (an x64-only package on an Arm64 Linux PC, an Arm APK on an x86 tablet) are left out of the store and never installed; the server reads each package's architecture when it publishes the policy. Guide with screenshots for every platform: [App store management](docs/APP-STORE.md#what-users-see).
 
 #### Desktop applications
 
@@ -448,7 +514,7 @@ For network boot add `-e MDM_NETBOOT_URL=http://<host>:8081 -e MDM_NETBOOT_TFTP_
 
 ## Current status
 
-First release: **26.12.2** (2 Dec 2026), on the [GitHub releases page](https://github.com/yplo/mydm/releases) with images `ghcr.io/yplo/mydm` and `yplo/mydm` on Docker Hub; releases are named by date (`yy.m.d`). As of 1 Dec 2026: phases 0 and 1 are done; phases 3 and 5 are largely built and tested in the lab; phases 6, 7, 14 and 15 have started (compliance profiles, the built-in WSUS endpoint and network boot installs are on main). On 30 Nov 2026 the agent UI and app store, temporary admin rights, upstream app updates with app discovery and rollout control, policy templates, languages, the Settings page, device users, compliance profiles, network boot, container inventory and the built-in WSUS endpoint were merged; on 1 Dec 2026 the CIS hardening templates, policy compare and merge, disk encryption with the startup PIN, install progress, unenroll keeping the hardening, the Ask IT tile, the system status page, F-Droid and Google Play apps and the network boot redesign. App allow and block lists were built on 2 Dec 2026 (branch `feature/app-control`, tested on Windows 11, Ubuntu and Android lab machines). Still on branches: see [`TODO.md`](TODO.md). The phased build plan, with timeline, working rules and each phase's exit tests, is in [`PLAN.md`](PLAN.md) "Build plan".
+First release: **26.12.2** (2 Dec 2026), on the [GitHub releases page](https://github.com/yplo/mydm/releases) with images `ghcr.io/yplo/mydm` and `yplo/mydm` on Docker Hub; releases are named by date (`yy.m.d`). Since then on main: the App Store app (WinUI 3 on Windows, web store on Linux and older Windows, Android), app allow and block lists, Alpine and yum/dnf feeds, driver updates, branding, quiet answers to unrecognised traffic, a configurable push port and `mydm-` names on devices. Waiting: the Windows 7/8/8.1 agent and Material Design on Android (see [`TODO.md`](TODO.md)). As of 1 Dec 2026: phases 0 and 1 are done; phases 3 and 5 are largely built and tested in the lab; phases 6, 7, 14 and 15 have started (compliance profiles, the built-in WSUS endpoint and network boot installs are on main). On 30 Nov 2026 the agent UI and app store, temporary admin rights, upstream app updates with app discovery and rollout control, policy templates, languages, the Settings page, device users, compliance profiles, network boot, container inventory and the built-in WSUS endpoint were merged; on 1 Dec 2026 the CIS hardening templates, policy compare and merge, disk encryption with the startup PIN, install progress, unenroll keeping the hardening, the Ask IT tile, the system status page, F-Droid and Google Play apps and the network boot redesign. App allow and block lists were built on 2 Dec 2026 (branch `feature/app-control`, tested on Windows 11, Ubuntu and Android lab machines). Still on branches: see [`TODO.md`](TODO.md). The phased build plan, with timeline, working rules and each phase's exit tests, is in [`PLAN.md`](PLAN.md) "Build plan".
 
 ## Documents
 

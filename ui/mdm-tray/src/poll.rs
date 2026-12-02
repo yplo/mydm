@@ -20,8 +20,8 @@ pub enum Cmd {
     },
     /// Withdraw the request or give the rights back.
     AdminEnd,
-    /// Install an app from the app store (its id).
-    InstallApp(String),
+    /// The app store asked the agent to install an app: poll often so its progress shows.
+    Installing,
     /// Set the startup PIN and, on Linux, give the drive's passphrase once (sent to the agent
     /// service, never kept).
     SetStartupPin {
@@ -250,29 +250,8 @@ pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
                     }),
                 }
             }
-            Ok(Cmd::InstallApp(id)) => {
-                let name = last
-                    .as_ref()
-                    .and_then(|s| s.apps.iter().find(|a| a.id == id))
-                    .map(|a| a.name.clone())
-                    .unwrap_or_else(|| id.clone());
-                let r = client
-                    .as_mut()
-                    .ok_or_else(|| anyhow::anyhow!("{}", tr("the MyDM agent isn't running")))
-                    .and_then(|c| c.install_app(&id));
-                match r {
-                    // The progress notification follows with the next status (asked for at once).
-                    Ok(_) => installing_asked = true,
-                    Err(e) => {
-                        client = None;
-                        emit(Event::Notify {
-                            title: trf("{name} can't be installed", &[("name", &name)]),
-                            body: format!("{e:#}"),
-                            warning: true,
-                        })
-                    }
-                }
-            }
+            // The progress notification follows with the next status (asked for at once).
+            Ok(Cmd::Installing) => installing_asked = true,
             Ok(Cmd::SetStartupPin { pin, passphrase }) => {
                 let with_pin = pin.is_some();
                 let r = client

@@ -1944,5 +1944,13 @@
   "Your account": "您的帐户",
   "Your account has no security key; use your authenticator app.": "您的帐号没有安全密钥；请使用身份验证器应用。",
   "Your own sign-in steps: authenticator app, security key, hardware token and recovery codes.": "您自己的登录步骤：身份验证器应用、安全密钥、硬件令牌和恢复代码。",
-  "Your sign-in steps": "您的登录步骤"
+  "Your sign-in steps": "您的登录步骤",
+  "App store requests": "应用商店申请",
+  "approved": "已批准",
+  "Approved {name}: it is tracked now and follows the usual approval.": "已批准 {name}：现在会跟踪它，并按常规流程审批。",
+  "denied": "已拒绝",
+  "Denied {name}.": "已拒绝 {name}。",
+  "Note for the user (optional)": "给用户的备注（可选）",
+  "pending": "待处理",
+  "People ask for apps the store doesn't offer when a policy lets their store list unapproved apps. Approve tracks the package: its newest version waits out the quarantine, then you approve it and offer it with Add to a policy. Every open request for the same app is decided at once.": "当策略允许商店列出未批准的应用时，用户可以申请商店未提供的应用。批准会跟踪该软件包：其最新版本先经过隔离期，然后由您批准，并通过“添加到策略”提供。同一应用的所有未决申请会一并决定。"
 }

@@ -665,6 +665,7 @@ pub(crate) mod tests {
             detail: None,
             progress: None,
             kind: None,
+            ..Default::default()
         };
         assert_eq!(store_line(&a), "7-Zip 24.08: Install");
         assert!(store_can_install(&a));

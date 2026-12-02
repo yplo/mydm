@@ -69,5 +69,11 @@ for a in $ARCHES; do (
   mkdir -p "$bin"
   cp "$CARGO_TARGET_DIR/$target/release/mdm-agent.exe" "$CARGO_TARGET_DIR/$target/release/mdm-tray.exe" \
     "$CARGO_TARGET_DIR/$target/release/mdm_credprov.dll" "$bin/"
-  ARCH=$a EXE="$bin/mdm-agent.exe" sh "$SRC/agent/packaging/build-msi.sh"
+  # The WinUI 3 App Store, when a Windows machine built it (ui/mdm-store/build.ps1; the GitLab job
+  # store-windows): it can't be cross-built. Without it the MSI has none and the tray opens the
+  # web store.
+  case "$a" in x86_64) plat=x64 ;; i686) plat=Win32 ;; aarch64) plat=ARM64 ;; esac
+  store="$SRC/ui/mdm-store/dist/$plat"
+  [ -f "$store/MyDM.Store.exe" ] || store="$bin/store"
+  ARCH=$a EXE="$bin/mdm-agent.exe" STORE_DIR="$store" sh "$SRC/agent/packaging/build-msi.sh"
 ) done

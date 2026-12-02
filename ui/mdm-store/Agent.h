@@ -1,0 +1,34 @@
+// Client of the agent's local pipe (agent_local@1, mdm_core::local) and the store's words.
+#pragma once
+#include "pch.h"
+
+namespace MyDMStore
+{
+    struct AgentError
+    {
+        std::wstring code;
+        std::wstring message;
+    };
+
+    // One request (`v` is added) on a new connection; the agent's answer, or AgentError (also
+    // when the agent refused: its `error`). Blocking: call it off the UI thread.
+    winrt::Windows::Data::Json::JsonObject Call(winrt::Windows::Data::Json::JsonObject req);
+
+    // The store's words in the user's language from `mdm-tray --store-strings` next to this
+    // folder; English (the key) when the tray isn't there.
+    class Text
+    {
+    public:
+        void Load();
+        std::wstring operator[](std::wstring const& english) const;
+        std::wstring F(std::wstring const& english,
+                       std::initializer_list<std::pair<std::wstring, std::wstring>> vars) const;
+
+    private:
+        std::map<std::wstring, std::wstring> words;
+    };
+
+    std::vector<uint8_t> Base64(std::wstring const& s);
+    void Log(std::wstring const& line);
+    void ActivateExisting();
+}

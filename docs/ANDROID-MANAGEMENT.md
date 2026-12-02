@@ -57,7 +57,19 @@ keeps every version. Add the returned `android.applications@1` value to a policy
 The agent checks the file's SHA-256, package name and signer against the signed policy before
 installing anything.
 
-![On-device app store](images/android-store.png)
+The **App store** (from the agent's status screen) lists every app you offer, installed or not,
+with a search box, **All / Installed / Available / Updates** with counts, and categories (`category`
+under `mdm` in `android.applications@1`). The list only draws what is on screen, so it stays quick
+with thousands of apps. Where **Let people list unapproved apps** is on (`mdm.agent_ui@1`), a
+**Show unapproved apps** switch lists F-Droid apps from your feeds that the phone isn't offered; the
+user can only **Request** one, with a reason, and sees your answer there (see
+[App store management](APP-STORE.md#what-users-see)).
+
+<p>
+<img src="images/android-store.png" alt="The app store with four approved apps" width="24%">
+<img src="images/android-store-unapproved.png" alt="Unapproved apps from F-Droid" width="24%">
+<img src="images/android-store-request.png" alt="Requesting an unapproved app" width="24%">
+</p>
 
 While an app downloads and installs, the phone shows a notification with a progress bar: the
 download with its size ("75 MB of 157 MB") and percent, then checking the file and installing with a

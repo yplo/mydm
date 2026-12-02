@@ -15,6 +15,7 @@
 mod icon;
 mod poll;
 mod progress;
+mod store;
 
 #[cfg(unix)]
 mod linux;
@@ -49,6 +50,19 @@ fn main() -> std::process::ExitCode {
     if args.iter().any(|a| a == "--version") {
         println!("mydm-tray {}", env!("CARGO_PKG_VERSION"));
         return std::process::ExitCode::SUCCESS;
+    }
+    // The words of the app store in the user's language, as JSON (the WinUI 3 store reads them).
+    if args.iter().any(|a| a == "--store-strings") {
+        mdm_ui_core::i18n::set_language(&mdm_ui_core::i18n::resolve());
+        println!(
+            "{}",
+            serde_json::Value::Object(mdm_ui_core::store::strings())
+        );
+        return std::process::ExitCode::SUCCESS;
+    }
+    // Open the app store (the web store waits here until its page is closed for a while).
+    if args.iter().any(|a| a == "--store") {
+        return store::run_standalone();
     }
     if args.iter().any(|a| a == "--print") {
         let s = mdm_ui_core::Client::connect().and_then(|mut c| c.status());

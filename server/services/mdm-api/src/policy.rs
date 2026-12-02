@@ -521,6 +521,7 @@ pub async fn sign_policy_version(
     crate::app_control::expand(st, id, &mut settings).await?;
     crate::updates::stamp_approvals(st, id, &mut settings).await?;
     crate::app_arch::stamp(st, &mut settings).await?;
+    crate::store_requests::stamp(st, &mut settings).await?;
     if settings.len() > 500 {
         return Err(ApiError::BadRequest(
             "at most 500 settings per policy".into(),

@@ -32,6 +32,7 @@ The auto-mode permission guard blocks these; ask in the thread and wait:
 | `mdm-ubuntu` | 192.168.243.130 | Ubuntu 24.04 cloud image, user `lab`, key `.lab/vm_ed25519` |
 | `mdm-rocky` | 192.168.243.131 | Rocky 9 cloud image, same user and key |
 | `mdm-win11` | 192.168.243.132 | Windows 11 25H2, no VMware Tools: use SSH (`lab@…`, default shell PowerShell). Boots from `disk-merged.vmdk` after a disk repair on 29 Nov; old chain files and `backup-pre-repair\` stay until the owner says they can go |
+| Owner's `Windows 11 x64` | 192.168.243.129 | **Not a lab VM**: the owner's own build VM (`D:\VirtualMachines`, encrypted), home of GitLab runner 11 (tag `windows`). Only the owner signs in or changes it; agents check the runner through the GitLab API with `GITLAB_TOKEN` (AGENTS.md §5 "Windows runner") |
 | Emulator `mdm35` | `emulator-5554` | API 35 google_apis x86_64, hand-written AVD in `~/.android/avd/` |
 
 - Lab VMs live in `C:\VirtualMachines\mydm-lab` (scripts `server/deploy/lab-vm.sh`, `lab-win-vm.sh`). C: can fill up: check free space before a snapshot of a running VM (a snapshot at 0 MB free left `mdm-win11` needing consolidation).
@@ -49,11 +50,14 @@ Each feature branch has its own folder and cargo target dir (D: filled up on 27 
 | Folder | Branch | Target dir / test server |
 | --- | --- | --- |
 | `D:\Development\mydm` | `main` | `server/target` (release builds for packaging), tests in `C:/mydm-target/test`; **the lab server is the container `mydm-lab`** (image `localhost/mydm/mdm:lab` built from main, `server/deploy/lab-container.sh build|up|down|logs`, since 30 Nov 2026) on 8080/8081/8443/8883 with the lab database `mdm` and `.lab` secrets; `lab-run.sh` (native) only when the container is down |
-| `mydm-app-control` | `feature/app-control` | `C:/Users/yplo/.cache/mydm-appctl-target`; Linux tests in the podman volume `mydm-appctl-target`; `console/node_modules` is a junction to main's |
 | `mydm-apk-feeds` (removed after push, 2 Dec 2026) | `feature/apk-feeds` | Alpine feeds. Test server `server/deploy/lab-apk-run.sh up|down` (API 18990, device 18991, DB `mdm_apk_lab`, secrets `.lab-apk/`), device = podman container `mydm-apk-lab` (alpine, sshd on 127.0.0.1:2223, reverse tunnel to 18991), run `python server/deploy/lab-alpine-apk-test.py <static agent> [pkg] [3.23|3.22]`; static agent from `ARCHES=x86_64 MDM_AGENT_TARGET_VOLUME=mydm-apk-agent-target sh agent/packaging/build.sh linux`. To resume: `git worktree add ../mydm-apk-feeds feature/apk-feeds` |
-| `mydm-socket`, `mydm-system-status`, `mydm-time-units`, `mydm-ci-image`, `mydm-plan-setup`, `mydm-todo-pending`, `mydm-android-material`, `mydm-cli` | see TODO.md section 1 | |
+| `mydm-win7` | `feature/win7-agent` | `C:/Users/yplo/.cache/mydm-win7-target`, DB `mdm_win7_lab`; Windows 7 Ultimate lab VM. Ready, waits for the owner's approval in the merge thread |
+| `mydm-names2` | `feature/mydm-names-more` | `C:/Users/yplo/.cache/mydm-names2-target`; waits for an upgrade lab run |
+| `mydm-android-helpdesk` | `feature/android-helpdesk` (local, not pushed) | Android Help card; its thread is working on it |
+| `mydm-android-material` | `feature/android-material` | Material Design 3 screens, 1 Dec 2026; needs rework on top of main (TODO.md section 1) |
+| `mydm-diskenc`, `mydm-policy-merge` | none | Empty leftovers some process keeps open; delete them when nothing holds them |
 
-Every other branch folder was merged and removed on 30 Nov 2026, with its target dir and test database (rule: AGENTS.md §2 rule 3).
+Every other branch folder was merged and removed (last pass 3 Dec 2026), with its target dir and test database (rule: AGENTS.md §2 rule 3).
 
 Other Claude sessions (desktop threads and a Claude CLI agent) often work in these folders and in the main checkout at the same time: before merging or editing docs on main, check `git status`, recent commits and running sessions (`ListAgents`), and tell them what you are merging (`SendMessage`).
 
@@ -68,6 +72,7 @@ Lab VMs reach the container through `server/deploy/lab-container-portproxy.ps1` 
 - Rust is in `~/.cargo/bin`, Node in `C:\Program Files\nodejs`; Gradle needs JDK 17 (`JAVA_HOME`), not the JDK first on PATH.
 - Podman: start the machine from Podman Desktop (or a process outside the tool shell). Started from a tool shell, its API pipe `\.\pipe\podman-machine-default` dies with the shell and Podman Desktop shows no containers; fix by `podman machine stop` then start it from a scheduled task or Podman Desktop. `server/deploy/dev-db.sh` now creates `mdm-db` as a persistent `--restart unless-stopped` container (30 Nov 2026), so it returns at once and survives machine restarts.
 - Replacing `mdm-agent.exe` on a VM: stop the service and kill the process first.
+- App store lab (3 Dec 2026, branch `feature/store-app`): over SSH to `mdm-win11` a `\\.\pipe\…` name loses one backslash level (double every backslash, `SAFE` in `lab-win-store-test.py`); lab `.ps1` files need `-ExecutionPolicy Bypass`; for screenshots in the user's session use Winlogon autologon plus `powercfg` monitor timeout 0 and CONSOLELOCK 0 (else the shot is the lock screen), then reset autologon; a second `mdm-tray --show-menu` exits while the VM's own tray runs. A C++/WinRT app built with the default `/MD` doesn't start on the lab VMs (no VC++ redistributable): use the hybrid CRT. In Git Bash set `MSYS_NO_PATHCONV=1` before `adb … /sdcard/…`. The Android store isn't exported: open it from the status screen's **App store** button. `mdm-ubuntu`'s clock was 8 h off at boot until NTP caught up.
 - Linux kernel checks without a lab VM: a privileged container in the Podman machine runs fanotify (`podman run --privileged … rust:1-bookworm cargo test -p mdm-agent --lib fanotify -- --ignored`), with the target in its own volume (`mydm-appctl-target`, remove it when the branch is merged). Found there (2 Dec 2026): the kernel opens the dynamic loader for execution on every start, and dpkg lists usr-merged files under `/bin`.
 - Agent PowerShell on Windows must work in Constrained Language Mode once App Control for Business enforces (no `[Convert]`, `[Text.Encoding]`, `[xml]`, method calls on non-core types): hand data over in files, read event logs with `wevtutil` (found 2 Dec 2026). A lab run that re-runs the same program in audit mode sees no new Code Integrity event until a restart: make the file unique per run.
 - A worktree's `console/node_modules` can be a junction to the main checkout's (`mklink /J`) when `package.json` is the same: saves space on D:.

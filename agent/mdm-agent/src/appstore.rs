@@ -297,6 +297,7 @@ fn list_drivers(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<S
                 state,
                 kind: Some("driver".into()),
                 id,
+                ..Default::default()
             }
         })
         .collect()
@@ -360,9 +361,130 @@ fn list_apps(st: &State, merged: &MergedPolicy, requests: &Requests) -> Vec<Stor
                     None
                 },
                 kind: None,
+                category: v["category"]
+                    .as_str()
+                    .and_then(mdm_core::store::clean_category),
+                publisher: short(&v["publisher"], 100),
+                description: short(&v["description"], 500),
+                has_icon: icon_of(v).is_some(),
+                app_id: v
+                    .pointer("/mdm/app_id")
+                    .and_then(Value::as_str)
+                    .map(|s| s.chars().take(64).collect()),
             }
         })
         .collect()
+}
+
+/// Unapproved apps from the server's feed catalogues (`GET /device/v1/store/catalog`), without
+/// those the store already offers (`offered`: their `mdm.app_id`). An older server answers 404:
+/// then there are none. Errors are plain words for the user's app.
+pub async fn catalog(
+    client: &crate::net::Client,
+    query: &str,
+    offset: u32,
+    limit: u32,
+    offered: &std::collections::HashSet<String>,
+) -> Result<mdm_core::store::CatalogPage, String> {
+    let path = format!(
+        "/device/v1/store/catalog?q={}&offset={offset}&limit={limit}",
+        encode_query(query)
+    );
+    let r = client
+        .get(&path, None)
+        .await
+        .map_err(|_| "the server can't be reached".to_string())?;
+    if r.status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(Default::default());
+    }
+    if !r.status.is_success() {
+        return Err(format!("the server answered {}", r.status.as_u16()));
+    }
+    let mut page: mdm_core::store::CatalogPage = r
+        .json()
+        .map_err(|_| "the server's answer can't be read".to_string())?;
+    page.items
+        .retain(|i| !i.app_id.is_some_and(|a| offered.contains(&a.to_string())));
+    page.items.truncate(mdm_core::store::MAX_PAGE as usize);
+    Ok(page)
+}
+
+/// Send a request for an unapproved app (`POST /device/v1/store/requests`).
+pub async fn send_request(
+    client: &crate::net::Client,
+    body: &mdm_core::store::StoreRequest,
+) -> Result<mdm_core::store::RequestStatus, String> {
+    let r = client
+        .post("/device/v1/store/requests", body)
+        .await
+        .map_err(|_| "the server can't be reached".to_string())?;
+    if r.status == reqwest::StatusCode::NOT_FOUND {
+        return Err("the server doesn't take app requests".into());
+    }
+    if !r.status.is_success() {
+        let msg = r
+            .json::<Value>()
+            .ok()
+            .and_then(|v| {
+                v.pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .map(String::from)
+            })
+            .unwrap_or_else(|| format!("the server answered {}", r.status.as_u16()));
+        return Err(msg.chars().take(200).collect());
+    }
+    r.json()
+        .map_err(|_| "the server's answer can't be read".to_string())
+}
+
+/// Percent-encode a query value (RFC 3986 unreserved characters kept).
+fn encode_query(q: &str) -> String {
+    let mut out = String::new();
+    for b in q.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// A text field of a setting, cut to `max` characters, control characters dropped.
+fn short(v: &Value, max: usize) -> Option<String> {
+    v.as_str()
+        .map(|t| {
+            t.chars()
+                .filter(|c| !c.is_control() || *c == '\n')
+                .take(max)
+                .collect::<String>()
+        })
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+}
+
+/// The icon a store app carries (`mdm.icon`: sha256 and media type, filled in by the server at
+/// publish from the app catalogue).
+pub fn icon_of(v: &Value) -> Option<(String, String)> {
+    let i = v.pointer("/mdm/icon")?;
+    let sha = i["sha256"].as_str()?;
+    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let ty = match i["media_type"].as_str().unwrap_or("image/png") {
+        t @ ("image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/x-icon") => t,
+        _ => return None,
+    };
+    Some((sha.to_ascii_lowercase(), ty.to_string()))
+}
+
+/// The icon of an offered app, read from the content cache: (media type, bytes). None when the
+/// app has none, isn't offered here or its icon isn't downloaded yet.
+pub fn icon(dir: &Path, merged: &MergedPolicy, id: &str) -> Option<(String, Vec<u8>)> {
+    let (_, v) = offered(merged).into_iter().find(|(i, _)| *i == id)?;
+    let (sha, ty) = icon_of(v)?;
+    let bytes = crate::content::read_cached(dir, &sha)?;
+    (bytes.len() <= 512 * 1024).then_some((ty, bytes))
 }
 
 #[cfg(test)]

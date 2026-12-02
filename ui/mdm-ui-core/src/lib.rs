@@ -11,6 +11,7 @@
 
 pub mod i18n;
 pub mod menu;
+pub mod store;
 pub mod text;
 
 use anyhow::{bail, Context, Result};
@@ -97,7 +98,14 @@ impl Client {
         self.send_req(Request::new(self.v, op))
     }
 
-    fn send_req(&mut self, req: Request) -> Result<Response> {
+    /// A new request in the protocol major this connection speaks.
+    pub fn request(&self, op: Op) -> Request {
+        Request::new(self.v, op)
+    }
+
+    /// Send a request and return the agent's answer as it is, errors included (the app store
+    /// shows the agent's own reason).
+    pub fn send_req(&mut self, req: Request) -> Result<Response> {
         let mut line = serde_json::to_vec(&req)?;
         line.push(b'\n');
         self.writer

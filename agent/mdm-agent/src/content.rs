@@ -102,6 +102,14 @@ fn wanted(merged: &MergedPolicy) -> BTreeSet<(String, String)> {
         .iter()
         .filter(|m| for_agent(m.setting.type_name()))
     {
+        // The store shows each offer's icon (small, at most `MAX_ICON`), fetched ahead.
+        if crate::appstore::is_offer(m.setting.type_name())
+            && crate::cpu::fits_here(&m.setting.value)
+        {
+            if let Some(f) = icon_file(&m.setting.value) {
+                out.push(f);
+            }
+        }
         // App store offers are fetched only once someone asks for them (crate::appstore).
         if crate::appstore::is_offer(m.setting.type_name())
             && m.setting.value.pointer("/mdm/requested") != Some(&Value::Bool(true))
@@ -169,6 +177,29 @@ fn for_agent(type_name: &str) -> bool {
     ["desktop.", "windows.", "linux."]
         .iter()
         .any(|p| type_name.starts_with(p))
+}
+
+/// Largest icon the store fetches.
+pub const MAX_ICON: u64 = 512 * 1024;
+
+/// An offer's icon in the cache: (sha256, `<sha256>.icon`), when its size is known and small.
+fn icon_file(v: &Value) -> Option<(String, String)> {
+    let (sha, _) = crate::appstore::icon_of(v)?;
+    let size = v.pointer("/mdm/icon/size").and_then(Value::as_u64)?;
+    (size > 0 && size <= MAX_ICON).then(|| (sha.clone(), format!("{sha}.icon")))
+}
+
+/// A cached icon's bytes (`icon_file`).
+pub fn read_cached(state_dir: &Path, sha: &str) -> Option<Vec<u8>> {
+    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let f = dir(state_dir).join(format!("{sha}.icon"));
+    let md = std::fs::metadata(&f).ok()?;
+    if md.len() > MAX_ICON {
+        return None;
+    }
+    std::fs::read(f).ok()
 }
 
 pub fn dir(state_dir: &Path) -> PathBuf {

@@ -23,6 +23,7 @@ pub mod policy;
 pub mod release;
 pub mod secrets;
 pub mod security_tools;
+pub mod store;
 pub mod unlock;
 pub mod updates;
 pub mod user_signin;

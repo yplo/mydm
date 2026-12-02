@@ -67,6 +67,28 @@ pub struct Request {
     /// `request_approval`: the block (`BlockedItem::id`) the user asks to be allowed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block_id: Option<String>,
+    /// `store_list`, `store_catalog`: search text (every word must match).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    /// `store_list`: only apps of this category.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    /// `store_list`: which apps (default all).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<crate::store::StoreFilter>,
+    /// `store_list`, `store_catalog`: first item of the page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<u32>,
+    /// `store_list`, `store_catalog`: page size (`store::MAX_PAGE` at most).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    /// `store_request`: the unapproved package asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<crate::store::PackageRef>,
+    /// `status`: leave the app store list out (added 2 Dec 2026 for the full-screen store, which
+    /// pages through `store_list`; older services ignore it and send the list anyway).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub brief: bool,
 }
 
 impl Request {
@@ -82,6 +104,13 @@ impl Request {
             pin: None,
             passphrase: None,
             block_id: None,
+            query: None,
+            category: None,
+            filter: None,
+            offset: None,
+            limit: None,
+            package: None,
+            brief: false,
         }
     }
 }
@@ -130,6 +159,17 @@ pub enum Op {
     /// App control: ask for a blocked program to be allowed (`block_id`, `minutes`, `reason`).
     /// The program comes from the agent's own record of that block, never from the request.
     RequestApproval,
+    /// The app store, one page (`query`, `category`, `filter`, `offset`, `limit`): apps the
+    /// policy offers, installed or not (crate::store).
+    StoreList,
+    /// Unapproved apps from the server's feed catalogues (`query`, `offset`, `limit`), only while
+    /// the policy lets this device list them. Needs the server; answers `unavailable` offline.
+    StoreCatalog,
+    /// Ask for an unapproved app (`package`, `reason`); the caller's account comes from the
+    /// connection.
+    StoreRequest,
+    /// The icon of an offered app (`id`), when the policy carries one and it is downloaded.
+    StoreIcon,
     #[serde(other)]
     Unknown,
 }
@@ -152,6 +192,18 @@ pub struct Response {
     /// `request_approval`: the request's state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<crate::app_control::RequestStatus>,
+    /// `store_list`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<crate::store::StorePage>,
+    /// `store_catalog`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog: Option<crate::store::CatalogPage>,
+    /// `store_request`: the request's state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_request: Option<crate::store::RequestStatus>,
+    /// `store_icon`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<AppIcon>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<LocalError>,
 }
@@ -281,7 +333,7 @@ pub struct InstallAccepted {
 }
 
 /// One app of the app store: offered by the policy (`desktop.store_app@1`) for this device.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StoreApp {
     /// The setting id; what `install_app` takes.
     pub id: String,
@@ -303,6 +355,29 @@ pub struct StoreApp {
     /// 2026; older clients show it like an app, which installs the same way).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// The fields below were added 2 Dec 2026 for the full-screen store; older agents leave them
+    /// out. The category the admin filed it under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// An icon can be fetched with `store_icon`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_icon: bool,
+    /// The catalogue app (`mdm.app_id`), so unapproved listings can leave out what is offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<String>,
+}
+
+/// An app's icon for the store (`store_icon`): PNG, JPEG, GIF, WebP or ICO bytes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppIcon {
+    /// `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/x-icon`.
+    pub media_type: String,
+    /// The bytes, base64 (standard alphabet).
+    pub data: String,
 }
 
 /// Progress of one store install (PLAN.md, "Progress and notifications on devices").
@@ -346,10 +421,11 @@ pub enum InstallPhase {
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StoreState {
     /// Not installed; can be installed.
+    #[default]
     Available,
     /// Installed at the offered version.
     Installed,
@@ -518,6 +594,10 @@ pub struct UiOptions {
     pub support_contact: Option<String>,
     #[serde(default = "yes")]
     pub show_app_store: bool,
+    /// `mdm.agent_ui@1` `store_show_unapproved`: the store may list unapproved apps (added
+    /// 2 Dec 2026; absent from older agents means off).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub store_show_unapproved: bool,
 }
 
 impl Default for UiOptions {
@@ -527,6 +607,7 @@ impl Default for UiOptions {
             show_settings: "basic".into(),
             support_contact: None,
             show_app_store: true,
+            store_show_unapproved: false,
         }
     }
 }

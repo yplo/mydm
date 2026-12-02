@@ -1944,5 +1944,13 @@
   "Your account": "您的帳戶",
   "Your account has no security key; use your authenticator app.": "您的帳戶沒有安全金鑰；請使用驗證器應用程式。",
   "Your own sign-in steps: authenticator app, security key, hardware token and recovery codes.": "您自己的登入步驟：驗證器應用程式、安全金鑰、硬體權杖和復原碼。",
-  "Your sign-in steps": "您的登入步驟"
+  "Your sign-in steps": "您的登入步驟",
+  "App store requests": "應用程式商店申請",
+  "approved": "已核准",
+  "Approved {name}: it is tracked now and follows the usual approval.": "已核准 {name}：現在會追蹤它，並依一般流程核准。",
+  "denied": "已拒絕",
+  "Denied {name}.": "已拒絕 {name}。",
+  "Note for the user (optional)": "給使用者的備註（選填）",
+  "pending": "待處理",
+  "People ask for apps the store doesn't offer when a policy lets their store list unapproved apps. Approve tracks the package: its newest version waits out the quarantine, then you approve it and offer it with Add to a policy. Every open request for the same app is decided at once.": "當原則允許商店列出未核准的應用程式時，使用者可以申請商店未提供的應用程式。核准會追蹤該套件：其最新版本先經過隔離期，然後由您核准，並透過「新增至原則」提供。同一應用程式的所有未決申請會一併決定。"
 }

@@ -413,6 +413,10 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/app-updates/run"
         | "/api/v1/app-updates/versions/decide" => "app.update.approve",
         "/api/v1/app-updates/versions" => "app.view",
+        "/api/v1/store-requests" => "app.view",
+        "/api/v1/store-requests/{id}/approve" | "/api/v1/store-requests/{id}/deny" => {
+            "app.feed.manage"
+        }
         "/api/v1/update-approvals" => {
             if get {
                 "app.view"

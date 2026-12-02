@@ -80,33 +80,67 @@ desktop. Device status is a dialog with **Sync now** (kdialog on KDE, zenity on 
 
 ### App store
 
-Apps you offer with the **App store app** setting (`desktop.store_app@1`) appear under **App
-store** in the tray menu. The quickest way to that setting is a tracked app from a feed: see
-[From a feed to the app store, step by step](WEB-ADMIN.md#from-a-feed-to-the-app-store-step-by-step). Nothing is downloaded or installed until a user picks one: then the agent
-downloads the package from the MDM, checks its hash and installs it silently, without admin rights
-for the user, while a progress notification shows how far it got (see "Install progress" below),
-and the tray says when it is ready. An app that is installed shows as **Installed**;
-when you offer a newer version, it shows **Update**. If an install fails, the entry says so and the
-user can try again. Apps you want on every device belong in an **Application** setting instead.
-Agents older than 0.3.1 don't have the store: they report the setting as *unsupported* and stay
-compliant. `show_app_store: false` in `mdm.agent_ui@1` hides the store.
+The tray menu has one entry for the store: **Open App Store** (also **MyDM App Store** in the Start
+menu). It opens a full-screen store with every app you offer, installed or not, so the menu stays
+short however many apps you offer. Apps reach the store through the **App store app** setting
+(`desktop.store_app@1`). The quickest way to that setting is a tracked app from a feed: see
+[From a feed to the app store, step by step](WEB-ADMIN.md#from-a-feed-to-the-app-store-step-by-step).
 
-![An app offered in the tray's App store menu on Windows 11](images/windows-app-store.png)
+- **Search** finds any word of an app's name, publisher, description or category.
+- **All, Installed, Available, Updates** narrow the list, each with how many apps it holds.
+- **Categories** come from the setting's `category` (Office, Development, Utilities…). The store
+  shows them only when apps have one.
+- The store shows one page at a time (48 apps) and the agent does the searching, so it stays quick
+  with thousands of apps and works without a network connection.
+- Icons and descriptions come from the app catalogue: an app tracked from a feed brings its own,
+  and the server adds them when you publish the policy.
 
-![The same app after the user installed it from the tray](images/windows-app-store-installed.png)
+Nothing is downloaded or installed until a user picks **Install**. Then the agent downloads the
+package from the MDM, checks its hash and installs it silently, without admin rights for the user.
+A progress bar shows in the store and in the desktop's notifications (see "Install progress"
+below). An installed app shows **Installed** with its version; when you offer a newer version it
+shows **Update**. If an install fails, the app says why and offers **Try again**. Apps built for
+another processor are never listed. Apps you want on every device belong in an **Application**
+setting instead. `show_app_store: false` in `mdm.agent_ui@1` hides the store and its menu entry.
 
-On Linux the same menu appears in the panel's status tray (here Xfce and GNOME on Ubuntu 24.04):
+![The App Store on Windows 11 (WinUI 3) with five approved apps in five categories](images/windows-store.png)
 
-![The MyDM tray and its App store menu on an Ubuntu Xfce desktop](images/linux-tray-store.png)
+![Team Notes installed from the store; the Installed filter](images/windows-store-installed.png)
 
-![The App store menu in the GNOME top bar](images/gnome-tray-store.png)
+**Which store opens.** On Windows 10 1809 and later the store is a WinUI 3 app installed with the
+agent (`store\MyDM.Store.exe`). On Linux, and on older Windows or when the MSI was built without
+it, the tray serves the same store as a web page on a local address and opens it as an app window
+of Microsoft Edge or Chromium, or in the default browser. Only the browser the tray opened can use
+that page: each opening carries a one-time address, and the page can only ask the agent for what
+the store shows.
+
+![The web store in an Edge app window on Windows 11, with Team Notes installed](images/windows-web-store.png)
+
+![The same web store served by the tray on Ubuntu 24.04 (an update for Team Notes offered)](images/linux-web-store.png)
+
+#### Unapproved apps
+
+By default the store lists only the apps you approved and offered. Turn on **Let people list
+unapproved apps** (`store_show_unapproved` in **Agent app on the device**, `mdm.agent_ui@1`) and the
+store gets a **Show unapproved apps** switch. It searches the packages your feeds hold (Chocolatey
+and winget for Windows, apt and rpm repositories for Linux, F-Droid for Android), for the device's platform only and
+never anything on the blocklist. People can't install these; they pick **Request**, say why, and
+the request waits under **App store requests** on the console's **App updates** page.
+**Approve** tracks the package, so its newest version goes through the usual quarantine and
+approval before you offer it with **Add to a policy**; **Deny** sends a note the store shows. Every
+open request for the same app is decided at once. Listing unapproved apps needs the connection to
+the server; agents older than this store ignore the setting.
+
+![Unapproved apps from the Chocolatey feed, one requested](images/windows-store-unapproved.png)
+
+![App store requests in the console](images/web-store-requests.png)
 
 #### Install progress
 
 While an app installs, the user sees how far it got in the desktop's own notifications: what is
 happening (waiting, downloading with sizes such as "30.4 MB of 48.6 MB", checking the download,
 running the installer) and a progress bar, updated about once a second without a sound after the
-first alert. The menu entry shows the percent too. When the install ends the progress goes away and
+first alert. The store shows the same progress bar on the app. When the install ends the progress goes away and
 a notice says the app is ready (or why it didn't install). An older agent that doesn't report
 progress yet is still shown as installing, with a moving bar and no percent.
 
@@ -125,8 +159,6 @@ progress yet is still shown as installing, with a moving bar and no percent.
 
 ![GNOME: the notification list while the app downloads](images/gnome-install-progress-list.png)
 
-![GNOME: the App store menu shows the percent](images/gnome-tray-store-installing.png)
-
 ![GNOME: the app is installed](images/gnome-install-done.png)
 
 ![KDE Plasma: the install as a job with a progress bar](images/kde-install-progress.png)
@@ -140,7 +172,7 @@ progress yet is still shown as installing, with a moving bar and no percent.
 ![The notification when an app from the store is installed (Xfce)](images/linux-tray-installed.png)
 
 The tray runs as the user and needs no admin rights; it only reads the agent's status over a local
-socket and can ask for a sync or for an app you offer, never change a setting or see a password. Control it with the
+socket and can ask for a sync or for an app you offer (the store too), never change a setting or see a password. Control it with the
 `mdm.agent_ui@1` setting: `show_sync_button` hides **Sync now**, `show_settings: off` hides the
 settings list, and `support_contact` adds your help desk's phone number or address to the menu.
 On a server without a desktop, `mydm-tray --print` (or `mydm-agent status`) shows the same in a

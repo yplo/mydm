@@ -154,9 +154,41 @@ impl Local {
             },
             Op::Status => Response {
                 v,
-                status: Some(self.status_for(caller)),
+                status: Some({
+                    let mut s = self.status_for(caller);
+                    if req.brief {
+                        s.apps.clear();
+                    }
+                    s
+                }),
                 ..Default::default()
             },
+            Op::StoreList => match self.store_list(&req) {
+                Ok(p) => Response {
+                    v,
+                    store: Some(p),
+                    ..Default::default()
+                },
+                Err(m) => Response::error(v, "unavailable", m),
+            },
+            Op::StoreIcon => match self.store_icon(req.id.as_deref().unwrap_or_default()) {
+                Some((media_type, bytes)) => Response {
+                    v,
+                    icon: Some(mdm_core::local::AppIcon {
+                        media_type,
+                        data: base64::Engine::encode(
+                            &base64::engine::general_purpose::STANDARD,
+                            bytes,
+                        ),
+                    }),
+                    ..Default::default()
+                },
+                None => Response::error(v, "not_found", "no icon for this app"),
+            },
+            // Answered by `answer_remote` (they need the server); reached only from tests.
+            Op::StoreCatalog | Op::StoreRequest => {
+                Response::error(v, "unsupported", "needs the server connection")
+            }
             Op::RequestApproval => {
                 let (sees_all, name) = caller_view(caller, who);
                 match crate::app_control::request_approval(
@@ -347,6 +379,122 @@ impl Local {
         })
     }
 
+    /// The held policy, when enrolled.
+    fn held(&self) -> Result<(State, mdm_core::policy::MergedPolicy), &'static str> {
+        let Ok(Some(st)) = Store::new(self.dir.clone()).load() else {
+            return Err("this device is not enrolled");
+        };
+        let merged = crate::agent::held_merged(&st, platform());
+        Ok((st, merged))
+    }
+
+    /// `store_list`: one page of what the policy offers (crate::appstore, mdm_core::store).
+    fn store_list(&self, req: &Request) -> Result<mdm_core::store::StorePage, &'static str> {
+        let (st, merged) = self.held()?;
+        let ui = ui_options(&merged);
+        if !ui.show_app_store {
+            return Err("the app store is turned off on this device");
+        }
+        let apps = crate::appstore::list(&st, &merged, &crate::appstore::load(&self.dir));
+        let mut p = mdm_core::store::page(
+            apps,
+            req.query.as_deref().unwrap_or_default(),
+            req.category.as_deref(),
+            req.filter.unwrap_or_default(),
+            req.offset.unwrap_or(0),
+            mdm_core::store::page_size(req.limit),
+        );
+        p.unapproved_allowed = ui.store_show_unapproved;
+        Ok(p)
+    }
+
+    fn store_icon(&self, id: &str) -> Option<(String, Vec<u8>)> {
+        let (_, merged) = self.held().ok()?;
+        crate::appstore::icon(&self.dir, &merged, id)
+    }
+
+    /// `store_catalog` and `store_request`: they ask the server, so they run on the async side
+    /// of the connection. Only while the held policy lets this device list unapproved apps.
+    pub async fn answer_remote(&self, req: &Request, account: Option<String>) -> Response {
+        let v = req.v;
+        let (st, merged) = match self.held() {
+            Ok(x) => x,
+            Err(m) => return Response::error(v, "unavailable", m),
+        };
+        let ui = ui_options(&merged);
+        if !ui.show_app_store || !ui.store_show_unapproved {
+            return Response::error(
+                v,
+                "not_offered",
+                "unapproved apps aren't listed on this device",
+            );
+        }
+        let client = match Store::new(self.dir.clone())
+            .key_of(&st)
+            .and_then(|k| crate::net::client_for(&st, k.as_deref()))
+        {
+            Ok(c) => c,
+            Err(_) => return Response::error(v, "unavailable", "the server can't be reached"),
+        };
+        match req.op {
+            Op::StoreCatalog => {
+                let offered: std::collections::HashSet<String> =
+                    crate::appstore::list(&st, &merged, &Default::default())
+                        .into_iter()
+                        .filter_map(|a| a.app_id)
+                        .collect();
+                match crate::appstore::catalog(
+                    &client,
+                    &mdm_core::store::clean_query(req.query.as_deref().unwrap_or_default()),
+                    req.offset.unwrap_or(0),
+                    mdm_core::store::page_size(req.limit),
+                    &offered,
+                )
+                .await
+                {
+                    Ok(c) => Response {
+                        v,
+                        catalog: Some(c),
+                        ..Default::default()
+                    },
+                    Err(e) => Response::error(v, "unavailable", e),
+                }
+            }
+            Op::StoreRequest => {
+                let Some(p) = req.package.clone() else {
+                    return Response::error(v, "bad_request", "no package named");
+                };
+                let body = mdm_core::store::StoreRequest {
+                    feed_id: p.feed_id,
+                    package_id: p.package_id,
+                    reason: req
+                        .reason
+                        .as_deref()
+                        .map(|r| {
+                            r.chars()
+                                .filter(|c| !c.is_control())
+                                .take(mdm_core::store::MAX_REASON)
+                                .collect::<String>()
+                        })
+                        .filter(|r| !r.trim().is_empty()),
+                    user: account,
+                };
+                match crate::appstore::send_request(&client, &body).await {
+                    Ok(s) => {
+                        tracing::info!(package = %body.package_id, "unapproved app requested");
+                        Response {
+                            v,
+                            store_request: Some(s),
+                            ..Default::default()
+                        }
+                    }
+                    Err(e) => Response::error(v, "refused", e),
+                }
+            }
+            _ => Response::error(v, "unsupported", "unknown operation"),
+        }
+    }
+
     fn sync_now(&self) -> SyncAccepted {
         if self.syncing.load(Ordering::SeqCst) {
             return SyncAccepted {
@@ -525,6 +673,9 @@ fn ui_options(m: &mdm_core::policy::MergedPolicy) -> UiOptions {
     if let Some(b) = v.get("show_app_store").and_then(|v| v.as_bool()) {
         o.show_app_store = b;
     }
+    if let Some(b) = v.get("store_show_unapproved").and_then(|v| v.as_bool()) {
+        o.store_show_unapproved = b;
+    }
     o.support_contact = v
         .get("support_contact")
         .and_then(|v| v.as_str())
@@ -552,6 +703,29 @@ async fn conversation<S: AsyncRead + AsyncWrite + Unpin>(
             Ok(Ok(true)) => String::from_utf8_lossy(&buf).to_string(),
             _ => return, // closed, too long, error or idle
         };
+        // The store's server calls run here, on the async side.
+        if let Ok(req) = serde_json::from_str::<Request>(line.trim()) {
+            if VERSIONS.contains(&req.v) && matches!(req.op, Op::StoreCatalog | Op::StoreRequest) {
+                let name = if req.op == Op::StoreRequest {
+                    account
+                        .get_or_insert_with(&mut identify)
+                        .clone()
+                        .map(|c| c.account.name)
+                } else {
+                    None
+                };
+                let resp = local.answer_remote(&req, name).await;
+                let mut out = match serde_json::to_vec(&resp) {
+                    Ok(o) => o,
+                    Err(_) => return,
+                };
+                out.push(b'\n');
+                if w.write_all(&out).await.is_err() || w.flush().await.is_err() {
+                    return;
+                }
+                continue;
+            }
+        }
         // Admin operations may run PowerShell or getent: keep the reactor free meanwhile. The
         // closure runs on this same thread, which Windows impersonation needs.
         let mut run = || {

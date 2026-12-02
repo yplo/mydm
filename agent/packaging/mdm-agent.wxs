@@ -33,11 +33,18 @@
               <Shortcut Id="TrayStartMenu" Directory="ProgramMenuFolder" Name="MyDM"
                         Description="This device's management status, settings and app store"
                         Arguments="--details" WorkingDirectory="INSTALLDIR" Advertise="no" />
+              <!-- "MyDM App Store": the WinUI 3 store where installed, else the web store. -->
+              <Shortcut Id="StoreStartMenu" Directory="ProgramMenuFolder" Name="MyDM App Store"
+                        Description="Install the apps your organization offers"
+                        Arguments="--store" WorkingDirectory="INSTALLDIR" Advertise="no" />
             </File>
             <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run"
                            Name="MyDM Tray" Type="string" Value="&quot;[INSTALLDIR]mydm-tray.exe&quot;" />
           </Component>
           <!-- tray-end -->
+          <!-- store-begin: the WinUI 3 App Store (its files come from store.wxs, made by wixl-heat). -->
+          <Directory Id="StoreDir" Name="store" />
+          <!-- store-end -->
           <!-- credprov-begin: the Ask IT tile for the administrator prompt. Only the file: the agent
                registers it while desktop.temporary_admin@1 uac_tile is on, and removes it with the
                setting. build-msi.sh drops these lines when there is no credential provider DLL. -->
@@ -53,6 +60,9 @@
       <!-- tray-begin -->
       <ComponentRef Id="Tray" />
       <!-- tray-end -->
+      <!-- store-begin -->
+      <ComponentGroupRef Id="Store" />
+      <!-- store-end -->
       <!-- credprov-begin -->
       <ComponentRef Id="CredProv" />
       <!-- credprov-end -->

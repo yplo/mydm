@@ -83,6 +83,7 @@ mod tests {
                 total_bytes: Some(100),
             }),
             kind: None,
+            ..Default::default()
         });
         let mut t = Tracker::default();
         let c = t.changes(Some(&s), &text::format_size);

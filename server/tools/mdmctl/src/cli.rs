@@ -106,6 +106,9 @@ enum Cmd {
     /// Banned client addresses (too many failed sign-ins or enrollments, or probing) and unbanning.
     #[command(subcommand, alias = "ban")]
     Bans(BansCmd),
+    /// Requests from devices for apps the store doesn't offer (unapproved apps).
+    #[command(subcommand, name = "store-requests", alias = "store-request")]
+    StoreRequests(StoreRequestsCmd),
     /// Recent audit log entries and whether the hash chain is intact.
     Audit {
         #[arg(long)]
@@ -806,6 +809,32 @@ enum BansCmd {
 }
 
 #[derive(Subcommand)]
+enum StoreRequestsCmd {
+    /// Requests, newest first (pending only unless --state says otherwise).
+    List {
+        /// pending, approved or denied; `all` for every state.
+        #[arg(long, default_value = "pending")]
+        state: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    /// Approve: the package is tracked and follows the usual quarantine and approval.
+    Approve {
+        id: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Deny, with a note the device shows.
+    Deny {
+        id: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum AppListsCmd {
     /// Every list (optionally of one platform).
     List {
@@ -1120,6 +1149,53 @@ pub async fn run(cli: Cli) -> Result<()> {
                     c.delete(&format!("blocked-addresses/{}", seg(&address)))
                         .await?;
                     eprintln!("{address} unbanned");
+                }
+            }
+            Ok(())
+        }
+        Cmd::StoreRequests(r) => {
+            let c = ctx.client()?;
+            let approve = matches!(r, StoreRequestsCmd::Approve { .. });
+            match r {
+                StoreRequestsCmd::List {
+                    state,
+                    device,
+                    limit,
+                } => {
+                    let v = c
+                        .get(
+                            "store-requests",
+                            &params(&[
+                                ("state", (state != "all").then_some(state)),
+                                ("device_id", device),
+                                ("limit", limit.map(|l| l.to_string())),
+                            ]),
+                        )
+                        .await?;
+                    ctx.out.list(
+                        &v,
+                        None,
+                        &[
+                            "id",
+                            "name",
+                            "package_id",
+                            "hostname",
+                            "user_name",
+                            "state",
+                            "requested_at",
+                        ],
+                    );
+                }
+                StoreRequestsCmd::Approve { id, note } | StoreRequestsCmd::Deny { id, note } => {
+                    let what = if approve { "approve" } else { "deny" };
+                    let body = match note {
+                        Some(n) => json!({ "note": n }),
+                        None => json!({}),
+                    };
+                    let v = c
+                        .post(&format!("store-requests/{}/{what}", seg(&id)), &body)
+                        .await?;
+                    ctx.out.object(&v);
                 }
             }
             Ok(())

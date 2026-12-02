@@ -187,6 +187,31 @@ docs:
     paths: [agent/dist/]
     expire_in: 4 weeks
 
+# The WinUI 3 App Store (C++/WinRT) needs Windows: MSBuild with Visual Studio 2022's C++ tools
+# (or the Build Tools) and a Windows 10 SDK. It runs only where a Windows runner is registered with
+# the tag `windows` (shell executor, PowerShell) and the CI/CD variable WINDOWS_RUNNER is set to 1;
+# without one, agent-packages-windows builds MSIs without the store and the tray opens the web store
+# instead. GitHub's agent-windows job always builds it (windows-2022 runner).
+store-windows:
+  stage: test
+  tags: [windows]
+  rules:
+    - if: $WINDOWS_RUNNER != "1"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes: *changes-agent
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: [ui/mdm-store/**/*]
+  parallel:
+    matrix:
+      - PLATFORM: [x64, Win32, ARM64]
+  script:
+    - powershell -NoProfile -ExecutionPolicy Bypass -File ui/mdm-store/build.ps1 -Platform $env:PLATFORM
+  artifacts:
+    paths: [ui/mdm-store/dist/]
+    expire_in: 4 weeks
+
 # Static (musl) agent and tray binaries, .deb and .rpm.
 agent-packages-linux:
   extends: .agent-packages
@@ -203,6 +228,12 @@ agent-packages-windows:
   parallel:
     matrix:
       - ARCHES: [x86_64, i686, aarch64]
+  # The App Store from store-windows, where a Windows runner built it (build-windows-cross.sh puts
+  # it in the MSI); without it the MSIs have no store app and the tray opens the web store.
+  needs:
+    - job: store-windows
+      optional: true
+      artifacts: true
   variables:
     # The pinned, hash-checked llvm-mingw toolchain, kept in the job's cache.
     LLVM_MINGW_DIR: $CI_PROJECT_DIR/.llvm-mingw

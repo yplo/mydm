@@ -19,6 +19,7 @@ pub mod certs;
 mod compliance;
 mod content;
 pub mod recover;
+mod store;
 mod sync;
 pub mod tls;
 pub mod user_signin;
@@ -362,6 +363,9 @@ fn v1(state: AppState) -> Router<AppState> {
             post(app_control::events)
                 .layer(axum::extract::DefaultBodyLimit::max(app_control::MAX_BODY)),
         )
+        // The app store's unapproved apps: catalogue search and requests (crate::store).
+        .route("/store/catalog", get(store::catalog))
+        .route("/store/requests", post(store::request))
         // Device users signing in with their MyDM account (PLAN.md, User sign-in on enrolled devices).
         .route("/user-signin", post(user_signin::signin))
         .route("/user-password", post(user_signin::change_password))

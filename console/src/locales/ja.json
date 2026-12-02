@@ -1944,5 +1944,13 @@
   "Your account": "アカウント",
   "Your account has no security key; use your authenticator app.": "アカウントにセキュリティ キーがありません。認証アプリを使ってください。",
   "Your own sign-in steps: authenticator app, security key, hardware token and recovery codes.": "ご自身のサインイン手順: 認証アプリ、セキュリティキー、ハードウェアトークン、回復コード。",
-  "Your sign-in steps": "サインイン手順"
+  "Your sign-in steps": "サインイン手順",
+  "App store requests": "App Store のリクエスト",
+  "approved": "承認済み",
+  "Approved {name}: it is tracked now and follows the usual approval.": "{name} を承認しました: 追跡が始まり、通常の承認手順に従います。",
+  "denied": "却下",
+  "Denied {name}.": "{name} を却下しました。",
+  "Note for the user (optional)": "ユーザーへのメモ (任意)",
+  "pending": "保留中",
+  "People ask for apps the store doesn't offer when a policy lets their store list unapproved apps. Approve tracks the package: its newest version waits out the quarantine, then you approve it and offer it with Add to a policy. Every open request for the same app is decided at once.": "ポリシーで未承認アプリの表示が許可されていると、ユーザーはストアにないアプリを依頼できます。承認するとパッケージが追跡され、最新バージョンは検疫期間を経てから承認し、「ポリシーに追加」で提供します。同じアプリへの未処理の依頼はまとめて決定されます。"
 }

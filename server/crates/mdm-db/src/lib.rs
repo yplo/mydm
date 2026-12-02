@@ -36,6 +36,7 @@ pub mod releases;
 pub mod roles;
 pub mod security_tools;
 pub mod settings;
+pub mod store;
 pub mod tokens;
 pub mod update_approvals;
 pub mod user_signin;

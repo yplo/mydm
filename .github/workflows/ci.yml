@@ -48,10 +48,13 @@ jobs:
         include:
           - arch: x86_64
             target: x86_64-pc-windows-msvc
+            platform: x64
           - arch: i686
             target: i686-pc-windows-msvc
+            platform: Win32
           - arch: aarch64
             target: aarch64-pc-windows-msvc
+            platform: ARM64
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -72,6 +75,8 @@ jobs:
         working-directory: server
       - run: cargo build --release -p mdm-agent -p mdm-tray -p mdm-credprov --locked --target ${{ matrix.target }}
         working-directory: server
+      # The WinUI 3 App Store (C++/WinRT, self-contained); build-msi.sh puts it in as store\.
+      - run: powershell -NoProfile -File ui/mdm-store/build.ps1 -Platform ${{ matrix.platform }} -Out server/target/${{ matrix.target }}/release/store
       - uses: actions/upload-artifact@v4
         with:
           name: mdm-agent-windows-exe-${{ matrix.arch }}
@@ -79,6 +84,7 @@ jobs:
             server/target/${{ matrix.target }}/release/mdm-agent.exe
             server/target/${{ matrix.target }}/release/mdm-tray.exe
             server/target/${{ matrix.target }}/release/mdm_credprov.dll
+            server/target/${{ matrix.target }}/release/store/
 
   android:
     runs-on: ubuntu-24.04

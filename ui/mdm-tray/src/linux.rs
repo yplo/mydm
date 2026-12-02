@@ -59,8 +59,10 @@ impl MdmTray {
             Action::SyncNow => {
                 let _ = self.cmds.send(Cmd::SyncNow);
             }
-            Action::InstallApp(id) => {
-                let _ = self.cmds.send(Cmd::InstallApp(id.clone()));
+            Action::OpenStore => {
+                if let Err(e) = crate::store::open(self.cmds.clone()) {
+                    let _ = self.notes.send((tr("App Store"), format!("{e:#}"), true));
+                }
             }
             Action::Details => self.show_details(),
             Action::Hide => {

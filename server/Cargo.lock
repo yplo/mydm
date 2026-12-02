@@ -2865,10 +2865,12 @@ name = "mdm-tray"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "ksni",
  "mdm-core",
  "mdm-ui-core",
+ "serde",
  "serde_json",
  "tokio",
  "windows",

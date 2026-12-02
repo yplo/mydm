@@ -37,6 +37,7 @@ pub mod rbac;
 pub mod releases;
 pub mod security_tools;
 pub mod settings;
+pub mod store_requests;
 mod tokens;
 pub mod update_approvals;
 pub mod updates;
@@ -373,6 +374,12 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/app-control/events", get(app_control::events))
         .route("/app-control/training", get(app_control::training_runs))
         .route("/app-control/requests", get(app_control::requests))
+        .route("/store-requests", get(store_requests::list))
+        .route(
+            "/store-requests/{id}/approve",
+            post(store_requests::approve),
+        )
+        .route("/store-requests/{id}/deny", post(store_requests::deny))
         .route(
             "/app-control/requests/{rid}/approve",
             post(app_control::approve_request),

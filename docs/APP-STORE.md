@@ -290,17 +290,33 @@ native code runs everywhere.
 
 | | Store | Install in progress |
 | --- | --- | --- |
-| Windows 11 | <img src="images/windows-app-store.png" alt="App store in the Windows tray menu" width="380"> | <img src="images/windows-install-progress.png" alt="Windows install progress notification with a progress bar" width="380"> |
-| GNOME | <img src="images/gnome-tray-store.png" alt="App store in the GNOME top bar" width="380"> | <img src="images/gnome-install-progress-list.png" alt="GNOME install progress notification" width="380"> |
-| KDE Plasma | <img src="images/kde-tray-menu.png" alt="The MyDM tray menu with App store on KDE Plasma" width="380"> | <img src="images/kde-install-progress-details.png" alt="KDE Plasma job progress with sizes" width="380"> |
-| Xfce | <img src="images/linux-tray-store.png" alt="App store in the Xfce panel tray" width="380"> | <img src="images/xfce-install-progress.png" alt="Xfce install progress notification" width="380"> |
+| Windows 11 | <img src="images/windows-store.png" alt="The App Store on Windows 11" width="380"> | <img src="images/windows-install-progress.png" alt="Windows install progress notification with a progress bar" width="380"> |
+| Linux (web store) | <img src="images/linux-web-store.png" alt="The web store on Ubuntu" width="380"> | <img src="images/gnome-install-progress-list.png" alt="GNOME install progress notification" width="380"> |
+| KDE Plasma | | <img src="images/kde-install-progress-details.png" alt="KDE Plasma job progress with sizes" width="380"> |
+| Xfce | | <img src="images/xfce-install-progress.png" alt="Xfce install progress notification" width="380"> |
 | Android | <img src="images/android-store.png" alt="Android app store" width="180"> <img src="images/android-store-installed.png" alt="Android app store after the install" width="180"> | <img src="images/android-install-progress.png" alt="Android install progress notification" width="180"> |
+
+The store opens from **Open App Store** in the tray menu (the menu never lists apps) and shows every
+app you offer, installed or not, with search, **All / Installed / Available / Updates** and
+categories. Where a policy allows it, people can also list **unapproved apps** from your feeds and
+request one; the requests wait under **App store requests** on the **App updates** page. Details:
+[Windows and Linux: App store](WINDOWS-LINUX.md#app-store),
+[Android: Apps](ANDROID-MANAGEMENT.md#apps).
+
+<p>
+<img src="images/windows-store-unapproved.png" alt="Unapproved apps from the Chocolatey feed" width="49%">
+<img src="images/web-store-requests.png" alt="App store requests in the console" width="49%">
+</p>
 
 ## More detail
 
 - [The web admin console](WEB-ADMIN.md#from-a-feed-to-the-app-store-step-by-step): approving a
   version, offering it in a policy, uploading APKs and assigning the policy, step by step.
-- [Windows and Linux devices: App store](WINDOWS-LINUX.md#app-store): the tray menu, how the agent
+- [Windows and Linux devices: App store](WINDOWS-LINUX.md#app-store): the store app, how the agent
   installs a requested app, and [install progress](WINDOWS-LINUX.md#install-progress) on each desktop.
 - [Managing Android devices: Apps](ANDROID-MANAGEMENT.md#apps): the Android app store, silent
   installs, and apps from F-Droid and Google Play.
+
+### winget and GitHub's request limits
+
+GitHub limits how many requests one address may make. When it answers "too many requests", staging waits a few seconds and tries again; if GitHub asks for a longer wait, the version shows the error "the server is limiting requests" and staging tries again at a later check. To raise the limit, give the winget feed a GitHub token (a fine-grained token with read access to public repositories is enough): staging then reads the manifests through GitHub's API under the token's own limit.

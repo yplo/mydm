@@ -30,6 +30,15 @@ On `main` after 26.12.2; no new migrations so far.
   - Details per platform: [Windows and Linux guide](WINDOWS-LINUX.md#upgrading-from-v26122-or-older-agent-renamed-to-mydm-agent).
 - New setting type `linux.apk_package@1` (Alpine packages from Alpine feeds). Older agents report
   it as not supported.
+- **The app store is a full-screen app.** The tray menu's **App store** submenu is replaced by
+  **Open App Store**: the WinUI 3 store (`C:\Program Files\MyDM\store\`, in MSIs built on Windows)
+  on Windows 10 1809 and later, otherwise a web store the tray serves on a local address. Migration
+  `20261202000160` adds the table `store_requests` (runs by itself). New optional setting fields
+  that older agents ignore: `category`, `publisher`, `description` on `desktop.store_app@1`,
+  `mdm.category` on `android.applications@1`, and `store_show_unapproved` on `mdm.agent_ui@1` (off
+  by default: nothing changes unless you turn it on). Icons and descriptions come from the app
+  catalogue the next time you publish a policy with store apps. Nothing to do by hand; older agents
+  keep their tray menu. Rolling back the server leaves the new table unused.
 - Feed presets for EPEL, Fedora and Alpine with their publishers' signing keys pinned; yum/dnf
   feeds can check each package's own signature.
 - App allow and block lists on Windows now also write AppLocker rules, and Android learns from app

@@ -2000,5 +2000,13 @@
   "Your account": "Ihr Konto",
   "Your account has no security key; use your authenticator app.": "Ihr Konto hat keinen Sicherheitsschlüssel; verwenden Sie Ihre Authenticator-App.",
   "Your own sign-in steps: authenticator app, security key, hardware token and recovery codes.": "Ihre eigenen Anmeldeschritte: Authenticator-App, Sicherheitsschlüssel, Hardware-Token und Wiederherstellungscodes.",
-  "Your sign-in steps": "Ihre Anmeldeschritte"
+  "Your sign-in steps": "Ihre Anmeldeschritte",
+  "App store requests": "App-Store-Anfragen",
+  "approved": "genehmigt",
+  "Approved {name}: it is tracked now and follows the usual approval.": "{name} genehmigt: Die App wird jetzt verfolgt und durchläuft die übliche Freigabe.",
+  "denied": "abgelehnt",
+  "Denied {name}.": "{name} abgelehnt.",
+  "Note for the user (optional)": "Hinweis für die Person (optional)",
+  "pending": "offen",
+  "People ask for apps the store doesn't offer when a policy lets their store list unapproved apps. Approve tracks the package: its newest version waits out the quarantine, then you approve it and offer it with Add to a policy. Every open request for the same app is decided at once.": "Personen fragen nach Apps, die der Store nicht anbietet, wenn eine Richtlinie ihrem Store erlaubt, nicht freigegebene Apps zu zeigen. Genehmigen verfolgt das Paket: Seine neueste Version wartet die Quarantäne ab, dann genehmigen Sie sie und bieten sie mit „Zu einer Richtlinie hinzufügen“ an. Alle offenen Anfragen für dieselbe App werden zusammen entschieden."
 }

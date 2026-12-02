@@ -3,6 +3,8 @@
 # container with msitools' wixl and osslsigncode (see build.sh). No Windows tools involved.
 #   EXE=<mdm-agent.exe as cargo builds it>  ARCH=x86_64|i686|aarch64 (default x86_64)
 #   SIGN_P12=<code-signing .p12>  SIGN_PASS_FILE=<file with its password>
+#   STORE_DIR=<the App Store folder> (default: store/ next to the agent; built on Windows with
+#   `powershell -File ui/mdm-store/build.ps1 -Platform x64|Win32|ARM64`, output ui/mdm-store/dist/<platform>)
 # Output: dist/mydm-agent-<version>-<arch>.msi (signed when SIGN_P12 is set).
 # cargo names the binaries mdm-agent.exe, mdm-tray.exe and mdm_credprov.dll; the MSI installs them
 # as mydm-agent.exe, mydm-tray.exe and mydm-credprov.dll (AGENTS.md "Names on devices").
@@ -64,23 +66,36 @@ else
   echo "note: no mdm-credprov.dll next to the agent; the MSI has no Ask IT tile" >&2
   sed -i '/credprov-begin/,/credprov-end/d' "$stage/mdm-agent.wxs"
 fi
+# The WinUI 3 App Store goes in as <install dir>\store\ when its publish folder is there; without
+# it the tray opens the web store instead (Linux and Windows before 10 1809 always do).
+STORE_DIR=${STORE_DIR:-$(dirname "$EXE")/store}
+store=""
+if [ -f "$STORE_DIR/MyDM.Store.exe" ]; then
+  cp -r "$STORE_DIR" "$stage/store"
+  (cd "$stage" && find store -type f | sort | wixl-heat -p store/ --var var.StoreSrc \
+    --directory-ref StoreDir --component-group Store --win64 > store.wxs)
+  store="-D StoreSrc=store store.wxs"
+else
+  echo "note: no App Store app ($STORE_DIR); the tray opens the web store" >&2
+  sed -i '/store-begin/,/store-end/d' "$stage/mdm-agent.wxs"
+fi
 # Sign the binaries inside the MSI too (agent service, tray, tile), not only the MSI itself.
 if [ -n "${SIGN_P12:-}" ]; then
   bpass=""
   [ -n "${SIGN_PASS_FILE:-}" ] && bpass=$(cat "$SIGN_PASS_FILE")
-  for exe in "$stage/mydm-agent.exe" "$stage/mydm-tray.exe" "$stage/mydm-credprov.dll"; do
+  for exe in "$stage/mydm-agent.exe" "$stage/mydm-tray.exe" "$stage/mydm-credprov.dll" "$stage/store/MyDM.Store.exe"; do
     [ -f "$exe" ] || continue
     osslsigncode sign -pkcs12 "$SIGN_P12" -pass "$bpass" -n "MyDM Agent" -h sha256 -in "$exe" -out "$exe.signed"
     mv "$exe.signed" "$exe"
   done
 fi
-for exe in "$stage/mydm-agent.exe" "$stage/mydm-tray.exe" "$stage/mydm-credprov.dll"; do
+for exe in "$stage/mydm-agent.exe" "$stage/mydm-tray.exe" "$stage/mydm-credprov.dll" "$stage/store/MyDM.Store.exe"; do
   [ -f "$exe" ] || continue
   got=$(pe_machine "$exe")
   [ "$got" = "$MACHINE" ] || { echo "$(basename "$exe") is built for PE machine $got, not $ARCH ($MACHINE)" >&2; exit 1; }
 done
 (cd "$stage" && wixl -a $WIXARCH -D Version="$VERSION" -D Exe=mydm-agent.exe -D Win64=$WIN64 \
-  -D ProgramFilesDir=$PFDIR $tray $credprov -o agent.msi mdm-agent.wxs)
+  -D ProgramFilesDir=$PFDIR $tray $credprov -o agent.msi mdm-agent.wxs $store)
 if [ "$ARCH" = aarch64 ]; then
   # Same subject and author as wixl wrote, a new package code, platform Arm64.
   msibuild "$stage/agent.msi" -s "MyDM Agent" "MyDM" "Arm64;1033" \

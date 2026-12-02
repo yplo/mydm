@@ -55,6 +55,45 @@ pub enum FeedError {
     Checksum { expected: String, actual: String },
     #[error("file: {0}")]
     Io(#[from] std::io::Error),
+    /// The server answered 429 (or GitHub's 403 with no requests left) and asked for a longer
+    /// wait than staging spends inside one request; the next check tries again.
+    #[error("{url}: the server is limiting requests from this server; it asks to wait {retry_after} s (a GitHub token on a winget feed raises the limit)")]
+    RateLimited { url: String, retry_after: u64 },
+}
+
+/// Longest wait for a rate limit inside one request, and how often to wait.
+const RATE_WAIT_MAX: u64 = 20;
+const RATE_RETRIES: u32 = 2;
+
+/// How long a 429 (or GitHub's rate-limit 403) asks to wait, in seconds: `Retry-After`
+/// (seconds), else `X-RateLimit-Reset` (Unix time), else 30. `None` when the answer isn't a
+/// rate limit.
+pub fn rate_limit_wait(status: u16, headers: &reqwest::header::HeaderMap, now: i64) -> Option<u64> {
+    let h = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).map(str::trim);
+    let limited = status == 429 || (status == 403 && h("x-ratelimit-remaining") == Some("0"));
+    if !limited {
+        return None;
+    }
+    if let Some(s) = h("retry-after").and_then(|v| v.parse::<u64>().ok()) {
+        return Some(s);
+    }
+    if let Some(reset) = h("x-ratelimit-reset").and_then(|v| v.parse::<i64>().ok()) {
+        return Some((reset - now).max(1) as u64);
+    }
+    Some(30)
+}
+
+/// Wait out a short rate limit (true: try again) or give up with [`FeedError::RateLimited`].
+async fn rate_limited(url: &str, wait: u64, attempt: &mut u32) -> Result<()> {
+    if wait > RATE_WAIT_MAX || *attempt >= RATE_RETRIES {
+        return Err(FeedError::RateLimited {
+            url: url.into(),
+            retry_after: wait,
+        });
+    }
+    *attempt += 1;
+    tokio::time::sleep(std::time::Duration::from_secs(wait.max(1))).await;
+    Ok(())
 }
 
 pub type Result<T> = std::result::Result<T, FeedError>;
@@ -630,6 +669,7 @@ impl FeedClient {
         } else {
             None
         };
+        let mut waited = 0;
         loop {
             let client = if configured { &self.authed } else { &self.open };
             let mut req = client.get(parsed.clone()).header("Accept", accept);
@@ -638,6 +678,10 @@ impl FeedClient {
             }
             let resp = send_get(req).await?;
             let st = resp.status().as_u16();
+            if let Some(wait) = rate_limit_wait(st, resp.headers(), Utc::now().timestamp()) {
+                rate_limited(url, wait, &mut waited).await?;
+                continue;
+            }
             if (st == 401 || st == 403)
                 && configured
                 && !tried_prev
@@ -681,7 +725,9 @@ impl FeedClient {
     /// checked again on every redirect hop (followed here, at most 10).
     async fn get_open(&self, mut url: reqwest::Url, accept: &str) -> Result<reqwest::Response> {
         let lab = self.lab_host.is_some();
-        for _ in 0..=10 {
+        let mut waited = 0;
+        let mut hops = 0;
+        while hops <= 10 {
             if !net::allowed_open(&url, self.lab_host()) {
                 return Err(FeedError::Refused(format!(
                     "{url}: only https:// to public hosts"
@@ -691,6 +737,15 @@ impl FeedClient {
                 .await
                 .map_err(FeedError::Refused)?;
             let resp = send_get(self.open.get(url.clone()).header("Accept", accept)).await?;
+            if let Some(wait) = rate_limit_wait(
+                resp.status().as_u16(),
+                resp.headers(),
+                Utc::now().timestamp(),
+            ) {
+                rate_limited(url.as_str(), wait, &mut waited).await?;
+                continue;
+            }
+            hops += 1;
             if resp.status().is_redirection() {
                 let next = resp
                     .headers()

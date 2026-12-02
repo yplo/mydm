@@ -999,6 +999,40 @@ async fn desktop_app_store_installs_on_request(pool: PgPool) {
     let st = local.status();
     assert_eq!(st.apps.len(), 1);
     assert_eq!(st.apps[0].state, mdm_core::local::StoreState::Available);
+    // The full-screen store pages through `store_list`; `brief` status leaves the list out.
+    let p = local
+        .answer(r#"{"v":1,"op":"store_list","query":"ht","filter":"available","limit":10}"#)
+        .store
+        .unwrap();
+    assert_eq!((p.total, p.counts.all, p.counts.available), (1, 1, 1));
+    assert_eq!(p.apps[0].id, "htop");
+    assert!(!p.unapproved_allowed);
+    let p = local
+        .answer(r#"{"v":1,"op":"store_list","query":"vim"}"#)
+        .store
+        .unwrap();
+    assert_eq!(p.total, 0);
+    let s = local
+        .answer(r#"{"v":1,"op":"status","brief":true}"#)
+        .status
+        .unwrap();
+    assert!(s.enrolled && s.apps.is_empty());
+    // Unapproved apps need the policy's permission.
+    let e = local
+        .answer_remote(
+            &serde_json::from_str(r#"{"v":1,"op":"store_catalog"}"#).unwrap(),
+            None,
+        )
+        .await;
+    assert_eq!(e.error.unwrap().code, "not_offered");
+    assert_eq!(
+        local
+            .answer(r#"{"v":1,"op":"store_icon","id":"htop"}"#)
+            .error
+            .unwrap()
+            .code,
+        "not_found"
+    );
 
     // Asked for: queued; anything the policy doesn't offer is refused.
     let a = local.answer(r#"{"v":1,"op":"install_app","id":"htop"}"#);

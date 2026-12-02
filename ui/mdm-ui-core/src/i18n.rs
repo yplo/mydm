@@ -357,6 +357,8 @@ pub(crate) mod tests {
             include_str!("../../mdm-tray/src/main.rs"),
             include_str!("../../mdm-tray/src/screensaver.rs"),
             include_str!("menu.rs"),
+            include_str!("store.rs"),
+            include_str!("../../mdm-tray/src/store.rs"),
             include_str!("../../mdm-credprov/src/text.rs"),
             include_str!("../../mdm-credprov/src/signin_text.rs"),
         ];

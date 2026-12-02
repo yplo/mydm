@@ -2,13 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "mdm:setting/desktop.store_app@1",
   "title": "App store app (Windows and Linux)",
-  "description": "Offers one application in the app store of the MyDM tray, from a package in the MDM's content store: an MSI or a silent EXE on Windows, a .deb or .rpm on Linux. Nothing is downloaded or installed until someone on the device chooses it; then the agent downloads the package, checks its SHA-256 and installs it silently like a required app. When the offered version changes, users who have it installed see an update. One setting id per application.",
+  "description": "Offers one application in the MyDM App Store (opened from the tray), from a package in the MDM's content store: an MSI or a silent EXE on Windows, a .deb or .rpm on Linux. Nothing is downloaded or installed until someone on the device chooses it; then the agent downloads the package, checks its SHA-256 and installs it silently like a required app. When the offered version changes, users who have it installed see an update. One setting id per application.",
   "x-category": "Apps",
   "x-platforms": [
     "windows",
     "linux"
   ],
-  "x-impact": "Users see the app in the tray's App store menu and can install it themselves, without admin rights. Nothing changes on devices where nobody installs it. Removing the setting removes the app from the store; with \"uninstall when removed\", copies installed from the store are uninstalled too. Agents older than 0.3.1 report this setting as unsupported and stay compliant. Use \"Application\" instead to install an app on every device.",
+  "x-impact": "Users see the app in the App Store (opened from the tray) and can install it themselves, without admin rights. Nothing changes on devices where nobody installs it. Removing the setting removes the app from the store; with \"uninstall when removed\", copies installed from the store are uninstalled too. Agents older than 0.3.1 report this setting as unsupported and stay compliant. Use \"Application\" instead to install an app on every device.",
   "x-amapi": {
     "field": null,
     "amapi_mode": "not for Android; use android.applications@1"
@@ -25,6 +25,24 @@
       "maxLength": 100,
       "title": "Name",
       "description": "Shown in reports and the console, e.g. \"7-Zip\"."
+    },
+    "category": {
+      "type": "string",
+      "maxLength": 60,
+      "title": "Category",
+      "description": "Where the app is filed in the store, e.g. Office, Development or Utilities. People can filter the store by category. Empty: no category."
+    },
+    "publisher": {
+      "type": "string",
+      "maxLength": 100,
+      "title": "Publisher",
+      "description": "Shown under the name in the store."
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Description",
+      "description": "A sentence or two shown in the store. Filled in from the app catalogue when empty."
     },
     "format": {
       "type": "string",
@@ -130,6 +148,31 @@
             "x86_64": "x64 (64-bit Intel and AMD)",
             "aarch64": "Arm64",
             "i686": "x86 (32-bit)"
+          }
+        },
+        "app_id": {
+          "type": "string",
+          "maxLength": 64,
+          "title": "Catalogue app",
+          "description": "The tracked app this offer comes from; filled in by Add to a policy. Approved versions roll out to it."
+        },
+        "icon": {
+          "type": "object",
+          "title": "Icon",
+          "description": "Filled in from the app catalogue when the policy is published (apps tracked from a feed, named in mdm.app_id); never set it yourself.",
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "media_type": {
+              "type": "string",
+              "maxLength": 40
+            }
           }
         }
       }

@@ -15,8 +15,9 @@ pub enum Action {
     SyncNow,
     /// Open the device status view.
     Details,
-    /// Ask for an app store install (the app's id).
-    InstallApp(String),
+    /// Open the full-screen app store (WinUI 3 app on Windows 10 1809 and later, otherwise the
+    /// web store the tray serves). The menu never lists apps: a store may offer thousands.
+    OpenStore,
     /// Hide the tray until the next sign-in.
     Hide,
     /// Open a helpdesk link: `mailto:<address>` or an `https://` website (checked again before
@@ -120,21 +121,13 @@ pub fn build(
                     .collect(),
             });
         }
-        if !s.apps.is_empty() {
-            m.push(Entry::Submenu {
-                label: trf("App store ({count})", &[("count", &s.apps.len())]),
+        if s.ui.show_app_store {
+            m.push(Entry::Item {
+                label: tr("Open App Store"),
+                enabled: true,
                 icon: "system-software-install",
-                entries: s
-                    .apps
-                    .iter()
-                    .map(|a| Entry::Item {
-                        label: text::store_line(a),
-                        enabled: text::store_can_install(a),
-                        icon: "",
-                        action: Action::InstallApp(a.id.clone()),
-                        default: false,
-                    })
-                    .collect(),
+                action: Action::OpenStore,
+                default: false,
             });
         }
         m.push(Entry::Separator);
@@ -316,6 +309,7 @@ mod tests {
             detail: None,
             progress: None,
             kind: None,
+            ..Default::default()
         });
         s.ui.support_contact = Some("ext. 4357".into());
         let m = build(Some(&s), None, Utc::now());
@@ -324,7 +318,7 @@ mod tests {
             [
                 "This device meets your organization's policy",
                 "Last sync never",
-                "App store (1)",
+                "Open App Store",
                 "-",
                 "Sync now",
                 "Device status…",

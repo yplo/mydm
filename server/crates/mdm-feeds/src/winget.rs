@@ -493,12 +493,34 @@ pub async fn github_published_at(
         .map(|d| d.with_timezone(&Utc)))
 }
 
+/// One manifest file. With a GitHub token on the feed it comes through the API's contents
+/// endpoint (authenticated: GitHub's per-token limit instead of the per-address one that
+/// raw.githubusercontent.com applies, which answered 429 during conversions); without one from
+/// the raw host.
 async fn raw_yaml(c: &FeedClient, r: &Repo, path: &str) -> Result<Value> {
-    let url = format!("{}/{}/{}/{}", r.raw, r.owner_repo, enc(&r.branch), path);
-    parse_yaml(
-        &c.get_text(&url, "text/plain, application/x-yaml, */*")
-            .await?,
-    )
+    let (url, accept) = manifest_url(r, path, c.cfg.credential.is_some());
+    parse_yaml(&c.get_text(&url, accept).await?)
+}
+
+/// Where a manifest file is read from, and the Accept header for it.
+fn manifest_url(r: &Repo, path: &str, token: bool) -> (String, &'static str) {
+    if token {
+        (
+            format!(
+                "{}/repos/{}/contents/{}?ref={}",
+                r.api,
+                r.owner_repo,
+                path,
+                enc(&r.branch)
+            ),
+            "application/vnd.github.raw",
+        )
+    } else {
+        (
+            format!("{}/{}/{}/{}", r.raw, r.owner_repo, enc(&r.branch), path),
+            "text/plain, application/x-yaml, */*",
+        )
+    }
 }
 
 pub async fn github_resolve(
@@ -730,6 +752,27 @@ c: [*b, *b]
 "
         )
         .is_ok());
+    }
+
+    #[test]
+    fn manifests_through_the_api_with_a_token() {
+        let r = Repo {
+            api: "https://api.github.com".into(),
+            raw: "https://raw.githubusercontent.com".into(),
+            owner_repo: "microsoft/winget-pkgs".into(),
+            branch: "master".into(),
+        };
+        let p = "manifests/m/Microsoft/PowerToys/0.86.0/Microsoft.PowerToys.yaml";
+        assert_eq!(
+            manifest_url(&r, p, false).0,
+            format!("https://raw.githubusercontent.com/microsoft/winget-pkgs/master/{p}")
+        );
+        let (u, accept) = manifest_url(&r, p, true);
+        assert_eq!(
+            u,
+            format!("https://api.github.com/repos/microsoft/winget-pkgs/contents/{p}?ref=master")
+        );
+        assert_eq!(accept, "application/vnd.github.raw");
     }
 
     #[test]
