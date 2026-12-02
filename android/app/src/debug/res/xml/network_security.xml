@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug (lab) builds only: allow http:// to lab servers on the LAN and the emulator host. Release
+     builds use src/main/res/xml/network_security.xml, which forbids cleartext. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

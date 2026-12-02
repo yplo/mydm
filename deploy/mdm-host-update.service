@@ -1,0 +1,9 @@
+[Unit]
+Description=MyDM server update (container image approved in the console)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/mydm/deploy/mdm-host-update.sh
+TimeoutStartSec=1800

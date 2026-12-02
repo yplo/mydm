@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Application manifest for mdm-agent.exe, embedded by build.rs (Windows targets only). -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
+  <assemblyIdentity type="win32" name="MyDM.Agent" version="0.0.0.0" processorArchitecture="*" />
+  <description>MyDM device management agent</description>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <!-- asInvoker: the service runs as LocalSystem and the install scripts and the MSI already run
+             elevated, so a UAC prompt would only break scripted runs (SSH, scheduled tasks) and
+             commands with a user-owned state directory, including the test harness of this binary.
+             Commands that need the machine state directory fail with "access denied" otherwise. -->
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <!-- Windows 10 and 11, Windows Server 2016 and later: no version lie, no compatibility shims. -->
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}" />
+    </application>
+  </compatibility>
+  <asmv3:application>
+    <asmv3:windowsSettings xmlns:ws2="http://schemas.microsoft.com/SMI/2016/WindowsSettings" xmlns:ws3="http://schemas.microsoft.com/SMI/2019/WindowsSettings">
+      <ws2:longPathAware>true</ws2:longPathAware>
+      <ws3:activeCodePage>UTF-8</ws3:activeCodePage>
+    </asmv3:windowsSettings>
+  </asmv3:application>
+</assembly>

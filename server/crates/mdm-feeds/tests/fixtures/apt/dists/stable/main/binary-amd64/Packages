@@ -1,0 +1,16 @@
+Package: hello
+Version: 1.0-1
+Architecture: amd64
+Maintainer: Test <t@test.invalid>
+Description: example package
+Filename: pool/main/h/hello_1.0-1_amd64.deb
+Size: 524
+SHA256: f708da92ccd7e61ac5405253253d55db62d6a760c2967b2629364e4fe3881f15
+
+Package: hello
+Version: 0.9-1
+Architecture: amd64
+Description: example package
+Filename: pool/main/h/hello_0.9-1_amd64.deb
+Size: 524
+SHA256: f708da92ccd7e61ac5405253253d55db62d6a760c2967b2629364e4fe3881f15

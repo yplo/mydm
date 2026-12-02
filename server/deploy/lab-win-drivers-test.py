@@ -1,0 +1,161 @@
+"""Lab only: driver updates from the MDM's cache (PLAN.md, "Driver updates from Windows Update") on
+a Windows VM, against the branch test server of lab-win-drivers-run.sh (staging reads the real
+Microsoft Update Catalog; the VM never contacts Microsoft for drivers).
+
+    python server/deploy/lab-win-drivers-test.py <vm ip> [--hwid <hardware id prefix>]
+
+Runs a second agent copy (this branch's debug build) beside the VM's own, with its own state
+directory, through an SSH reverse tunnel to 127.0.0.1:18681. Checks: the agent reports its
+hardware (pnp_devices); staging looks it up and lists candidate drivers; the newest candidate for
+the chosen hardware (default: the VMware SVGA display adapter, which runs Microsoft Basic Display)
+is an update for the VM; approved, staging downloads it and the group's Drivers policy carries it;
+the agent installs it from the MDM (Windows now uses that driver); offered as optional instead it
+shows in the agent's App store; rolled back, the VM is back on its previous driver. Prints PASS /
+FAIL lines and a total, then removes the copy (the test server is dropped afterwards; revert the VM to its snapshot to
+leave it exactly as found).
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+MAIN = os.path.abspath(os.path.join(ROOT, "..", "mydm"))
+KEY = os.path.join(MAIN, ".lab", "vm_ed25519")
+TARGET = os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "server", "target"))
+LAB = os.path.join(ROOT, ".lab-drivers")
+API = "http://127.0.0.1:18680"
+DIR = r"C:\ProgramData\MDM-drivers"
+PIPE = r"\\.\pipe\MyDM.Agent.Drivers"
+
+ip = sys.argv[1]
+hwid = sys.argv[sys.argv.index("--hwid") + 1] if "--hwid" in sys.argv else r"PCI\VEN_15AD&DEV_0405"
+admin = open(os.path.join(LAB, "admin.txt")).read().strip()
+SSH = ["ssh", "-i", KEY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
+       "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", f"lab@{ip}"]
+passed = failed = 0
+
+
+def ok(cond, what):
+    global passed, failed
+    if cond:
+        passed += 1
+        print("PASS:", what, flush=True)
+    else:
+        failed += 1
+        print("FAIL:", what, flush=True)
+
+
+def vm(cmd, timeout=900):
+    r = subprocess.run(SSH + [cmd], capture_output=True, text=True, timeout=timeout)
+    return r.stdout.strip()
+
+
+def api(path, body=None, method=None):
+    req = urllib.request.Request(API + "/api/v1" + path, method=method or ("POST" if body is not None else "GET"),
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Authorization": f"Bearer {admin}", "Content-Type": "application/json"})
+    with urllib.request.urlopen(req) as r:
+        return json.loads(r.read() or b"null")
+
+
+def wait(what, check, minutes=20, every=15):
+    end = time.time() + minutes * 60
+    while time.time() < end:
+        v = check()
+        if v:
+            return v
+        time.sleep(every)
+    print("  (timed out waiting for", what + ")", flush=True)
+    return None
+
+
+A = rf'& "{DIR}\mdm-agent.exe" --dir "{DIR}"'
+
+
+def sync():
+    return vm(f"{A} sync 2>&1 | Out-String")
+
+
+def display():
+    # Live device properties (Win32_PnPSignedDriver lags behind a driver change).
+    return vm(f"$d = Get-PnpDevice -PresentOnly | Where-Object {{ $_.HardwareID -like '{hwid}*' }} | Select-Object -First 1; "
+              "$p = Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName DEVPKEY_Device_DriverVersion,DEVPKEY_Device_DriverInfPath; "
+              "\"$($d.FriendlyName)|$(($p | ? KeyName -eq 'DEVPKEY_Device_DriverVersion').Data)|$(($p | ? KeyName -eq 'DEVPKEY_Device_DriverInfPath').Data)\"")
+
+
+tunnel = subprocess.Popen(SSH[:-1] + ["-N", "-R", "18681:127.0.0.1:18681", f"lab@{ip}"])
+try:
+    time.sleep(3)
+    before = display()
+    print("  device before:", before, flush=True)
+    subprocess.run(["scp", "-q", "-i", KEY, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
+                    "-o", "UserKnownHostsFile=/dev/null", os.path.join(TARGET, "debug", "mdm-agent.exe"),
+                    f"lab@{ip}:C:/Users/lab/mdm-agent-drivers.exe"], check=True)
+    vm(f'New-Item -ItemType Directory -Force "{DIR}" | Out-Null; Copy-Item C:\\Users\\lab\\mdm-agent-drivers.exe "{DIR}\\mdm-agent.exe" -Force')
+
+    group = next((g for g in api("/device-groups") if g["name"] == "Drivers lab"), None) \
+        or api("/device-groups", {"name": "Drivers lab"})
+    token = api("/enrollment-tokens", {"platform": "windows", "device_group_id": group["id"]})["token"]
+    vm(f"{A} enroll --server http://127.0.0.1:18681 --token {token} --allow-http 2>&1 | Out-Null")
+    sync()
+    dev = api("/devices?hide_retired=true")["items"][0]["id"]
+    inv = api(f"/devices/{dev}/inventory")
+    pnp = json.dumps(inv)
+    ok("pnp_devices" in pnp and hwid.split("\\")[1].split("&")[0] in pnp.upper(), "the agent reports its hardware")
+
+    # Staging looks the hardware up (2 s between requests; about 30 hardware IDs on a VM).
+    def candidates():
+        lst = api("/drivers")
+        mine = [d for d in lst["drivers"] if any(h.startswith(hwid.lower()) for h in d["driver"]["hardware_ids"])
+                or any(h.startswith(hwid.upper()) for h in d["driver"]["hardware_ids"])]
+        return mine if mine and lst["lookups"]["checked"] >= 1 else None
+    found = wait("staging's lookups", candidates, minutes=30, every=20)
+    ok(bool(found), f"staging found drivers for {hwid}")
+    lst = api("/drivers")
+    ok(not lst["catalog"]["changed"], "the catalog's pages were read as expected")
+    needed = [d for d in (found or []) if d["devices_needing"] >= 1]
+    ok(bool(needed), "a driver is an update for the VM")
+    if not needed:
+        raise SystemExit("nothing to install")
+    pick = max(needed, key=lambda d: (d["driver"].get("version_date") or "", d["driver"].get("version") or ""))
+    drv = pick["driver"]
+    print(f"  picked {drv['title']} {drv['version']} ({drv['update_id']})", flush=True)
+
+    # Optional first: offered in the App store, nothing installed.
+    api(f"/drivers/{drv['update_id']}/approve", {"group_id": group["id"], "action": "optional"})
+    kept = wait("the download", lambda: (api(f"/drivers/{drv['update_id']}")["driver"].get("file_sha256")), minutes=15)
+    ok(bool(kept), "staging downloaded the approved driver into the content store")
+    time.sleep(20)  # the API's engine round puts it into the Drivers policy
+    out = sync()
+    ok("offered to users" in out, "the agent offers it to users")
+    ok(display() == before, "an optional driver isn't installed until a user asks")
+
+    # Required: installed from the MDM.
+    api(f"/drivers/{drv['update_id']}/approve", {"group_id": group["id"], "action": "install"})
+    time.sleep(20)
+    out = sync()
+    after = wait("the install", lambda: (lambda d: d if d != before else None)(display()), minutes=5, every=10)
+    print("  device after:", after, flush=True)
+    ok(after is not None and drv["version"] in after, "the approved driver is in use on the VM")
+    rep = api(f"/devices/{dev}/reports")
+    ok(any(s["type"].startswith("windows.driver_updates") and s["state"] == "applied" and "1 installed" in (s["detail"] or "")
+           for r in rep for s in r["settings"]), "the device reports the driver installed")
+
+    # Roll back: the previous driver is back.
+    api(f"/drivers/{drv['update_id']}/approve", {"group_id": group["id"], "action": "uninstall"})
+    time.sleep(20)
+    sync()
+    back = wait("the rollback", lambda: (lambda d: d if d == before else None)(display()), minutes=5, every=10)
+    print("  device after rollback:", display(), flush=True)
+    ok(back is not None, "rolled back to the previous driver")
+finally:
+    try:
+        vm(f'Remove-Item -Recurse -Force "{DIR}","C:\\Users\\lab\\mdm-agent-drivers.exe" -ErrorAction SilentlyContinue')
+    except Exception as e:  # noqa: BLE001
+        print("cleanup:", e)
+    tunnel.terminate()
+    print(f"{passed} passed, {failed} failed")

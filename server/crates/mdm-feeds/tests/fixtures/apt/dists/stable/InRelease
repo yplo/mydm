@@ -1,0 +1,18 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Origin: MyDM test
+Suite: stable
+Date: Sat, 30 Nov 2026 10:00:00 UTC
+Architectures: amd64
+Components: main
+SHA256:
+ 55f03545d163b75089750578b6ef38fc95b62297d5c05fc4590eba4f291883e6 447 main/binary-amd64/Packages
+ bacdcfa3ec73c8be02a4d66ec79e8b76daea395d067b270c903a5f61291e7ebf 231 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iIcEARYKAC8WIQQQYNayumi20QuX4i0b1Aklp78E5wUCaw21NREcYXB0QHRlc3Qu
+aW52YWxpZAAKCRAb1Aklp78E5xk0AP4t0OqlIkjUwIbl4288kY8yieHug2p7KC+D
+RLCZkQ1HEAD+JTiYY14b/1DPxTbUiVn3uDJxl6g0egEbGd9Rzqf5TQg=
+=HnRG
+-----END PGP SIGNATURE-----

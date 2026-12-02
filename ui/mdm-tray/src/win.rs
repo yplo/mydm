@@ -1,0 +1,1446 @@
+//! Windows: a notification-area icon through the Win32 notification-icon API (WinUI 3 has none,
+//! PLAN.md "Windows: a native WinUI 3 app": tray icon), a popup menu, balloon notifications, and
+//! a task dialog for the details. Menus follow the dark or light app mode.
+
+use crate::poll::{self, Cmd, Event};
+use crate::{icon, Options};
+use anyhow::{bail, Result};
+use mdm_core::app_control::{BlockedItem, BlockedList};
+use mdm_core::local::{AdminAccess, Status};
+use mdm_ui_core::i18n::{tr, trf};
+use mdm_ui_core::menu::{Action, Entry};
+use mdm_ui_core::text::{self, Tone};
+use std::ffi::c_void;
+use std::sync::mpsc::Sender;
+use std::sync::{Mutex, OnceLock};
+use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::System::LibraryLoader::*;
+use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::HiDpi::*;
+use windows_sys::Win32::UI::Shell::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+const WM_TRAY: u32 = WM_APP + 1;
+const WM_STATUS: u32 = WM_APP + 2;
+const WM_BALLOON: u32 = WM_APP + 3;
+const WM_BLOCK_DIALOG: u32 = WM_APP + 4;
+const ICON_ID: u32 = 1;
+/// NIN_SELECT | NINF_KEY: the icon chosen with the keyboard.
+const NIN_KEY_SELECT: u32 = NIN_SELECT | 1;
+
+/// The task dialog's "Sync now" button.
+const ID_SYNC: usize = 10;
+/// Menu command IDs: ID_FIRST + index into the actions of the menu being shown.
+const ID_FIRST: usize = 100;
+
+struct App {
+    status: Mutex<Option<Status>>,
+    admin: Mutex<Option<AdminAccess>>,
+    balloons: Mutex<Vec<(String, String, bool)>>,
+    /// App control blocks waiting to be shown as a dialog box.
+    block_dialogs: Mutex<Vec<(BlockedItem, BlockedList)>>,
+    cmds: Mutex<Sender<Cmd>>,
+    hwnd: Mutex<isize>,
+    taskbar_created: u32,
+    opts_menu: Mutex<bool>,
+    opts_details: Mutex<bool>,
+    got_status: Mutex<bool>,
+}
+
+static APP: OnceLock<App> = OnceLock::new();
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
+/// Copy into a fixed UTF-16 field, cut to fit.
+fn fill(dst: &mut [u16], s: &str) {
+    let v: Vec<u16> = s.encode_utf16().take(dst.len() - 1).collect();
+    dst[..v.len()].copy_from_slice(&v);
+    dst[v.len()] = 0;
+}
+
+/// `s` as a NUL-terminated UTF-16 array, for fields of `NOTIFYICONDATAW`, which is packed on
+/// 32-bit Windows (no references to its fields there).
+fn filled<const N: usize>(s: &str) -> [u16; N] {
+    let mut a = [0u16; N];
+    fill(&mut a, s);
+    a
+}
+
+pub fn run(opts: Options) -> Result<()> {
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        // One tray per sign-in session.
+        let m = CreateMutexW(std::ptr::null(), 0, wide("Local\\MyDM.Tray").as_ptr());
+        if !m.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
+            // A tray already runs in this session: the Start menu entry still opens the details.
+            if opts.details {
+                details_once();
+            }
+            return Ok(());
+        }
+        allow_dark_menus();
+    }
+    // The branding lock screen is the user's own setting (desktop.branding@1).
+    crate::lockscreen::watch();
+    let (tx, rx) = std::sync::mpsc::channel();
+    APP.get_or_init(|| App {
+        status: Mutex::new(None),
+        admin: Mutex::new(None),
+        balloons: Mutex::new(vec![]),
+        block_dialogs: Mutex::new(vec![]),
+        cmds: Mutex::new(tx),
+        hwnd: Mutex::new(0),
+        taskbar_created: unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) },
+        opts_menu: Mutex::new(opts.show_menu),
+        opts_details: Mutex::new(opts.details),
+        got_status: Mutex::new(false),
+    });
+    let hwnd = unsafe { create_window()? };
+    *app().hwnd.lock().unwrap() = hwnd as isize;
+    unsafe { add_icon(hwnd) };
+    let h = hwnd as isize;
+    std::thread::spawn(move || {
+        // App store installs as toasts with a progress bar (crate::toast), with how often each
+        // was updated (its sequence number).
+        let installs = Mutex::new((
+            crate::progress::Tracker::default(),
+            std::collections::BTreeMap::<String, u32>::new(),
+        ));
+        poll::run(rx, move |e| match e {
+            Event::Status(s) => {
+                {
+                    let mut g = installs.lock().unwrap();
+                    let (tracker, seqs) = &mut *g;
+                    for (id, shown) in tracker.changes(s.as_deref(), &crate::toast::size) {
+                        let seq = match &shown {
+                            Some(_) => {
+                                let n = seqs.entry(id.clone()).or_insert(0);
+                                *n += 1;
+                                *n
+                            }
+                            None => seqs.remove(&id).unwrap_or(0),
+                        };
+                        crate::toast::update(&id, shown.as_ref(), seq);
+                    }
+                }
+                *app().status.lock().unwrap() = s.map(|b| *b);
+                unsafe { PostMessageW(h as HWND, WM_STATUS, 0, 0) };
+            }
+            Event::Admin(a) => {
+                *app().admin.lock().unwrap() = a.map(|b| *b);
+            }
+            Event::Launch(argv) => {
+                // The approval for a queued "Run as administrator (ask IT)" arrived.
+                shell_runas(&argv);
+            }
+            Event::Notify {
+                title,
+                body,
+                warning,
+            } => {
+                app().balloons.lock().unwrap().push((title, body, warning));
+                unsafe { PostMessageW(h as HWND, WM_BALLOON, 0, 0) };
+            }
+            Event::BlockDialog(item, list) => {
+                app().block_dialogs.lock().unwrap().push((*item, *list));
+                unsafe { PostMessageW(h as HWND, WM_BLOCK_DIALOG, 0, 0) };
+            }
+        })
+    });
+    unsafe {
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        remove_icon(hwnd);
+    }
+    let _ = app().cmds.lock().unwrap().send(Cmd::Quit);
+    Ok(())
+}
+
+fn app() -> &'static App {
+    APP.get().expect("app")
+}
+
+unsafe fn create_window() -> Result<HWND> {
+    let hinst = GetModuleHandleW(std::ptr::null());
+    let class = wide("MyDMTrayWindow");
+    let wc = WNDCLASSW {
+        style: 0,
+        lpfnWndProc: Some(wndproc),
+        cbClsExtra: 0,
+        cbWndExtra: 0,
+        hInstance: hinst,
+        hIcon: std::ptr::null_mut(),
+        hCursor: std::ptr::null_mut(),
+        hbrBackground: std::ptr::null_mut(),
+        lpszMenuName: std::ptr::null(),
+        lpszClassName: class.as_ptr(),
+    };
+    RegisterClassW(&wc);
+    let hwnd = CreateWindowExW(
+        0,
+        class.as_ptr(),
+        wide("MyDM").as_ptr(),
+        WS_OVERLAPPED,
+        0,
+        0,
+        0,
+        0,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+        hinst,
+        std::ptr::null(),
+    );
+    if hwnd.is_null() {
+        bail!("creating the tray window failed");
+    }
+    Ok(hwnd)
+}
+
+fn tone() -> Tone {
+    text::headline(app().status.lock().unwrap().as_ref()).1
+}
+
+unsafe fn make_icon(tone: Tone) -> HICON {
+    let size = GetSystemMetrics(SM_CXSMICON).max(16) as u32;
+    let rgba = icon::render(size, tone);
+    let mut bi: BITMAPV5HEADER = std::mem::zeroed();
+    bi.bV5Size = std::mem::size_of::<BITMAPV5HEADER>() as u32;
+    bi.bV5Width = size as i32;
+    bi.bV5Height = -(size as i32);
+    bi.bV5Planes = 1;
+    bi.bV5BitCount = 32;
+    bi.bV5Compression = BI_BITFIELDS;
+    bi.bV5RedMask = 0x00ff_0000;
+    bi.bV5GreenMask = 0x0000_ff00;
+    bi.bV5BlueMask = 0x0000_00ff;
+    bi.bV5AlphaMask = 0xff00_0000;
+    let dc = GetDC(std::ptr::null_mut());
+    let mut bits: *mut c_void = std::ptr::null_mut();
+    let color = CreateDIBSection(
+        dc,
+        &bi as *const BITMAPV5HEADER as *const BITMAPINFO,
+        DIB_RGB_COLORS,
+        &mut bits,
+        std::ptr::null_mut(),
+        0,
+    );
+    ReleaseDC(std::ptr::null_mut(), dc);
+    if color.is_null() || bits.is_null() {
+        return LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
+    }
+    let dst = std::slice::from_raw_parts_mut(bits as *mut u8, rgba.len());
+    for (d, s) in dst.chunks_mut(4).zip(rgba.chunks(4)) {
+        d.copy_from_slice(&[s[2], s[1], s[0], s[3]]);
+    }
+    let mask = CreateBitmap(size as i32, size as i32, 1, 1, std::ptr::null());
+    let info = ICONINFO {
+        fIcon: 1,
+        xHotspot: 0,
+        yHotspot: 0,
+        hbmMask: mask,
+        hbmColor: color,
+    };
+    let h = CreateIconIndirect(&info);
+    DeleteObject(color as _);
+    DeleteObject(mask as _);
+    h
+}
+
+unsafe fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
+    let mut d: NOTIFYICONDATAW = std::mem::zeroed();
+    d.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    d.hWnd = hwnd;
+    d.uID = ICON_ID;
+    d
+}
+
+unsafe fn add_icon(hwnd: HWND) {
+    let mut d = icon_data(hwnd);
+    d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    d.uCallbackMessage = WM_TRAY;
+    d.hIcon = make_icon(tone());
+    d.szTip = filled(&tooltip());
+    Shell_NotifyIconW(NIM_ADD, &d);
+    d.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+    Shell_NotifyIconW(NIM_SETVERSION, &d);
+    DestroyIcon(d.hIcon);
+}
+
+unsafe fn update_icon(hwnd: HWND) {
+    let mut d = icon_data(hwnd);
+    d.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    d.hIcon = make_icon(tone());
+    d.szTip = filled(&tooltip());
+    Shell_NotifyIconW(NIM_MODIFY, &d);
+    DestroyIcon(d.hIcon);
+}
+
+unsafe fn remove_icon(hwnd: HWND) {
+    let d = icon_data(hwnd);
+    Shell_NotifyIconW(NIM_DELETE, &d);
+}
+
+unsafe fn balloon(hwnd: HWND, title: &str, body: &str, warning: bool) {
+    let mut d = icon_data(hwnd);
+    d.uFlags = NIF_INFO;
+    d.szInfoTitle = filled(title);
+    d.szInfo = filled(body);
+    d.dwInfoFlags = if warning { NIIF_WARNING } else { NIIF_INFO } | NIIF_RESPECT_QUIET_TIME;
+    Shell_NotifyIconW(NIM_MODIFY, &d);
+}
+
+fn tooltip() -> String {
+    let st = app().status.lock().unwrap();
+    let (head, _) = text::headline(st.as_ref());
+    match st.as_ref().filter(|s| s.enrolled) {
+        Some(s) => format!(
+            "{}\n{}",
+            trf("MyDM: {status}", &[("status", &head)]),
+            text::sync_line(s, chrono::Utc::now())
+        ),
+        None => trf("MyDM: {status}", &[("status", &head)]),
+    }
+}
+
+unsafe fn append(menu: HMENU, id: usize, label: &str, enabled: bool) {
+    let flags = MF_STRING | if enabled { MF_ENABLED } else { MF_GRAYED };
+    AppendMenuW(menu, flags, id, wide(label).as_ptr());
+}
+
+/// Draw `mdm_ui_core::menu` entries into a Win32 menu; chosen items map to `actions` by index.
+unsafe fn draw(menu: HMENU, entries: &[Entry], actions: &mut Vec<Action>, in_submenu: bool) {
+    for e in entries {
+        match e {
+            // Labels inside a submenu stay readable (Settings lists states, not actions).
+            Entry::Label(l) => append(menu, 0, l, in_submenu),
+            Entry::Separator => {
+                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+            }
+            Entry::Item {
+                label,
+                enabled,
+                action,
+                default,
+                ..
+            } => {
+                actions.push(action.clone());
+                let id = ID_FIRST + actions.len() - 1;
+                append(menu, id, label, *enabled);
+                if *default {
+                    SetMenuDefaultItem(menu, id as u32, 0);
+                }
+            }
+            Entry::Submenu { label, entries, .. } => {
+                let sub = CreatePopupMenu();
+                draw(sub, entries, actions, true);
+                AppendMenuW(
+                    menu,
+                    MF_POPUP | MF_STRING,
+                    sub as usize,
+                    wide(label).as_ptr(),
+                );
+            }
+        }
+    }
+}
+
+unsafe fn show_menu(hwnd: HWND, at: Option<POINT>) {
+    let status = app().status.lock().unwrap().clone();
+    let menu = CreatePopupMenu();
+    let mut actions = vec![];
+    draw(
+        menu,
+        &mdm_ui_core::menu::build(
+            status.as_ref(),
+            app().admin.lock().unwrap().clone().as_ref(),
+            chrono::Utc::now(),
+        ),
+        &mut actions,
+        false,
+    );
+    let pt = at.unwrap_or_else(|| {
+        let mut p = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut p);
+        p
+    });
+    SetForegroundWindow(hwnd);
+    let cmd = TrackPopupMenu(
+        menu,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_RIGHTALIGN,
+        pt.x,
+        pt.y,
+        0,
+        hwnd,
+        std::ptr::null(),
+    );
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+    let chosen = (cmd as usize)
+        .checked_sub(ID_FIRST)
+        .and_then(|i| actions.get(i).cloned());
+    if let Some(a) = chosen {
+        command(hwnd, &a);
+    }
+}
+
+unsafe fn command(hwnd: HWND, a: &Action) {
+    match a {
+        Action::SyncNow => {
+            let _ = app().cmds.lock().unwrap().send(Cmd::SyncNow);
+        }
+        Action::Details => details(hwnd),
+        Action::Hide => {
+            DestroyWindow(hwnd);
+        }
+        Action::InstallApp(id) => {
+            let _ = app().cmds.lock().unwrap().send(Cmd::InstallApp(id.clone()));
+        }
+        Action::Open(link) if mdm_ui_core::menu::safe_link(link) => {
+            ShellExecuteW(
+                hwnd,
+                wide("open").as_ptr(),
+                wide(link).as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+        Action::Open(_) => {}
+        Action::RequestAdmin => {
+            let a = app().admin.lock().unwrap().clone();
+            if let Some(a) = a {
+                if let Some((minutes, reason)) = admin_dialog(hwnd, &a) {
+                    let _ = app()
+                        .cmds
+                        .lock()
+                        .unwrap()
+                        .send(Cmd::AdminRequest { minutes, reason });
+                }
+            }
+        }
+        Action::EndAdmin => {
+            let _ = app().cmds.lock().unwrap().send(Cmd::AdminEnd);
+        }
+        Action::SetStartupPin => {
+            let need = app()
+                .status
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|s| s.startup_pin.clone());
+            if let Some(n) = need {
+                if let Some(pin) = pin_dialog(hwnd, n.min_length, n.max_length) {
+                    let _ = app().cmds.lock().unwrap().send(Cmd::SetStartupPin {
+                        pin: Some(pin),
+                        passphrase: None,
+                    });
+                }
+            }
+        }
+        Action::SetLanguage(tag) => {
+            let _ = mdm_ui_core::i18n::choose(*tag);
+            update_icon(hwnd);
+        }
+        Action::BlockedApp(id) => {
+            let list = app()
+                .status
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|s| s.blocked.clone());
+            if let Some(list) = list {
+                if let Some(item) = list.items.iter().find(|i| &i.id == id).cloned() {
+                    block_dialog(hwnd, &item, &list);
+                }
+            }
+        }
+    }
+}
+
+/// App control: what was blocked and why; Request approval when the policy allows it.
+unsafe fn block_dialog(hwnd: HWND, item: &BlockedItem, list: &BlockedList) {
+    let mut body = text::blocked_reason(item);
+    if let Some(m) = list.message.as_deref().filter(|m| !m.trim().is_empty()) {
+        body.push_str("\n\n");
+        body.push_str(m.trim());
+    }
+    if let Some(r) = &item.request {
+        body.push_str("\n\n");
+        body.push_str(&text::request_state(r));
+    }
+    if !text::can_request(list, item) {
+        task_dialog(hwnd, &tr("App blocked"), &body, Tone::Attention, false);
+        return;
+    }
+    let durations = if list.durations_minutes.is_empty() {
+        vec![1440]
+    } else {
+        list.durations_minutes.clone()
+    };
+    let labels: Vec<String> = durations
+        .iter()
+        .map(|m| text::long_duration_label(*m))
+        .collect();
+    let req = RequestDialog {
+        title: tr("App blocked"),
+        intro: format!("{body}\n\n{}", tr("You can ask your IT department to allow it. You get a notification when they answer.")),
+        reason_label: tr("Why do you need it"),
+        ok_label: tr("Request approval"),
+        cancel_label: tr("Close"),
+        labels,
+        durations,
+        default_index: 0,
+        require_reason: false,
+        missing_reason: String::new(),
+    };
+    if let Some((minutes, reason)) = request_dialog(hwnd, req) {
+        let _ = app().cmds.lock().unwrap().send(Cmd::RequestApproval {
+            block_id: item.id.clone(),
+            minutes: Some(minutes),
+            reason,
+        });
+    }
+}
+
+// ---- Request dialogs: a duration and a reason (admin rights, blocked apps) ----
+
+const IDC_DURATION: i32 = 101;
+const SS_LEFT: u32 = 0;
+const EM_LIMITTEXT: u32 = 0x00C5;
+const IDC_REASON: i32 = 102;
+
+/// What a request dialog shows and asks.
+struct RequestDialog {
+    title: String,
+    intro: String,
+    reason_label: String,
+    ok_label: String,
+    cancel_label: String,
+    /// Durations as shown, and the minutes behind them.
+    labels: Vec<String>,
+    durations: Vec<u32>,
+    default_index: usize,
+    require_reason: bool,
+    /// Said when the reason is required and empty.
+    missing_reason: String,
+}
+
+struct DialogState {
+    d: RequestDialog,
+    result: Option<(u32, Option<String>)>,
+}
+
+/// An in-memory dialog template (DLGTEMPLATE + items), so the tray needs no resource file.
+fn dialog_template(d: &RequestDialog) -> Vec<u32> {
+    fn push_str(v: &mut Vec<u16>, s: &str) {
+        v.extend(s.encode_utf16());
+        v.push(0);
+    }
+    fn align(v: &mut Vec<u16>) {
+        if v.len() % 2 == 1 {
+            v.push(0);
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn item(
+        v: &mut Vec<u16>,
+        style: u32,
+        x: i16,
+        y: i16,
+        cx: i16,
+        cy: i16,
+        id: u16,
+        class: u16,
+        title: &str,
+    ) {
+        align(v);
+        let style = style | WS_CHILD | WS_VISIBLE;
+        v.extend([style as u16, (style >> 16) as u16, 0, 0]);
+        v.extend([x as u16, y as u16, cx as u16, cy as u16, id]);
+        v.extend([0xFFFF, class]);
+        push_str(v, title);
+        v.push(0); // no creation data
+    }
+    // The intro grows with its text (about 60 characters per 8-unit line at this width).
+    let lines = d
+        .intro
+        .split('\n')
+        .map(|l| l.chars().count() / 60 + 1)
+        .sum::<usize>()
+        .clamp(2, 12) as i16;
+    let intro_h = lines * 8 + 4;
+    let y0 = 8 + intro_h + 6;
+    let mut v: Vec<u16> = vec![];
+    let style = DS_MODALFRAME as u32
+        | DS_SETFONT as u32
+        | DS_CENTER as u32
+        | WS_POPUP
+        | WS_CAPTION
+        | WS_SYSMENU;
+    v.extend([style as u16, (style >> 16) as u16, 0, 0]);
+    v.extend([7u16, 0, 0, 260, (y0 + 94) as u16]); // 7 items, x, y, cx, cy
+    v.extend([0, 0]); // no menu, default class
+    push_str(&mut v, &d.title);
+    v.push(9);
+    push_str(&mut v, "Segoe UI");
+    let (button, edit, stat, combo) = (0x0080u16, 0x0081u16, 0x0082u16, 0x0085u16);
+    item(&mut v, SS_LEFT, 10, 8, 240, intro_h, 0xFFFF, stat, &d.intro);
+    item(
+        &mut v,
+        SS_LEFT,
+        10,
+        y0,
+        240,
+        9,
+        0xFFFF,
+        stat,
+        &tr("For how long"),
+    );
+    item(
+        &mut v,
+        (CBS_DROPDOWNLIST as u32) | WS_TABSTOP | WS_VSCROLL,
+        10,
+        y0 + 11,
+        240,
+        120,
+        IDC_DURATION as u16,
+        combo,
+        "",
+    );
+    item(
+        &mut v,
+        SS_LEFT,
+        10,
+        y0 + 30,
+        240,
+        9,
+        0xFFFF,
+        stat,
+        &d.reason_label,
+    );
+    item(
+        &mut v,
+        (ES_AUTOHSCROLL as u32) | WS_BORDER | WS_TABSTOP,
+        10,
+        y0 + 41,
+        240,
+        14,
+        IDC_REASON as u16,
+        edit,
+        "",
+    );
+    item(
+        &mut v,
+        (BS_DEFPUSHBUTTON as u32) | WS_TABSTOP,
+        124,
+        y0 + 70,
+        70,
+        14,
+        IDOK as u16,
+        button,
+        &d.ok_label,
+    );
+    item(
+        &mut v,
+        (BS_PUSHBUTTON as u32) | WS_TABSTOP,
+        200,
+        y0 + 70,
+        50,
+        14,
+        IDCANCEL as u16,
+        button,
+        &d.cancel_label,
+    );
+    // DLGTEMPLATE must be DWORD-aligned.
+    align(&mut v);
+    v.chunks(2)
+        .map(|c| c[0] as u32 | ((c.get(1).copied().unwrap_or(0) as u32) << 16))
+        .collect()
+}
+
+unsafe extern "system" fn dialog_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    match msg {
+        WM_INITDIALOG => {
+            // SetWindowLongW (i32) on 32-bit Windows, which this maps to there.
+            SetWindowLongPtrW(h, GWLP_USERDATA, lp as _);
+            let st = &*(lp as *const Mutex<DialogState>);
+            let st = st.lock().unwrap();
+            for label in &st.d.labels {
+                let label = wide(label);
+                SendDlgItemMessageW(h, IDC_DURATION, CB_ADDSTRING, 0, label.as_ptr() as LPARAM);
+            }
+            SendDlgItemMessageW(h, IDC_DURATION, CB_SETCURSEL, st.d.default_index, 0);
+            SendDlgItemMessageW(h, IDC_REASON, EM_LIMITTEXT, 500, 0);
+            1
+        }
+        WM_COMMAND => {
+            let id = (wp & 0xFFFF) as i32;
+            let st = GetWindowLongPtrW(h, GWLP_USERDATA) as *const Mutex<DialogState>;
+            if st.is_null() {
+                return 0;
+            }
+            let st = &*st;
+            if id == IDOK {
+                let i = SendDlgItemMessageW(h, IDC_DURATION, CB_GETCURSEL, 0, 0);
+                let mut buf = [0u16; 512];
+                let n = GetDlgItemTextW(h, IDC_REASON, buf.as_mut_ptr(), buf.len() as i32);
+                let reason = String::from_utf16_lossy(&buf[..(n as usize).min(buf.len())])
+                    .trim()
+                    .to_string();
+                let mut g = st.lock().unwrap();
+                if g.d.require_reason && reason.is_empty() {
+                    MessageBoxW(
+                        h,
+                        wide(&g.d.missing_reason).as_ptr(),
+                        wide("MyDM").as_ptr(),
+                        MB_ICONINFORMATION | MB_OK,
+                    );
+                    SendMessageW(h, WM_NEXTDLGCTL, GetDlgItem(h, IDC_REASON) as WPARAM, 1);
+                    return 1;
+                }
+                let minutes =
+                    g.d.durations
+                        .get(i.max(0) as usize)
+                        .or(g.d.durations.get(g.d.default_index))
+                        .copied()
+                        .unwrap_or(60);
+                g.result = Some((minutes, (!reason.is_empty()).then_some(reason)));
+                EndDialog(h, 1);
+                return 1;
+            }
+            if id == IDCANCEL {
+                EndDialog(h, 0);
+                return 1;
+            }
+            0
+        }
+        _ => 0,
+    }
+}
+
+/// Show a request dialog; `None` when cancelled.
+unsafe fn request_dialog(hwnd: HWND, d: RequestDialog) -> Option<(u32, Option<String>)> {
+    let tpl = dialog_template(&d);
+    let st = Mutex::new(DialogState { d, result: None });
+    SetForegroundWindow(hwnd);
+    DialogBoxIndirectParamW(
+        GetModuleHandleW(std::ptr::null()),
+        tpl.as_ptr() as *const DLGTEMPLATE,
+        hwnd,
+        Some(dialog_proc),
+        &st as *const Mutex<DialogState> as LPARAM,
+    );
+    st.into_inner().unwrap().result
+}
+
+// ---- "Run as administrator (ask IT)": ask, wait up to a minute, else queue ----
+
+/// Quote one argument for a Windows command line (CommandLineToArgvW rules).
+fn quote_arg(a: &str) -> String {
+    if !a.is_empty() && !a.contains([' ', '\t', '"']) {
+        return a.to_string();
+    }
+    let mut out = String::from("\"");
+    let mut backslashes = 0;
+    for c in a.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.push_str(&"\\".repeat(backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                out.push_str(&"\\".repeat(backslashes));
+                out.push(c);
+                backslashes = 0;
+            }
+        }
+    }
+    out.push_str(&"\\".repeat(backslashes * 2));
+    out.push('"');
+    out
+}
+
+/// Open `argv` with Windows' own administrator prompt (the user confirms with their own
+/// password; MyDM never elevates anything itself).
+pub fn shell_runas(argv: &[String]) -> bool {
+    let Some(program) = argv.first() else {
+        return false;
+    };
+    let params = argv[1..]
+        .iter()
+        .map(|a| quote_arg(a))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let r = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            wide("runas").as_ptr(),
+            wide(program).as_ptr(),
+            wide(&params).as_ptr(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    r as isize > 32
+}
+
+fn program_name(argv: &[String]) -> String {
+    argv.first()
+        .map(|p| p.rsplit(['\\', '/']).next().unwrap_or(p).to_string())
+        .unwrap_or_default()
+}
+
+unsafe fn message(head: &str, body: &str, warning: bool) {
+    MessageBoxW(
+        std::ptr::null_mut(),
+        wide(&format!("{head}\n\n{body}")).as_ptr(),
+        wide("MyDM").as_ptr(), // product name
+        MB_OK
+            | (if warning {
+                MB_ICONWARNING
+            } else {
+                MB_ICONINFORMATION
+            })
+            | MB_SETFOREGROUND,
+    );
+}
+
+struct Waiting {
+    client: mdm_ui_core::Client,
+    access: AdminAccess,
+    granted: bool,
+    last_poll: u32,
+}
+
+unsafe extern "system" fn wait_callback(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    _lp: LPARAM,
+    data: isize,
+) -> i32 {
+    use windows_sys::Win32::UI::Controls::*;
+    let st = &mut *(data as *mut Waiting);
+    if msg == TDN_CREATED as u32 {
+        SendMessageW(hwnd, TDM_SET_PROGRESS_BAR_MARQUEE as u32, 1, 0);
+    } else if msg == TDN_TIMER as u32 {
+        let ms = wp as u32;
+        if ms.saturating_sub(st.last_poll) >= 3000 {
+            st.last_poll = ms;
+            if let Ok(a) = st.client.admin_status() {
+                st.granted = a
+                    .current
+                    .as_ref()
+                    .is_some_and(|c| c.state == mdm_core::admin_access::GrantState::Granted)
+                    || a.already_admin;
+                let open = a
+                    .current
+                    .as_ref()
+                    .is_some_and(|c| c.state == mdm_core::admin_access::GrantState::Requested);
+                st.access = a;
+                if st.granted || !open {
+                    SendMessageW(hwnd, TDM_CLICK_BUTTON as u32, IDCANCEL as usize, 0);
+                }
+            }
+        }
+        if ms >= 60_000 {
+            SendMessageW(hwnd, TDM_CLICK_BUTTON as u32, IDCANCEL as usize, 0);
+        }
+    }
+    0
+}
+
+/// A dialog with a moving bar while the request waits for an answer (at most a minute, or until
+/// the user cancels). Returns whether the rights arrived.
+unsafe fn wait_for_answer(st: &mut Waiting, program: &str) -> bool {
+    use windows_sys::Win32::UI::Controls::*;
+    let lib = LoadLibraryExW(
+        wide("comctl32.dll").as_ptr(),
+        std::ptr::null_mut(),
+        LOAD_LIBRARY_SEARCH_SYSTEM32,
+    );
+    let f = if lib.is_null() {
+        None
+    } else {
+        GetProcAddress(lib, c"TaskDialogIndirect".as_ptr() as *const u8)
+    };
+    let Some(f) = f else { return false };
+    let f: TaskDialogIndirectFn = std::mem::transmute(f);
+    let title = wide("MyDM"); // product name
+    let head = wide(&tr("Waiting for your IT department"));
+    let body = wide(&trf(
+        "Asked for admin rights to open {program}. Waiting up to a minute for an answer…",
+        &[("program", &program)],
+    ));
+    let mut cfg: TASKDIALOGCONFIG = std::mem::zeroed();
+    cfg.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as u32;
+    cfg.dwFlags =
+        TDF_ALLOW_DIALOG_CANCELLATION | TDF_SHOW_MARQUEE_PROGRESS_BAR | TDF_CALLBACK_TIMER;
+    cfg.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+    cfg.pszWindowTitle = title.as_ptr();
+    cfg.Anonymous1.pszMainIcon = TD_SHIELD_ICON;
+    cfg.pszMainInstruction = head.as_ptr();
+    cfg.pszContent = body.as_ptr();
+    cfg.pfCallback = Some(wait_callback);
+    cfg.lpCallbackData = st as *mut Waiting as isize;
+    let mut pressed = 0;
+    f(
+        &cfg,
+        &mut pressed,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+    );
+    st.granted
+}
+
+/// `mdm-tray --run-as-admin <program> [args]` (the right-click entry "Run as administrator (ask
+/// IT)"): with admin rights already, Windows' prompt opens the program at once. Otherwise ask for
+/// rights (duration and reason), wait up to a minute for an answer, and open it then; with no
+/// answer, queue it with the request: the tray opens it once an admin approves.
+pub fn run_as_admin(argv: Vec<String>) -> std::process::ExitCode {
+    use mdm_core::admin_access::GrantState;
+    let ok = std::process::ExitCode::SUCCESS;
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let program = program_name(&argv);
+    let fail = |e: String| {
+        unsafe { message(&tr("Admin rights not available"), &e, true) };
+        std::process::ExitCode::FAILURE
+    };
+    let mut client = match mdm_ui_core::Client::connect() {
+        Ok(c) => c,
+        Err(e) => return fail(format!("{e:#}")),
+    };
+    let mut a = match client.admin_status() {
+        Ok(a) => a,
+        Err(e) => return fail(format!("{e:#}")),
+    };
+    let state = a.current.as_ref().map(|c| c.state);
+    if a.already_admin || state == Some(GrantState::Granted) {
+        shell_runas(&argv);
+        return ok;
+    }
+    if state != Some(GrantState::Requested) {
+        if !a.available {
+            return fail(a.unavailable_reason.clone().unwrap_or_default());
+        }
+        let Some((minutes, reason)) = (unsafe { admin_dialog(std::ptr::null_mut(), &a) }) else {
+            return ok;
+        };
+        a = match client.admin_request(Some(minutes), reason) {
+            Ok(a) => a,
+            Err(e) => return fail(format!("{e:#}").replace("the agent refused: ", "")),
+        };
+        if a.current.as_ref().map(|c| c.state) == Some(GrantState::Granted) {
+            shell_runas(&argv);
+            return ok;
+        }
+    }
+    let mut st = Waiting {
+        client,
+        access: a,
+        granted: false,
+        last_poll: 0,
+    };
+    if unsafe { wait_for_answer(&mut st, &program) } {
+        shell_runas(&argv);
+        return ok;
+    }
+    let still_open = st
+        .access
+        .current
+        .as_ref()
+        .is_some_and(|c| c.state == GrantState::Requested);
+    if !still_open {
+        // Denied or expired while waiting: say what the agent says.
+        let detail = st
+            .access
+            .current
+            .as_ref()
+            .and_then(|c| c.detail.clone())
+            .unwrap_or_default();
+        return fail(detail);
+    }
+    let cwd = std::env::current_dir()
+        .ok()
+        .map(|d| d.to_string_lossy().to_string());
+    match st.client.admin_queue(argv, cwd) {
+        Ok(_) => {
+            unsafe {
+                message(
+                    &tr("Queued for approval"),
+                    &trf(
+                        "{program} opens by itself once your IT department approves your request.",
+                        &[("program", &program)],
+                    ),
+                    false,
+                )
+            };
+            ok
+        }
+        Err(e) => fail(format!("{e:#}").replace("the agent refused: ", "")),
+    }
+}
+
+/// `--preview-admin-dialog`: the dialog with sample limits (lab screenshots).
+pub fn preview_admin_dialog() -> Option<(u32, Option<String>)> {
+    let a = AdminAccess {
+        available: true,
+        default_minutes: 60,
+        max_minutes: 240,
+        require_reason: true,
+        auto_approve: true,
+        auto_approve_max_minutes: 30,
+        ..Default::default()
+    };
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        admin_dialog(std::ptr::null_mut(), &a)
+    }
+}
+
+/// Ask for a duration and a reason. `None` when cancelled.
+unsafe fn admin_dialog(hwnd: HWND, a: &AdminAccess) -> Option<(u32, Option<String>)> {
+    let durations = text::admin_durations(a);
+    let default_index = durations
+        .iter()
+        .position(|m| *m == a.default_minutes)
+        .unwrap_or(0);
+    request_dialog(
+        hwnd,
+        RequestDialog {
+            title: tr("Request admin rights"),
+            intro: tr("Your IT department decides; you get a notification when they answer. Admin rights end by themselves when the time is up."),
+            reason_label: if a.require_reason {
+                tr("Why do you need them (required)")
+            } else {
+                tr("Why do you need them")
+            },
+            ok_label: tr("Request"),
+            cancel_label: tr("Cancel"),
+            labels: durations.iter().map(|m| text::duration_choice(a, *m)).collect(),
+            durations,
+            default_index,
+            require_reason: a.require_reason,
+            missing_reason: tr("Please say why you need admin rights."),
+        },
+    )
+}
+
+// ---- The startup PIN dialog: the PIN twice, digits only ----
+
+const IDC_PIN: i32 = 111;
+const IDC_PIN2: i32 = 112;
+
+struct PinState {
+    min: u32,
+    max: u32,
+    result: Option<String>,
+}
+
+fn pin_template(min: u32, max: u32) -> Vec<u32> {
+    fn push_str(v: &mut Vec<u16>, s: &str) {
+        v.extend(s.encode_utf16());
+        v.push(0);
+    }
+    fn align(v: &mut Vec<u16>) {
+        if v.len() % 2 == 1 {
+            v.push(0);
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn item(
+        v: &mut Vec<u16>,
+        style: u32,
+        x: i16,
+        y: i16,
+        cx: i16,
+        cy: i16,
+        id: u16,
+        class: u16,
+        title: &str,
+    ) {
+        align(v);
+        let style = style | WS_CHILD | WS_VISIBLE;
+        v.extend([style as u16, (style >> 16) as u16, 0, 0]);
+        v.extend([x as u16, y as u16, cx as u16, cy as u16, id]);
+        v.extend([0xFFFF, class]);
+        push_str(v, title);
+        v.push(0);
+    }
+    let mut v: Vec<u16> = vec![];
+    let style = DS_MODALFRAME as u32
+        | DS_SETFONT as u32
+        | DS_CENTER as u32
+        | WS_POPUP
+        | WS_CAPTION
+        | WS_SYSMENU;
+    v.extend([style as u16, (style >> 16) as u16, 0, 0]);
+    v.extend([7u16, 0, 0, 260, 140]);
+    v.extend([0, 0]);
+    push_str(&mut v, &tr("Set startup PIN"));
+    v.push(9);
+    push_str(&mut v, "Segoe UI");
+    let (button, edit, stat) = (0x0080u16, 0x0081u16, 0x0082u16);
+    let pw = (ES_AUTOHSCROLL as u32)
+        | (ES_PASSWORD as u32)
+        | (ES_NUMBER as u32)
+        | WS_BORDER
+        | WS_TABSTOP;
+    item(&mut v, SS_LEFT, 10, 8, 240, 32, 0xFFFF, stat, &trf(
+        "Choose a PIN of {min} to {max} digits. You will type it every time the device starts, before Windows loads.",
+        &[("min", &min), ("max", &max)],
+    ));
+    item(&mut v, SS_LEFT, 10, 44, 240, 9, 0xFFFF, stat, &tr("PIN"));
+    item(&mut v, pw, 10, 55, 240, 14, IDC_PIN as u16, edit, "");
+    item(
+        &mut v,
+        SS_LEFT,
+        10,
+        74,
+        240,
+        9,
+        0xFFFF,
+        stat,
+        &tr("Type the PIN again"),
+    );
+    item(&mut v, pw, 10, 85, 240, 14, IDC_PIN2 as u16, edit, "");
+    item(
+        &mut v,
+        (BS_DEFPUSHBUTTON as u32) | WS_TABSTOP,
+        144,
+        116,
+        50,
+        14,
+        IDOK as u16,
+        button,
+        &tr("Set PIN"),
+    );
+    item(
+        &mut v,
+        (BS_PUSHBUTTON as u32) | WS_TABSTOP,
+        200,
+        116,
+        50,
+        14,
+        IDCANCEL as u16,
+        button,
+        &tr("Cancel"),
+    );
+    align(&mut v);
+    v.chunks(2)
+        .map(|c| c[0] as u32 | ((c.get(1).copied().unwrap_or(0) as u32) << 16))
+        .collect()
+}
+
+unsafe fn read_pin(h: HWND, id: i32) -> String {
+    let mut buf = [0u16; 64];
+    let n = GetDlgItemTextW(h, id, buf.as_mut_ptr(), buf.len() as i32);
+    let s = String::from_utf16_lossy(&buf[..(n as usize).min(buf.len())]);
+    buf.fill(0);
+    s
+}
+
+unsafe extern "system" fn pin_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    match msg {
+        WM_INITDIALOG => {
+            SetWindowLongPtrW(h, GWLP_USERDATA, lp as _);
+            let st = &*(lp as *const Mutex<PinState>);
+            let max = st.lock().unwrap().max as usize;
+            SendDlgItemMessageW(h, IDC_PIN, EM_LIMITTEXT, max, 0);
+            SendDlgItemMessageW(h, IDC_PIN2, EM_LIMITTEXT, max, 0);
+            1
+        }
+        WM_COMMAND => {
+            let id = (wp & 0xFFFF) as i32;
+            let st = GetWindowLongPtrW(h, GWLP_USERDATA) as *const Mutex<PinState>;
+            if st.is_null() {
+                return 0;
+            }
+            let st = &*st;
+            if id == IDOK {
+                let (a, b) = (read_pin(h, IDC_PIN), read_pin(h, IDC_PIN2));
+                let mut g = st.lock().unwrap();
+                let n = a.chars().count() as u32;
+                let problem = if !a.chars().all(|c| c.is_ascii_digit()) || n < g.min || n > g.max {
+                    Some(trf(
+                        "Use {min} to {max} digits, numbers only.",
+                        &[("min", &g.min), ("max", &g.max)],
+                    ))
+                } else if a != b {
+                    Some(tr("The two PINs don't match."))
+                } else {
+                    None
+                };
+                if let Some(p) = problem {
+                    MessageBoxW(
+                        h,
+                        wide(&p).as_ptr(),
+                        wide("MyDM").as_ptr(),
+                        MB_ICONINFORMATION | MB_OK,
+                    );
+                    SendMessageW(h, WM_NEXTDLGCTL, GetDlgItem(h, IDC_PIN) as WPARAM, 1);
+                    return 1;
+                }
+                g.result = Some(a);
+                EndDialog(h, 1);
+                return 1;
+            }
+            if id == IDCANCEL {
+                EndDialog(h, 0);
+                return 1;
+            }
+            0
+        }
+        _ => 0,
+    }
+}
+
+/// `--preview-pin-dialog`: the PIN dialog with sample limits (lab screenshots).
+pub fn preview_pin_dialog() -> Option<String> {
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        pin_dialog(std::ptr::null_mut(), 6, 20)
+    }
+}
+
+/// Ask for the startup PIN twice. `None` when cancelled.
+unsafe fn pin_dialog(hwnd: HWND, min: u32, max: u32) -> Option<String> {
+    let tpl = pin_template(min, max);
+    let st = Mutex::new(PinState {
+        min,
+        max,
+        result: None,
+    });
+    SetForegroundWindow(hwnd);
+    DialogBoxIndirectParamW(
+        GetModuleHandleW(std::ptr::null()),
+        tpl.as_ptr() as *const DLGTEMPLATE,
+        hwnd,
+        Some(pin_proc),
+        &st as *const Mutex<PinState> as LPARAM,
+    );
+    st.into_inner().unwrap().result
+}
+
+/// Where the icon is, to open the menu there without a click (`--show-menu`).
+unsafe fn icon_point(hwnd: HWND) -> Option<POINT> {
+    let id = NOTIFYICONIDENTIFIER {
+        cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32,
+        hWnd: hwnd,
+        uID: ICON_ID,
+        guidItem: std::mem::zeroed(),
+    };
+    let mut r: RECT = std::mem::zeroed();
+    if Shell_NotifyIconGetRect(&id, &mut r) == 0 {
+        Some(POINT {
+            x: (r.left + r.right) / 2,
+            y: r.top,
+        })
+    } else {
+        None
+    }
+}
+
+/// The details view: a task dialog (or a message box where comctl32 v6 isn't loaded).
+unsafe fn details(hwnd: HWND) {
+    let status = app().status.lock().unwrap().clone();
+    let text_all = text::details(status.as_ref(), chrono::Utc::now());
+    let (head, tone) = text::headline(status.as_ref());
+    let body: String = text_all.lines().skip(1).collect::<Vec<_>>().join("\n");
+    let can_sync = status
+        .as_ref()
+        .is_some_and(|s| s.enrolled && s.ui.show_sync_button && !s.syncing);
+    if task_dialog(hwnd, &head, body.trim(), tone, can_sync) == Some(ID_SYNC as i32) {
+        let _ = app().cmds.lock().unwrap().send(Cmd::SyncNow);
+    }
+}
+
+/// `mdm-tray --details` while a tray already runs: the details dialog only.
+unsafe fn details_once() {
+    let status = mdm_ui_core::Client::connect()
+        .and_then(|mut c| c.status())
+        .ok();
+    let text_all = text::details(status.as_ref(), chrono::Utc::now());
+    let (head, tone) = text::headline(status.as_ref());
+    let body: String = text_all.lines().skip(1).collect::<Vec<_>>().join("\n");
+    let can_sync = status
+        .as_ref()
+        .is_some_and(|s| s.enrolled && s.ui.show_sync_button && !s.syncing);
+    if task_dialog(std::ptr::null_mut(), &head, body.trim(), tone, can_sync) == Some(ID_SYNC as i32)
+    {
+        if let Ok(mut c) = mdm_ui_core::Client::connect() {
+            let _ = c.sync_now();
+        }
+    }
+}
+
+type TaskDialogIndirectFn = unsafe extern "system" fn(
+    *const windows_sys::Win32::UI::Controls::TASKDIALOGCONFIG,
+    *mut i32,
+    *mut i32,
+    *mut i32,
+) -> i32;
+
+unsafe fn task_dialog(
+    hwnd: HWND,
+    head: &str,
+    body: &str,
+    tone: Tone,
+    can_sync: bool,
+) -> Option<i32> {
+    use windows_sys::Win32::UI::Controls::*;
+    let title = wide("MyDM");
+    let head_w = wide(head);
+    let body_w = wide(body);
+    let sync_w = wide(&tr("Sync now"));
+    let lib = LoadLibraryExW(
+        wide("comctl32.dll").as_ptr(),
+        std::ptr::null_mut(),
+        LOAD_LIBRARY_SEARCH_SYSTEM32,
+    );
+    let f = if lib.is_null() {
+        None
+    } else {
+        GetProcAddress(lib, c"TaskDialogIndirect".as_ptr() as *const u8)
+    };
+    let Some(f) = f else {
+        let flags = if tone == Tone::Attention {
+            MB_ICONWARNING
+        } else {
+            MB_ICONINFORMATION
+        };
+        MessageBoxW(
+            hwnd,
+            wide(&format!("{head}\n\n{body}")).as_ptr(),
+            title.as_ptr(),
+            flags | MB_OK,
+        );
+        return None;
+    };
+    let f: TaskDialogIndirectFn = std::mem::transmute(f);
+    let buttons = [TASKDIALOG_BUTTON {
+        nButtonID: ID_SYNC as i32,
+        pszButtonText: sync_w.as_ptr(),
+    }];
+    let mut cfg: TASKDIALOGCONFIG = std::mem::zeroed();
+    cfg.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as u32;
+    cfg.hwndParent = hwnd;
+    cfg.dwFlags =
+        TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW | TDF_SIZE_TO_CONTENT;
+    cfg.dwCommonButtons = TDCBF_CLOSE_BUTTON;
+    cfg.pszWindowTitle = title.as_ptr();
+    cfg.Anonymous1.pszMainIcon = match tone {
+        Tone::Attention => TD_WARNING_ICON,
+        Tone::Good => TD_SHIELD_ICON,
+        _ => TD_INFORMATION_ICON,
+    };
+    cfg.pszMainInstruction = head_w.as_ptr();
+    cfg.pszContent = body_w.as_ptr();
+    if can_sync {
+        cfg.cButtons = 1;
+        cfg.pButtons = buttons.as_ptr();
+    }
+    let mut pressed = 0;
+    if f(
+        &cfg,
+        &mut pressed,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+    ) == 0
+    {
+        Some(pressed)
+    } else {
+        None
+    }
+}
+
+/// Dark context menus when Windows is in dark app mode (uxtheme's SetPreferredAppMode, ordinal
+/// 135, as other Win32 apps use it; nothing happens where it doesn't exist).
+unsafe fn allow_dark_menus() {
+    let lib = LoadLibraryExW(
+        wide("uxtheme.dll").as_ptr(),
+        std::ptr::null_mut(),
+        LOAD_LIBRARY_SEARCH_SYSTEM32,
+    );
+    if lib.is_null() {
+        return;
+    }
+    if let Some(f) = GetProcAddress(lib, 135usize as *const u8) {
+        let f: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(f);
+        f(1); // AllowDark: follow the system setting
+    }
+    if let Some(f) = GetProcAddress(lib, 136usize as *const u8) {
+        let f: unsafe extern "system" fn() = std::mem::transmute(f);
+        f(); // FlushMenuThemes
+    }
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let Some(a) = APP.get() else {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    };
+    match msg {
+        WM_TRAY => {
+            // NOTIFYICON_VERSION_4: the event is in LOWORD(lParam), the anchor in wParam.
+            let event = (lp as u32) & 0xffff;
+            let at = POINT {
+                x: (wp & 0xffff) as i16 as i32,
+                y: ((wp >> 16) & 0xffff) as i16 as i32,
+            };
+            match event {
+                WM_CONTEXTMENU | NIN_SELECT | NIN_KEY_SELECT => show_menu(hwnd, Some(at)),
+                WM_LBUTTONDBLCLK => details(hwnd),
+                _ => {}
+            }
+            0
+        }
+        WM_STATUS => {
+            update_icon(hwnd);
+            let first = {
+                let mut g = a.got_status.lock().unwrap();
+                !std::mem::replace(&mut *g, true)
+            };
+            if first {
+                if std::mem::take(&mut *a.opts_details.lock().unwrap()) {
+                    details(hwnd);
+                } else if std::mem::take(&mut *a.opts_menu.lock().unwrap()) {
+                    show_menu(hwnd, icon_point(hwnd));
+                }
+            }
+            0
+        }
+        WM_BALLOON => {
+            let list = std::mem::take(&mut *a.balloons.lock().unwrap());
+            for (t, b, w) in list {
+                balloon(hwnd, &t, &b, w);
+            }
+            0
+        }
+        WM_BLOCK_DIALOG => {
+            // One at a time: the newest block, the others are in the Blocked apps menu.
+            let next = a.block_dialogs.lock().unwrap().drain(..).next_back();
+            if let Some((item, list)) = next {
+                block_dialog(hwnd, &item, &list);
+            }
+            0
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            0
+        }
+        m if m == a.taskbar_created && m != 0 => {
+            // Explorer restarted: put the icon back.
+            add_icon(hwnd);
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}

@@ -1,0 +1,771 @@
+//! App feed clients for the staging role, and the rules that hold new upstream versions in
+//! quarantine before they may reach devices (PLAN.md, "Upstream updates: quarantine, then
+//! automatic or manual approval").
+//!
+//! Only `mdm-staging` calls feeds (AGENTS.md: nothing else talks to the internet). Everything
+//! here is a library so the console's catalog import can search and fetch through the same
+//! clients.
+//!
+//! - [`FeedClient`]: one configured feed of any [`FeedKind`]; `search`, `versions`, `resolve`.
+//! - [`version::compare`]: ordering of upstream version strings.
+//! - [`hold`]: quarantine, readiness and per-group target selection (pure, no I/O).
+//! - [`choco`]: reads a Chocolatey `.nupkg` and turns its install script into one silent
+//!   installer, by parsing the script (it is never run).
+//! - [`fetch`]: size-capped downloads checked against the feed's checksum.
+
+pub mod apt;
+pub mod authenticode;
+pub mod catalog;
+pub mod choco;
+pub mod fdroid;
+pub mod fetch;
+pub mod hold;
+pub mod jar;
+pub mod matching;
+pub mod msucatalog;
+pub mod net;
+pub mod nuget_v2;
+pub mod nuget_v3;
+pub mod presets;
+pub mod rpm;
+pub mod sqlite;
+pub mod version;
+pub mod winget;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, thiserror::Error)]
+pub enum FeedError {
+    #[error("feed request failed: {0}")]
+    Http(#[from] reqwest::Error),
+    #[error("feed answered {status} for {url}")]
+    Status { status: u16, url: String },
+    #[error("unexpected feed response: {0}")]
+    Parse(String),
+    #[error("package not found on the feed: {0}")]
+    NotFound(String),
+    #[error("download larger than {0} bytes")]
+    TooLarge(u64),
+    #[error("refused: {0}")]
+    Refused(String),
+    #[error("checksum mismatch: expected {expected}, got {actual}")]
+    Checksum { expected: String, actual: String },
+    #[error("file: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+pub type Result<T> = std::result::Result<T, FeedError>;
+
+/// Feed protocols. Stored as text; unknown values from a newer server map to `Unknown`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedKind {
+    /// NuGet v2 OData: the Chocolatey community repository and Chocolatey feeds on Nexus,
+    /// ProGet, Artifactory.
+    NugetV2,
+    /// NuGet v3 (`index.json`): Azure Artifacts, GitHub Packages, BaGet.
+    NugetV3,
+    /// The community `winget-pkgs` repository (or a fork) on GitHub.
+    WingetGithub,
+    /// A private winget REST source.
+    WingetRest,
+    /// An APT repository suite (Debian, Ubuntu and vendor repositories): `.deb` packages for
+    /// Linux, read from its signed `Packages` index ([`apt`]).
+    Apt,
+    /// An F-Droid repository (f-droid.org or one made with fdroidserver): Android APKs, read
+    /// from its signed index v2 ([`fdroid`]).
+    Fdroid,
+    /// An RPM repository (yum/dnf: Rocky, Alma, RHEL, Fedora, EPEL, vendor repositories):
+    /// `.rpm` packages for Linux, read from its signed `repomd.xml` ([`rpm`]).
+    Rpm,
+    #[serde(other)]
+    Unknown,
+}
+
+impl FeedKind {
+    pub fn parse(s: &str) -> FeedKind {
+        serde_json::from_value(serde_json::Value::String(s.into())).unwrap_or(FeedKind::Unknown)
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FeedKind::NugetV2 => "nuget_v2",
+            FeedKind::NugetV3 => "nuget_v3",
+            FeedKind::WingetGithub => "winget_github",
+            FeedKind::WingetRest => "winget_rest",
+            FeedKind::Apt => "apt",
+            FeedKind::Fdroid => "fdroid",
+            FeedKind::Rpm => "rpm",
+            FeedKind::Unknown => "unknown",
+        }
+    }
+    /// Chocolatey-style packages (a `.nupkg` with an install script) rather than winget manifests.
+    pub fn is_nuget(self) -> bool {
+        matches!(self, FeedKind::NugetV2 | FeedKind::NugetV3)
+    }
+    /// The platform its packages install on.
+    pub fn platform(self) -> &'static str {
+        match self {
+            FeedKind::Apt | FeedKind::Rpm => "linux",
+            FeedKind::Fdroid => "android",
+            _ => "windows",
+        }
+    }
+    /// Feeds whose whole package list staging reads as one signed index (apt, rpm, F-Droid),
+    /// kept in `feed_packages` for the package browser, rather than searched on request.
+    pub fn has_index(self) -> bool {
+        matches!(self, FeedKind::Apt | FeedKind::Fdroid | FeedKind::Rpm)
+    }
+    /// Feeds without a signed index whose whole catalog staging can still copy for offline
+    /// search ([`catalog`]): NuGet v2 (Chocolatey) and the winget community repository.
+    pub fn has_catalog(self) -> bool {
+        matches!(self, FeedKind::NugetV2 | FeedKind::WingetGithub)
+    }
+}
+
+/// How to reach one feed.
+#[derive(Debug, Clone, Default)]
+pub struct FeedConfig {
+    pub kind: Option<FeedKind>,
+    /// NuGet v2 base (`https://community.chocolatey.org/api/v2/`), NuGet v3 service index,
+    /// GitHub repository (`https://github.com/microsoft/winget-pkgs`) or REST source base.
+    pub url: String,
+    /// API key or token. Sent as `X-NuGet-ApiKey` / basic password (NuGet), `Authorization:
+    /// Bearer` (GitHub, winget REST).
+    pub credential: Option<String>,
+    /// Previous credential, tried on 401/403 while a change is in progress (PLAN.md, Key
+    /// inventory and rotation).
+    pub credential_prev: Option<String>,
+    /// Kind-specific options, e.g. `{"api_url", "raw_url", "branch"}` for `winget_github`.
+    pub options: serde_json::Value,
+    /// Proxy and extra trusted roots for this feed's traffic.
+    pub egress: net::Egress,
+}
+
+/// A package found by a search.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FeedPackage {
+    pub id: String,
+    pub name: String,
+    pub latest_version: Option<String>,
+    pub publisher: Option<String>,
+    pub description: Option<String>,
+}
+
+/// One version as the feed lists it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct UpstreamVersion {
+    pub version: String,
+    /// When the feed says it was published (NuGet `Published`, winget manifest commit time).
+    pub published_at: Option<DateTime<Utc>>,
+    /// Listed (not unlisted or deleted) on the feed.
+    pub listed: bool,
+    /// Moderation verdict where the feed has one (Chocolatey community: `IsApproved`); `None`
+    /// where the feed has no moderation.
+    pub moderated_ok: Option<bool>,
+    pub prerelease: bool,
+    /// Where the `.nupkg` downloads from (NuGet feeds).
+    pub download_url: Option<String>,
+    /// Feed-reported package hash (`PackageHash`, base64) and its algorithm (NuGet v2).
+    pub package_hash: Option<(String, String)>,
+}
+
+/// Desktop package format, as `desktop.applications@1` names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Format {
+    Msi,
+    Exe,
+    /// A Debian package (apt feeds).
+    Deb,
+    /// An Android package (F-Droid feeds), for `android.applications@1`.
+    Apk,
+    /// An RPM package (rpm feeds).
+    Rpm,
+    /// A format a newer staging wrote that this one doesn't know (must-ignore): never installed,
+    /// always reviewed.
+    #[serde(other)]
+    Unknown,
+}
+
+/// What an APK must be, from the index that names it (F-Droid).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApkPlan {
+    pub version_code: i64,
+    /// SHA-256 of the signing certificate(s) the repository names, lower-case hex.
+    pub signers: Vec<String>,
+    pub min_sdk: Option<i64>,
+}
+
+/// A checksum the feed published for an installer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checksum {
+    /// `sha256`, `sha512`, `sha1` or `md5`.
+    pub algorithm: String,
+    pub hex: String,
+}
+
+impl Checksum {
+    /// Strong enough to approve on its own (PLAN.md: MD5 and SHA-1 aren't).
+    pub fn is_strong(&self) -> bool {
+        matches!(self.algorithm.as_str(), "sha256" | "sha512")
+    }
+}
+
+/// The one installer a version converts to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InstallerPlan {
+    pub format: Format,
+    /// Download from the vendor (winget, Chocolatey `Install-ChocolateyPackage`)…
+    pub url: Option<String>,
+    /// …or a file inside the `.nupkg` (Chocolatey embedded installer), as its zip path.
+    pub embedded: Option<String>,
+    pub checksum: Option<Checksum>,
+    pub architecture: Option<String>,
+    pub scope: Option<String>,
+    /// Installer technology as the source names it (`msi`, `wix`, `inno`, `nullsoft`, `burn`,
+    /// `exe`), for the console and to notice a change between versions.
+    pub installer_type: String,
+    pub install_args: Vec<String>,
+    pub msi_properties: Vec<String>,
+    pub product_code: Option<String>,
+    /// Name under Apps and features (EXE detection).
+    pub display_name: Option<String>,
+    /// Version under Apps and features, when the source says (winget `AppsAndFeaturesEntries`).
+    #[serde(default)]
+    pub display_version: Option<String>,
+    /// Android packages: version code and signer the downloaded APK must have.
+    #[serde(default)]
+    pub android: Option<ApkPlan>,
+}
+
+/// What a version resolves to: metadata, the installer plan, and why it needs a person.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Resolved {
+    pub id: String,
+    pub version: String,
+    pub name: Option<String>,
+    pub publisher: Option<String>,
+    pub description: Option<String>,
+    pub installer: Option<InstallerPlan>,
+    /// Reasons this version can't be approved automatically. Empty = convertible.
+    pub review: Vec<String>,
+    /// The Chocolatey install script, kept for the console's review and diff.
+    pub script: Option<String>,
+    /// Script steps left out of the conversion (shims, messages, checks for running programs):
+    /// informational, shown to the admin.
+    #[serde(default)]
+    pub dropped: Vec<String>,
+    /// Dependencies the package declares (`id` or `id@range`), shown to the admin.
+    pub dependencies: Vec<String>,
+    /// The package's icon (nuspec `iconUrl`, winget `Icons`), copied into the app catalog.
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    /// The app's home page (nuspec `projectUrl`, winget `PackageUrl`).
+    #[serde(default)]
+    pub project_url: Option<String>,
+    /// F-Droid's anti-features of this version (Ads, Tracking, NonFreeNet…), shown to the admin.
+    #[serde(default)]
+    pub anti_features: Vec<String>,
+    /// The app's licence, where the feed names one (F-Droid).
+    #[serde(default)]
+    pub license: Option<String>,
+}
+
+/// One configured feed, any kind.
+pub struct FeedClient {
+    pub cfg: FeedConfig,
+    pub kind: FeedKind,
+    /// Where the credential may go (`host:port`): the feed's own host (and the GitHub API host).
+    cred_hosts: Vec<String>,
+    /// The feed's host when it is a lab feed on the loopback address over plain HTTP.
+    lab_host: Option<String>,
+    authed: reqwest::Client,
+    open: reqwest::Client,
+    /// The apt index read last (apt feeds), shared by `search`, `versions` and `resolve_apt`.
+    apt_index: std::sync::Mutex<Option<std::sync::Arc<apt::Index>>>,
+    /// The F-Droid index read last (F-Droid feeds).
+    fdroid_index: std::sync::Mutex<Option<std::sync::Arc<fdroid::Index>>>,
+    /// The current credential was accepted by the feed at least once (so the previous one, kept
+    /// during a change, can be retired).
+    current_accepted: std::sync::atomic::AtomicBool,
+    /// The rpm index read last (rpm feeds).
+    rpm_index: std::sync::Mutex<Option<std::sync::Arc<rpm::Index>>>,
+}
+
+impl FeedClient {
+    pub fn new(kind: FeedKind, cfg: FeedConfig) -> FeedClient {
+        let feed = net::parse(&cfg.url);
+        let lab_host = feed
+            .as_ref()
+            .filter(|_| net::is_lab_url(&cfg.url))
+            .and_then(|u| u.host_str().map(str::to_string));
+        let mut cred_hosts: Vec<String> =
+            feed.as_ref().and_then(net::authority).into_iter().collect();
+        if kind == FeedKind::WingetGithub {
+            let api = cfg.options["api_url"]
+                .as_str()
+                .unwrap_or("https://api.github.com");
+            if let Some(h) = net::parse(api).as_ref().and_then(net::authority) {
+                cred_hosts.push(h);
+            }
+        }
+        FeedClient {
+            authed: net::credentialed_client(lab_host.clone(), &cfg.egress),
+            open: net::open_client(lab_host.clone(), &cfg.egress),
+            cfg,
+            kind,
+            current_accepted: std::sync::atomic::AtomicBool::new(false),
+            cred_hosts,
+            lab_host,
+            apt_index: std::sync::Mutex::new(None),
+            fdroid_index: std::sync::Mutex::new(None),
+            rpm_index: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Start from an apt index read earlier (staging keeps one per feed between rounds).
+    pub fn with_apt_index(self, index: Option<std::sync::Arc<apt::Index>>) -> FeedClient {
+        *self.apt_index.lock().unwrap_or_else(|e| e.into_inner()) = index;
+        self
+    }
+
+    /// The apt index: the one held when it was read less than `max_age` ago, else the
+    /// repository's current one (read again only when its signed `Release` changed).
+    pub async fn apt_index(&self, max_age: chrono::Duration) -> Result<std::sync::Arc<apt::Index>> {
+        let held = self
+            .apt_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(i) = &held {
+            if Utc::now() - i.fetched_at < max_age {
+                return Ok(i.clone());
+            }
+        }
+        let fresh = std::sync::Arc::new(apt::fetch_index(self, held.as_deref()).await?);
+        *self.apt_index.lock().unwrap_or_else(|e| e.into_inner()) = Some(fresh.clone());
+        Ok(fresh)
+    }
+
+    /// Start from an rpm index read earlier.
+    pub fn with_rpm_index(self, index: Option<std::sync::Arc<rpm::Index>>) -> FeedClient {
+        *self.rpm_index.lock().unwrap_or_else(|e| e.into_inner()) = index;
+        self
+    }
+
+    /// The rpm index: the one held when read less than `max_age` ago, else the repository's
+    /// current one (read again only when its signed `repomd.xml` changed).
+    pub async fn rpm_index(&self, max_age: chrono::Duration) -> Result<std::sync::Arc<rpm::Index>> {
+        let held = self
+            .rpm_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(i) = &held {
+            if Utc::now() - i.fetched_at < max_age {
+                return Ok(i.clone());
+            }
+        }
+        let fresh = std::sync::Arc::new(rpm::fetch_index(self, held.as_deref()).await?);
+        *self.rpm_index.lock().unwrap_or_else(|e| e.into_inner()) = Some(fresh.clone());
+        Ok(fresh)
+    }
+
+    /// Resolve an rpm version to its `.rpm`.
+    pub async fn resolve_rpm(&self, id: &str, version: &str) -> Result<Resolved> {
+        let i = self.rpm_index(chrono::Duration::minutes(10)).await?;
+        rpm::resolve(&self.cfg.url, &i, id, version)
+    }
+
+    /// Start from an F-Droid index read earlier.
+    pub fn with_fdroid_index(self, index: Option<std::sync::Arc<fdroid::Index>>) -> FeedClient {
+        *self.fdroid_index.lock().unwrap_or_else(|e| e.into_inner()) = index;
+        self
+    }
+
+    /// The F-Droid index: the one held when read less than `max_age` ago, else the
+    /// repository's current one (read again only when its signed entry names another index).
+    pub async fn fdroid_index(
+        &self,
+        max_age: chrono::Duration,
+    ) -> Result<std::sync::Arc<fdroid::Index>> {
+        let held = self
+            .fdroid_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(i) = &held {
+            if Utc::now() - i.fetched_at < max_age {
+                return Ok(i.clone());
+            }
+        }
+        let fresh = std::sync::Arc::new(fdroid::fetch_index(self, held.as_deref()).await?);
+        *self.fdroid_index.lock().unwrap_or_else(|e| e.into_inner()) = Some(fresh.clone());
+        Ok(fresh)
+    }
+
+    /// Resolve an F-Droid version to its APK for the ABI preference.
+    pub async fn resolve_fdroid(
+        &self,
+        id: &str,
+        version: &str,
+        abis: &[String],
+    ) -> Result<Resolved> {
+        let i = self.fdroid_index(chrono::Duration::minutes(10)).await?;
+        fdroid::resolve(&self.cfg.url, &i, id, version, abis)
+    }
+
+    /// Resolve an apt version to its `.deb`.
+    pub async fn resolve_apt(&self, id: &str, version: &str) -> Result<Resolved> {
+        let i = self.apt_index(chrono::Duration::minutes(10)).await?;
+        apt::resolve(&self.cfg.url, &i, id, version)
+    }
+
+    /// Whether `url` goes to a configured host (credential allowed) rather than a feed-supplied one.
+    /// Whether the feed accepted the current credential in a request of this client.
+    pub fn current_credential_accepted(&self) -> bool {
+        self.current_accepted
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn is_configured_host(&self, url: &str) -> bool {
+        net::parse(url)
+            .as_ref()
+            .and_then(net::authority)
+            .is_some_and(|h| self.cred_hosts.contains(&h))
+    }
+
+    /// The lab feed's loopback host, when this is one.
+    pub fn lab_host(&self) -> Option<&str> {
+        self.lab_host.as_deref()
+    }
+
+    /// Search the feed (console import).
+    pub async fn search(&self, query: &str, limit: usize) -> Result<Vec<FeedPackage>> {
+        self.search_page(query, 0, limit).await
+    }
+
+    /// One page of a search, or of the whole catalog when `query` is empty (the console's
+    /// package browser). Feeds that can't page (winget) answer only the first page.
+    pub async fn search_page(
+        &self,
+        query: &str,
+        skip: usize,
+        limit: usize,
+    ) -> Result<Vec<FeedPackage>> {
+        match self.kind {
+            FeedKind::NugetV2 => nuget_v2::search(self, query, skip, limit).await,
+            FeedKind::NugetV3 => nuget_v3::search(self, query, skip, limit).await,
+            FeedKind::WingetGithub if skip == 0 => winget::github_search(self, query, limit).await,
+            FeedKind::WingetRest if skip == 0 => winget::rest_search(self, query, limit).await,
+            FeedKind::WingetGithub | FeedKind::WingetRest => Ok(vec![]),
+            FeedKind::Apt => {
+                let i = self.apt_index(chrono::Duration::minutes(10)).await?;
+                Ok(apt::search(&i, query, skip, limit))
+            }
+            FeedKind::Fdroid => {
+                let i = self.fdroid_index(chrono::Duration::minutes(10)).await?;
+                Ok(fdroid::search(&i, query, skip, limit))
+            }
+            FeedKind::Rpm => {
+                let i = self.rpm_index(chrono::Duration::minutes(10)).await?;
+                Ok(rpm::search(&i, query, skip, limit))
+            }
+            FeedKind::Unknown => Err(FeedError::Parse("unknown feed kind".into())),
+        }
+    }
+
+    /// Every version the feed lists for a package, newest first.
+    pub async fn versions(&self, id: &str) -> Result<Vec<UpstreamVersion>> {
+        let mut v = match self.kind {
+            FeedKind::NugetV2 => nuget_v2::versions(self, id).await?,
+            FeedKind::NugetV3 => nuget_v3::versions(self, id).await?,
+            FeedKind::WingetGithub => winget::github_versions(self, id).await?,
+            FeedKind::WingetRest => winget::rest_versions(self, id).await?,
+            FeedKind::Apt => {
+                let i = self.apt_index(chrono::Duration::minutes(10)).await?;
+                apt::versions(&i, id)
+            }
+            FeedKind::Fdroid => {
+                let i = self.fdroid_index(chrono::Duration::minutes(10)).await?;
+                fdroid::versions(&i, id)
+            }
+            FeedKind::Rpm => {
+                let i = self.rpm_index(chrono::Duration::minutes(10)).await?;
+                // Already newest first by epoch, version and release.
+                return Ok(rpm::versions(&i, id));
+            }
+            FeedKind::Unknown => return Err(FeedError::Parse("unknown feed kind".into())),
+        };
+        v.sort_by(|a, b| version::compare(&b.version, &a.version));
+        Ok(v)
+    }
+
+    /// The publish time for one version, where it costs an extra request (winget on GitHub:
+    /// the newest commit touching the version's folder). Others return what `versions` gave.
+    pub async fn published_at(&self, id: &str, version: &str) -> Result<Option<DateTime<Utc>>> {
+        match self.kind {
+            FeedKind::WingetGithub => winget::github_published_at(self, id, version).await,
+            _ => Ok(None),
+        }
+    }
+
+    /// Resolve a winget version to its installer plan. NuGet feeds resolve from the downloaded
+    /// `.nupkg` with [`choco::convert`] instead.
+    pub async fn resolve_winget(
+        &self,
+        id: &str,
+        version: &str,
+        prefs: &winget::Prefs,
+    ) -> Result<Resolved> {
+        match self.kind {
+            FeedKind::WingetGithub => winget::github_resolve(self, id, version, prefs).await,
+            FeedKind::WingetRest => winget::rest_resolve(self, id, version, prefs).await,
+            _ => Err(FeedError::Parse("not a winget feed".into())),
+        }
+    }
+
+    /// GET under the network rules ([`net`]): a configured host gets the credential (retried once
+    /// with the previous one on 401/403) and same-host redirects only; anything else goes
+    /// without it, to public addresses only.
+    pub(crate) async fn get(&self, url: &str, accept: &str) -> Result<reqwest::Response> {
+        let parsed = net::parse(url)
+            .ok_or_else(|| FeedError::Refused(format!("not a usable URL: {url}")))?;
+        let configured = self.is_configured_host(url);
+        if !configured {
+            return self.get_open(parsed, accept).await;
+        }
+        let ok = if configured {
+            net::allowed(&parsed, self.lab_host())
+        } else {
+            net::allowed_open(&parsed, self.lab_host())
+        };
+        if !ok {
+            return Err(FeedError::Refused(format!(
+                "{url}: only https:// to public hosts"
+            )));
+        }
+        let mut tried_prev = false;
+        let mut cred = if configured {
+            self.cfg.credential.clone()
+        } else {
+            None
+        };
+        loop {
+            let client = if configured { &self.authed } else { &self.open };
+            let mut req = client.get(parsed.clone()).header("Accept", accept);
+            if let Some(c) = &cred {
+                req = self.authorize(req, c);
+            }
+            let resp = req.send().await?;
+            let st = resp.status().as_u16();
+            if (st == 401 || st == 403)
+                && configured
+                && !tried_prev
+                && self.cfg.credential_prev.is_some()
+            {
+                tried_prev = true;
+                cred = self.cfg.credential_prev.clone();
+                continue;
+            }
+            // A configured host redirecting elsewhere (a package CDN): follow it as a
+            // feed-supplied link, without the credential and under the public-address rules.
+            if configured && resp.status().is_redirection() {
+                let next = resp
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|l| l.to_str().ok())
+                    .and_then(|l| parsed.join(l).ok())
+                    .filter(|n| !self.is_configured_host(n.as_str()));
+                if let Some(next) = next {
+                    return self.get_open(next, accept).await;
+                }
+            }
+            if st == 404 {
+                return Err(FeedError::NotFound(url.into()));
+            }
+            if !(200..300).contains(&st) {
+                return Err(FeedError::Status {
+                    status: st,
+                    url: url.into(),
+                });
+            }
+            if configured && !tried_prev && cred.is_some() {
+                self.current_accepted
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            return Ok(resp);
+        }
+    }
+
+    /// GET a feed-supplied link: never with the credential, HTTPS only, public addresses only,
+    /// checked again on every redirect hop (followed here, at most 10).
+    async fn get_open(&self, mut url: reqwest::Url, accept: &str) -> Result<reqwest::Response> {
+        let lab = self.lab_host.is_some();
+        for _ in 0..=10 {
+            if !net::allowed_open(&url, self.lab_host()) {
+                return Err(FeedError::Refused(format!(
+                    "{url}: only https:// to public hosts"
+                )));
+            }
+            net::check_public_target(&url, lab)
+                .await
+                .map_err(FeedError::Refused)?;
+            let resp = self
+                .open
+                .get(url.clone())
+                .header("Accept", accept)
+                .send()
+                .await?;
+            if resp.status().is_redirection() {
+                let next = resp
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|l| l.to_str().ok())
+                    .and_then(|l| url.join(l).ok())
+                    .ok_or_else(|| {
+                        FeedError::Parse(format!("{url}: redirect without a location"))
+                    })?;
+                url = next;
+                continue;
+            }
+            let st = resp.status().as_u16();
+            if st == 404 {
+                return Err(FeedError::NotFound(url.to_string()));
+            }
+            if !(200..300).contains(&st) {
+                return Err(FeedError::Status {
+                    status: st,
+                    url: url.to_string(),
+                });
+            }
+            return Ok(resp);
+        }
+        Err(FeedError::Refused(format!("{url}: too many redirects")))
+    }
+
+    /// POST JSON to the feed's own host (winget REST search).
+    pub(crate) async fn post_json(
+        &self,
+        url: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let parsed = net::parse(url)
+            .ok_or_else(|| FeedError::Refused(format!("not a usable URL: {url}")))?;
+        if !self.is_configured_host(url) || !net::allowed(&parsed, self.lab_host()) {
+            return Err(FeedError::Refused(format!("{url}: not the feed's host")));
+        }
+        let mut req = self.authed.post(parsed).json(body);
+        if let Some(c) = &self.cfg.credential {
+            req = self.authorize(req, c);
+        }
+        let resp = req.send().await?;
+        if !resp.status().is_success() {
+            return Err(FeedError::Status {
+                status: resp.status().as_u16(),
+                url: url.into(),
+            });
+        }
+        let bytes = read_capped(resp, net::MAX_METADATA).await?;
+        serde_json::from_slice(&bytes).map_err(|e| FeedError::Parse(format!("{url}: {e}")))
+    }
+
+    /// POST a form to the feed's own host and read the answer as text (the Microsoft Update
+    /// Catalog's download dialog). No credential is sent.
+    pub(crate) async fn post_form_text(&self, url: &str, form: &[(&str, &str)]) -> Result<String> {
+        let parsed = net::parse(url)
+            .ok_or_else(|| FeedError::Refused(format!("not a usable URL: {url}")))?;
+        if !self.is_configured_host(url) || !net::allowed(&parsed, self.lab_host()) {
+            return Err(FeedError::Refused(format!("{url}: not the feed's host")));
+        }
+        let resp = self.authed.post(parsed).form(form).send().await?;
+        if !resp.status().is_success() {
+            return Err(FeedError::Status {
+                status: resp.status().as_u16(),
+                url: url.into(),
+            });
+        }
+        let bytes = read_capped(resp, net::MAX_METADATA).await?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    pub(crate) async fn get_text(&self, url: &str, accept: &str) -> Result<String> {
+        let bytes = read_capped(self.get(url, accept).await?, net::MAX_METADATA).await?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    pub(crate) async fn get_json(&self, url: &str) -> Result<serde_json::Value> {
+        let t = self.get_text(url, "application/json").await?;
+        serde_json::from_str(&t).map_err(|e| FeedError::Parse(format!("{url}: {e}")))
+    }
+
+    fn authorize(&self, req: reqwest::RequestBuilder, cred: &str) -> reqwest::RequestBuilder {
+        match self.kind {
+            // NuGet servers take the API key header for reads (Nexus, ProGet) or basic auth
+            // with the key as password (Azure Artifacts, GitHub Packages); send both.
+            FeedKind::NugetV2 | FeedKind::NugetV3 => req
+                .header("X-NuGet-ApiKey", cred)
+                .basic_auth("mydm", Some(cred)),
+            _ => req.bearer_auth(cred),
+        }
+    }
+}
+
+/// Read a response body, at most `max` bytes.
+pub(crate) async fn read_capped(mut resp: reqwest::Response, max: u64) -> Result<Vec<u8>> {
+    if resp.content_length().is_some_and(|l| l > max) {
+        return Err(FeedError::TooLarge(max));
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if out.len() as u64 + chunk.len() as u64 > max {
+            return Err(FeedError::TooLarge(max));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+/// MSI properties a feed must not set on its own: they apply transforms or patches, change the
+/// action, or point the installer at files elsewhere. A version that sets one needs review.
+pub fn risky_msi_property(prop: &str) -> bool {
+    let (name, value) = prop.split_once('=').unwrap_or((prop, ""));
+    const RISKY: &[&str] = &[
+        "TRANSFORMS",
+        "PATCH",
+        "MSIPATCHREMOVE",
+        "MSINEWINSTANCE",
+        "ACTION",
+        "ADDSOURCE",
+        "ADVERTISE",
+        "COMPANYNAME",
+        "SOURCELIST",
+        "MSIINSTANCEGUID",
+    ];
+    let v = value.to_ascii_lowercase();
+    RISKY.contains(&name.trim().to_ascii_uppercase().as_str())
+        || v.contains("\\\\")
+        || v.contains("://")
+}
+
+pub(crate) fn join(base: &str, path: &str) -> String {
+    format!(
+        "{}/{}",
+        base.trim_end_matches('/'),
+        path.trim_start_matches('/')
+    )
+}
+
+/// Percent-encode one URL path or query component.
+pub(crate) fn enc(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}

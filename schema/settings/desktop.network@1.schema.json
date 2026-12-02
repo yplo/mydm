@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.network@1",
+  "title": "Wi-Fi or wired 802.1X network (Windows and Linux)",
+  "description": "One network per setting id, in the ONC NetworkConfiguration shape that android.wifi@1 uses, so the same network can be described once for every platform. Wi-Fi: open, WPA2 or WPA3 personal, WPA2/WPA3 enterprise (PEAP or EAP-TTLS with a user name and password). Wired: 802.1X with the same EAP methods. Linux: a NetworkManager connection; Windows: a Wi-Fi profile for all users (personal networks; enterprise and wired 802.1X on Windows are planned).",
+  "x-category": "Network",
+  "x-platforms": [
+    "windows",
+    "linux"
+  ],
+  "x-impact": "Adds a saved network the device joins on its own; removing the setting removes it. A wrong password or CA certificate stops the device from joining: test on a few devices first. Passwords travel inside the signed policy over TLS and are visible to policy authors. Devices without Wi-Fi, or Linux without NetworkManager, report \"unsupported\".",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android; use android.wifi@1"
+  },
+  "type": "object",
+  "required": [
+    "Type"
+  ],
+  "properties": {
+    "Name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9 ._()-]{1,64}$",
+      "title": "Display name",
+      "description": "The connection's name on the device, e.g. \"Office Wi-Fi\"."
+    },
+    "Type": {
+      "type": "string",
+      "enum": [
+        "WiFi",
+        "Ethernet"
+      ],
+      "title": "Network type",
+      "x-enum-descriptions": {
+        "WiFi": "Wi-Fi",
+        "Ethernet": "Wired network with 802.1X"
+      }
+    },
+    "WiFi": {
+      "type": "object",
+      "title": "Wi-Fi",
+      "required": [
+        "SSID",
+        "Security"
+      ],
+      "properties": {
+        "SSID": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[^\\r\\n\\u0000]+$",
+          "title": "Network name (SSID)"
+        },
+        "HiddenSSID": {
+          "type": "boolean",
+          "default": false,
+          "title": "Hidden network"
+        },
+        "AutoConnect": {
+          "type": "boolean",
+          "default": true,
+          "title": "Connect automatically"
+        },
+        "Security": {
+          "type": "string",
+          "enum": [
+            "None",
+            "WPA-PSK",
+            "WPA3-PSK",
+            "WPA-EAP"
+          ],
+          "title": "Security",
+          "x-enum-descriptions": {
+            "None": "Open network",
+            "WPA-PSK": "WPA2 personal (password)",
+            "WPA3-PSK": "WPA3 personal (password)",
+            "WPA-EAP": "WPA2/WPA3 enterprise (802.1X)"
+          }
+        },
+        "Passphrase": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 63,
+          "pattern": "^[^\\r\\n\\u0000]+$",
+          "title": "Password",
+          "description": "For personal networks. Stored in the signed policy; visible to policy authors."
+        }
+      }
+    },
+    "EAP": {
+      "type": "object",
+      "title": "802.1X (enterprise Wi-Fi or wired)",
+      "required": [
+        "Outer"
+      ],
+      "properties": {
+        "Outer": {
+          "type": "string",
+          "enum": [
+            "PEAP",
+            "EAP-TTLS"
+          ],
+          "title": "EAP method",
+          "x-enum-descriptions": {
+            "PEAP": "PEAP (usual with Windows NPS and most RADIUS servers)",
+            "EAP-TTLS": "EAP-TTLS"
+          }
+        },
+        "Inner": {
+          "type": "string",
+          "enum": [
+            "MSCHAPv2",
+            "PAP"
+          ],
+          "default": "MSCHAPv2",
+          "title": "Inner method",
+          "x-enum-descriptions": {
+            "MSCHAPv2": "MSCHAPv2",
+            "PAP": "PAP (EAP-TTLS only)"
+          }
+        },
+        "Identity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\r\\n\\u0000]+$",
+          "title": "User name"
+        },
+        "Password": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\r\\n\\u0000]+$",
+          "title": "Password",
+          "description": "Stored in the signed policy; visible to policy authors."
+        },
+        "AnonymousIdentity": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[^\\r\\n\\u0000]*$",
+          "title": "Outer (anonymous) identity"
+        },
+        "ServerCAPEMs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "minLength": 100,
+            "maxLength": 16384,
+            "pattern": "^[A-Za-z0-9+/=\\s]+$"
+          },
+          "title": "RADIUS server CA",
+          "description": "The CA certificate(s) that issued the RADIUS server's certificate, base64 DER as in ONC. Required: without it any server could collect the password."
+        },
+        "DomainSuffixMatch": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9.-]{1,253}$",
+          "title": "RADIUS server name",
+          "description": "The RADIUS server certificate's host name (or a suffix of it), e.g. radius.example.com."
+        }
+      }
+    }
+  }
+}

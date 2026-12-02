@@ -1,0 +1,146 @@
+//! Append-only audit log with a per-tenant hash chain (PLAN.md, Security design).
+
+use chrono::{DateTime, DurationRound, SecondsFormat, TimeDelta, Utc};
+use mdm_core::{inventory::canonicalize, secrets::sha256_hex};
+use serde::Serialize;
+use serde_json::{json, Value};
+use sqlx::{FromRow, PgConnection, PgPool};
+use uuid::Uuid;
+
+/// Advisory lock key that serialises appends so the chain never forks.
+const AUDIT_LOCK_KEY: i64 = 0x6d64_6d5f_6175_6474; // "mdm_audt"
+
+/// Hash scheme for new entries. To roll it, add a new arm in `entry_hash`,
+/// bump this, and old entries still verify under their own version.
+pub const CURRENT_HASH_VERSION: i16 = 1;
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct AuditEntry {
+    pub id: i64,
+    pub hash_version: i16,
+    pub tenant_id: Uuid,
+    pub at: DateTime<Utc>,
+    pub actor: String,
+    pub action: String,
+    pub target: String,
+    pub detail: Value,
+    pub prev_hash: Option<String>,
+    pub hash: String,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn entry_hash(
+    version: i16,
+    tenant_id: Uuid,
+    at: DateTime<Utc>,
+    actor: &str,
+    action: &str,
+    target: &str,
+    detail: &Value,
+    prev_hash: Option<&str>,
+) -> String {
+    let entry = json!({
+        "v": version,
+        "tenant_id": tenant_id,
+        "at": at.to_rfc3339_opts(SecondsFormat::Micros, true),
+        "actor": actor,
+        "action": action,
+        "target": target,
+        "detail": canonicalize(detail),
+        "prev_hash": prev_hash,
+    });
+    match version {
+        1 => sha256_hex(&serde_json::to_vec(&canonicalize(&entry)).expect("JSON serialises")),
+        _ => String::new(), // unknown version never verifies
+    }
+}
+
+/// Append an entry inside the caller's transaction, so the audit row commits
+/// or rolls back together with the change it records.
+pub async fn append(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    actor: &str,
+    action: &str,
+    target: &str,
+    detail: Value,
+) -> sqlx::Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(AUDIT_LOCK_KEY)
+        .execute(&mut *conn)
+        .await?;
+    let prev_hash: Option<String> = sqlx::query_scalar(
+        "SELECT hash FROM audit_log WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    // PostgreSQL keeps microseconds; truncate so a later check recomputes the same hash.
+    let at = Utc::now()
+        .duration_trunc(TimeDelta::microseconds(1))
+        .expect("valid timestamp");
+    let hash = entry_hash(
+        CURRENT_HASH_VERSION,
+        tenant_id,
+        at,
+        actor,
+        action,
+        target,
+        &detail,
+        prev_hash.as_deref(),
+    );
+    sqlx::query(
+        "INSERT INTO audit_log (hash_version, tenant_id, at, actor, action, target, detail, prev_hash, hash)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+    )
+    .bind(CURRENT_HASH_VERSION)
+    .bind(tenant_id)
+    .bind(at)
+    .bind(actor)
+    .bind(action)
+    .bind(target)
+    .bind(&detail)
+    .bind(prev_hash)
+    .bind(hash)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn list(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<AuditEntry>> {
+    sqlx::query_as("SELECT * FROM audit_log WHERE tenant_id = $1 ORDER BY id")
+        .bind(tenant_id)
+        .fetch_all(pool)
+        .await
+}
+
+/// Recompute the chain. Returns the id of the first bad entry, if any.
+pub async fn verify_chain(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Option<i64>> {
+    let mut prev: Option<String> = None;
+    for e in list(pool, tenant_id).await? {
+        let expected = entry_hash(
+            e.hash_version,
+            e.tenant_id,
+            e.at,
+            &e.actor,
+            &e.action,
+            &e.target,
+            &e.detail,
+            prev.as_deref(),
+        );
+        if e.prev_hash != prev || e.hash != expected {
+            return Ok(Some(e.id));
+        }
+        prev = Some(e.hash);
+    }
+    Ok(None)
+}
+
+/// Newest entries first, for the console's audit view.
+pub async fn recent(pool: &PgPool, tenant_id: Uuid, limit: i64) -> sqlx::Result<Vec<AuditEntry>> {
+    sqlx::query_as("SELECT * FROM audit_log WHERE tenant_id = $1 ORDER BY id DESC LIMIT $2")
+        .bind(tenant_id)
+        .bind(limit)
+        .fetch_all(pool)
+        .await
+}

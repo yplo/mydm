@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MSI for the Windows agent, built on Linux with msitools' wixl (build-msi.sh): the server side
+     never needs Windows (AGENTS.md). Installs C:\Program Files\MyDM\mdm-agent.exe and the MyDMAgent
+     service (LocalSystem, automatic). Enrollment is a separate step (mdm-agent enroll), run by
+     /mdm/install.ps1 after msiexec. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="MyDM Agent" Language="1033" Version="$(var.Version)" Manufacturer="MyDM"
+           UpgradeCode="7D0B6F0E-3B0A-4F7E-9C51-2D4A8F1E6A10">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             Description="MyDM device management agent" />
+    <MajorUpgrade DowngradeErrorMessage="A newer MyDM Agent is already installed." />
+    <Media Id="1" Cabinet="agent.cab" EmbedCab="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramMenuFolder" />
+      <Directory Id="$(var.ProgramFilesDir)">
+        <Directory Id="INSTALLDIR" Name="MyDM">
+          <Component Id="Agent" Guid="3E6C1C2A-9F44-4C0B-8B0E-5A1D2F7C9B31" Win64="$(var.Win64)">
+            <File Id="AgentExe" Name="mdm-agent.exe" Source="$(var.Exe)" KeyPath="yes" />
+            <ServiceInstall Id="AgentService" Name="MyDMAgent" DisplayName="MyDM Agent"
+                            Description="Applies MyDM device policies and runs signed commands."
+                            Type="ownProcess" Start="auto" ErrorControl="normal" Arguments="service" />
+            <ServiceControl Id="AgentServiceControl" Name="MyDMAgent" Start="install" Stop="both"
+                            Remove="uninstall" Wait="yes" />
+          </Component>
+          <!-- tray-begin: the tray runs as each signed-in user (no admin rights), started at sign-in.
+               build-msi.sh drops these lines when there is no mdm-tray.exe. -->
+          <Component Id="Tray" Guid="8B2D4E61-7C3A-4F19-A6D2-0E5B9C4F7A23" Win64="$(var.Win64)">
+            <File Id="TrayExe" Name="mdm-tray.exe" Source="$(var.Tray)" KeyPath="yes">
+              <!-- "MyDM" in the Start menu: the device status dialog (also when the tray is hidden). -->
+              <Shortcut Id="TrayStartMenu" Directory="ProgramMenuFolder" Name="MyDM"
+                        Description="This device's management status, settings and app store"
+                        Arguments="--details" WorkingDirectory="INSTALLDIR" Advertise="no" />
+            </File>
+            <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                           Name="MyDM Tray" Type="string" Value="&quot;[INSTALLDIR]mdm-tray.exe&quot;" />
+          </Component>
+          <!-- tray-end -->
+          <!-- credprov-begin: the Ask IT tile for the administrator prompt. Only the file: the agent
+               registers it while desktop.temporary_admin@1 uac_tile is on, and removes it with the
+               setting. build-msi.sh drops these lines when there is no mdm-credprov.dll. -->
+          <Component Id="CredProv" Guid="5F0C7B2E-61A4-4D8E-9C3B-27E4A9D1F608" Win64="$(var.Win64)">
+            <File Id="CredProvDll" Name="mdm-credprov.dll" Source="$(var.CredProv)" KeyPath="yes" />
+          </Component>
+          <!-- credprov-end -->
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Level="1">
+      <ComponentRef Id="Agent" />
+      <!-- tray-begin -->
+      <ComponentRef Id="Tray" />
+      <!-- tray-end -->
+      <!-- credprov-begin -->
+      <ComponentRef Id="CredProv" />
+      <!-- credprov-end -->
+    </Feature>
+  </Product>
+</Wix>

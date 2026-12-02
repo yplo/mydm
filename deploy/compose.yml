@@ -1,0 +1,63 @@
+# Single-host deployment: the mdm container and PostgreSQL 17 (PLAN.md, "Server deployment (Docker)").
+# Interim until mdm-gateway terminates TLS: put a TLS proxy in front of 8080/8081, or use plain HTTP
+# only on a lab network. Secrets come from an env file that is not committed:
+#   MDM_KEK=kek-1:<base64url 32 bytes>   MDM_ADMIN_TOKENS=<32+ chars>   MDM_PUBLIC_URL=https://mdm.lan
+#   MDM_STAGING_DB_PASSWORD=<16+ chars> (with MDM_STAGING=connected)
+#   podman compose -f deploy/compose.yml --env-file deploy/mdm.env up -d
+services:
+  db:
+    image: docker.io/library/postgres:17
+    environment:
+      POSTGRES_USER: mdm
+      POSTGRES_PASSWORD: ${MDM_DB_PASSWORD:?set MDM_DB_PASSWORD}
+      POSTGRES_DB: mdm
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "mdm"]
+      interval: 10s
+    restart: unless-stopped
+  mdm:
+    image: mydm/mdm:${MDM_VERSION:-dev}
+    build:
+      context: ..
+      dockerfile: deploy/Containerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MDM_DATABASE_URL: postgres://mdm:${MDM_DB_PASSWORD}@db:5432/mdm
+      MDM_KEK: ${MDM_KEK:?set MDM_KEK}
+      MDM_ADMIN_TOKENS: ${MDM_ADMIN_TOKENS:?set MDM_ADMIN_TOKENS}
+      MDM_PUBLIC_URL: ${MDM_PUBLIC_URL:-}
+      MDM_BOOTSTRAP_URL: ${MDM_BOOTSTRAP_URL:-}
+      MDM_CA_SHA256: ${MDM_CA_SHA256:-}
+      # connected: also run mdm-staging (polls app feeds; needs internet access from this host)
+      MDM_STAGING: ${MDM_STAGING:-off}
+      # Its own restricted database login (16+ characters; recommended with MDM_STAGING=connected):
+      # mdm-api creates the role mdm_staging with this password after migrating, and mdm-staging
+      # connects as it instead of as the schema owner. Change it by restarting with a new value.
+      MDM_STAGING_DB_PASSWORD: ${MDM_STAGING_DB_PASSWORD:-}
+      # Feed-credential key (mdm-staging --new-feed-key feed-1): public half for mdm-api,
+      # private half for mdm-staging. On a separate staging host, set only MDM_FEED_KEYS there.
+      MDM_FEED_SEAL_KEY: ${MDM_FEED_SEAL_KEY:-}
+      MDM_FEED_KEYS: ${MDM_FEED_KEYS:-}
+      # Internet access through a proxy for mdm-staging (see server/README.md).
+      MDM_PROXY: ${MDM_PROXY:-}
+      MDM_NO_PROXY: ${MDM_NO_PROXY:-}
+      MDM_PROXY_USER: ${MDM_PROXY_USER:-}
+      MDM_PROXY_PASSWORD: ${MDM_PROXY_PASSWORD:-}
+      # Names on the server TLS certificate (device HTTPS and MQTT), issued from the server TLS CA.
+      MDM_TLS_NAMES: ${MDM_TLS_NAMES:-}
+      MDM_DEVICE_TLS_LISTEN: ${MDM_DEVICE_TLS_LISTEN:-0.0.0.0:8443}
+    ports:
+      - "8080:8080"
+      - "8081:8081"
+      - "8883:8883"
+      - "8443:8443"
+    volumes:
+      - mdmdata:/var/lib/mdm
+    restart: unless-stopped
+volumes:
+  pgdata:
+  mdmdata:

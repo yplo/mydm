@@ -1,0 +1,17 @@
+[package]
+name = "mdm-wsus"
+description = "Read Microsoft's offline update catalog (wsusscn2.cab) on the Linux server, pure Rust"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+cab.workspace = true
+lzxd.workspace = true
+quick-xml.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+sha1.workspace = true
+base64.workspace = true
+serde_json.workspace = true
+chrono.workspace = true

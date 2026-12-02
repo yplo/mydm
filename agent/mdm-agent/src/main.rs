@@ -1,0 +1,628 @@
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use mdm_agent::{agent, net, plugins, state, sys::OsSys};
+use std::process::ExitCode;
+
+#[derive(Parser)]
+#[command(
+    name = "mdm-agent",
+    version = mdm_agent::net::AGENT_VERSION,
+    about = "MyDM agent for Windows and Linux"
+)]
+struct Cli {
+    /// State directory (default %ProgramData%\MDM or /var/lib/mdm; or MDM_AGENT_DIR).
+    #[arg(long, global = true)]
+    dir: Option<std::path::PathBuf>,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Enroll this device (normally run by the one-line install script).
+    Enroll {
+        #[arg(long)]
+        server: String,
+        /// Enrollment token. Passed as an argument, never in a URL.
+        #[arg(long)]
+        token: String,
+        /// SHA-256 of the tenant root CA the server must chain to.
+        #[arg(long = "ca-sha256")]
+        ca_sha256: Option<String>,
+        /// What the install script detected, recorded with the enrollment.
+        #[arg(long)]
+        detected: Option<String>,
+        /// Replace an existing enrollment.
+        #[arg(long)]
+        reenroll: bool,
+        /// Lab only: allow a plain http:// server.
+        #[arg(long, hide = true)]
+        allow_http: bool,
+    },
+    /// Run as the service: sync at the poll interval, retry with backoff.
+    Run,
+    /// Run one sync round now and print what it did.
+    Sync,
+    /// Check for a signed agent update now (otherwise hourly) and run a sync round.
+    Update,
+    /// Show enrollment and the last sync.
+    Status,
+    /// Print the inventory this device would report, as JSON (read-only, nothing is sent).
+    Inventory {
+        /// Only this section, e.g. `containers`.
+        section: Option<String>,
+    },
+    /// Audit this device against a compliance profile file (nothing changes). Exits 2 when the
+    /// device is not compliant.
+    Compliance {
+        /// Profile JSON (`compliance_profile@1` draft: id, version, name, rules, tailoring).
+        profile: std::path::PathBuf,
+        /// Print the report as JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Undo the security settings a "keep settings" unenroll left on this device, putting back
+    /// the values found before the MDM changed them (administrators and root; works offline).
+    RestoreSettings {
+        /// Only list what would be undone.
+        #[arg(long)]
+        list: bool,
+    },
+    /// Linux kiosk: the offline unlock console on tty6 (run by `mydm-kiosk-unlock.service`): shows
+    /// the device ID and a challenge and takes the code IT reads back. Nothing else.
+    #[command(hide = true)]
+    KioskUnlock,
+    /// Install (or repair) and start the system service.
+    InstallService,
+    /// Stop and remove the system service.
+    UninstallService,
+    /// Network install, inside Windows PE: partition disk 0, apply Windows from the MDM and stage
+    /// the first-boot enrollment (started by the MDM's boot menu, not by hand).
+    #[command(hide = true)]
+    PeInstall {
+        /// The install session's URL, `http://<mdm>/boot/v1/s/<key>`.
+        #[arg(long)]
+        session_url: String,
+    },
+    /// Windows service entry point (the service's command line).
+    #[command(hide = true)]
+    Service,
+    /// Temporary admin rights for the signed-in user (asks the running service).
+    Admin {
+        #[command(subcommand)]
+        cmd: AdminCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum AdminCmd {
+    /// What you may ask for, and your current request.
+    Status,
+    /// Ask for admin rights for a while.
+    Request {
+        /// How long, in minutes (default: what your IT department set).
+        #[arg(long)]
+        minutes: Option<u32>,
+        /// Why you need them.
+        #[arg(long)]
+        reason: Option<String>,
+        /// Seconds to wait for an approval (0: don't wait). Without one in this time the request
+        /// stays queued, and the rights are granted by themselves when it is approved.
+        #[arg(long, default_value_t = 60)]
+        wait: u64,
+    },
+    /// Linux: run a command with sudo, asking for admin rights first when you have none. Without
+    /// an approval within the wait, the command is queued with the request and runs as root by
+    /// itself once an admin approves (if your IT department allows queued commands).
+    Sudo {
+        #[arg(long)]
+        minutes: Option<u32>,
+        #[arg(long)]
+        reason: Option<String>,
+        #[arg(long, default_value_t = 60)]
+        wait: u64,
+        /// Started by the sudo wrapper: fall back to the real sudo whenever MyDM can't help.
+        #[arg(long, hide = true)]
+        from_wrapper: bool,
+        /// The command and its arguments, after `--`.
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+    /// Withdraw your request, or give the rights back now.
+    End,
+    /// Every request and grant on this device (administrators and root only).
+    List,
+}
+
+/// `mdm-agent admin sudo -- <command>`: sudo at once when the rights are there; otherwise ask,
+/// wait, and run it with sudo if approved in time, or queue it with the request.
+/// The real sudo (never a wrapper earlier on the PATH), replacing this process.
+fn exec_real_sudo(command: &[String]) -> Result<()> {
+    let real = ["/usr/bin/sudo", "/bin/sudo"]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists())
+        .unwrap_or("/usr/bin/sudo");
+    let status = std::process::Command::new(real)
+        .args(command)
+        .status()
+        .map_err(|e| anyhow::anyhow!("starting {real}: {e}"))?;
+    std::process::exit(status.code().unwrap_or(1));
+}
+
+fn admin_sudo(
+    c: &mut mdm_ui_core::Client,
+    minutes: Option<u32>,
+    mut reason: Option<String>,
+    wait: u64,
+    from_wrapper: bool,
+    command: Vec<String>,
+) -> Result<()> {
+    use mdm_core::admin_access::GrantState;
+    if !cfg!(unix) {
+        anyhow::bail!(
+            "`admin sudo` is for Linux; on Windows use `admin request` and Run as administrator"
+        );
+    }
+    let run_sudo = |command: &[String]| exec_real_sudo(command);
+    let mut a = match c.admin_status() {
+        Ok(a) => a,
+        Err(_) if from_wrapper => return run_sudo(&command),
+        Err(e) => return Err(e),
+    };
+    let state = a.current.as_ref().map(|r| r.state);
+    if a.already_admin || state == Some(GrantState::Granted) {
+        return run_sudo(&command);
+    }
+    // From the wrapper, only step in when the user may actually ask; otherwise sudo behaves as
+    // it always does (its own password prompt or refusal).
+    if from_wrapper && !a.available && state != Some(GrantState::Requested) {
+        return run_sudo(&command);
+    }
+    if state != Some(GrantState::Requested) {
+        if reason.is_none() && a.require_reason {
+            use std::io::IsTerminal;
+            if std::io::stdin().is_terminal() {
+                eprintln!(
+                    "MyDM: you need admin rights for `{}`.",
+                    mdm_core::admin_access::display_argv(&command)
+                );
+                eprint!("Why do you need them? ");
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line)?;
+                reason = Some(line.trim().to_string()).filter(|r| !r.is_empty());
+            }
+        }
+        a = c.admin_request(minutes, reason)?;
+    }
+    a = wait_for_decision(c, a, wait)?;
+    match a.current.as_ref().map(|r| r.state) {
+        Some(GrantState::Granted) => run_sudo(&command),
+        Some(GrantState::Requested) => {
+            let cwd = std::env::current_dir()
+                .ok()
+                .map(|d| d.to_string_lossy().to_string());
+            let a = c.admin_queue(command, cwd)?;
+            if let Some(q) = a.current.as_ref().and_then(|r| r.command.as_ref()) {
+                println!(
+                    "Queued: `{}` runs as root once your request is approved. The tray app tells \
+                     you when it has run; `mdm-agent admin status` shows its result.",
+                    mdm_core::admin_access::display_argv(&q.argv)
+                );
+            }
+            Ok(())
+        }
+        _ => {
+            print_admin(&a);
+            anyhow::bail!("not granted")
+        }
+    }
+}
+
+/// After a request: wait up to `secs` for a decision, then say what happened. A request still
+/// open then stays queued; the agent grants it when an admin approves (signed `grant_admin`).
+fn wait_for_decision(
+    c: &mut mdm_ui_core::Client,
+    mut a: mdm_core::local::AdminAccess,
+    secs: u64,
+) -> Result<mdm_core::local::AdminAccess> {
+    use mdm_core::admin_access::GrantState;
+    let waiting = |a: &mdm_core::local::AdminAccess| {
+        a.current
+            .as_ref()
+            .is_some_and(|r| r.state == GrantState::Requested)
+    };
+    if !waiting(&a) || secs == 0 {
+        return Ok(a);
+    }
+    eprintln!("Asked your IT department; waiting up to {secs} seconds for an answer…");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    while waiting(&a) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        a = c.admin_status()?;
+    }
+    if waiting(&a) {
+        eprintln!(
+            "No answer yet: your request stays queued. When it is approved you get the rights \
+             automatically (the tray app tells you); `mdm-agent admin status` shows where it is."
+        );
+    }
+    Ok(a)
+}
+
+fn print_admin(a: &mdm_core::local::AdminAccess) {
+    if let Some(n) = &a.account {
+        println!("account:   {n}");
+    }
+    match &a.current {
+        Some(c) => {
+            println!("request:   {} ({} minutes)", c.state.as_str(), c.minutes);
+            if let Some(r) = &c.reason {
+                println!("reason:    {r}");
+            }
+            if let Some(x) = c.expires_at {
+                if c.state == mdm_core::admin_access::GrantState::Granted {
+                    println!(
+                        "until:     {}",
+                        x.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M")
+                    );
+                }
+            }
+            if let Some(d) = &c.detail {
+                println!("note:      {d}");
+            }
+            if let Some(q) = &c.command {
+                println!(
+                    "command:   {} ({}{})",
+                    mdm_core::admin_access::display_argv(&q.argv),
+                    q.state.as_str(),
+                    q.exit_code
+                        .map(|x| format!(", exit {x}"))
+                        .unwrap_or_default()
+                );
+                if let Some(t) = &q.output_tail {
+                    for l in t
+                        .lines()
+                        .rev()
+                        .take(5)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                    {
+                        println!("           {l}");
+                    }
+                }
+            }
+        }
+        None => println!("request:   none"),
+    }
+    if a.available {
+        println!(
+            "you can ask for up to {} minutes{}{}",
+            a.max_minutes,
+            if a.require_reason {
+                ", with a reason"
+            } else {
+                ""
+            },
+            if a.auto_approve {
+                format!(
+                    "; up to {} minutes are granted at once",
+                    a.auto_approve_max_minutes
+                )
+            } else {
+                String::new()
+            }
+        );
+    } else if let Some(r) = &a.unavailable_reason {
+        println!("not available: {r}");
+    }
+}
+
+fn main() -> ExitCode {
+    let service = std::env::args().nth(1).as_deref() == Some("service");
+    let filter =
+        || tracing_subscriber::EnvFilter::try_from_env("MDM_LOG").unwrap_or_else(|_| "info".into());
+    if service {
+        // A Windows service has no console: log to agent.log in the state directory.
+        let dir = state::default_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        match std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("agent.log"))
+        {
+            Ok(f) => tracing_subscriber::fmt()
+                .with_env_filter(filter())
+                .with_ansi(false)
+                .with_writer(std::sync::Mutex::new(f))
+                .init(),
+            Err(_) => tracing_subscriber::fmt().with_env_filter(filter()).init(),
+        }
+    } else {
+        tracing_subscriber::fmt()
+            .with_env_filter(filter())
+            .with_writer(std::io::stderr)
+            .init();
+    }
+    net::install_crypto();
+    if service {
+        #[cfg(windows)]
+        return match mdm_agent::service::run_as_service() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("mdm-agent: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+    match rt.block_on(main_inner()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("mdm-agent: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn main_inner() -> Result<()> {
+    let cli = Cli::parse();
+    // Plugins that keep files of their own (kiosk pause, sign-in accounts) find the state
+    // directory through state::default_dir(): make --dir count for them too.
+    if let Some(d) = &cli.dir {
+        std::env::set_var("MDM_AGENT_DIR", d);
+    }
+    let store = state::Store::new(cli.dir.unwrap_or_else(state::default_dir));
+    let sys = OsSys::new();
+    match cli.cmd {
+        Cmd::PeInstall { session_url } => {
+            mdm_agent::pe::install(&session_url).await?;
+        }
+        Cmd::Enroll {
+            server,
+            token,
+            ca_sha256,
+            detected,
+            reenroll,
+            allow_http,
+        } => {
+            let st = agent::enroll(
+                &store,
+                &sys,
+                agent::EnrollArgs {
+                    server,
+                    token,
+                    ca_sha256,
+                    detected,
+                    allow_http,
+                    reenroll,
+                },
+            )
+            .await?;
+            println!(
+                "enrolled as device {} ({})",
+                st.device_id,
+                if st.cert_chain.is_empty() {
+                    "credential login"
+                } else {
+                    "certificate login"
+                }
+            );
+            // First round right away so the policy applies before the service starts.
+            match agent::round(&store, &sys, &plugins::all()).await {
+                Ok(r) => println!("first sync: {} settings", r.settings.len()),
+                Err(e) => println!("first sync failed ({e:#}); the service will retry"),
+            }
+        }
+        Cmd::Run => agent::run(&store, &sys).await?,
+        Cmd::Sync | Cmd::Update => {
+            if matches!(cli.cmd, Cmd::Update) {
+                let _lock = store.lock()?;
+                if let Some(mut st) = store.load()? {
+                    st.update.checked_at = None;
+                    store.save(&st)?;
+                }
+            }
+            let plugins = plugins::all();
+            let r = match agent::round(&store, &sys, &plugins).await {
+                Ok(r) => r,
+                Err(e) => {
+                    println!("sync failed ({e:#}); enforcing the held policy offline");
+                    for s in agent::enforce_offline(&store, &sys, &plugins)? {
+                        println!(
+                            "{} [{}]: {:?}{}",
+                            s.setting_type,
+                            s.id,
+                            s.state,
+                            s.detail
+                                .as_ref()
+                                .map(|d| format!(" ({d})"))
+                                .unwrap_or_default()
+                        );
+                    }
+                    return Err(e);
+                }
+            };
+            println!("not modified: {}", r.not_modified);
+            for (t, s) in &r.commands_run {
+                println!("command {} -> {}", t.as_str(), s.as_str());
+            }
+            for s in &r.settings {
+                println!(
+                    "{} [{}]: {:?}{}",
+                    s.setting_type,
+                    s.id,
+                    s.state,
+                    s.detail
+                        .as_ref()
+                        .map(|d| format!(" ({d})"))
+                        .unwrap_or_default()
+                );
+            }
+            for p in &r.problems {
+                println!("problem: {p}");
+            }
+            if r.unenrolled {
+                println!("unenrolled");
+            }
+        }
+        Cmd::RestoreSettings { list } => {
+            let _lock = store.lock()?;
+            let Some(f) = mdm_agent::kept::load(&store.dir)? else {
+                println!("no kept settings on this device");
+                return Ok(());
+            };
+            for g in f.generations.iter().rev() {
+                println!(
+                    "kept at unenroll on {} (device {}):",
+                    g.kept_at
+                        .with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d %H:%M"),
+                    g.device_id
+                );
+                for k in g.records.keys() {
+                    println!("  {k}");
+                }
+            }
+            if list {
+                return Ok(());
+            }
+            let (undone, errors) = mdm_agent::kept::restore(&store.dir, &plugins::all(), &sys)?;
+            println!("restored {} setting(s)", undone.len());
+            if !errors.is_empty() {
+                for e in &errors {
+                    eprintln!("could not undo {e}");
+                }
+                anyhow::bail!("some settings could not be undone; run restore-settings again");
+            }
+        }
+        Cmd::InstallService => {
+            mdm_agent::service::install()?;
+            println!("service installed and started");
+        }
+        Cmd::UninstallService => {
+            mdm_agent::service::uninstall()?;
+            println!("service removed");
+        }
+        Cmd::Admin { cmd } => {
+            if let AdminCmd::List = cmd {
+                let _ = &sys;
+                for i in mdm_agent::admin_access::summary(&store.dir) {
+                    println!(
+                        "{}  {:<28} {:<10} {:>5} min  {}",
+                        i.requested_at.format("%Y-%m-%d %H:%M"),
+                        i.account.name,
+                        i.state.as_str(),
+                        i.minutes,
+                        i.reason.unwrap_or_default()
+                    );
+                }
+                return Ok(());
+            }
+            if let AdminCmd::Sudo {
+                minutes,
+                reason,
+                wait,
+                from_wrapper,
+                command,
+            } = cmd
+            {
+                let c = mdm_ui_core::Client::connect();
+                return match c {
+                    Ok(mut c) => admin_sudo(&mut c, minutes, reason, wait, from_wrapper, command),
+                    Err(_) if from_wrapper => exec_real_sudo(&command),
+                    Err(e) => Err(e),
+                };
+            }
+            let mut c = mdm_ui_core::Client::connect()?;
+            let a = match cmd {
+                AdminCmd::Status => c.admin_status()?,
+                AdminCmd::Request {
+                    minutes,
+                    reason,
+                    wait,
+                } => {
+                    let a = c.admin_request(minutes, reason)?;
+                    wait_for_decision(&mut c, a, wait)?
+                }
+                AdminCmd::End => c.admin_end()?,
+                AdminCmd::Sudo { .. } => unreachable!(),
+                AdminCmd::List => unreachable!(),
+            };
+            print_admin(&a);
+            if let Some(cur) = &a.current {
+                if cur.state == mdm_core::admin_access::GrantState::Granted && cfg!(windows) {
+                    println!("Use \"Run as administrator\" and enter your own password, or sign out and in again.");
+                }
+            }
+        }
+        Cmd::KioskUnlock => mdm_agent::signin::unlock_console()?,
+        Cmd::Inventory { section } => {
+            let mut inv = mdm_agent::inventory::collect(&sys);
+            if let Some(name) = section {
+                inv.retain(|k, _| *k == name);
+                anyhow::ensure!(!inv.is_empty(), "no inventory section `{name}`");
+            }
+            println!("{}", serde_json::to_string_pretty(&inv)?);
+        }
+        Cmd::Compliance { profile, json } => {
+            let text = std::fs::read_to_string(&profile)
+                .map_err(|e| anyhow::anyhow!("{}: {e}", profile.display()))?;
+            let profile: mdm_core::compliance::Profile = serde_json::from_str(&text)?;
+            let report = mdm_agent::compliance::audit(&sys, &profile)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print!("{}", mdm_agent::compliance::render(&profile, &report));
+            }
+            if report.state == mdm_core::compliance::ProfileState::NonCompliant {
+                std::process::exit(2);
+            }
+        }
+        Cmd::Service => {
+            anyhow::bail!("`service` is only for the Windows service manager; use `run`")
+        }
+        Cmd::Status => match store.load()? {
+            None => {
+                println!("not enrolled");
+                if let Ok(Some(f)) = mdm_agent::kept::load(&store.dir) {
+                    let n: usize = f.generations.iter().map(|g| g.records.len()).sum();
+                    println!(
+                        "{n} security setting(s) kept from an earlier unenroll; `mdm-agent restore-settings` undoes them"
+                    );
+                }
+            }
+            Some(st) => {
+                println!("server:       {}", st.server);
+                println!("device:       {}", st.device_id);
+                println!("tenant:       {}", st.tenant_id);
+                println!(
+                    "login:        {}",
+                    if st.cert_chain.is_empty() {
+                        "credential"
+                    } else {
+                        "certificate"
+                    }
+                );
+                println!("key manifest: v{}", st.trust.manifest_version());
+                println!("groups:       {}", st.group_manifests.len());
+                println!("policies:     {}", st.policies.len());
+                println!(
+                    "merged hash:  {}",
+                    st.merged_sha256.as_deref().unwrap_or("-")
+                );
+                println!("poll:         {} s", st.poll_interval_secs);
+                println!(
+                    "last sync:    {}",
+                    st.last_sync
+                        .map(|t| t.to_rfc3339())
+                        .unwrap_or_else(|| "never".into())
+                );
+                if let Some(e) = st.last_error {
+                    println!("last error:   {e}");
+                }
+            }
+        },
+    }
+    Ok(())
+}

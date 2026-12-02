@@ -1,0 +1,10 @@
+# Dev PC build limits (AGENTS.md "Build limits"): several threads share 8 cores.
+# kas build yocto/kas/mydm-qemux86-64.yml:yocto/kas/lab.yml
+header:
+  version: 14
+
+local_conf_header:
+  lab-limits: |
+    BB_NUMBER_THREADS = "4"
+    PARALLEL_MAKE = "-j 4"
+    BB_PRESSURE_MAX_CPU = "15000"

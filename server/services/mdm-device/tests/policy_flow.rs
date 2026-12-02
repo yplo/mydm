@@ -1,0 +1,980 @@
+//! End-to-end: offline trust root → key manifest → signed policy and group
+//! manifest → device sync and verification → commands and acks → offline
+//! unlock → key rotation and revocation (docs/contracts/v1.md).
+//! Needs `DATABASE_URL`; each test gets a fresh database.
+
+use axum::{
+    body::Body,
+    http::{header, Method, Request, StatusCode},
+    Router,
+};
+use chrono::Utc;
+use ed25519_dalek::SigningKey;
+use http_body_util::BodyExt;
+use mdm_core::{
+    api::{EnrollResponse, SyncResponse},
+    envelope::{unb64, Envelope, KeyManifest, TrustStore, VerifyError},
+    keys::PayloadType,
+    policy::{merge, Command, CommandType, GroupManifest, PolicyVersion},
+    unlock, Platform, DEFAULT_TENANT_ID,
+};
+use mdm_signer::Kek;
+use serde_json::{json, Value};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+const ADMIN: &str = "test-admin-token-0123456789abcdef0123456789";
+
+struct Lab {
+    admin: Router,
+    device: Router,
+    root: SigningKey,
+    root_kid: String,
+}
+
+async fn call(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    bearer: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, axum::http::HeaderMap, Value) {
+    call_h(app, method, uri, bearer, body, None).await
+}
+
+async fn call_h(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    bearer: Option<&str>,
+    body: Option<Value>,
+    if_none_match: Option<&str>,
+) -> (StatusCode, axum::http::HeaderMap, Value) {
+    let mut req = Request::builder().method(method).uri(uri);
+    if let Some(b) = bearer {
+        req = req.header(header::AUTHORIZATION, format!("Bearer {b}"));
+    }
+    if let Some(e) = if_none_match {
+        req = req.header(header::IF_NONE_MATCH, e);
+    }
+    let req = match body {
+        Some(b) => req
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(b.to_string()))
+            .unwrap(),
+        None => req.body(Body::empty()).unwrap(),
+    };
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let (status, headers) = (resp.status(), resp.headers().clone());
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        headers,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn admin(l: &Lab, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let (s, _, v) = call(&l.admin, method, uri, Some(ADMIN), body).await;
+    (s, v)
+}
+
+/// The offline ceremony: fetch the draft, sign it with the root, publish.
+async fn sign_and_publish_manifest(l: &Lab) -> i64 {
+    let (s, draft) = admin(l, Method::GET, "/api/v1/key-manifests/draft", None).await;
+    assert_eq!(s, StatusCode::OK, "{draft}");
+    let m: KeyManifest = serde_json::from_value(draft).unwrap();
+    let env = Envelope::sign(PayloadType::KeyManifest, &l.root_kid, &l.root, &m).unwrap();
+    let (s, v) = admin(
+        l,
+        Method::POST,
+        "/api/v1/key-manifests",
+        Some(json!({"envelope": env})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    v["version"].as_i64().unwrap()
+}
+
+async fn new_online_key(l: &Lab, role: &str) -> String {
+    let (s, v) = admin(l, Method::POST, "/api/v1/keys", Some(json!({"role": role}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["status"], "next");
+    v["kid"].as_str().unwrap().to_string()
+}
+
+async fn setup(pool: &PgPool) -> Lab {
+    let kek = Kek::parse(&Kek::generate_spec("kek-1")).unwrap();
+    let admin_app = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek.clone()),
+    );
+    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let root = SigningKey::from_bytes(&[9; 32]);
+    let mut l = Lab {
+        admin: admin_app,
+        device,
+        root,
+        root_kid: String::new(),
+    };
+    let pk = mdm_core::envelope::b64(l.root.verifying_key().as_bytes());
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/key-manifests/trust-roots",
+        Some(json!({"public_key": pk})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["status"], "active");
+    l.root_kid = v["kid"].as_str().unwrap().to_string();
+
+    let pk_kid = new_online_key(&l, "policy").await;
+    let ck_kid = new_online_key(&l, "command").await;
+    // A key can't be activated before a manifest announces it.
+    let (s, _) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/keys/{pk_kid}/activate"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(sign_and_publish_manifest(&l).await, 1);
+    for kid in [&pk_kid, &ck_kid] {
+        let (s, v) = admin(
+            &l,
+            Method::POST,
+            &format!("/api/v1/keys/{kid}/activate"),
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+    l
+}
+
+struct Agent {
+    credential: String,
+    device_id: String,
+    trust: TrustStore,
+    offline_secret: Vec<u8>,
+}
+
+async fn enroll_android(l: &Lab) -> Agent {
+    let (_, group) = admin(
+        l,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Phones"})),
+    )
+    .await;
+    let (s, tok) = admin(
+        l,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(json!({"platform": "android", "device_group_id": group["id"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (s, _, v) = call(
+        &l.device,
+        Method::POST,
+        "/device/v1/enroll",
+        None,
+        Some(json!({"token": tok["token"], "platform": "android", "management_mode": "fully_managed"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let e: EnrollResponse = serde_json::from_value(v).unwrap();
+    // The agent checks the manifest against the roots before storing anything.
+    let mut trust = TrustStore::new(e.tenant_id, e.trust_roots.clone());
+    assert!(trust
+        .accept_manifest(e.key_manifest.as_ref().unwrap())
+        .unwrap());
+    assert_eq!(trust.manifest_version(), 1);
+    Agent {
+        credential: e.device_credential,
+        device_id: e.device_id.to_string(),
+        trust,
+        offline_secret: unb64(e.offline_secret.as_deref().unwrap()).unwrap(),
+    }
+}
+
+async fn sync(l: &Lab, a: &mut Agent) -> SyncResponse {
+    let uri = format!("/device/v1/sync?km={}", a.trust.manifest_version());
+    let (s, _, v) = call(&l.device, Method::GET, &uri, Some(&a.credential), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let r: SyncResponse = serde_json::from_value(v).unwrap();
+    for m in &r.key_manifests {
+        a.trust.accept_manifest(m).unwrap();
+    }
+    r
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn policy_reaches_device_signed(pool: PgPool) {
+    let l = setup(&pool).await;
+    let mut a = enroll_android(&l).await;
+    let groups: Value = admin(&l, Method::GET, "/api/v1/device-groups", None)
+        .await
+        .1;
+    let group_id = groups[0]["id"].as_str().unwrap().to_string();
+
+    let (s, p) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Front desk"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let pid = p["id"].as_str().unwrap().to_string();
+
+    // Schema validation: wrong type and unknown setting type are refused.
+    for bad in [
+        json!({"type": "android.password@1", "value": {"passwordMinimumLength": "six"}}),
+        json!({"type": "android.teleport@1", "value": {}}),
+        json!({"type": "android.password", "value": {}}),
+    ] {
+        let (s, v) = admin(
+            &l,
+            Method::POST,
+            &format!("/api/v1/policies/{pid}/versions"),
+            Some(json!({"settings": [bad]})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    }
+    let settings = json!([
+        {"type": "android.password@1", "value": {"passwordMinimumLength": 6, "passwordQuality": "NUMERIC_COMPLEX"}},
+        {"type": "android.screen_lock@1", "value": {"maximumTimeToLock": "60000"}},
+        {"type": "android.restrictions@1", "value": {"cameraDisabled": true, "factoryResetDisabled": true}}
+    ]);
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({"settings": settings})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["version"], 1);
+
+    // Nothing assigned yet.
+    let r = sync(&l, &mut a).await;
+    assert!(r.group_manifests.is_empty() && r.policies.is_empty());
+
+    let (s, v) = admin(
+        &l,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{group_id}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["revision"], 1);
+
+    let r = sync(&l, &mut a).await;
+    let now = Utc::now();
+    let gm: GroupManifest = a.trust.open(&r.group_manifests[0], now).unwrap();
+    assert_eq!(gm.revision, 1);
+    let policies: Vec<PolicyVersion> = r
+        .policies
+        .iter()
+        .map(|e| {
+            let p: PolicyVersion = a.trust.open(e, now).unwrap();
+            let want = gm
+                .policies
+                .iter()
+                .find(|x| x.policy_id == p.policy_id)
+                .unwrap();
+            assert_eq!(
+                e.payload_sha256().unwrap(),
+                want.sha256,
+                "policy bytes match the manifest hash"
+            );
+            p
+        })
+        .collect();
+    let merged = merge(&gm.policies, &policies, Platform::Android);
+    assert_eq!(merged.settings.len(), 3);
+    assert_eq!(
+        merged.settings[0].setting.setting_type,
+        "android.password@1"
+    );
+
+    // ETag: nothing changed → 304.
+    let uri = format!("/device/v1/sync?km={}", a.trust.manifest_version());
+    let (_, h, _) = call(&l.device, Method::GET, &uri, Some(&a.credential), None).await;
+    let etag = h.get(header::ETAG).unwrap().to_str().unwrap().to_string();
+    let (s, _, _) = call_h(
+        &l.device,
+        Method::GET,
+        &uri,
+        Some(&a.credential),
+        None,
+        Some(&etag),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_MODIFIED);
+
+    // Report the merged hash; the admin sees it.
+    let (s, _, v) = call(&l.device, Method::POST, "/device/v1/reports", Some(&a.credential), Some(json!({
+        "merged_policy_sha256": merged.sha256().unwrap(),
+        "settings": [{"type": "android.password@1", "state": "compliant"},
+                     {"type": "android.restrictions@1", "state": "unsupported", "detail": "test"}],
+        "events": [{"type": "offline_unlock.failed", "at": now, "data": {"action": "exit_kiosk"}}]
+    }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, reports) = admin(
+        &l,
+        Method::GET,
+        &format!("/api/v1/devices/{}/reports", a.device_id),
+        None,
+    )
+    .await;
+    assert_eq!(reports[0]["merged_policy_sha256"], merged.sha256().unwrap());
+    let (_, dev) = admin(
+        &l,
+        Method::GET,
+        &format!("/api/v1/devices/{}", a.device_id),
+        None,
+    )
+    .await;
+    assert_eq!(dev["compliance"], "compliant");
+    assert_eq!(dev["management_mode"], "fully_managed");
+
+    // Rollback = assign an older version again: a new manifest revision.
+    let (s, _) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({"settings": []})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    for (v, rev) in [(2, 2), (1, 3)] {
+        let (_, out) = admin(
+            &l,
+            Method::PUT,
+            &format!("/api/v1/device-groups/{group_id}/policies"),
+            Some(json!({"assignments": [{"policy_id": pid, "version": v, "priority": 10}]})),
+        )
+        .await;
+        assert_eq!(out["revision"], rev);
+    }
+    let r = sync(&l, &mut a).await;
+    let gm: GroupManifest = a.trust.open(&r.group_manifests[0], Utc::now()).unwrap();
+    assert_eq!((gm.revision, gm.policies[0].version), (3, 1));
+
+    // The audit chain is intact after all of that.
+    assert_eq!(
+        mdm_db::audit::verify_chain(&pool, DEFAULT_TENANT_ID)
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn commands_are_signed_and_acknowledged(pool: PgPool) {
+    let l = setup(&pool).await;
+    let mut a = enroll_android(&l).await;
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/devices/{}/commands", a.device_id),
+        Some(json!({"type": "teleport"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let (s, cmd) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/devices/{}/commands", a.device_id),
+        Some(json!({"type": "lock"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{cmd}");
+
+    // Delivered on every sync until acknowledged.
+    for _ in 0..2 {
+        let r = sync(&l, &mut a).await;
+        assert_eq!(r.commands.len(), 1);
+        let c: Command = a.trust.open(&r.commands[0], Utc::now()).unwrap();
+        assert_eq!(c.command_type, CommandType::Lock);
+        assert_eq!(c.device_id.to_string(), a.device_id);
+        assert_eq!(c.command_id.to_string(), cmd["id"].as_str().unwrap());
+    }
+    // A command envelope can't be passed off as a policy.
+    let r = sync(&l, &mut a).await;
+    let mut forged = r.commands[0].clone();
+    forged.payload_type = PayloadType::PolicyVersion;
+    assert!(a.trust.verify(&forged, Utc::now()).is_err());
+
+    let ack = json!({"results": [{"command_id": cmd["id"], "status": "done"}]});
+    let (_, _, v) = call(
+        &l.device,
+        Method::POST,
+        "/device/v1/acks",
+        Some(&a.credential),
+        Some(ack.clone()),
+    )
+    .await;
+    assert_eq!(v["accepted"], 1);
+    let (_, _, v) = call(
+        &l.device,
+        Method::POST,
+        "/device/v1/acks",
+        Some(&a.credential),
+        Some(ack),
+    )
+    .await;
+    assert_eq!(v["accepted"], 0, "repeating an ack changes nothing");
+    assert!(sync(&l, &mut a).await.commands.is_empty());
+    let (_, list) = admin(
+        &l,
+        Method::GET,
+        &format!("/api/v1/devices/{}/commands", a.device_id),
+        None,
+    )
+    .await;
+    assert_eq!(list[0]["status"], "done");
+
+    // Another device can't acknowledge this device's command.
+    let (s, cmd2) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/devices/{}/commands", a.device_id),
+        Some(json!({"type": "sync"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let other = enroll_second(&l).await;
+    let (_, _, v) = call(
+        &l.device,
+        Method::POST,
+        "/device/v1/acks",
+        Some(&other),
+        Some(json!({"results": [{"command_id": cmd2["id"], "status": "done"}]})),
+    )
+    .await;
+    assert_eq!(v["accepted"], 0);
+}
+
+async fn enroll_second(l: &Lab) -> String {
+    let (_, tok) = admin(
+        l,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(json!({"platform": "linux"})),
+    )
+    .await;
+    let (_, _, v) = call(
+        &l.device,
+        Method::POST,
+        "/device/v1/enroll",
+        None,
+        Some(json!({"token": tok["token"], "platform": "linux"})),
+    )
+    .await;
+    v["device_credential"].as_str().unwrap().to_string()
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn offline_unlock_code_matches_device(pool: PgPool) {
+    let l = setup(&pool).await;
+    let a = enroll_android(&l).await;
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/devices/{}/unlock-codes", a.device_id),
+        Some(json!({"action": "exit_kiosk", "challenge": "48151623"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let code = v["code"].as_str().unwrap();
+    assert!(unlock::verify_code(
+        &a.offline_secret,
+        &a.device_id,
+        "exit_kiosk",
+        "48151623",
+        code
+    ));
+    assert!(!unlock::verify_code(
+        &a.offline_secret,
+        &a.device_id,
+        "unenroll",
+        "48151623",
+        code
+    ));
+    let (s, _) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/devices/{}/unlock-codes", a.device_id),
+        Some(json!({"action": "exit_kiosk", "challenge": "12ab"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // Audited without the code itself.
+    let entries = mdm_db::audit::list(&pool, DEFAULT_TENANT_ID).await.unwrap();
+    let e = entries
+        .iter()
+        .find(|e| e.action == "device.offline_unlock_code")
+        .unwrap();
+    assert!(!e.detail.to_string().contains(code));
+
+    // After a code is used the device rotates its secret; the console then computes with the new one.
+    let (s, _, r) = call(
+        &l.device,
+        Method::POST,
+        "/device/v1/offline-secret/rotate",
+        Some(&a.credential),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let fresh = unb64(r["offline_secret"].as_str().unwrap()).unwrap();
+    assert_ne!(fresh, a.offline_secret);
+    let (_, v) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/devices/{}/unlock-codes", a.device_id),
+        Some(json!({"action": "unenroll", "challenge": "27182818"})),
+    )
+    .await;
+    let code2 = v["code"].as_str().unwrap();
+    assert!(unlock::verify_code(
+        &fresh,
+        &a.device_id,
+        "unenroll",
+        "27182818",
+        code2
+    ));
+    assert!(!unlock::verify_code(
+        &a.offline_secret,
+        &a.device_id,
+        "unenroll",
+        "27182818",
+        code2
+    ));
+    let entries = mdm_db::audit::list(&pool, DEFAULT_TENANT_ID).await.unwrap();
+    assert!(entries
+        .iter()
+        .any(|e| e.action == "device.offline_secret_rotate"));
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn policy_key_rolls_and_revokes_while_devices_verify(pool: PgPool) {
+    let l = setup(&pool).await;
+    let mut a = enroll_android(&l).await;
+    let groups: Value = admin(&l, Method::GET, "/api/v1/device-groups", None)
+        .await
+        .1;
+    let group_id = groups[0]["id"].as_str().unwrap().to_string();
+    let (_, p) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "P"})),
+    )
+    .await;
+    let pid = p["id"].as_str().unwrap().to_string();
+    let publish = |n: i64| json!({"settings": [{"type": "android.screen_lock@1", "value": {"maximumTimeToLock": n.to_string()}}]});
+    admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(publish(1000)),
+    )
+    .await;
+    admin(
+        &l,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{group_id}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 1}]})),
+    )
+    .await;
+    let r1 = sync(&l, &mut a).await;
+    let old_policy_env = r1.policies[0].clone();
+
+    // Routine roll: announce, publish manifest v2, switch.
+    let new_kid = new_online_key(&l, "policy").await;
+    assert_eq!(sign_and_publish_manifest(&l).await, 2);
+    let (s, _) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/keys/{new_kid}/activate"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(publish(2000)),
+    )
+    .await;
+    admin(
+        &l,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{group_id}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 2}]})),
+    )
+    .await;
+    let r2 = sync(&l, &mut a).await;
+    assert_eq!(
+        a.trust.manifest_version(),
+        2,
+        "device picked up the manifest from sync"
+    );
+    let p2: PolicyVersion = a.trust.open(&r2.policies[0], Utc::now()).unwrap();
+    assert_eq!(p2.version, 2);
+    assert_eq!(r2.policies[0].kid, new_kid);
+    // The old key is retiring and still verifies during the overlap.
+    assert!(a.trust.verify(&old_policy_env, Utc::now()).is_ok());
+
+    // Emergency: revoke the old key; manifest v3 reaches the device.
+    let (s, _) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/keys/{}/revoke", old_policy_env.kid),
+        Some(json!({"reason": "drill"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(sign_and_publish_manifest(&l).await, 3);
+    sync(&l, &mut a).await;
+    assert_eq!(a.trust.manifest_version(), 3);
+    assert!(matches!(
+        a.trust.verify(&old_policy_env, Utc::now()),
+        Err(VerifyError::Revoked(_))
+    ));
+
+    // A manifest signed by anything but the trust root is refused by the server.
+    let (_, draft) = admin(&l, Method::GET, "/api/v1/key-manifests/draft", None).await;
+    let m: KeyManifest = serde_json::from_value(draft).unwrap();
+    let rogue = SigningKey::from_bytes(&[42; 32]);
+    let env = Envelope::sign(PayloadType::KeyManifest, &l.root_kid, &rogue, &m).unwrap();
+    let (s, _) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/key-manifests",
+        Some(json!({"envelope": env})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // And an older version is refused (downgrade).
+    let mut old = m.clone();
+    old.version = 2;
+    let env = Envelope::sign(PayloadType::KeyManifest, &l.root_kid, &l.root, &old).unwrap();
+    let (s, _) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/key-manifests",
+        Some(json!({"envelope": env})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn signing_is_unavailable_without_kek(pool: PgPool) {
+    let admin_app = mdm_api::router(mdm_api::AppState::new(
+        pool.clone(),
+        DEFAULT_TENANT_ID,
+        &[ADMIN.to_string()],
+    ));
+    let (s, _, _) = call(
+        &admin_app,
+        Method::POST,
+        "/api/v1/keys",
+        Some(ADMIN),
+        Some(json!({"role": "policy"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+    // Trust roots are offline keys: the server never generates one.
+    let kek = Kek::parse(&Kek::generate_spec("kek-1")).unwrap();
+    let admin_app = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]).with_kek(kek),
+    );
+    let (s, _, _) = call(
+        &admin_app,
+        Method::POST,
+        "/api/v1/keys",
+        Some(ADMIN),
+        Some(json!({"role": "trust_root"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+/// Device-side settings and group levels (PLAN.md): the Settings page's agent timing reaches the
+/// device in a signed `mdm.agent_config@1`, a group override keeps the tenant's other values, an
+/// admin's own agent_config policy wins as a whole, and the Settings policy stays read-only.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn agent_timing_reaches_device_through_settings(pool: PgPool) {
+    let l = setup(&pool).await;
+    let mut a = enroll_android(&l).await;
+    let group_id = admin(&l, Method::GET, "/api/v1/device-groups", None)
+        .await
+        .1[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let agent_config = |r: &SyncResponse, a: &Agent| -> Option<Value> {
+        let now = Utc::now();
+        let gm: GroupManifest = a.trust.open(r.group_manifests.last()?, now).ok()?;
+        let ps: Vec<PolicyVersion> = r
+            .policies
+            .iter()
+            .map(|e| a.trust.open(e, now).unwrap())
+            .collect();
+        merge(&gm.policies, &ps, Platform::Android)
+            .settings
+            .into_iter()
+            .find(|s| s.setting.type_name() == "mdm.agent_config")
+            .map(|s| s.setting.value)
+    };
+
+    // Defaults only: nothing new for the group.
+    let r = sync(&l, &mut a).await;
+    assert!(r.group_manifests.is_empty());
+
+    // Tenant value: the group gets a signed Settings policy at priority 0.
+    let (s, v) = admin(
+        &l,
+        Method::PATCH,
+        "/api/v1/settings",
+        Some(json!({"values": {"agent.poll_interval_secs": 120}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let r = sync(&l, &mut a).await;
+    let cfg = agent_config(&r, &a).expect("agent_config delivered");
+    assert_eq!(cfg["poll_interval_secs"], 120);
+    assert_eq!(cfg["drift_check_secs"], 900);
+    let (_, asg) = admin(
+        &l,
+        Method::GET,
+        &format!("/api/v1/device-groups/{group_id}/policies"),
+        None,
+    )
+    .await;
+    let managed = asg["assignments"][0].clone();
+    assert_eq!(managed["priority"], 0);
+    let mid = managed["policy_id"].as_str().unwrap().to_string();
+    let (_, pol) = admin(&l, Method::GET, &format!("/api/v1/policies/{mid}"), None).await;
+    assert_eq!(pol["name"], "Settings: Phones");
+    assert_eq!(pol["managed_group_id"].as_str(), Some(group_id.as_str()));
+
+    // Group override keeps the tenant's other values; the tenant value changing later still applies.
+    let (s, g) = admin(
+        &l,
+        Method::PATCH,
+        &format!("/api/v1/settings/groups/{group_id}"),
+        Some(json!({"values": {"agent.drift_check_secs": 600}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{g}");
+    let lvl = |g: &Value, k: &str| {
+        g["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["key"] == k)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        (
+            lvl(&g, "agent.drift_check_secs")["level"].clone(),
+            lvl(&g, "agent.poll_interval_secs")["level"].clone()
+        ),
+        (json!("group"), json!("tenant"))
+    );
+    let (s, _) = admin(
+        &l,
+        Method::PATCH,
+        &format!("/api/v1/settings/groups/{group_id}"),
+        Some(json!({"values": {"agent.drift_check_secs": 10}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "out of range");
+    let (s, _) = admin(
+        &l,
+        Method::PATCH,
+        &format!("/api/v1/settings/groups/{group_id}"),
+        Some(json!({"values": {"auth.session_hours": 4}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "not device-side");
+    let (s, _) = admin(
+        &l,
+        Method::PATCH,
+        "/api/v1/settings",
+        Some(json!({"values": {"agent.poll_interval_secs": 180}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let r = sync(&l, &mut a).await;
+    let cfg = agent_config(&r, &a).unwrap();
+    assert_eq!(
+        (
+            cfg["poll_interval_secs"].clone(),
+            cfg["drift_check_secs"].clone()
+        ),
+        (json!(180), json!(600))
+    );
+
+    // The device view says where each value comes from.
+    let (s, d) = admin(
+        &l,
+        Method::GET,
+        &format!("/api/v1/settings/devices/{}", a.device_id),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{d}");
+    assert_eq!(lvl(&d, "agent.drift_check_secs")["effective"], 600);
+    assert_eq!(lvl(&d, "agent.backoff_start_secs")["level"], "default");
+
+    // The Settings policy is read-only and can't be dropped from the group.
+    let (s, _) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/policies/{mid}/versions"),
+        Some(json!({"settings": []})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, p) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Kiosk timing"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let pid = p["id"].as_str().unwrap().to_string();
+    let (s, _) = admin(&l, Method::POST, &format!("/api/v1/policies/{pid}/versions"), Some(json!({"settings": [{"type": "mdm.agent_config@1", "value": {"poll_interval_secs": 60}}]}))).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (s, v) = admin(
+        &l,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{group_id}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        v["assignments"].as_array().unwrap().len(),
+        2,
+        "Settings policy kept"
+    );
+
+    // An admin's own agent_config wins as a whole.
+    let r = sync(&l, &mut a).await;
+    let cfg = agent_config(&r, &a).unwrap();
+    assert_eq!(cfg, json!({"poll_interval_secs": 60}));
+    let (_, g) = admin(
+        &l,
+        Method::GET,
+        &format!("/api/v1/settings/groups/{group_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(g["set_by_policy"]["name"], "Kiosk timing");
+    assert_eq!(lvl(&g, "agent.poll_interval_secs")["level"], "policy");
+
+    // A new group gets the tenant values at once.
+    let (s, g2) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Laptops"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (_, asg) = admin(
+        &l,
+        Method::GET,
+        &format!(
+            "/api/v1/device-groups/{}/policies",
+            g2["id"].as_str().unwrap()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(asg["assignments"].as_array().unwrap().len(), 1);
+
+    let (_, audit) = admin(&l, Method::GET, "/api/v1/audit?limit=200", None).await;
+    assert_eq!(audit["chain_ok"], true);
+    assert!(audit["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["action"] == "setting.override_changed"));
+}
+
+/// The signing key guard: the active key of a role can't be revoked without a replacement,
+/// and the replacement must be a next key the latest manifest lists.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn active_key_is_only_revoked_with_a_replacement(pool: PgPool) {
+    let l = setup(&pool).await;
+    let (_, keys) = admin(&l, Method::GET, "/api/v1/keys", None).await;
+    let active = keys
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["role"] == "policy" && k["status"] == "active")
+        .unwrap()["kid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let path = format!("/api/v1/keys/{active}/revoke");
+    let revoke = |body: Value| admin(&l, Method::POST, &path, Some(body));
+    let (s, v) = revoke(json!({"reason": "drill"})).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    let next = new_online_key(&l, "policy").await;
+    let (s, v) = revoke(json!({"reason": "drill", "replacement_kid": next})).await;
+    assert_eq!(s, StatusCode::CONFLICT, "not in a manifest yet: {v}");
+    let command_kid = keys
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["role"] == "command")
+        .unwrap()["kid"]
+        .clone();
+    let (s, _) = revoke(json!({"reason": "drill", "replacement_kid": command_kid})).await;
+    assert_eq!(
+        s,
+        StatusCode::BAD_REQUEST,
+        "a key of another role is no replacement"
+    );
+    sign_and_publish_manifest(&l).await;
+    let (s, v) = revoke(json!({"reason": "drill", "replacement_kid": next})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["status"], "revoked");
+    let (_, keys) = admin(&l, Method::GET, "/api/v1/keys", None).await;
+    let now_active: Vec<&Value> = keys
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|k| k["role"] == "policy" && k["status"] == "active")
+        .collect();
+    assert_eq!(now_active.len(), 1);
+    assert_eq!(now_active[0]["kid"], json!(next));
+    // The last trust root can't be revoked either.
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/keys/{}/revoke", l.root_kid),
+        Some(json!({"reason": "drill"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+}

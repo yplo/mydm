@@ -1,0 +1,233 @@
+# CI for MyDM on GitLab (mirrors .github/workflows/ci.yml). Needs a Docker-executor runner.
+# Pipelines run only for merge requests, on main and on tags (owner, 30 Nov 2026): pushes to
+# feature branches build nothing until a merge request is opened.
+# Rust server and agent (fmt, clippy, tests against PostgreSQL 17), Android (JVM tests,
+# offline APK, no-Google check), web console (tests, build), Markdown links. On main and tags
+# also: agent packages for x86_64, aarch64 and i686 (static binaries, .deb, .rpm, unsigned MSIs)
+# and the mdm container image.
+#
+# Each job runs only when one of its inputs changed (owner, 30 Nov 2026): in a merge request
+# against the merge request's diff to its target branch, on main against the commits of the push.
+# Tags, and pipelines started by hand or by schedule (no push diff), run every job. Shared inputs
+# (schema/, Cargo.lock, this file) trigger every job that reads them. When a job gains a new
+# input (a directory it builds from), add it to that job's list below.
+stages: [test, package]
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+variables:
+  CARGO_HOME: $CI_PROJECT_DIR/.cargo
+  CARGO_TERM_COLOR: always
+  # Incremental artifacts only bloat the cached target directory in CI.
+  CARGO_INCREMENTAL: "0"
+
+# ---- What each job builds from -------------------------------------------------------------
+
+# Server workspace: services and crates, the desktop agent and the user apps (workspace
+# members), the setting schemas and templates (embedded by mdm-api) and the test vectors.
+.changes-rust: &changes-rust
+  - .gitlab-ci.yml
+  - server/**/*
+  - agent/mdm-agent/**/*
+  - agent/pam-mydm/**/*
+  - ui/**/*
+  - schema/**/*
+
+# Desktop agent packages: the agent, the tray, the crates they link and the packaging scripts.
+.changes-agent: &changes-agent
+  - .gitlab-ci.yml
+  - agent/**/*
+  - ui/**/*
+  - server/crates/**/*
+  - server/Cargo.toml
+  - server/Cargo.lock
+  - server/.cargo/**/*
+  - schema/**/*
+
+# Android: the Gradle project, plus the shared test vectors and security-tools catalog.
+.changes-android: &changes-android
+  - .gitlab-ci.yml
+  - android/**/*
+  - schema/test-vectors/**/*
+  - schema/inventory/**/*
+
+# Web console (the image build also copies schema/ into its console stage).
+.changes-console: &changes-console
+  - .gitlab-ci.yml
+  - console/**/*
+  - schema/**/*
+
+# The mdm image: everything deploy/Containerfile copies.
+.changes-image: &changes-image
+  - .gitlab-ci.yml
+  - deploy/**/*
+  - server/**/*
+  - agent/mdm-agent/**/*
+  - agent/pam-mydm/**/*
+  - ui/**/*
+  - console/**/*
+  - schema/**/*
+  - LICENSE
+
+# Documentation: Markdown anywhere, plus docs/ (screenshots, contracts, the link checker).
+.changes-docs: &changes-docs
+  - .gitlab-ci.yml
+  - "**/*.md"
+  - docs/**/*
+
+# ---- Caches ---------------------------------------------------------------------------------
+# Per branch, falling back to main's cache so a new merge request starts warm.
+
+.cargo-paths: &cargo-paths
+  - .cargo/registry/index
+  - .cargo/registry/cache
+  - .cargo/git/db
+  - server/target
+
+rust:
+  stage: test
+  image: docker.io/library/rust:1-bookworm
+  rules:
+    - if: $CI_COMMIT_TAG
+    - changes: *changes-rust
+  cache:
+    key: rust-test-$CI_COMMIT_REF_SLUG
+    fallback_keys: [rust-test-$CI_DEFAULT_BRANCH]
+    paths: *cargo-paths
+  services:
+    - name: docker.io/library/postgres:17
+      alias: postgres
+  variables:
+    POSTGRES_USER: mdm
+    POSTGRES_PASSWORD: mdm
+    POSTGRES_DB: mdm
+    DATABASE_URL: postgres://mdm:mdm@postgres:5432/mdm
+  script:
+    - rustup component add rustfmt clippy
+    - cd server
+    - cargo fmt --all -- --check
+    - cargo clippy --workspace --all-targets --locked -- -D warnings
+    - cargo test --workspace --locked
+
+android:
+  stage: test
+  image: ghcr.io/cirruslabs/android-sdk:35
+  rules:
+    - if: $CI_COMMIT_TAG
+    - changes: *changes-android
+  cache:
+    key: gradle-$CI_COMMIT_REF_SLUG
+    fallback_keys: [gradle-$CI_DEFAULT_BRANCH]
+    paths:
+      - android/.gradle-home/caches
+      - android/.gradle-home/wrapper
+  variables:
+    GRADLE_USER_HOME: $CI_PROJECT_DIR/android/.gradle-home
+  script:
+    - cd android
+    - ./gradlew --no-daemon :core:test :app:assembleOfflineDebug :app:checkOfflineHasNoGoogle :app:checkApkAbis
+  after_script:
+    # Lock files and per-run data Gradle leaves behind would only bloat or break the cache.
+    - rm -f android/.gradle-home/caches/modules-2/modules-2.lock
+    - rm -rf android/.gradle-home/caches/*/plugin-resolution android/.gradle-home/caches/journal-1
+  artifacts:
+    paths: [android/app/build/outputs/apk/offline/debug/*.apk]
+    expire_in: 2 weeks
+
+console:
+  stage: test
+  image: docker.io/library/node:lts-bookworm-slim
+  rules:
+    - if: $CI_COMMIT_TAG
+    - changes: *changes-console
+  # npm ci deletes node_modules first, so cache npm's download cache instead.
+  cache:
+    key: npm-$CI_COMMIT_REF_SLUG
+    fallback_keys: [npm-$CI_DEFAULT_BRANCH]
+    paths: [.npm]
+  script:
+    # The CIS templates are built from schema/templates/cis: the written files must match.
+    - node schema/templates/cis/build.mjs --check
+    - cd console
+    - npm ci --cache "$CI_PROJECT_DIR/.npm" --prefer-offline --no-audit --no-fund
+    - npm test
+    - npm run build
+
+docs:
+  stage: test
+  image: docker.io/library/python:3-alpine
+  rules:
+    - if: $CI_COMMIT_TAG
+    - changes: *changes-docs
+  script:
+    - python3 docs/check-links.py
+
+# Agent packages, one job per OS and architecture (x86_64, aarch64, i686), all cross-built on an
+# x86_64 runner. Release builds for other targets: their own cache per job, so they don't evict
+# the test build's or each other's.
+.agent-packages:
+  stage: package
+  image: docker.io/library/rust:1-bookworm
+  rules:
+    - if: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes: *changes-agent
+  cache:
+    key: rust-pkg-$CI_JOB_NAME_SLUG-$CI_COMMIT_REF_SLUG
+    fallback_keys: [rust-pkg-$CI_JOB_NAME_SLUG-$CI_DEFAULT_BRANCH]
+    paths: *cargo-paths
+  variables:
+    SRC: $CI_PROJECT_DIR
+    CARGO_TARGET_DIR: $CI_PROJECT_DIR/server/target
+  artifacts:
+    paths: [agent/dist/]
+    expire_in: 4 weeks
+
+# Static (musl) agent and tray binaries, .deb and .rpm.
+agent-packages-linux:
+  extends: .agent-packages
+  parallel:
+    matrix:
+      - ARCHES: [x86_64, aarch64, i686]
+  script:
+    - sh agent/packaging/build-linux.sh
+
+# Windows exe and tray cross-built (MinGW-w64; llvm-mingw for arm64), then an unsigned MSI
+# (release MSIs are built from MSVC exes and signed offline).
+agent-packages-windows:
+  extends: .agent-packages
+  parallel:
+    matrix:
+      - ARCHES: [x86_64, i686, aarch64]
+  variables:
+    # The pinned, hash-checked llvm-mingw toolchain, kept in the job's cache.
+    LLVM_MINGW_DIR: $CI_PROJECT_DIR/.llvm-mingw
+  cache:
+    key: rust-pkg-$CI_JOB_NAME_SLUG-$CI_COMMIT_REF_SLUG
+    fallback_keys: [rust-pkg-$CI_JOB_NAME_SLUG-$CI_DEFAULT_BRANCH]
+    paths:
+      - .cargo/registry/index
+      - .cargo/registry/cache
+      - .cargo/git/db
+      - server/target
+      - .llvm-mingw
+  script:
+    - sh agent/packaging/build-windows-cross.sh
+
+container-image:
+  stage: package
+  image: quay.io/buildah/stable
+  rules:
+    - if: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes: *changes-image
+  script:
+    - buildah bud -f deploy/Containerfile -t mydm/mdm:$CI_COMMIT_SHORT_SHA .
+    - buildah push mydm/mdm:$CI_COMMIT_SHORT_SHA oci-archive:mdm-image.tar
+  artifacts:
+    paths: [mdm-image.tar]
+    expire_in: 1 week

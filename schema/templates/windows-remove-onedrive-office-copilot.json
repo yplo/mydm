@@ -1,0 +1,169 @@
+{
+  "template_format": 1,
+  "id": "windows-remove-onedrive-office-copilot",
+  "name": "Remove OneDrive, Office and Copilot (Windows)",
+  "description": "Uninstalls OneDrive (and stops it being set up for new users), preinstalled Microsoft 365 / Office and OneNote, the Microsoft 365 and Outlook apps and the Copilot app, and turns off Copilot (Windows, taskbar and Edge), Recall (with Recall not allowed, Windows 11 24H2 and later remove the Recall component itself) and Click to Do by policy.",
+  "category": "Apps",
+  "platforms": [
+    "windows"
+  ],
+  "settings": [
+    {
+      "type": "windows.remove_apps@1",
+      "id": "onedrive-office-copilot",
+      "value": {
+        "store_apps": [
+          "Microsoft.Copilot",
+          "Microsoft.Windows.Ai.Copilot.Provider",
+          "MicrosoftWindows.Client.CoPilot",
+          "Microsoft.MicrosoftOfficeHub",
+          "Microsoft.Office.OneNote",
+          "Microsoft.OutlookForWindows",
+          "Microsoft.OneDriveSync",
+          "MicrosoftWindows.Client.AIX"
+        ],
+        "programs": [
+          "Microsoft OneDrive",
+          "Microsoft 365 - *",
+          "Microsoft 365 Apps*",
+          "Microsoft Office Home*",
+          "Microsoft OneNote - *",
+          "Microsoft Outlook*"
+        ],
+        "onedrive_for_new_users": false
+      }
+    },
+    {
+      "type": "windows.group_policy@1",
+      "id": "no-onedrive-copilot",
+      "value": {
+        "scope": "machine",
+        "values": [
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\OneDrive",
+            "name": "DisableFileSyncNGSC",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\WindowsCopilot",
+            "name": "TurnOffWindowsCopilot",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\WindowsAI",
+            "name": "DisableAIDataAnalysis",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\WindowsAI",
+            "name": "AllowRecallEnablement",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Edge",
+            "name": "HubsSidebarEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Edge",
+            "name": "CopilotPageContext",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\WindowsAI",
+            "name": "DisableClickToDo",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\WindowsAI",
+            "name": "TurnOffSavingSnapshots",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\WindowsAI",
+            "name": "DisableSettingsAgent",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\Explorer",
+            "name": "DisableSearchBoxSuggestions",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Edge",
+            "name": "Microsoft365CopilotChatIconEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Edge",
+            "name": "CopilotCDPPageContext",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Edge",
+            "name": "EdgeEntraCopilotPageContext",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Edge",
+            "name": "ComposeInlineEnabled",
+            "type": "dword",
+            "data": 0
+          }
+        ]
+      }
+    },
+    {
+      "type": "windows.group_policy@1",
+      "id": "no-copilot-users",
+      "value": {
+        "scope": "users",
+        "values": [
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\WindowsCopilot",
+            "name": "TurnOffWindowsCopilot",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\WindowsAI",
+            "name": "DisableClickToDo",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\WindowsAI",
+            "name": "DisableAIDataAnalysis",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\WindowsAI",
+            "name": "TurnOffSavingSnapshots",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+            "name": "ShowCopilotButton",
+            "type": "dword",
+            "data": 0
+          }
+        ]
+      }
+    }
+  ]
+}

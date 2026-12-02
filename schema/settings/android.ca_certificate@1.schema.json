@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/android.ca_certificate@1",
+  "title": "Trusted CA certificate (Android)",
+  "description": "A trusted CA certificate for the device (or work profile) trust store. One per setting id.",
+  "x-category": "Network",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "Apps and Wi-Fi trust servers whose certificates this CA issued. Removing the setting removes the certificate.",
+  "x-amapi": {
+    "field": "openNetworkConfiguration.Certificates[] (Type Authority)",
+    "checked_against": "androidmanagement v1, 2026-11"
+  },
+  "type": "object",
+  "required": [
+    "GUID",
+    "Type",
+    "X509"
+  ],
+  "properties": {
+    "GUID": {
+      "type": "string",
+      "minLength": 1,
+      "title": "Certificate id",
+      "description": "Any unique name."
+    },
+    "Type": {
+      "const": "Authority",
+      "title": "Type",
+      "description": "Always Authority."
+    },
+    "X509": {
+      "type": "string",
+      "description": "Base64 (standard alphabet) DER certificate, as in ONC.",
+      "title": "Certificate"
+    }
+  }
+}

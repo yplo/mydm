@@ -1,0 +1,347 @@
+{
+  "format": "security_tools_catalog@1",
+  "description": "Security products the agents look for (PLAN.md, Device inventory: security tools). Data, not code: add a product or a service name here and every agent built after it detects it. Names match case-insensitively; a trailing * matches any suffix. wsc_names match products registered in Windows Security Center by substring. only_when_running: report the product only while its service runs (for services Windows ships everywhere, such as Defender for Endpoint's Sense, which runs only once a device is onboarded). Products this list doesn't know still show up when they register in Windows Security Center.",
+  "products": [
+    {
+      "key": "microsoft-defender",
+      "name": "Microsoft Defender Antivirus",
+      "vendor": "Microsoft",
+      "categories": ["antimalware"],
+      "windows_services": ["WinDefend"],
+      "linux_units": ["mdatp.service"],
+      "linux_packages": ["mdatp"],
+      "android_packages": ["com.microsoft.scmx"],
+      "wsc_names": ["Windows Defender", "Microsoft Defender"]
+    },
+    {
+      "key": "microsoft-defender-endpoint",
+      "name": "Microsoft Defender for Endpoint (EDR sensor)",
+      "vendor": "Microsoft",
+      "categories": ["edr"],
+      "windows_services": ["Sense"],
+      "only_when_running": true
+    },
+    {
+      "key": "crowdstrike-falcon",
+      "name": "CrowdStrike Falcon Sensor",
+      "vendor": "CrowdStrike",
+      "categories": ["edr", "antimalware"],
+      "windows_services": ["CSFalconService"],
+      "linux_units": ["falcon-sensor.service"],
+      "linux_packages": ["falcon-sensor"],
+      "wsc_names": ["CrowdStrike"]
+    },
+    {
+      "key": "sentinelone",
+      "name": "SentinelOne Agent",
+      "vendor": "SentinelOne",
+      "categories": ["edr", "antimalware"],
+      "windows_services": ["SentinelAgent"],
+      "linux_units": ["sentinelone.service"],
+      "linux_packages": ["sentinelagent", "SentinelAgent"],
+      "wsc_names": ["Sentinel Agent", "SentinelOne"]
+    },
+    {
+      "key": "trend-micro-apex-one",
+      "name": "Trend Micro Apex One",
+      "vendor": "Trend Micro",
+      "categories": ["antimalware"],
+      "windows_services": ["ntrtscan", "TmListen"],
+      "wsc_names": ["Trend Micro"]
+    },
+    {
+      "key": "trend-micro-deep-security",
+      "name": "Trend Micro Deep Security Agent",
+      "vendor": "Trend Micro",
+      "categories": ["antimalware", "edr"],
+      "windows_services": ["ds_agent"],
+      "linux_units": ["ds_agent.service"],
+      "linux_packages": ["ds_agent"]
+    },
+    {
+      "key": "trend-micro-mobile-security",
+      "name": "Trend Micro Mobile Security",
+      "vendor": "Trend Micro",
+      "categories": ["antimalware"],
+      "android_packages": ["com.trendmicro.tmmspersonal", "com.trendmicro.tmmssuite.enterprise"]
+    },
+    {
+      "key": "sophos-endpoint",
+      "name": "Sophos Endpoint",
+      "vendor": "Sophos",
+      "categories": ["antimalware", "edr"],
+      "windows_services": ["Sophos Endpoint Defense Service", "SAVService"],
+      "linux_units": ["sophos-spl.service"],
+      "android_packages": ["com.sophos.smsec"],
+      "wsc_names": ["Sophos"]
+    },
+    {
+      "key": "symantec-endpoint",
+      "name": "Symantec Endpoint Protection",
+      "vendor": "Broadcom",
+      "categories": ["antimalware"],
+      "windows_services": ["SepMasterService"],
+      "android_packages": ["com.symantec.mobilesecurity"],
+      "wsc_names": ["Symantec"]
+    },
+    {
+      "key": "trellix-endpoint",
+      "name": "Trellix (McAfee) Endpoint Security",
+      "vendor": "Trellix",
+      "categories": ["antimalware"],
+      "windows_services": ["mfefire", "mfemms", "masvc"],
+      "linux_units": ["mfetpd.service"],
+      "linux_packages": ["McAfeeESP", "mcafeetp"],
+      "android_packages": ["com.wsandroid.suite"],
+      "wsc_names": ["McAfee", "Trellix"]
+    },
+    {
+      "key": "eset-endpoint",
+      "name": "ESET Endpoint Security",
+      "vendor": "ESET",
+      "categories": ["antimalware"],
+      "windows_services": ["ekrn"],
+      "linux_units": ["eea.service"],
+      "linux_packages": ["eea"],
+      "android_packages": ["com.eset.ems2.gp"],
+      "wsc_names": ["ESET"]
+    },
+    {
+      "key": "kaspersky-endpoint",
+      "name": "Kaspersky Endpoint Security",
+      "vendor": "Kaspersky",
+      "categories": ["antimalware"],
+      "windows_services": ["AVP*", "klnagent"],
+      "linux_units": ["kesl.service", "klnagent64.service"],
+      "linux_packages": ["kesl", "klnagent64"],
+      "android_packages": ["com.kms.free"],
+      "wsc_names": ["Kaspersky"]
+    },
+    {
+      "key": "bitdefender-gravityzone",
+      "name": "Bitdefender GravityZone",
+      "vendor": "Bitdefender",
+      "categories": ["antimalware", "edr"],
+      "windows_services": ["EPSecurityService", "EPProtectedService"],
+      "linux_units": ["bdsec.service"],
+      "linux_packages": ["bitdefender-security-tools"],
+      "android_packages": ["com.bitdefender.security"],
+      "wsc_names": ["Bitdefender"]
+    },
+    {
+      "key": "carbon-black",
+      "name": "VMware Carbon Black Cloud Sensor",
+      "vendor": "Broadcom",
+      "categories": ["edr", "antimalware"],
+      "windows_services": ["CbDefense"],
+      "linux_units": ["cbagentd.service"],
+      "linux_packages": ["cb-psc-sensor"],
+      "wsc_names": ["Carbon Black"]
+    },
+    {
+      "key": "cortex-xdr",
+      "name": "Palo Alto Networks Cortex XDR",
+      "vendor": "Palo Alto Networks",
+      "categories": ["edr", "antimalware"],
+      "windows_services": ["cyserver"],
+      "linux_units": ["traps_pmd.service"],
+      "linux_packages": ["cortex-agent"],
+      "wsc_names": ["Cortex XDR", "Traps"]
+    },
+    {
+      "key": "cylance",
+      "name": "BlackBerry Cylance PROTECT",
+      "vendor": "BlackBerry",
+      "categories": ["antimalware"],
+      "windows_services": ["CylanceSvc"],
+      "wsc_names": ["Cylance"]
+    },
+    {
+      "key": "elastic-defend",
+      "name": "Elastic Defend (Elastic Endpoint)",
+      "vendor": "Elastic",
+      "categories": ["edr", "antimalware"],
+      "windows_services": ["ElasticEndpoint"],
+      "linux_units": ["ElasticEndpoint.service"],
+      "wsc_names": ["Elastic Security"]
+    },
+    {
+      "key": "clamav",
+      "name": "ClamAV",
+      "vendor": "Cisco Talos",
+      "categories": ["antimalware"],
+      "windows_services": ["ClamD"],
+      "linux_units": ["clamav-daemon.service", "clamd@scan.service", "clamav-freshclam.service"],
+      "linux_packages": ["clamav", "clamav-daemon", "clamd"]
+    },
+    {
+      "key": "malwarebytes",
+      "name": "Malwarebytes",
+      "vendor": "Malwarebytes",
+      "categories": ["antimalware"],
+      "windows_services": ["MBAMService"],
+      "android_packages": ["org.malwarebytes.antimalware"],
+      "wsc_names": ["Malwarebytes"]
+    },
+    {
+      "key": "lookout",
+      "name": "Lookout for Work",
+      "vendor": "Lookout",
+      "categories": ["antimalware"],
+      "android_packages": ["com.lookout.enterprise"]
+    },
+    {
+      "key": "elastic-agent",
+      "name": "Elastic Agent",
+      "vendor": "Elastic",
+      "categories": ["siem"],
+      "windows_services": ["Elastic Agent"],
+      "linux_units": ["elastic-agent.service"],
+      "linux_packages": ["elastic-agent"]
+    },
+    {
+      "key": "wazuh-agent",
+      "name": "Wazuh Agent",
+      "vendor": "Wazuh",
+      "categories": ["siem"],
+      "windows_services": ["WazuhSvc"],
+      "linux_units": ["wazuh-agent.service"],
+      "linux_packages": ["wazuh-agent"]
+    },
+    {
+      "key": "ossec-agent",
+      "name": "OSSEC HIDS Agent",
+      "vendor": "OSSEC",
+      "categories": ["siem"],
+      "windows_services": ["OssecSvc"],
+      "linux_packages": ["ossec-hids-agent"]
+    },
+    {
+      "key": "splunk-forwarder",
+      "name": "Splunk Universal Forwarder",
+      "vendor": "Splunk",
+      "categories": ["siem"],
+      "windows_services": ["SplunkForwarder"],
+      "linux_units": ["SplunkForwarder.service"],
+      "linux_packages": ["splunkforwarder"]
+    },
+    {
+      "key": "qradar-wincollect",
+      "name": "IBM QRadar WinCollect",
+      "vendor": "IBM",
+      "categories": ["siem"],
+      "windows_services": ["WinCollect"]
+    },
+    {
+      "key": "nxlog",
+      "name": "NXLog",
+      "vendor": "NXLog",
+      "categories": ["siem"],
+      "windows_services": ["nxlog"],
+      "linux_units": ["nxlog.service"],
+      "linux_packages": ["nxlog", "nxlog-ce"]
+    },
+    {
+      "key": "azure-monitor-agent",
+      "name": "Azure Monitor Agent",
+      "vendor": "Microsoft",
+      "categories": ["siem"],
+      "windows_services": ["AzureMonitorAgent"],
+      "linux_units": ["azuremonitoragent.service"],
+      "linux_packages": ["azuremonitoragent"]
+    },
+    {
+      "key": "microsoft-monitoring-agent",
+      "name": "Microsoft Monitoring Agent",
+      "vendor": "Microsoft",
+      "categories": ["siem"],
+      "windows_services": ["HealthService"]
+    },
+    {
+      "key": "sysmon",
+      "name": "Sysmon",
+      "vendor": "Microsoft",
+      "categories": ["siem"],
+      "windows_services": ["Sysmon64", "Sysmon"],
+      "linux_units": ["sysmon.service"],
+      "linux_packages": ["sysmonforlinux"]
+    },
+    {
+      "key": "osquery",
+      "name": "osquery",
+      "vendor": "osquery",
+      "categories": ["siem"],
+      "windows_services": ["osqueryd"],
+      "linux_units": ["osqueryd.service"],
+      "linux_packages": ["osquery"]
+    },
+    {
+      "key": "rapid7-insight-agent",
+      "name": "Rapid7 Insight Agent",
+      "vendor": "Rapid7",
+      "categories": ["siem", "vulnerability"],
+      "windows_services": ["ir_agent"],
+      "linux_units": ["ir_agent.service"]
+    },
+    {
+      "key": "tenable-nessus-agent",
+      "name": "Tenable Nessus Agent",
+      "vendor": "Tenable",
+      "categories": ["vulnerability"],
+      "windows_services": ["Tenable Nessus Agent"],
+      "linux_units": ["nessusagent.service"],
+      "linux_packages": ["NessusAgent", "nessusagent"]
+    },
+    {
+      "key": "qualys-cloud-agent",
+      "name": "Qualys Cloud Agent",
+      "vendor": "Qualys",
+      "categories": ["vulnerability"],
+      "windows_services": ["QualysAgent"],
+      "linux_units": ["qualys-cloud-agent.service"],
+      "linux_packages": ["qualys-cloud-agent"]
+    },
+    {
+      "key": "cisco-secure-client",
+      "name": "Cisco Secure Client (ISE Posture)",
+      "vendor": "Cisco",
+      "categories": ["nac"],
+      "windows_services": ["csc_iseagent", "vpnagent"],
+      "linux_units": ["vpnagentd.service"],
+      "android_packages": ["com.cisco.anyconnect.vpn.android.avf"]
+    },
+    {
+      "key": "forescout-secureconnector",
+      "name": "Forescout SecureConnector",
+      "vendor": "Forescout",
+      "categories": ["nac"],
+      "windows_services": ["SecureConnector"]
+    },
+    {
+      "key": "aruba-clearpass-onguard",
+      "name": "Aruba ClearPass OnGuard",
+      "vendor": "HPE Aruba",
+      "categories": ["nac"],
+      "windows_services": ["ClearPassAgentController"]
+    },
+    {
+      "key": "fortinet-forticlient",
+      "name": "FortiClient",
+      "vendor": "Fortinet",
+      "categories": ["nac", "antimalware"],
+      "windows_services": ["FA_Scheduler"],
+      "linux_units": ["forticlient.service"],
+      "linux_packages": ["forticlient"],
+      "android_packages": ["com.fortinet.forticlient"],
+      "wsc_names": ["FortiClient"]
+    },
+    {
+      "key": "ivanti-secure-access",
+      "name": "Ivanti Secure Access Client (Pulse Secure)",
+      "vendor": "Ivanti",
+      "categories": ["nac"],
+      "windows_services": ["PulseSecureService"],
+      "linux_packages": ["pulsesecure"]
+    }
+  ]
+}

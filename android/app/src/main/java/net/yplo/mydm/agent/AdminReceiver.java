@@ -1,0 +1,31 @@
+package net.yplo.mydm.agent;
+
+import android.app.admin.DeviceAdminReceiver;
+import android.app.admin.DevicePolicyManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.os.PersistableBundle;
+
+import net.yplo.mydm.agent.provisioning.Enrollment;
+
+/** Device/profile owner receiver. Provisioning hands over the QR admin extras here (pre-Android 10 path). */
+public final class AdminReceiver extends DeviceAdminReceiver {
+
+    public static ComponentName component(Context c) {
+        return new ComponentName(c.getApplicationContext(), AdminReceiver.class);
+    }
+
+    @Override
+    public void onEnabled(Context context, Intent intent) {
+        // Also covers device owner set by adb (lab) after the process started.
+        AgentApp.allowNotifications(context);
+    }
+
+    @Override
+    public void onProfileProvisioningComplete(Context context, Intent intent) {
+        AgentApp.allowNotifications(context);
+        PersistableBundle extras = intent.getParcelableExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE);
+        if (extras != null) Enrollment.startFromExtras(context, extras);
+    }
+}

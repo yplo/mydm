@@ -1,0 +1,40 @@
+# Reference build: poky (scarthgap, the current LTS) for QEMU x86-64 with the MyDM agent.
+#   MDM_AGENT_VERSION=<v> MDM_AGENT_SHA256=<sha256 of agent/dist/mdm-agent-<v>-x86_64> \
+#     kas build yocto/kas/mydm-qemux86-64.yml
+# The lab run on the dev PC adds yocto/kas/lab.yml (build limits) and is scripted in
+# server/deploy/lab-yocto-test.sh. See yocto/README.md.
+header:
+  version: 14
+
+machine: qemux86-64
+distro: poky
+target: mydm-image-minimal
+
+env:
+  MDM_AGENT_VERSION: "0.0.0"
+  MDM_AGENT_SHA256: ""
+  MDM_STATE_DIR: "/var/lib/mdm"
+
+repos:
+  mydm:
+    layers:
+      yocto/meta-mydm:
+  poky:
+    url: https://git.yoctoproject.org/poky
+    branch: scarthgap
+    # yocto-5.0.21
+    commit: 4fb7016a07507683359ebd620f1951fd5ea44bfa
+    layers:
+      meta:
+      meta-poky:
+
+local_conf_header:
+  mydm: |
+    # Reuse the Yocto Project's public shared state: most of the image then comes prebuilt.
+    BB_SIGNATURE_HANDLER = "OEEquivHash"
+    BB_HASHSERVE = "auto"
+    BB_HASHSERVE_UPSTREAM = "wss://hashserv.yoctoproject.org/ws"
+    SSTATE_MIRRORS ?= "file://.* http://sstate.yoctoproject.org/all/PATH;downloadfilename=PATH"
+    INHERIT += "rm_work"
+    # Lab image only: root without a password, for the scripted test over SSH.
+    EXTRA_IMAGE_FEATURES = "allow-empty-password empty-root-password allow-root-login"

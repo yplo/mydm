@@ -1,0 +1,228 @@
+import { t } from "./i18n";
+// Thin client for the public admin API (/api/v1). The console uses nothing else (AGENTS.md §3).
+// Auth: an OIDC session (mdmses_), an API token or the bootstrap token, kept in sessionStorage for
+// this tab only.
+
+import { isServerDown, notifyServerDown } from "./systemStatus";
+
+const TOKEN_KEY = "mydm.token";
+
+export function getToken(): string | null {
+  return sessionStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(t: string | null) {
+  if (t) sessionStorage.setItem(TOKEN_KEY, t);
+  else sessionStorage.removeItem(TOKEN_KEY);
+}
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown, raw?: Blob, headers: Record<string, string> = {}): Promise<T> {
+  const h: Record<string, string> = { Accept: "application/json", ...headers };
+  const token = getToken();
+  if (token) h.Authorization = `Bearer ${token}`; // i18n-ignore
+  let payload: BodyInit | undefined;
+  if (raw) {
+    payload = raw;
+  } else if (body !== undefined) {
+    h["Content-Type"] = "application/json"; // i18n-ignore
+    payload = JSON.stringify(body);
+  }
+  let resp: Response;
+  try {
+    resp = await fetch(`/api/v1${path}`, { method, headers: h, body: payload });
+  } catch (e) {
+    // The server or the network is gone: show the status overlay, then fail this call as usual.
+    notifyServerDown();
+    throw new ApiError(0, "unreachable", t("Can't reach the server."));
+  }
+  const text = await resp.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
+  if (!resp.ok) {
+    if (isServerDown(resp.status, data?.error?.code ?? "")) notifyServerDown();
+    if (resp.status === 401) setToken(null);
+    throw new ApiError(resp.status, data?.error?.code ?? "error", data?.error?.message ?? resp.statusText);
+  }
+  return data as T;
+}
+
+export const api = {
+  get: <T>(p: string) => request<T>("GET", p),
+  post: <T>(p: string, b?: unknown) => request<T>("POST", p, b ?? {}),
+  put: <T>(p: string, b: unknown) => request<T>("PUT", p, b),
+  patch: <T>(p: string, b: unknown) => request<T>("PATCH", p, b),
+  del: <T>(p: string) => request<T>("DELETE", p),
+  upload: <T>(p: string, file: File, extra: Record<string, string> = {}) =>
+    request<T>("POST", p, undefined, file, { "Content-Type": file.type || "application/octet-stream", "X-Filename": file.name, ...extra }),
+};
+
+/** GET a binary answer (an image for a preview) with the session's token. */
+export async function fetchBlob(path: string): Promise<Blob> {
+  const token = getToken();
+  const resp = await fetch(`/api/v1${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }); // i18n-ignore
+  if (!resp.ok) throw new ApiError(resp.status, "error", resp.statusText);
+  return resp.blob();
+}
+
+// ---- wire types (subset of the server's responses) ----
+
+export interface Device {
+  id: string;
+  platform: string;
+  status: string;
+  hostname?: string;
+  serial?: string;
+  os_version?: string;
+  agent_version?: string;
+  device_group_id?: string;
+  enrolled_at: string;
+  last_seen?: string;
+  management_mode?: string;
+  merged_policy_sha256?: string;
+  compliance?: string;
+  last_report_at?: string;
+  asset_tag?: string;
+  asset_tag_source?: "admin" | "device";
+  imeis?: string[];
+  /** The device user it is assigned to (PLAN.md, Device users). */
+  primary_user_id?: string;
+  primary_user_name?: string;
+}
+
+/** A device user: a person who uses devices, not a console account. */
+export interface EndUser {
+  id: string;
+  username: string;
+  display_name: string;
+  email?: string;
+  department?: string;
+  employee_id?: string;
+  notes?: string;
+  source: string;
+  disabled_at?: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  device_count: number;
+}
+
+export interface Group {
+  id: string;
+  name: string;
+}
+
+export interface Policy {
+  id: string;
+  name: string;
+  description?: string;
+  latest_version?: number;
+  /** Kept by the Settings page for this device group: read-only here. */
+  managed_group_id?: string | null;
+}
+
+export interface Setting {
+  type: string;
+  id?: string;
+  scope?: string;
+  platforms?: string[];
+  value: unknown;
+}
+
+/** A ready-made policy from GET /api/v1/policy-templates (schema/templates). */
+export interface PolicyTemplate {
+  id: string;
+  name: string;
+  description?: string;
+  category?: string;
+  platforms?: string[];
+  settings: Setting[];
+}
+
+/** A template card from GET /api/v1/policy-templates?summary=true (no settings). */
+export interface PolicyTemplateSummary {
+  id: string;
+  name: string;
+  description?: string;
+  category?: string;
+  platforms?: string[];
+  setting_count: number;
+  /** Rules of the template's compliance profile (CIS templates), 0 without one. */
+  rule_count: number;
+  benchmark?: { title: string; version?: string; profile?: string };
+}
+
+export interface SettingType {
+  type: string;
+  schema: JsonSchema;
+}
+
+export interface JsonSchema {
+  type?: string | string[];
+  title?: string;
+  description?: string;
+  /** Console annotations (AGENTS.md: setting schemas). */
+  "x-category"?: string;
+  "x-platforms"?: string[];
+  "x-impact"?: string;
+  /** A dedicated editor instead of the generated form (`admx`, `image`, `app_lists`). */
+  "x-editor"?: string;
+  /** `app_lists`: the platforms whose app lists the setting may use. */
+  "x-list-platforms"?: string[];
+  /** Filled in by the server; not edited in forms. */
+  readOnly?: boolean;
+  "x-enum-descriptions"?: Record<string, string>;
+  /** Unit a duration is stored in (seconds, minutes, hours, days…): the form offers a unit picker. */
+  "x-unit"?: string;
+  /** Image fields (`x-editor: "image"`): what the image is for, its size and the formats devices take. */
+  "x-image"?: { kind?: "wallpaper" | "logo"; width?: number; height?: number; formats?: ("png" | "jpeg" | "bmp")[] };
+  additionalProperties?: JsonSchema | boolean;
+  properties?: Record<string, JsonSchema>;
+  required?: string[];
+  enum?: unknown[];
+  const?: unknown;
+  default?: unknown;
+  items?: JsonSchema;
+  minimum?: number;
+  maximum?: number;
+  pattern?: string;
+  "x-amapi"?: { field?: unknown };
+}
+
+export interface Command {
+  id: string;
+  type: string;
+  status: string;
+  issued_at: string;
+  expires_at: string;
+  result_detail?: string;
+}
+
+export interface Report {
+  id: number;
+  observed_at: string;
+  merged_policy_sha256?: string;
+  settings: { type: string; id: string; state: string; detail?: string }[];
+  events: { type: string; at: string; data?: unknown }[];
+}
+
+export interface SigningKey {
+  kid: string;
+  role: string;
+  version: number;
+  status: string;
+  valid_until: string;
+}

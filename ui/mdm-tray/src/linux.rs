@@ -1,0 +1,1002 @@
+//! Linux: a StatusNotifierItem over D-Bus (ksni, pure Rust, no GTK), shown by KDE Plasma, Xfce,
+//! Cinnamon, MATE, Budgie, and by GNOME with the AppIndicator extension (Ubuntu turns it on; the
+//! packages recommend it elsewhere). Desktop notifications go through
+//! org.freedesktop.Notifications; the details view is a dialog from kdialog (KDE) or zenity (GNOME
+//! and others) when one is installed, else a notification.
+//!
+//! The menu is `mdm_ui_core::menu`, the same model Windows draws. The tray waits for a tray host
+//! instead of giving up: at sign-in it often starts before Plasma's or GNOME's watcher, and on GNOME
+//! without the extension it says once how to get the icon and stays reachable through the
+//! applications menu entry ("MyDM", `mdm-tray --details`).
+
+use crate::poll::{self, Cmd, Event};
+use crate::{icon, Options};
+use anyhow::{Context, Result};
+use ksni::menu::{StandardItem, SubMenu};
+use ksni::{MenuItem, OfflineReason, ToolTip, TrayMethods};
+use mdm_core::local::{AdminAccess, Status};
+use mdm_ui_core::i18n::{tr, trf};
+use mdm_ui_core::menu::{self, Action, Entry};
+use mdm_ui_core::text;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
+use std::time::Duration;
+
+type Note = (String, String, bool);
+
+/// How long a tray host may take to appear before the user is told there is none.
+const NO_HOST_AFTER: Duration = Duration::from_secs(45);
+
+struct MdmTray {
+    status: Option<Status>,
+    /// Temporary admin rights (`None` from an agent that doesn't offer them).
+    admin: Option<AdminAccess>,
+    cmds: Sender<Cmd>,
+    notes: tokio::sync::mpsc::UnboundedSender<Note>,
+    /// A StatusNotifierWatcher (tray host) is on the bus.
+    host: Arc<AtomicBool>,
+}
+
+impl MdmTray {
+    fn show_details(&self) {
+        let status = self.status.clone();
+        let cmds = self.cmds.clone();
+        let notes = self.notes.clone();
+        std::thread::spawn(move || {
+            if details_dialog(status.as_ref()) {
+                let _ = cmds.send(Cmd::SyncNow);
+            } else if !have_dialog_tool() {
+                let (head, body) = details_text(status.as_ref());
+                let _ = notes.send((head, body, false));
+            }
+        });
+    }
+
+    fn run(&mut self, a: &Action) {
+        match a {
+            Action::SyncNow => {
+                let _ = self.cmds.send(Cmd::SyncNow);
+            }
+            Action::InstallApp(id) => {
+                let _ = self.cmds.send(Cmd::InstallApp(id.clone()));
+            }
+            Action::Details => self.show_details(),
+            Action::Hide => {
+                let _ = self.cmds.send(Cmd::Quit);
+            }
+            Action::Open(link) if menu::safe_link(link) => {
+                // The desktop's mail app or browser; the link is one argument, never a shell line.
+                let _ = std::process::Command::new("xdg-open").arg(link).spawn();
+            }
+            Action::Open(_) => {}
+            // Drawn as a duration submenu (see `draw`); each duration calls `request_admin`.
+            Action::RequestAdmin => {}
+            Action::EndAdmin => {
+                let _ = self.cmds.send(Cmd::AdminEnd);
+            }
+            Action::SetStartupPin => {
+                if let Some(n) = self.status.as_ref().and_then(|s| s.startup_pin.clone()) {
+                    set_pin(self.cmds.clone(), self.notes.clone(), n);
+                }
+            }
+            // ksni redraws the menu and tooltip after the callback returns.
+            Action::SetLanguage(tag) => {
+                let _ = mdm_ui_core::i18n::choose(*tag);
+            }
+            Action::BlockedApp(id) => {
+                let list = self.status.as_ref().and_then(|s| s.blocked.clone());
+                if let Some(list) = list {
+                    if let Some(item) = list.items.iter().find(|i| &i.id == id).cloned() {
+                        block_dialog(self.cmds.clone(), self.notes.clone(), item, list);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// App control: what was blocked and why, with Request approval when the policy allows it
+/// (kdialog on KDE, zenity elsewhere). Runs on its own thread.
+fn block_dialog(
+    cmds: Sender<Cmd>,
+    notes: tokio::sync::mpsc::UnboundedSender<Note>,
+    item: mdm_core::app_control::BlockedItem,
+    list: mdm_core::app_control::BlockedList,
+) {
+    std::thread::spawn(move || {
+        let title = tr("MyDM: app blocked");
+        let mut body = text::blocked_reason(&item);
+        if let Some(m) = list.message.as_deref().filter(|m| !m.trim().is_empty()) {
+            body.push_str("\n\n");
+            body.push_str(m.trim());
+        }
+        if let Some(r) = &item.request {
+            body.push_str("\n\n");
+            body.push_str(&text::request_state(r));
+        }
+        let can = text::can_request(&list, &item);
+        let Some(tool) = dialog_tool() else {
+            let _ = notes.send((tr("App blocked"), body, true));
+            return;
+        };
+        let run = |args: &[&str]| {
+            let mut c = std::process::Command::new(tool);
+            if !utf8_locale() {
+                c.env("LC_ALL", "C.UTF-8");
+            }
+            c.args(args).output()
+        };
+        let request_label = tr("Request approval");
+        let close_label = tr("Close");
+        let asked = if can {
+            if tool == "kdialog" {
+                run(&[
+                    "--title",
+                    &title,
+                    "--yes-label",
+                    &request_label,
+                    "--no-label",
+                    &close_label,
+                    "--warningyesno",
+                    &body,
+                ])
+            } else {
+                run(&[
+                    "--question",
+                    "--title",
+                    &title,
+                    "--width",
+                    "460",
+                    "--ok-label",
+                    &request_label,
+                    "--cancel-label",
+                    &close_label,
+                    "--text",
+                    &body,
+                ])
+            }
+            .is_ok_and(|o| o.status.success())
+        } else {
+            let _ = if tool == "kdialog" {
+                run(&["--title", &title, "--sorry", &body])
+            } else {
+                run(&[
+                    "--warning",
+                    "--title",
+                    &title,
+                    "--width",
+                    "460",
+                    "--text",
+                    &body,
+                ])
+            };
+            false
+        };
+        if !asked {
+            return;
+        }
+        // For how long.
+        let labels: Vec<String> = list
+            .durations_minutes
+            .iter()
+            .map(|m| text::long_duration_label(*m))
+            .collect();
+        let minutes = if labels.len() > 1 {
+            let prompt = tr("For how long");
+            let out = if tool == "kdialog" {
+                let mut a: Vec<&str> = vec!["--title", &title, "--combobox", &prompt];
+                a.extend(labels.iter().map(String::as_str));
+                a.push("--default");
+                a.push(&labels[0]);
+                run(&a)
+            } else {
+                let mut a: Vec<&str> = vec![
+                    "--list",
+                    "--title",
+                    &title,
+                    "--text",
+                    &prompt,
+                    "--column",
+                    &prompt,
+                    "--hide-header",
+                    "--width",
+                    "360",
+                    "--height",
+                    "260",
+                ];
+                a.extend(labels.iter().map(String::as_str));
+                run(&a)
+            };
+            let Ok(o) = out else { return };
+            if !o.status.success() {
+                return;
+            }
+            let chosen = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            match labels.iter().position(|l| *l == chosen) {
+                Some(i) => Some(list.durations_minutes[i]),
+                None => return,
+            }
+        } else {
+            list.durations_minutes.first().copied()
+        };
+        // Why.
+        let prompt = tr("Why do you need it?");
+        let out = if tool == "kdialog" {
+            run(&[
+                "--title",
+                &title,
+                "--geometry",
+                "460x140",
+                "--inputbox",
+                &prompt,
+            ])
+        } else {
+            run(&[
+                "--entry", "--title", &title, "--width", "460", "--text", &prompt,
+            ])
+        };
+        let Ok(o) = out else { return };
+        if !o.status.success() {
+            return;
+        }
+        let reason = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        let _ = cmds.send(Cmd::RequestApproval {
+            block_id: item.id.clone(),
+            minutes,
+            reason: (!reason.is_empty()).then_some(reason),
+        });
+    });
+}
+
+fn details_text(status: Option<&Status>) -> (String, String) {
+    let all = text::details(status, chrono::Utc::now());
+    let mut lines = all.lines();
+    let head = lines.next().unwrap_or("MyDM").to_string();
+    let body: String = lines.collect::<Vec<_>>().join("\n");
+    (head, body.trim().to_string())
+}
+
+fn which(prog: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(prog).is_file()))
+}
+
+/// kdialog on KDE, zenity elsewhere (GNOME ships it), whichever is installed.
+fn dialog_tool() -> Option<&'static str> {
+    let kde = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_ascii_uppercase()
+        .contains("KDE");
+    let order: [&'static str; 2] = if kde {
+        ["kdialog", "zenity"]
+    } else {
+        ["zenity", "kdialog"]
+    };
+    order.into_iter().find(|p| which(p))
+}
+
+fn have_dialog_tool() -> bool {
+    dialog_tool().is_some()
+}
+
+/// Ask for the reason in a small desktop dialog (kdialog on KDE, zenity elsewhere), then send the
+/// request. Runs on its own thread: the tray's D-Bus handler must not wait.
+fn request_admin(
+    cmds: Sender<Cmd>,
+    notes: tokio::sync::mpsc::UnboundedSender<Note>,
+    minutes: u32,
+    require_reason: bool,
+) {
+    std::thread::spawn(move || {
+        let prompt = tr("Why do you need admin rights?");
+        let title = tr("MyDM: request admin rights");
+        // Some(Some(text)): answered; Some(None): cancelled; None: no dialog tool.
+        let asked = dialog_tool().map(|tool| {
+            let mut c = std::process::Command::new(tool);
+            if !utf8_locale() {
+                c.env("LC_ALL", "C.UTF-8");
+            }
+            if tool == "kdialog" {
+                // Wide enough for the title and a sentence of reason.
+                c.args([
+                    "--title",
+                    &title,
+                    "--geometry",
+                    "460x140",
+                    "--inputbox",
+                    &prompt,
+                ]);
+            } else {
+                c.args([
+                    "--entry", "--title", &title, "--width", "460", "--text", &prompt,
+                ]);
+            }
+            match c.output() {
+                Ok(o) if o.status.success() => {
+                    Some(String::from_utf8_lossy(&o.stdout).trim().to_string())
+                }
+                _ => None,
+            }
+        });
+        let reason = match asked {
+            Some(Some(r)) if !r.is_empty() => Some(r),
+            Some(None) => return,
+            _ if require_reason => {
+                let _ = notes.send((
+                    tr("Admin rights: a reason is needed"),
+                    trf(
+                        "Run in a terminal: mdm-agent admin request --minutes {minutes} --reason \"…\"",
+                        &[("minutes", &minutes)],
+                    ),
+                    true,
+                ));
+                return;
+            }
+            _ => None,
+        };
+        let _ = cmds.send(Cmd::AdminRequest { minutes, reason });
+    });
+}
+
+/// Whether the locale in effect (LC_ALL, then LC_CTYPE, then LANG) is UTF-8.
+/// Ask for what `StartupPinNeeded` lists in password dialogs (kdialog or zenity): the drive's
+/// current passphrase (Linux, once) and the new PIN twice, then send them to the agent. Runs on
+/// its own thread, like `request_admin`. The secrets reach the dialog tool's output only; they
+/// are never on a command line.
+fn set_pin(
+    cmds: Sender<Cmd>,
+    notes: tokio::sync::mpsc::UnboundedSender<Note>,
+    need: mdm_core::local::StartupPinNeeded,
+) {
+    std::thread::spawn(move || {
+        let (min, max) = (need.min_length, need.max_length);
+        let failed = if need.pin {
+            tr("Startup PIN not set")
+        } else {
+            tr("Disk unlock not set up")
+        };
+        let Some(tool) = dialog_tool() else {
+            let _ = notes.send((
+                failed,
+                tr("Install zenity or kdialog to set the PIN from the tray."),
+                true,
+            ));
+            return;
+        };
+        let title = if need.pin {
+            tr("MyDM: set startup PIN")
+        } else {
+            tr("MyDM: set up disk unlock")
+        };
+        let ask = |prompt: &str| -> Option<String> {
+            let mut c = std::process::Command::new(tool);
+            if !utf8_locale() {
+                c.env("LC_ALL", "C.UTF-8");
+            }
+            if tool == "kdialog" {
+                c.args(["--title", &title, "--password", prompt]);
+            } else {
+                c.args([
+                    "--entry",
+                    "--hide-text",
+                    "--title",
+                    &title,
+                    "--text",
+                    prompt,
+                ]);
+            }
+            let o = c.output().ok()?;
+            o.status.success().then(|| {
+                String::from_utf8_lossy(&o.stdout)
+                    .trim_end_matches(['\r', '\n'])
+                    .to_string()
+            })
+        };
+        let passphrase = if need.passphrase {
+            let Some(p) = ask(&tr(
+                "Type the current passphrase of the encrypted drive. MyDM uses it once and doesn't keep it.",
+            )) else {
+                return;
+            };
+            Some(p)
+        } else {
+            None
+        };
+        let pin = if need.pin {
+            let first = trf(
+                "Choose a startup PIN of {min} to {max} digits. You will type it every time the device starts.",
+                &[("min", &min), ("max", &max)],
+            );
+            let Some(a) = ask(&first) else { return };
+            let n = a.chars().count() as u32;
+            if !a.chars().all(|c| c.is_ascii_digit()) || n < min || n > max {
+                let _ = notes.send((
+                    failed,
+                    trf(
+                        "Use {min} to {max} digits, numbers only.",
+                        &[("min", &min), ("max", &max)],
+                    ),
+                    true,
+                ));
+                return;
+            }
+            let Some(b) = ask(&tr("Type the PIN again")) else {
+                return;
+            };
+            if a != b {
+                let _ = notes.send((failed, tr("The two PINs don't match."), true));
+                return;
+            }
+            Some(a)
+        } else {
+            None
+        };
+        let _ = cmds.send(Cmd::SetStartupPin { pin, passphrase });
+    });
+}
+
+fn utf8_locale() -> bool {
+    ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+        .is_some_and(|v| {
+            let v = v.to_ascii_lowercase();
+            v.contains("utf-8") || v.contains("utf8")
+        })
+}
+
+/// Show the details in a dialog; true when the user chose "Sync now".
+fn details_dialog(status: Option<&Status>) -> bool {
+    let Some(tool) = dialog_tool() else {
+        return false;
+    };
+    let (head, body) = details_text(status);
+    let can_sync = status.is_some_and(|s| s.enrolled && s.ui.show_sync_button && !s.syncing);
+    let mut c = std::process::Command::new(tool);
+    // Without a UTF-8 locale (no LANG in some autostart environments) zenity refuses the
+    // text's ✓ and ⚠ marks as "This option is not available".
+    if !utf8_locale() {
+        c.env("LC_ALL", "C.UTF-8");
+    }
+    let (sync_label, close_label) = (tr("Sync now"), tr("Close"));
+    match tool {
+        "kdialog" => {
+            c.args(["--title", "MyDM"]);
+            let text = format!("{head}\n\n{body}");
+            if can_sync {
+                c.args([
+                    "--yes-label",
+                    &sync_label,
+                    "--no-label",
+                    &close_label,
+                    "--yesno",
+                    &text,
+                ]);
+            } else {
+                c.args(["--msgbox", &text]);
+            }
+        }
+        _ => {
+            // zenity's text is Pango markup.
+            let esc = |s: &str| {
+                s.replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;")
+            };
+            let text = format!("<b>{}</b>\n\n{}", esc(&head), esc(&body));
+            c.args([
+                "--title",
+                "MyDM",
+                "--width",
+                "460",
+                "--icon",
+                "dialog-information",
+            ]);
+            if can_sync {
+                c.args([
+                    "--question",
+                    "--ok-label",
+                    &sync_label,
+                    "--cancel-label",
+                    &close_label,
+                ]);
+            } else {
+                c.args(["--info", "--ok-label", &close_label]);
+            }
+            c.args(["--text", &text]);
+        }
+    }
+    matches!(c.status(), Ok(s) if s.success()) && can_sync
+}
+
+/// One `Entry` drawn as a ksni menu item. "Request admin rights" becomes a submenu of the
+/// durations the policy allows; choosing one asks for the reason.
+fn draw(e: &Entry, admin: Option<&AdminAccess>) -> MenuItem<MdmTray> {
+    match e {
+        Entry::Item {
+            label,
+            icon,
+            action: Action::RequestAdmin,
+            ..
+        } => {
+            let Some(a) = admin else {
+                return MenuItem::Separator;
+            };
+            SubMenu {
+                label: label.trim_end_matches('…').to_string(),
+                icon_name: icon.to_string(),
+                submenu: text::admin_durations(a)
+                    .into_iter()
+                    .map(|min| {
+                        let need = a.require_reason;
+                        StandardItem {
+                            label: text::duration_choice(a, min),
+                            activate: Box::new(move |t: &mut MdmTray| {
+                                request_admin(t.cmds.clone(), t.notes.clone(), min, need)
+                            }),
+                            ..Default::default()
+                        }
+                        .into()
+                    })
+                    .collect(),
+                ..Default::default()
+            }
+            .into()
+        }
+        Entry::Label(l) => StandardItem {
+            label: l.clone(),
+            enabled: false,
+            ..Default::default()
+        }
+        .into(),
+        Entry::Separator => MenuItem::Separator,
+        Entry::Item {
+            label,
+            enabled,
+            icon,
+            action,
+            ..
+        } => {
+            let a = action.clone();
+            StandardItem {
+                label: label.clone(),
+                enabled: *enabled,
+                icon_name: icon.to_string(),
+                activate: Box::new(move |t: &mut MdmTray| t.run(&a)),
+                ..Default::default()
+            }
+            .into()
+        }
+        Entry::Submenu {
+            label,
+            icon,
+            entries,
+        } => SubMenu {
+            label: label.clone(),
+            icon_name: icon.to_string(),
+            // Labels inside a submenu stay readable (Settings lists states, not actions).
+            submenu: entries
+                .iter()
+                .map(|e| match e {
+                    Entry::Label(l) => StandardItem {
+                        label: l.clone(),
+                        ..Default::default()
+                    }
+                    .into(),
+                    other => draw(other, admin),
+                })
+                .collect(),
+            ..Default::default()
+        }
+        .into(),
+    }
+}
+
+impl ksni::Tray for MdmTray {
+    const MENU_ON_ACTIVATE: bool = true;
+
+    fn id(&self) -> String {
+        "mydm-agent".into()
+    }
+    fn title(&self) -> String {
+        "MyDM".into()
+    }
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        let tone = text::headline(self.status.as_ref()).1;
+        [22u32, 32, 48, 64]
+            .into_iter()
+            .map(|s| ksni::Icon {
+                width: s as i32,
+                height: s as i32,
+                data: icon::argb(s, tone),
+            })
+            .collect()
+    }
+    fn tool_tip(&self) -> ToolTip {
+        let (head, _) = text::headline(self.status.as_ref());
+        ToolTip {
+            title: trf("MyDM: {status}", &[("status", &head)]),
+            description: self
+                .status
+                .as_ref()
+                .filter(|s| s.enrolled)
+                .map(|s| text::sync_line(s, chrono::Utc::now()))
+                .unwrap_or_default(),
+            ..Default::default()
+        }
+    }
+    fn menu(&self) -> Vec<MenuItem<Self>> {
+        menu::build(
+            self.status.as_ref(),
+            self.admin.as_ref(),
+            chrono::Utc::now(),
+        )
+        .iter()
+        .map(|e| draw(e, self.admin.as_ref()))
+        .collect()
+    }
+    fn watcher_online(&self) {
+        self.host.store(true, Ordering::SeqCst);
+    }
+    fn watcher_offline(&self, _reason: OfflineReason) -> bool {
+        // Keep running: the host may start later (sign-in) or come back (shell restart).
+        self.host.store(false, Ordering::SeqCst);
+        true
+    }
+}
+
+/// `mdm-tray --details` while a tray already runs (the applications menu entry): the dialog only.
+fn details_once() -> Result<()> {
+    let status = mdm_ui_core::Client::connect()
+        .and_then(|mut c| c.status())
+        .ok();
+    if details_dialog(status.as_ref()) {
+        if let Ok(mut c) = mdm_ui_core::Client::connect() {
+            let _ = c.sync_now();
+        }
+    } else if !have_dialog_tool() {
+        print!("{}", text::details(status.as_ref(), chrono::Utc::now()));
+    }
+    Ok(())
+}
+
+fn on_gnome() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_ascii_uppercase()
+        .contains("GNOME")
+}
+
+pub fn run(opts: Options) -> Result<()> {
+    // One tray per user session.
+    // Per user: the session's runtime directory, else the user's cache directory; never a shared
+    // directory like /tmp, where another user could plant the file or a symlink.
+    let dir = match std::env::var_os("XDG_RUNTIME_DIR") {
+        Some(d) => std::path::PathBuf::from(d),
+        None => {
+            let home =
+                std::env::var_os("HOME").context("neither XDG_RUNTIME_DIR nor HOME is set")?;
+            let d = std::path::PathBuf::from(home).join(".cache");
+            std::fs::create_dir_all(&d)?;
+            d
+        }
+    };
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("mdm-tray.lock"))
+        .context("opening the tray's lock file")?;
+    if lock.try_lock().is_err() {
+        // A tray already runs in this session: the menu entry still opens the details.
+        return if opts.details { details_once() } else { Ok(()) };
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    rt.block_on(async move {
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let cmd_tx_dialog = cmd_tx.clone();
+        let (note_tx, mut note_rx) = tokio::sync::mpsc::unbounded_channel::<Note>();
+        let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel();
+        let host = Arc::new(AtomicBool::new(false));
+        let tray = MdmTray {
+            status: None,
+            admin: None,
+            cmds: cmd_tx,
+            notes: note_tx.clone(),
+            host: host.clone(),
+        };
+        // Spawn even when no tray host is up yet; the item registers when one appears.
+        let handle = tray
+            .assume_sni_available(true)
+            .spawn()
+            .await
+            .map_err(|e| anyhow::anyhow!("can't start the tray item on the session bus: {e}"))?;
+        let poller = std::thread::spawn(move || {
+            poll::run(cmd_rx, move |e| {
+                let _ = ev_tx.send(e);
+            })
+        });
+        // Notifications on the session bus; without a notification service they're skipped.
+        let bus = zbus::Connection::session().await.ok();
+        let mut installs = Installs::default();
+        let mut first = true;
+        let mut details = opts.details || opts.show_menu;
+        let no_host_check = tokio::time::sleep(NO_HOST_AFTER);
+        tokio::pin!(no_host_check);
+        let mut told = false;
+        loop {
+            tokio::select! {
+                e = ev_rx.recv() => match e {
+                    Some(Event::Status(s)) => {
+                        if let Some(bus) = bus.as_ref() {
+                            installs.update(bus, s.as_deref()).await;
+                        }
+                        handle.update(|t| t.status = s.map(|b| *b)).await;
+                        if first {
+                            first = false;
+                            if std::mem::take(&mut details) {
+                                handle.update(|t| t.show_details()).await;
+                            }
+                        }
+                    }
+                    // Windows only: Linux commands run in the agent.
+                    Some(Event::Launch(_)) => {}
+                    Some(Event::Admin(a)) => {
+                        handle.update(|t| t.admin = a.map(|b| *b)).await;
+                    }
+                    Some(Event::Notify { title, body, warning }) => {
+                        let _ = note_tx.send((title, body, warning));
+                    }
+                    Some(Event::BlockDialog(item, list)) => {
+                        let (cmds, notes) = (cmd_tx_dialog.clone(), note_tx.clone());
+                        block_dialog(cmds, notes, *item, *list);
+                    }
+                    None => break, // the poller stopped (Quit)
+                },
+                n = note_rx.recv() => {
+                    if let (Some((title, body, warning)), Some(bus)) = (n, bus.as_ref()) {
+                        notify(bus, &title, &body, warning).await;
+                    }
+                }
+                _ = &mut no_host_check, if !told => {
+                    told = true;
+                    // ksni only says when a watcher appears later, not one already there.
+                    let watcher = match bus.as_ref() {
+                        Some(b) => has_name(b, "org.kde.StatusNotifierWatcher").await,
+                        None => false,
+                    };
+                    if !host.load(Ordering::SeqCst) && !watcher {
+                        let body = if on_gnome() {
+                            tr("Turn on the AppIndicator extension (Extensions app) to see the MyDM icon in the top bar. Until then, open MyDM from the applications menu.")
+                        } else {
+                            tr("This desktop has no tray area for the MyDM icon. Open MyDM from the applications menu instead.")
+                        };
+                        let _ = note_tx.send((tr("MyDM is running"), body, false));
+                    }
+                }
+            }
+        }
+        handle.shutdown().await;
+        let _ = poller.join();
+        Ok(())
+    })
+}
+
+/// App store installs with progress (PLAN.md, "Progress and notifications on devices"). On KDE
+/// Plasma each install is a job in the tray's own progress view (KDE's job view service,
+/// `org.kde.JobViewServer`); elsewhere a notification updated in place, with the bar as the
+/// `value` hint where the notification server draws one (not GNOME) and the percent in the text.
+#[derive(Default)]
+struct Installs {
+    tracker: crate::progress::Tracker,
+    /// App id → KDE job view.
+    jobs: HashMap<String, zbus::zvariant::OwnedObjectPath>,
+    /// App id → notification id to replace.
+    notes: HashMap<String, u32>,
+    /// Whether to send the `value` hint (asked once): Xfce's notifyd draws a bar for it but then
+    /// drops the text, so there the percent goes in the text only.
+    bar_hint: Option<bool>,
+}
+
+const JOB_SERVICE: &str = "org.kde.kuiserver";
+const JOB_VIEW: &str = "org.kde.JobViewV2";
+
+impl Installs {
+    async fn update(&mut self, bus: &zbus::Connection, s: Option<&Status>) {
+        for (id, shown) in self.tracker.changes(s, &text::format_size) {
+            match shown {
+                Some(sh) => self.show(bus, &id, &sh).await,
+                None => self.end(bus, &id).await,
+            }
+        }
+    }
+
+    async fn show(&mut self, bus: &zbus::Connection, id: &str, sh: &crate::progress::Shown) {
+        if !self.jobs.contains_key(id)
+            && !self.notes.contains_key(id)
+            && has_name(bus, JOB_SERVICE).await
+        {
+            if let Ok(r) = bus
+                .call_method(
+                    Some(JOB_SERVICE),
+                    "/JobViewServer",
+                    Some("org.kde.JobViewServer"),
+                    "requestView",
+                    &("MyDM", "system-software-install", 0i32), // product name
+                )
+                .await
+            {
+                if let Ok(path) = r.body().deserialize::<zbus::zvariant::OwnedObjectPath>() {
+                    self.jobs.insert(id.to_string(), path);
+                }
+            }
+        }
+        if let Some(path) = self.jobs.get(id) {
+            let _ = bus
+                .call_method(
+                    Some(JOB_SERVICE),
+                    path.as_str(),
+                    Some(JOB_VIEW),
+                    "setInfoMessage",
+                    &(sh.title.as_str(),),
+                )
+                .await;
+            let _ = bus
+                .call_method(
+                    Some(JOB_SERVICE),
+                    path.as_str(),
+                    Some(JOB_VIEW),
+                    "setDescriptionField",
+                    &(0u32, tr("Status"), sh.line.as_str()),
+                )
+                .await;
+            if let Some(p) = sh.percent {
+                let _ = bus
+                    .call_method(
+                        Some(JOB_SERVICE),
+                        path.as_str(),
+                        Some(JOB_VIEW),
+                        "setPercent",
+                        &(u32::from(p),),
+                    )
+                    .await;
+            }
+            return;
+        }
+        let body = match sh.percent {
+            Some(p) => format!("{} ({p} %)", sh.line),
+            None => sh.line.clone(),
+        };
+        let mut hints: HashMap<&str, zbus::zvariant::Value> = HashMap::new();
+        hints.insert("desktop-entry", zbus::zvariant::Value::from("mdm-tray"));
+        hints.insert("category", zbus::zvariant::Value::from("transfer"));
+        hints.insert("suppress-sound", zbus::zvariant::Value::Bool(true));
+        // Normal the first time (GNOME shows a banner), low for updates (no banner each second).
+        let replaces = self.notes.get(id).copied().unwrap_or(0);
+        hints.insert(
+            "urgency",
+            zbus::zvariant::Value::U8(if replaces == 0 { 1 } else { 0 }),
+        );
+        if self.bar_hint.is_none() {
+            self.bar_hint = Some(!server_name(bus).await.to_ascii_lowercase().contains("xfce"));
+        }
+        if let (Some(p), Some(true)) = (sh.percent, self.bar_hint) {
+            hints.insert("value", zbus::zvariant::Value::I32(i32::from(p)));
+        }
+        let actions: Vec<&str> = vec![];
+        if let Ok(r) = bus
+            .call_method(
+                Some("org.freedesktop.Notifications"),
+                "/org/freedesktop/Notifications",
+                Some("org.freedesktop.Notifications"),
+                "Notify",
+                &(
+                    "MyDM", // product name
+                    replaces,
+                    "system-software-install",
+                    sh.title.as_str(),
+                    body.as_str(),
+                    actions,
+                    hints,
+                    0i32, // stays until the install ends
+                ),
+            )
+            .await
+        {
+            if let Ok(n) = r.body().deserialize::<u32>() {
+                self.notes.insert(id.to_string(), n);
+            }
+        }
+    }
+
+    async fn end(&mut self, bus: &zbus::Connection, id: &str) {
+        if let Some(path) = self.jobs.remove(id) {
+            let _ = bus
+                .call_method(
+                    Some(JOB_SERVICE),
+                    path.as_str(),
+                    Some(JOB_VIEW),
+                    "terminate",
+                    &("",),
+                )
+                .await;
+        }
+        if let Some(n) = self.notes.remove(id) {
+            let _ = bus
+                .call_method(
+                    Some("org.freedesktop.Notifications"),
+                    "/org/freedesktop/Notifications",
+                    Some("org.freedesktop.Notifications"),
+                    "CloseNotification",
+                    &(n,),
+                )
+                .await;
+        }
+    }
+}
+
+/// The notification server's name ("gnome-shell", "Plasma", "Xfce Notify Daemon"…).
+async fn server_name(bus: &zbus::Connection) -> String {
+    let Ok(r) = bus
+        .call_method(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            Some("org.freedesktop.Notifications"),
+            "GetServerInformation",
+            &(),
+        )
+        .await
+    else {
+        return String::new();
+    };
+    r.body()
+        .deserialize::<(String, String, String, String)>()
+        .map(|i| i.0)
+        .unwrap_or_default()
+}
+
+/// Someone owns this name on the session bus (KDE's job view service, a tray host).
+async fn has_name(bus: &zbus::Connection, name: &str) -> bool {
+    let Ok(r) = bus
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "NameHasOwner",
+            &(name,),
+        )
+        .await
+    else {
+        return false;
+    };
+    r.body().deserialize::<bool>().unwrap_or(false)
+}
+
+async fn notify(bus: &zbus::Connection, title: &str, body: &str, warning: bool) {
+    let mut hints: HashMap<&str, zbus::zvariant::Value> = HashMap::new();
+    hints.insert(
+        "urgency",
+        zbus::zvariant::Value::U8(if warning { 2 } else { 1 }),
+    );
+    hints.insert("desktop-entry", zbus::zvariant::Value::from("mdm-tray"));
+    let actions: Vec<&str> = vec![];
+    let icon = if warning {
+        "dialog-warning"
+    } else {
+        "dialog-information"
+    };
+    let _ = bus
+        .call_method(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            Some("org.freedesktop.Notifications"),
+            "Notify",
+            &("MyDM", 0u32, icon, title, body, actions, hints, -1i32),
+        )
+        .await;
+}

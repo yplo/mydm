@@ -1,0 +1,15 @@
+# Development only: PostgreSQL for running mdm-api / mdm-device and the tests locally.
+# Production follows PLAN.md (one `mdm` container under mdm-supervisor, plus `db`).
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: mdm
+      POSTGRES_PASSWORD: mdm
+      POSTGRES_DB: mdm
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  pgdata:

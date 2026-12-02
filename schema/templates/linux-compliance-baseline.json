@@ -1,0 +1,496 @@
+{
+  "template_format": 1,
+  "id": "linux-compliance-baseline",
+  "name": "Compliance baseline (Linux)",
+  "description": "Tests Linux devices for common hardening controls: unused file system modules, /tmp and /dev/shm mount options, network kernel parameters, ASLR, SSH root and empty-password sign-in, password length, permissions of the account files, auditd, and legacy clients and services. Each rule names the CIS recommendation (where the number is the same across benchmark versions), the PCI DSS 4.0 requirement and the NIST SP 800-53 Rev. 5 control it supports. Audit mode: nothing changes until you switch the setting to enforce; rules with a fix then apply it through the matching setting. This is a starting point written for MyDM, not a CIS Benchmark: import your own CIS, ComplianceAsCode or STIG content on the Compliance page for full coverage.",
+  "category": "Security",
+  "platforms": [
+    "linux"
+  ],
+  "settings": [
+    {
+      "type": "desktop.compliance_profile@1",
+      "id": "baseline",
+      "value": {
+        "mode": "audit",
+        "check_interval_hours": 24,
+        "profile": {
+          "id": "linux-compliance-baseline",
+          "version": 1,
+          "name": "MyDM Linux baseline (CIS, PCI DSS 4.0, NIST 800-53)",
+          "rules": [
+            {
+              "id": "cramfs-off",
+              "title": "The cramfs file system module can't be loaded",
+              "severity": "low",
+              "check": {
+                "type": "kernel_module",
+                "name": "cramfs",
+                "expect": {
+                  "loadable": false
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.1.1.1"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "CM-7"
+                }
+              ]
+            },
+            {
+              "id": "tmp-mount",
+              "title": "/tmp is a separate file system with nodev, nosuid and noexec",
+              "severity": "medium",
+              "check": {
+                "type": "mount",
+                "path": "/tmp",
+                "expect": {
+                  "mounted": true,
+                  "options": [
+                    "nodev",
+                    "nosuid",
+                    "noexec"
+                  ]
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "CM-6"
+                }
+              ]
+            },
+            {
+              "id": "dev-shm-mount",
+              "title": "/dev/shm has nodev, nosuid and noexec",
+              "severity": "medium",
+              "check": {
+                "type": "mount",
+                "path": "/dev/shm",
+                "expect": {
+                  "options": [
+                    "nodev",
+                    "nosuid",
+                    "noexec"
+                  ]
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "CM-6"
+                }
+              ]
+            },
+            {
+              "id": "ip-forward-off",
+              "title": "IPv4 forwarding is off",
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.ipv4.ip_forward",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "CM-7"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "SC-7"
+                }
+              ],
+              "remediation": {
+                "setting_type": "linux.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.ipv4.ip_forward": 0
+                  }
+                }
+              }
+            },
+            {
+              "id": "redirects-not-accepted",
+              "title": "ICMP redirects are not accepted",
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.ipv4.conf.all.accept_redirects",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "CM-6"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "SC-7"
+                }
+              ],
+              "remediation": {
+                "setting_type": "linux.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.ipv4.conf.all.accept_redirects": 0
+                  }
+                }
+              }
+            },
+            {
+              "id": "redirects-not-sent",
+              "title": "ICMP redirects are not sent",
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.ipv4.conf.all.send_redirects",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "CM-6"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "SC-7"
+                }
+              ],
+              "remediation": {
+                "setting_type": "linux.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.ipv4.conf.all.send_redirects": 0
+                  }
+                }
+              }
+            },
+            {
+              "id": "source-route-off",
+              "title": "Source-routed packets are not accepted",
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.ipv4.conf.all.accept_source_route",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "CM-6"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "SC-7"
+                }
+              ],
+              "remediation": {
+                "setting_type": "linux.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.ipv4.conf.all.accept_source_route": 0
+                  }
+                }
+              }
+            },
+            {
+              "id": "aslr",
+              "title": "Address space layout randomisation is fully on",
+              "severity": "high",
+              "check": {
+                "type": "sysctl",
+                "key": "kernel.randomize_va_space",
+                "expect": {
+                  "op": "equals",
+                  "value": 2
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "SI-16"
+                }
+              ],
+              "remediation": {
+                "setting_type": "linux.sysctl@1",
+                "value": {
+                  "values": {
+                    "kernel.randomize_va_space": 2
+                  }
+                }
+              }
+            },
+            {
+              "id": "ssh-root-login-off",
+              "title": "SSH doesn't allow root to sign in",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*PermitRootLogin\\s+no\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.2.2"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "AC-6(2)"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "IA-2"
+                }
+              ]
+            },
+            {
+              "id": "ssh-empty-passwords-off",
+              "title": "SSH doesn't accept empty passwords",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/ssh/sshd_config",
+                "expect": {
+                  "no_pattern": "(?i)^\\s*PermitEmptyPasswords\\s+yes"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.1"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "IA-5"
+                }
+              ]
+            },
+            {
+              "id": "password-length",
+              "title": "New passwords are at least 14 characters (pwquality)",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/pwquality.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*minlen\\s*=\\s*(1[4-9]|[2-9][0-9])\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.6"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "IA-5(1)"
+                }
+              ]
+            },
+            {
+              "id": "shadow-permissions",
+              "title": "/etc/shadow is owned by root and not readable by others",
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/shadow",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0640",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.2"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "AC-3"
+                }
+              ]
+            },
+            {
+              "id": "passwd-permissions",
+              "title": "/etc/passwd is owned by root and not writable by others",
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/passwd",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0644",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "AC-3"
+                }
+              ]
+            },
+            {
+              "id": "auditd-running",
+              "title": "The audit daemon runs and starts at boot",
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "auditd",
+                "expect": {
+                  "state": "running",
+                  "start": "automatic"
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.2.1"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "AU-12"
+                }
+              ]
+            },
+            {
+              "id": "telnet-absent",
+              "title": "The telnet client is not installed",
+              "severity": "medium",
+              "check": {
+                "type": "package",
+                "name": "telnet",
+                "installed": false
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.7"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "CM-7"
+                }
+              ]
+            },
+            {
+              "id": "rsh-absent",
+              "title": "The rsh client is not installed",
+              "severity": "medium",
+              "check": {
+                "type": "package",
+                "name": "rsh-client",
+                "installed": false
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.7"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "CM-7"
+                }
+              ]
+            },
+            {
+              "id": "avahi-off",
+              "title": "Avahi (mDNS) is not running",
+              "severity": "low",
+              "check": {
+                "type": "service",
+                "name": "avahi-daemon",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "CM-7"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,424 @@
+//! Device registry.
+
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use sqlx::{FromRow, PgConnection, PgPool};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Device {
+    pub id: Uuid,
+    pub platform: String,
+    pub status: String,
+    pub hostname: Option<String>,
+    pub serial: Option<String>,
+    pub os_version: Option<String>,
+    pub agent_version: Option<String>,
+    pub device_group_id: Option<Uuid>,
+    pub enrollment_token_id: Option<Uuid>,
+    pub enrollment_detected: Option<serde_json::Value>,
+    pub enrolled_at: DateTime<Utc>,
+    pub last_seen: Option<DateTime<Utc>>,
+    pub management_mode: Option<String>,
+    pub merged_policy_sha256: Option<String>,
+    pub compliance: Option<String>,
+    pub last_report_at: Option<DateTime<Utc>>,
+    pub asset_tag: Option<String>,
+    pub asset_tag_source: Option<String>,
+    pub imeis: Vec<String>,
+    /// The device user this device is assigned to (PLAN.md, Device users); `None` = nobody yet.
+    pub primary_user_id: Option<Uuid>,
+    /// That user's display name, or username when it has none.
+    pub primary_user_name: Option<String>,
+}
+
+const COLS: &str =
+    "id, platform, status, hostname, serial, os_version, agent_version, device_group_id, enrollment_token_id, enrollment_detected, enrolled_at, last_seen, management_mode, merged_policy_sha256, compliance, last_report_at, asset_tag, asset_tag_source, imeis, primary_user_id,
+     (SELECT COALESCE(NULLIF(u.display_name, ''), u.username) FROM end_users u WHERE u.id = devices.primary_user_id) AS primary_user_name";
+
+pub struct NewDevice<'a> {
+    pub tenant_id: Uuid,
+    pub platform: &'a str,
+    pub hostname: Option<&'a str>,
+    pub serial: Option<&'a str>,
+    pub os_version: Option<&'a str>,
+    pub agent_version: Option<&'a str>,
+    pub device_group_id: Option<Uuid>,
+    pub enrollment_token_id: Uuid,
+    pub credential_hash: &'a str,
+    pub enrollment_detected: Option<serde_json::Value>,
+}
+
+pub async fn insert(conn: &mut PgConnection, d: &NewDevice<'_>) -> sqlx::Result<Device> {
+    sqlx::query_as(&format!(
+        "INSERT INTO devices
+           (id, tenant_id, platform, status, hostname, serial, os_version, agent_version,
+            device_group_id, enrollment_token_id, credential_hash, enrollment_detected, last_seen)
+         VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, $9, $10, $11, now())
+         RETURNING {COLS}"
+    ))
+    .bind(Uuid::now_v7())
+    .bind(d.tenant_id)
+    .bind(d.platform)
+    .bind(d.hostname)
+    .bind(d.serial)
+    .bind(d.os_version)
+    .bind(d.agent_version)
+    .bind(d.device_group_id)
+    .bind(d.enrollment_token_id)
+    .bind(d.credential_hash)
+    .bind(&d.enrollment_detected)
+    .fetch_one(conn)
+    .await
+}
+
+#[derive(Debug, Default)]
+pub struct DeviceFilter<'a> {
+    pub platform: Option<&'a str>,
+    pub status: Option<&'a str>,
+    pub device_group_id: Option<Uuid>,
+    /// Cursor: return devices after this id (ids are UUIDv7, so this is enrollment order).
+    pub after: Option<Uuid>,
+    pub limit: i64,
+    /// Leave out retired devices (unenrolled, wiped, replaced by a re-enrollment).
+    pub hide_retired: bool,
+    /// Search: hostname, serial, asset tag or IMEI (case-insensitive substring).
+    pub q: Option<&'a str>,
+    /// Only devices assigned to this device user.
+    pub primary_user_id: Option<Uuid>,
+    /// Only devices assigned to nobody.
+    pub unassigned: bool,
+}
+
+pub async fn list(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    f: &DeviceFilter<'_>,
+) -> sqlx::Result<Vec<Device>> {
+    sqlx::query_as(&format!(
+        "SELECT {COLS} FROM devices
+          WHERE tenant_id = $1
+            AND ($2::text IS NULL OR platform = $2)
+            AND ($3::text IS NULL OR status = $3)
+            AND ($4::uuid IS NULL OR device_group_id = $4)
+            AND ($5::uuid IS NULL OR id > $5)
+            AND (NOT $7 OR status <> 'retired')
+            AND ($8::text IS NULL OR hostname ILIKE '%' || $8 || '%' OR serial ILIKE '%' || $8 || '%'
+                 OR asset_tag ILIKE '%' || $8 || '%' OR EXISTS (SELECT 1 FROM unnest(imeis) i WHERE i LIKE '%' || $8 || '%')
+                 OR EXISTS (SELECT 1 FROM end_users u WHERE u.id = devices.primary_user_id
+                            AND (u.username ILIKE '%' || $8 || '%' OR u.display_name ILIKE '%' || $8 || '%'
+                                 OR u.email ILIKE '%' || $8 || '%')))
+            AND ($9::uuid IS NULL OR primary_user_id = $9)
+            AND (NOT $10 OR primary_user_id IS NULL)
+          ORDER BY id
+          LIMIT $6"
+    ))
+    .bind(tenant_id)
+    .bind(f.platform)
+    .bind(f.status)
+    .bind(f.device_group_id)
+    .bind(f.after)
+    .bind(f.limit)
+    .bind(f.hide_retired)
+    .bind(f.q)
+    .bind(f.primary_user_id)
+    .bind(f.unassigned)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn get(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> sqlx::Result<Option<Device>> {
+    sqlx::query_as(&format!(
+        "SELECT {COLS} FROM devices WHERE tenant_id = $1 AND id = $2"
+    ))
+    .bind(tenant_id)
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Who a device credential belongs to.
+#[derive(Debug, Clone, FromRow)]
+pub struct DeviceIdentity {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub status: String,
+}
+
+/// Find a device by its credential. `hashes` holds the credential hashed
+/// under every supported scheme (`secrets::hash_secret_all`). The previous
+/// credential also matches until its grace period ends; using the current one
+/// ends the grace period at once.
+pub async fn find_by_credential(
+    pool: &PgPool,
+    hashes: &[String],
+) -> sqlx::Result<Option<DeviceIdentity>> {
+    let found: Option<(Uuid, Uuid, String, bool, bool)> = sqlx::query_as(
+        "SELECT id, tenant_id, status,
+                credential_hash = ANY($1) AS is_current,
+                previous_credential_hash IS NOT NULL AS has_previous
+           FROM devices
+          WHERE credential_hash = ANY($1)
+             OR (previous_credential_hash = ANY($1) AND previous_credential_expires_at > now())",
+    )
+    .bind(hashes)
+    .fetch_optional(pool)
+    .await?;
+    let Some((id, tenant_id, status, is_current, has_previous)) = found else {
+        return Ok(None);
+    };
+    if is_current && has_previous {
+        sqlx::query(
+            "UPDATE devices SET previous_credential_hash = NULL, previous_credential_expires_at = NULL WHERE id = $1",
+        )
+        .bind(id)
+        .execute(pool)
+        .await?;
+    }
+    Ok(Some(DeviceIdentity {
+        id,
+        tenant_id,
+        status,
+    }))
+}
+
+/// Replace a device's credential. The old one stays valid until `grace_until`
+/// or until the new one is first used, whichever comes first.
+pub async fn rotate_credential(
+    conn: &mut PgConnection,
+    id: Uuid,
+    new_hash: &str,
+    grace_until: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE devices
+            SET previous_credential_hash = credential_hash,
+                previous_credential_expires_at = $3,
+                credential_hash = $2,
+                credential_rotated_at = now()
+          WHERE id = $1",
+    )
+    .bind(id)
+    .bind(new_hash)
+    .bind(grace_until)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn touch(conn: &mut PgConnection, id: Uuid) -> sqlx::Result<()> {
+    sqlx::query("UPDATE devices SET last_seen = now() WHERE id = $1")
+        .bind(id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Update facts the agent reports in inventory; `None` leaves a field as is.
+pub async fn update_facts(
+    conn: &mut PgConnection,
+    id: Uuid,
+    hostname: Option<&str>,
+    os_version: Option<&str>,
+    agent_version: Option<&str>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE devices
+            SET hostname = COALESCE($2, hostname),
+                os_version = COALESCE($3, os_version),
+                agent_version = COALESCE($4, agent_version)
+          WHERE id = $1",
+    )
+    .bind(id)
+    .bind(hostname)
+    .bind(os_version)
+    .bind(agent_version)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Store the device's offline-unlock secret, sealed under the KEK. The
+/// previous secret is kept (PLAN.md: "kept 7 days in case the console used it").
+pub async fn set_offline_secret(
+    conn: &mut PgConnection,
+    id: Uuid,
+    sealed: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE devices SET offline_secret_prev_enc = offline_secret_enc, offline_secret_enc = $2,
+                offline_secret_rotated_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(sealed)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// `(current, previous, rotated_at)` sealed offline secrets of a tenant's device.
+pub async fn offline_secret(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    id: Uuid,
+) -> sqlx::Result<Option<(Option<String>, Option<String>, Option<DateTime<Utc>>)>> {
+    sqlx::query_as(
+        "SELECT offline_secret_enc, offline_secret_prev_enc, offline_secret_rotated_at FROM devices WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn set_management_mode(
+    conn: &mut PgConnection,
+    id: Uuid,
+    mode: &str,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE devices SET management_mode = $2 WHERE id = $1")
+        .bind(id)
+        .bind(mode)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Whether a reported serial identifies the hardware (not empty or a vendor placeholder).
+pub fn meaningful_serial(serial: &str) -> bool {
+    let s = serial.trim().to_ascii_lowercase();
+    s.len() >= 4
+        && ![
+            "none",
+            "unknown",
+            "default string",
+            "to be filled by o.e.m.",
+            "system serial number",
+            "0123456789",
+            "not specified",
+            "not applicable",
+            "no asset tag",
+            "asset tag",
+            "no asset information",
+            "chassis asset tag",
+        ]
+        .contains(&s.as_str())
+        && !s.chars().all(|c| c == '0' || c == ' ')
+}
+
+/// Retire a device (unenrolled, wiped or replaced): it can no longer sign in, and is hidden from
+/// device lists that ask for it. Returns whether it was active before.
+pub async fn retire(conn: &mut PgConnection, tenant_id: Uuid, id: Uuid) -> sqlx::Result<bool> {
+    Ok(sqlx::query("UPDATE devices SET status = 'retired' WHERE tenant_id = $1 AND id = $2 AND status <> 'retired'")
+        .bind(tenant_id)
+        .bind(id)
+        .execute(conn)
+        .await?
+        .rows_affected()
+        > 0)
+}
+
+/// Earlier, not yet retired records of the same hardware (same platform and serial), for retiring
+/// when it enrolls again.
+pub async fn earlier_records(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    platform: &str,
+    serial: &str,
+    new_id: Uuid,
+) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "SELECT id FROM devices WHERE tenant_id = $1 AND platform = $2 AND serial = $3 AND id <> $4 AND status <> 'retired'",
+    )
+    .bind(tenant_id)
+    .bind(platform)
+    .bind(serial)
+    .bind(new_id)
+    .fetch_all(conn)
+    .await
+}
+
+/// Identity facts reported by the device: serial (kept if already known), IMEIs, and the asset tag
+/// read from the hardware unless an admin has set one.
+pub async fn update_identity(
+    conn: &mut PgConnection,
+    id: Uuid,
+    serial: Option<&str>,
+    imeis: Option<&[String]>,
+    asset_tag: Option<&str>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE devices SET
+             serial = COALESCE(NULLIF(serial, ''), $2, serial),
+             imeis = COALESCE($3, imeis),
+             asset_tag = CASE WHEN asset_tag_source IS DISTINCT FROM 'admin' AND $4::text IS NOT NULL THEN $4 ELSE asset_tag END,
+             asset_tag_source = CASE WHEN asset_tag_source IS DISTINCT FROM 'admin' AND $4::text IS NOT NULL THEN 'device' ELSE asset_tag_source END
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(serial)
+    .bind(imeis)
+    .bind(asset_tag)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// An admin sets (or clears, with an empty string) the asset tag; it then wins over the device's.
+pub async fn set_asset_tag(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    tag: &str,
+) -> sqlx::Result<Option<Device>> {
+    let tag = tag.trim();
+    sqlx::query_as(&format!(
+        "UPDATE devices SET asset_tag = NULLIF($3, ''), asset_tag_source = CASE WHEN $3 = '' THEN NULL ELSE 'admin' END
+          WHERE tenant_id = $1 AND id = $2 RETURNING {COLS}"
+    ))
+    .bind(tenant_id)
+    .bind(id)
+    .bind(tag)
+    .fetch_optional(conn)
+    .await
+}
+
+/// An admin assigns the device to a device user, or to nobody (`None`). The user must belong to
+/// the tenant. Returns `None` when the device doesn't exist.
+pub async fn set_primary_user(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    user_id: Option<Uuid>,
+) -> sqlx::Result<Option<Device>> {
+    sqlx::query_as(&format!(
+        "UPDATE devices SET primary_user_id = $3 WHERE tenant_id = $1 AND id = $2 RETURNING {COLS}"
+    ))
+    .bind(tenant_id)
+    .bind(id)
+    .bind(user_id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// A record that replaces an older one of the same hardware (re-enrollment, reinstall) keeps the
+/// older one's device user, unless it has one already. Returns the user it took over.
+pub async fn inherit_primary_user(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    new_id: Uuid,
+    old_id: Uuid,
+) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar(
+        "UPDATE devices d SET primary_user_id = o.primary_user_id
+           FROM devices o
+          WHERE d.tenant_id = $1 AND d.id = $2 AND d.primary_user_id IS NULL
+            AND o.tenant_id = $1 AND o.id = $3 AND o.primary_user_id IS NOT NULL
+          RETURNING d.primary_user_id",
+    )
+    .bind(tenant_id)
+    .bind(new_id)
+    .bind(old_id)
+    .fetch_optional(conn)
+    .await
+}

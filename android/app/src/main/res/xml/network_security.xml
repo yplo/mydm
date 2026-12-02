@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TLS trust for the MDM server is pinned in code (PinnedTls: SHA-256 of the tenant root CA from
+     the QR's ca_sha256). Cleartext is only allowed in debug builds (manifest placeholder). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -1,0 +1,837 @@
+//! The operating system as plugins see it: files, commands and (on Windows) the registry. Plugins
+//! never touch the OS directly, so their logic runs in unit tests against [`FakeSys`] on any
+//! platform, and the real [`OsSys`] stays small.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// A registry value (subset the agent manages).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", content = "data", rename_all = "snake_case")]
+pub enum RegValue {
+    Dword(u32),
+    Qword(u64),
+    String(String),
+    ExpandString(String),
+    MultiString(Vec<String>),
+}
+
+#[derive(Debug, Clone)]
+pub struct Output {
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl Output {
+    pub fn ok(&self) -> bool {
+        self.code == 0
+    }
+    pub fn text(&self) -> String {
+        let s = format!(
+            "{}{}",
+            self.stdout.trim(),
+            if self.stderr.trim().is_empty() {
+                String::new()
+            } else {
+                format!(" {}", self.stderr.trim())
+            }
+        );
+        s.chars().take(500).collect()
+    }
+}
+
+pub trait Sys: Send + Sync {
+    fn platform(&self) -> mdm_core::Platform;
+    /// When the OS last started (Unix seconds), to tell a reboot happened.
+    fn boot_time(&self) -> Option<u64> {
+        Some(sysinfo::System::boot_time())
+    }
+    fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>>;
+    /// Atomic replace; creates parent directories.
+    fn write(&self, path: &Path, data: &[u8], mode: u32) -> io::Result<()>;
+    fn remove(&self, path: &Path) -> io::Result<()>;
+    /// Names of the files directly in `dir`; empty when it doesn't exist.
+    fn list_dir(&self, dir: &Path) -> io::Result<Vec<String>>;
+    fn exists(&self, path: &Path) -> bool {
+        matches!(self.read(path), Ok(Some(_)))
+    }
+    fn run(&self, program: &str, args: &[&str]) -> io::Result<Output>;
+    /// Run with `input` on standard input: how secrets (passwords) reach a tool, never as an
+    /// argument, which other users could read from the process list.
+    fn run_input(&self, program: &str, args: &[&str], input: &[u8]) -> io::Result<Output>;
+    /// Run with extra environment variables: for tools that take secrets only from the
+    /// environment (systemd-cryptenroll's `PASSWORD`, `NEWPASSWORD`, `NEWPIN`). The variables are
+    /// readable only by the same user (root) and are never on the command line.
+    fn run_env(&self, program: &str, args: &[&str], env: &[(&str, &str)]) -> io::Result<Output> {
+        let _ = (program, args, env);
+        Err(io::Error::new(io::ErrorKind::Unsupported, "run_env"))
+    }
+    /// `key` like `HKLM\SOFTWARE\Policies\…`.
+    fn reg_get(&self, key: &str, name: &str) -> io::Result<Option<RegValue>>;
+    fn reg_set(&self, key: &str, name: &str, value: &RegValue) -> io::Result<()>;
+    fn reg_delete(&self, key: &str, name: &str) -> io::Result<()>;
+    /// Whether a registry key exists (compliance checks on a key without a value).
+    fn reg_key_exists(&self, _key: &str) -> io::Result<bool> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "no registry on this platform",
+        ))
+    }
+
+    fn read_string(&self, path: &Path) -> io::Result<Option<String>> {
+        Ok(self
+            .read(path)?
+            .map(|b| String::from_utf8_lossy(&b).into_owned()))
+    }
+
+    /// Names of the directories directly in `dir`; empty when it doesn't exist.
+    fn list_subdirs(&self, _dir: &Path) -> io::Result<Vec<String>> {
+        Ok(vec![])
+    }
+    /// Whether anything (file, directory, socket) is at `path`, without reading it.
+    fn path_exists(&self, path: &Path) -> bool {
+        self.exists(path)
+    }
+    /// Named pipes that exist now (Windows `\\.\pipe\`); empty elsewhere.
+    fn named_pipes(&self) -> Vec<String> {
+        vec![]
+    }
+    /// One read-only `GET` from a local HTTP API (the Docker Engine API) on a Unix socket path or
+    /// a Windows named pipe (`\\.\pipe\name`). `Ok(None)` when nothing listens there. Callers
+    /// use it only on an endpoint whose server already runs: connecting to a systemd-activated
+    /// socket would start its service.
+    fn local_get(&self, _endpoint: &str, _path: &str) -> io::Result<Option<String>> {
+        Ok(None)
+    }
+    /// Windows: the program a pending administrator prompt is for (its `consent.exe` is process
+    /// `consent_pid`), read from Windows: program path, then arguments
+    /// ([`crate::elevate::prompt_program`]).
+    fn prompt_program(&self, _consent_pid: u32) -> io::Result<Vec<String>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "only on Windows",
+        ))
+    }
+    /// Windows: start `argv` as the account `user_sid`, elevated, on the desktop of `session`,
+    /// without a password ([`crate::elevate::start_elevated`]). Returns the process id.
+    fn start_elevated(
+        &self,
+        _user_sid: &str,
+        _session: u32,
+        _argv: &[String],
+        _cwd: Option<&str>,
+    ) -> io::Result<u32> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "only on Windows",
+        ))
+    }
+}
+
+/// A `run_env` call FakeSys recorded: the command line and its environment.
+pub type EnvRun = (String, Vec<(String, String)>);
+
+/// The real OS. `root` prefixes every file path (normally `/`), so a lab run can be pointed at a
+/// scratch directory.
+pub struct OsSys {
+    pub root: PathBuf,
+}
+
+impl OsSys {
+    pub fn new() -> Self {
+        let root = std::env::var_os("MDM_AGENT_ROOT")
+            .filter(|r| !r.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/"));
+        OsSys { root }
+    }
+    fn at(&self, p: &Path) -> PathBuf {
+        if self.root == Path::new("/") || !p.has_root() {
+            return p.to_path_buf();
+        }
+        self.root.join(p.strip_prefix("/").unwrap_or(p))
+    }
+}
+
+impl Default for OsSys {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Sys for OsSys {
+    #[cfg(windows)]
+    fn prompt_program(&self, consent_pid: u32) -> io::Result<Vec<String>> {
+        crate::elevate::prompt_program(consent_pid)
+    }
+    #[cfg(windows)]
+    fn start_elevated(
+        &self,
+        user_sid: &str,
+        session: u32,
+        argv: &[String],
+        cwd: Option<&str>,
+    ) -> io::Result<u32> {
+        crate::elevate::start_elevated(user_sid, session, argv, cwd)
+    }
+    fn platform(&self) -> mdm_core::Platform {
+        if cfg!(windows) {
+            mdm_core::Platform::Windows
+        } else {
+            mdm_core::Platform::Linux
+        }
+    }
+    fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
+        match std::fs::read(self.at(path)) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+    fn write(&self, path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
+        let p = self.at(path);
+        if let Some(d) = p.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let tmp = p.with_extension("mdm-tmp");
+        std::fs::write(&tmp, data)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
+        }
+        let _ = mode;
+        std::fs::rename(&tmp, &p)
+    }
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        match std::fs::remove_file(self.at(path)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            r => r,
+        }
+    }
+    fn list_dir(&self, dir: &Path) -> io::Result<Vec<String>> {
+        let entries = match std::fs::read_dir(self.at(dir)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+            r => r?,
+        };
+        let mut out = vec![];
+        for e in entries {
+            let e = e?;
+            if e.file_type()?.is_file() {
+                out.push(e.file_name().to_string_lossy().into_owned());
+            }
+        }
+        out.sort();
+        Ok(out)
+    }
+    fn run(&self, program: &str, args: &[&str]) -> io::Result<Output> {
+        let o = std::process::Command::new(program).args(args).output()?;
+        Ok(Output {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+        })
+    }
+    fn run_env(&self, program: &str, args: &[&str], env: &[(&str, &str)]) -> io::Result<Output> {
+        let o = std::process::Command::new(program)
+            .args(args)
+            .envs(env.iter().copied())
+            .stdin(std::process::Stdio::null())
+            .output()?;
+        Ok(Output {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+        })
+    }
+    fn run_input(&self, program: &str, args: &[&str], input: &[u8]) -> io::Result<Output> {
+        use std::io::Write;
+        use std::process::Stdio;
+        let mut child = std::process::Command::new(program)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(input)?;
+        }
+        let o = child.wait_with_output()?;
+        Ok(Output {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+        })
+    }
+    fn list_subdirs(&self, dir: &Path) -> io::Result<Vec<String>> {
+        let entries = match std::fs::read_dir(self.at(dir)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+            r => r?,
+        };
+        let mut out = vec![];
+        for e in entries.flatten() {
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                out.push(e.file_name().to_string_lossy().into_owned());
+            }
+        }
+        out.sort();
+        Ok(out)
+    }
+    fn path_exists(&self, path: &Path) -> bool {
+        std::fs::symlink_metadata(self.at(path)).is_ok()
+    }
+    #[cfg(windows)]
+    fn named_pipes(&self) -> Vec<String> {
+        let mut out: Vec<String> = std::fs::read_dir(r"\\.\pipe\")
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.sort();
+        out
+    }
+    fn local_get(&self, endpoint: &str, path: &str) -> io::Result<Option<String>> {
+        let endpoint = if cfg!(windows) {
+            PathBuf::from(endpoint)
+        } else {
+            self.at(Path::new(endpoint))
+        };
+        local_http::get(endpoint, path.to_string())
+    }
+    #[cfg(windows)]
+    fn reg_get(&self, key: &str, name: &str) -> io::Result<Option<RegValue>> {
+        winreg_impl::get(key, name)
+    }
+    #[cfg(windows)]
+    fn reg_set(&self, key: &str, name: &str, value: &RegValue) -> io::Result<()> {
+        winreg_impl::set(key, name, value)
+    }
+    #[cfg(windows)]
+    fn reg_delete(&self, key: &str, name: &str) -> io::Result<()> {
+        winreg_impl::delete(key, name)
+    }
+    #[cfg(windows)]
+    fn reg_key_exists(&self, key: &str) -> io::Result<bool> {
+        winreg_impl::key_exists(key)
+    }
+    #[cfg(not(windows))]
+    fn reg_get(&self, _: &str, _: &str) -> io::Result<Option<RegValue>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "no registry on this platform",
+        ))
+    }
+    #[cfg(not(windows))]
+    fn reg_set(&self, _: &str, _: &str, _: &RegValue) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "no registry on this platform",
+        ))
+    }
+    #[cfg(not(windows))]
+    fn reg_delete(&self, _: &str, _: &str) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "no registry on this platform",
+        ))
+    }
+}
+
+#[cfg(windows)]
+mod winreg_impl {
+    use super::RegValue;
+    use std::io;
+    use winreg::enums::*;
+    use winreg::{RegKey, RegValue as Raw};
+
+    fn split(key: &str) -> io::Result<(RegKey, &str)> {
+        let (hive, path) = key.split_once('\\').unwrap_or((key, ""));
+        let h = match hive.to_ascii_uppercase().as_str() {
+            "HKLM" | "HKEY_LOCAL_MACHINE" => HKEY_LOCAL_MACHINE,
+            "HKU" | "HKEY_USERS" => HKEY_USERS,
+            "HKCU" | "HKEY_CURRENT_USER" => HKEY_CURRENT_USER,
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("unknown hive {hive}"),
+                ))
+            }
+        };
+        Ok((RegKey::predef(h), path))
+    }
+
+    pub fn get(key: &str, name: &str) -> io::Result<Option<RegValue>> {
+        let (hive, path) = split(key)?;
+        let k = match hive.open_subkey_with_flags(path, KEY_READ) {
+            Ok(k) => k,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let raw: Raw = match k.get_raw_value(name) {
+            Ok(v) => v,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        Ok(Some(match raw.vtype {
+            REG_DWORD => RegValue::Dword(k.get_value(name)?),
+            REG_QWORD => RegValue::Qword(k.get_value(name)?),
+            REG_EXPAND_SZ => RegValue::ExpandString(k.get_value(name)?),
+            REG_MULTI_SZ => RegValue::MultiString(k.get_value(name)?),
+            _ => RegValue::String(k.get_value(name).unwrap_or_default()),
+        }))
+    }
+
+    pub fn set(key: &str, name: &str, value: &RegValue) -> io::Result<()> {
+        let (hive, path) = split(key)?;
+        let (k, _) = hive.create_subkey(path)?;
+        match value {
+            RegValue::Dword(v) => k.set_value(name, v),
+            RegValue::Qword(v) => k.set_value(name, v),
+            RegValue::String(v) => k.set_value(name, v),
+            RegValue::ExpandString(v) => {
+                use winreg::types::ToRegValue;
+                let mut raw = v.to_reg_value();
+                raw.vtype = REG_EXPAND_SZ;
+                k.set_raw_value(name, &raw)
+            }
+            RegValue::MultiString(v) => k.set_value(name, v),
+        }
+    }
+
+    pub fn key_exists(key: &str) -> io::Result<bool> {
+        let (hive, path) = split(key)?;
+        match hive.open_subkey_with_flags(path, KEY_READ) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn delete(key: &str, name: &str) -> io::Result<()> {
+        let (hive, path) = split(key)?;
+        match hive.open_subkey_with_flags(path, KEY_SET_VALUE) {
+            Ok(k) => match k.delete_value(name) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+                r => r,
+            },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// In-memory OS for tests: files and registry in maps, commands recorded and answered from a
+/// script.
+pub struct FakeSys {
+    pub platform: mdm_core::Platform,
+    pub boot: Mutex<Option<u64>>,
+    pub files: Mutex<BTreeMap<PathBuf, Vec<u8>>>,
+    pub registry: Mutex<BTreeMap<(String, String), RegValue>>,
+    pub commands: Mutex<Vec<String>>,
+    /// Command prefix → (exit code, stdout).
+    pub answers: Mutex<Vec<(String, i32, String)>>,
+    /// Standard input given to `run_input`, by command line.
+    pub inputs: Mutex<Vec<(String, Vec<u8>)>>,
+    /// Environment given to `run_env`, by command line.
+    pub envs: Mutex<Vec<EnvRun>>,
+    /// Command prefix -> file the command creates (an installer adding a shortcut).
+    pub effects: Mutex<Vec<(String, PathBuf)>>,
+    /// Named pipes that exist.
+    pub pipes: Mutex<Vec<String>>,
+    /// (endpoint, path) -> body of a local HTTP API answer.
+    pub apis: Mutex<BTreeMap<(String, String), String>>,
+    /// `consent.exe` process id -> the program its prompt is for.
+    pub prompts: Mutex<BTreeMap<u32, Vec<String>>>,
+    /// Programs started elevated: (user SID, session, argv).
+    pub elevated: Mutex<Vec<(String, u32, Vec<String>)>>,
+}
+
+impl FakeSys {
+    pub fn new(platform: mdm_core::Platform) -> Self {
+        FakeSys {
+            platform,
+            boot: Mutex::new(Some(1_000)),
+            files: Default::default(),
+            registry: Default::default(),
+            commands: Default::default(),
+            answers: Default::default(),
+            inputs: Default::default(),
+            envs: Default::default(),
+            effects: Default::default(),
+            pipes: Default::default(),
+            apis: Default::default(),
+            prompts: Default::default(),
+            elevated: Default::default(),
+        }
+    }
+    /// A local HTTP API at `endpoint` answers `path` with `body`.
+    pub fn api(&self, endpoint: &str, path: &str, body: &str) {
+        self.apis
+            .lock()
+            .unwrap()
+            .insert((endpoint.into(), path.into()), body.into());
+    }
+    pub fn answer(&self, prefix: &str, code: i32, stdout: &str) {
+        self.answers
+            .lock()
+            .unwrap()
+            .push((prefix.into(), code, stdout.into()));
+    }
+    pub fn put(&self, path: &str, data: &str) {
+        self.files
+            .lock()
+            .unwrap()
+            .insert(PathBuf::from(path), data.as_bytes().to_vec());
+    }
+    pub fn file(&self, path: &str) -> Option<String> {
+        self.files
+            .lock()
+            .unwrap()
+            .get(Path::new(path))
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+    }
+    /// Running a command that starts with `prefix` creates the file `path`.
+    pub fn creates(&self, prefix: &str, path: &str) {
+        self.effects
+            .lock()
+            .unwrap()
+            .push((prefix.into(), PathBuf::from(path)));
+    }
+    pub fn ran(&self) -> Vec<String> {
+        self.commands.lock().unwrap().clone()
+    }
+}
+
+impl Sys for FakeSys {
+    fn platform(&self) -> mdm_core::Platform {
+        self.platform
+    }
+    fn boot_time(&self) -> Option<u64> {
+        *self.boot.lock().unwrap()
+    }
+    fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
+        Ok(self.files.lock().unwrap().get(path).cloned())
+    }
+    fn write(&self, path: &Path, data: &[u8], _mode: u32) -> io::Result<()> {
+        self.files
+            .lock()
+            .unwrap()
+            .insert(path.to_path_buf(), data.to_vec());
+        Ok(())
+    }
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        self.files.lock().unwrap().remove(path);
+        Ok(())
+    }
+    /// By string prefix, so Windows paths work in tests on Linux too.
+    fn list_dir(&self, dir: &Path) -> io::Result<Vec<String>> {
+        let dir = dir.to_string_lossy();
+        let dir = dir.trim_end_matches(['\\', '/']);
+        Ok(self
+            .files
+            .lock()
+            .unwrap()
+            .keys()
+            .filter_map(|p| {
+                let p = p.to_string_lossy();
+                let rest = p.strip_prefix(dir)?;
+                let rest = rest.strip_prefix(['\\', '/'])?;
+                (!rest.is_empty() && !rest.contains(['\\', '/'])).then(|| rest.to_string())
+            })
+            .collect())
+    }
+    fn run(&self, program: &str, args: &[&str]) -> io::Result<Output> {
+        let line = std::iter::once(program)
+            .chain(args.iter().copied())
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.commands.lock().unwrap().push(line.clone());
+        for (prefix, path) in self.effects.lock().unwrap().iter() {
+            if line.starts_with(prefix.as_str()) {
+                self.files.lock().unwrap().insert(path.clone(), vec![]);
+            }
+        }
+        let answers = self.answers.lock().unwrap();
+        let hit = answers
+            .iter()
+            .rev()
+            .find(|(p, _, _)| line.starts_with(p.as_str()));
+        Ok(match hit {
+            Some((_, code, out)) => Output {
+                code: *code,
+                stdout: out.clone(),
+                stderr: String::new(),
+            },
+            None => Output {
+                code: 0,
+                stdout: String::new(),
+                stderr: String::new(),
+            },
+        })
+    }
+    fn run_input(&self, program: &str, args: &[&str], input: &[u8]) -> io::Result<Output> {
+        let line = std::iter::once(program)
+            .chain(args.iter().copied())
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.inputs
+            .lock()
+            .unwrap()
+            .push((line.clone(), input.to_vec()));
+        self.run(program, args)
+    }
+    fn run_env(&self, program: &str, args: &[&str], env: &[(&str, &str)]) -> io::Result<Output> {
+        let line = std::iter::once(program)
+            .chain(args.iter().copied())
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.envs.lock().unwrap().push((
+            line,
+            env.iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        ));
+        self.run(program, args)
+    }
+    fn reg_get(&self, key: &str, name: &str) -> io::Result<Option<RegValue>> {
+        Ok(self
+            .registry
+            .lock()
+            .unwrap()
+            .get(&(key.to_ascii_uppercase(), name.to_ascii_lowercase()))
+            .cloned())
+    }
+    fn reg_set(&self, key: &str, name: &str, value: &RegValue) -> io::Result<()> {
+        self.registry.lock().unwrap().insert(
+            (key.to_ascii_uppercase(), name.to_ascii_lowercase()),
+            value.clone(),
+        );
+        Ok(())
+    }
+    fn reg_delete(&self, key: &str, name: &str) -> io::Result<()> {
+        self.registry
+            .lock()
+            .unwrap()
+            .remove(&(key.to_ascii_uppercase(), name.to_ascii_lowercase()));
+        Ok(())
+    }
+    /// Directories are implied by the files below them.
+    fn list_subdirs(&self, dir: &Path) -> io::Result<Vec<String>> {
+        let dir = dir.to_string_lossy();
+        let dir = dir.trim_end_matches(['\\', '/']);
+        let mut out: Vec<String> = self
+            .files
+            .lock()
+            .unwrap()
+            .keys()
+            .filter_map(|p| {
+                let p = p.to_string_lossy();
+                let rest = p.strip_prefix(dir)?.strip_prefix(['\\', '/'])?;
+                let (first, _) = rest.split_once(['\\', '/'])?;
+                Some(first.to_string())
+            })
+            .collect();
+        out.sort();
+        out.dedup();
+        Ok(out)
+    }
+    /// A file, a directory holding files, or an endpoint with API answers.
+    fn path_exists(&self, path: &Path) -> bool {
+        // Compare with `/` only, so joined paths match in tests on any host.
+        let norm = |p: &str| p.replace('\\', "/");
+        let p = norm(&path.to_string_lossy());
+        let p = p.trim_end_matches('/');
+        self.files.lock().unwrap().keys().any(|f| {
+            let f = norm(&f.to_string_lossy());
+            f == p || f.strip_prefix(p).is_some_and(|r| r.starts_with('/'))
+        }) || self.apis.lock().unwrap().keys().any(|(e, _)| norm(e) == p)
+    }
+    fn named_pipes(&self) -> Vec<String> {
+        self.pipes.lock().unwrap().clone()
+    }
+    fn local_get(&self, endpoint: &str, path: &str) -> io::Result<Option<String>> {
+        Ok(self
+            .apis
+            .lock()
+            .unwrap()
+            .get(&(endpoint.to_string(), path.to_string()))
+            .cloned())
+    }
+    fn prompt_program(&self, consent_pid: u32) -> io::Result<Vec<String>> {
+        self.prompts
+            .lock()
+            .unwrap()
+            .get(&consent_pid)
+            .cloned()
+            .ok_or_else(|| io::Error::other("no such prompt"))
+    }
+    fn start_elevated(
+        &self,
+        user_sid: &str,
+        session: u32,
+        argv: &[String],
+        _cwd: Option<&str>,
+    ) -> io::Result<u32> {
+        let mut e = self.elevated.lock().unwrap();
+        e.push((user_sid.to_string(), session, argv.to_vec()));
+        Ok(4000 + e.len() as u32)
+    }
+    /// A key exists when it or a subkey holds a value.
+    fn reg_key_exists(&self, key: &str) -> io::Result<bool> {
+        let k = key.to_ascii_uppercase();
+        let sub = format!("{k}\\");
+        Ok(self
+            .registry
+            .lock()
+            .unwrap()
+            .keys()
+            .any(|(have, _)| *have == k || have.starts_with(&sub)))
+    }
+}
+
+/// A minimal read-only HTTP/1.0 client for local engine APIs (the Docker Engine API on a Unix
+/// socket or a Windows named pipe): one `GET`, `Connection: close`, at most 16 MB, 10 s.
+mod local_http {
+    use std::io::{self, Read, Write};
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    const MAX: u64 = 16 * 1024 * 1024;
+    const TIMEOUT: Duration = Duration::from_secs(10);
+
+    pub fn get(endpoint: PathBuf, path: String) -> io::Result<Option<String>> {
+        // A named pipe read can't time out on its own: talk on a thread and give up on it after
+        // the timeout (the thread ends when the engine closes the pipe).
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(exchange(&endpoint, &path));
+        });
+        match rx.recv_timeout(TIMEOUT + Duration::from_secs(1)) {
+            Ok(r) => r,
+            Err(_) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "local API timed out",
+            )),
+        }
+    }
+
+    fn not_listening(e: &io::Error) -> bool {
+        matches!(
+            e.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+        )
+    }
+
+    #[cfg(unix)]
+    fn exchange(endpoint: &std::path::Path, path: &str) -> io::Result<Option<String>> {
+        let mut s = match std::os::unix::net::UnixStream::connect(endpoint) {
+            Err(e) if not_listening(&e) => return Ok(None),
+            r => r?,
+        };
+        s.set_read_timeout(Some(TIMEOUT))?;
+        s.set_write_timeout(Some(TIMEOUT))?;
+        talk(&mut s, path)
+    }
+
+    #[cfg(windows)]
+    fn exchange(endpoint: &std::path::Path, path: &str) -> io::Result<Option<String>> {
+        let mut tries = 0;
+        let mut f = loop {
+            match std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(endpoint)
+            {
+                Ok(f) => break f,
+                // ERROR_PIPE_BUSY: every instance is in use; try again shortly.
+                Err(e) if e.raw_os_error() == Some(231) && tries < 20 => {
+                    tries += 1;
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err(e) if not_listening(&e) => return Ok(None),
+                Err(e) => return Err(e),
+            }
+        };
+        talk(&mut f, path)
+    }
+
+    fn talk<S: Read + Write>(s: &mut S, path: &str) -> io::Result<Option<String>> {
+        write!(
+            s,
+            "GET {path} HTTP/1.0\r\nHost: localhost\r\nUser-Agent: mdm-agent\r\nConnection: close\r\n\r\n"
+        )?;
+        s.flush()?;
+        let mut raw = Vec::new();
+        match s.take(MAX).read_to_end(&mut raw) {
+            Ok(_) => {}
+            // A pipe whose server closed after answering reports a broken pipe, not EOF.
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe && !raw.is_empty() => {}
+            Err(e) => return Err(e),
+        }
+        parse(&raw).map(Some)
+    }
+
+    /// Status 200: the body (chunked encoding undone); anything else is an error.
+    pub(super) fn parse(raw: &[u8]) -> io::Result<String> {
+        let bad = |m: &str| io::Error::new(io::ErrorKind::InvalidData, m.to_string());
+        let split = raw
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .ok_or_else(|| bad("no HTTP header"))?;
+        let head = String::from_utf8_lossy(&raw[..split]).to_ascii_lowercase();
+        let body = &raw[split + 4..];
+        let status = head
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .unwrap_or("");
+        if status != "200" {
+            return Err(bad(&format!("HTTP status {status}")));
+        }
+        let body = if head
+            .lines()
+            .any(|l| l.starts_with("transfer-encoding:") && l.contains("chunked"))
+        {
+            dechunk(body).ok_or_else(|| bad("bad chunked body"))?
+        } else {
+            body.to_vec()
+        };
+        Ok(String::from_utf8_lossy(&body).into_owned())
+    }
+
+    fn dechunk(mut b: &[u8]) -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        loop {
+            let nl = b.windows(2).position(|w| w == b"\r\n")?;
+            let size = std::str::from_utf8(&b[..nl]).ok()?;
+            let size = usize::from_str_radix(size.split(';').next()?.trim(), 16).ok()?;
+            b = &b[nl + 2..];
+            if size == 0 {
+                return Some(out);
+            }
+            out.extend_from_slice(b.get(..size)?);
+            b = b.get(size + 2..)?;
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn parses_plain_and_chunked() {
+            let r = super::parse(b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n[1]")
+                .unwrap();
+            assert_eq!(r, "[1]");
+            let r = super::parse(
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n[1,\r\n2\r\n2]\r\n0\r\n\r\n",
+            )
+            .unwrap();
+            assert_eq!(r, "[1,2]");
+            assert!(super::parse(b"HTTP/1.0 404 Not Found\r\n\r\n{}").is_err());
+        }
+    }
+}

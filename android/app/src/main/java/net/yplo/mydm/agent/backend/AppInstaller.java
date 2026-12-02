@@ -1,0 +1,285 @@
+package net.yplo.mydm.agent.backend;
+
+import android.app.PendingIntent;
+import android.app.admin.DevicePolicyManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.os.Build;
+
+import com.github.openjson.JSONObject;
+
+import net.yplo.mydm.agent.net.HttpClient;
+import net.yplo.mydm.agent.ui.InstallNotifications;
+import net.yplo.mydm.core.Abis;
+import net.yplo.mydm.core.B64;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+
+/**
+ * {@code android.applications@1} in offline mode (PLAN.md "App lifecycle"): installs from the
+ * content store by SHA-256, silently, as device owner. Before installing, the APK's hash, package
+ * name and signing certificate are checked against the signed policy, so a swapped file never
+ * reaches PackageInstaller.
+ */
+public final class AppInstaller {
+    static final String ACTION_RESULT = "net.yplo.mydm.agent.INSTALL_RESULT";
+    private static final long MAX_APK = 2L * 1024 * 1024 * 1024;
+
+    private final Context ctx;
+    private final DevicePolicyManager dpm;
+    private final ComponentName admin;
+    private final HttpClient http;
+
+    public AppInstaller(Context ctx, DevicePolicyManager dpm, ComponentName admin, HttpClient http) {
+        this.ctx = ctx;
+        this.dpm = dpm;
+        this.admin = admin;
+        this.http = http;
+    }
+
+    /** The name the policy gives the app ({@code mdm.name}), or null when it gives none. */
+    public static String policyName(JSONObject v) {
+        JSONObject mdm = v.optJSONObject("mdm");
+        String n = mdm == null ? "" : mdm.optString("name", "").trim();
+        return n.isEmpty() ? null : n;
+    }
+
+    /**
+     * The app's name for people: the installed app's own label, else the name in the policy, else
+     * the package name (older servers send no name).
+     */
+    public static String displayName(Context ctx, JSONObject v) {
+        String pkg = v.optString("packageName");
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            CharSequence l = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0));
+            if (l != null && l.length() > 0) return l.toString();
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            // not installed yet
+        }
+        String n = policyName(v);
+        return n == null ? pkg : n;
+    }
+
+    /** Installed versionCode, or -1. */
+    public long installedVersion(String pkg) {
+        try {
+            PackageInfo pi = ctx.getPackageManager().getPackageInfo(pkg, 0);
+            return Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+        } catch (PackageManager.NameNotFoundException e) {
+            return -1;
+        }
+    }
+
+    boolean isInstalled(String pkg) {
+        try {
+            ctx.getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
+    PolicyBackend.Result apply(JSONObject v, JSONObject state) {
+        String pkg = v.getString("packageName");
+        String type = v.optString("installType", "INSTALL_TYPE_UNSPECIFIED");
+        JSONObject mdm = v.optJSONObject("mdm");
+        if (pkg.equals(ctx.getPackageName())) {
+            return new PolicyBackend.Result("unsupported", "the agent updates itself through signed agent releases");
+        }
+        // An APK with native code for another processor is never installed: not for this device,
+        // not a failure (core/Abis). An app already there stays managed (hidden, uninstall block).
+        String wrongCpu = "BLOCKED".equals(type) ? null : Abis.mismatch(Build.SUPPORTED_ABIS, v);
+        if (wrongCpu != null && !isInstalled(pkg)) {
+            return new PolicyBackend.Result("unsupported", wrongCpu);
+        }
+        switch (type) {
+            case "BLOCKED":
+                if (isInstalled(pkg)) {
+                    uninstall(pkg);
+                    return new PolicyBackend.Result("pending", "removing blocked app");
+                }
+                return PolicyBackend.Result.of("compliant");
+            case "AVAILABLE":
+            case "INSTALL_TYPE_UNSPECIFIED":
+                // Offered in the app store screen; nothing to enforce here.
+                return extras(pkg, v, isInstalled(pkg));
+            case "PREINSTALLED":
+                if (state.optBoolean("preinstalled:" + pkg, false) || isInstalled(pkg)) {
+                    state.put("preinstalled:" + pkg, true);
+                    return extras(pkg, v, isInstalled(pkg));
+                }
+                // fall through: install once
+            case "FORCE_INSTALLED":
+            case "REQUIRED_FOR_SETUP":
+            case "KIOSK": {
+                long want = Math.max(v.optLong("minimumVersionCode", 0), mdm == null ? 0 : mdm.optLong("versionCode", 0));
+                long have = installedVersion(pkg);
+                if (have >= 0 && have >= want) {
+                    if ("PREINSTALLED".equals(type)) state.put("preinstalled:" + pkg, true);
+                    return extras(pkg, v, true);
+                }
+                if (mdm == null || !mdm.has("sha256")) {
+                    return new PolicyBackend.Result("failed", "no content-store APK in the policy (mdm.sha256)");
+                }
+                try {
+                    install(pkg, displayName(ctx, v), mdm, false);
+                    return new PolicyBackend.Result("pending", "installing version " + mdm.optLong("versionCode"));
+                } catch (Exception e) {
+                    return new PolicyBackend.Result("failed", e.getMessage());
+                }
+            }
+            default:
+                return new PolicyBackend.Result("unsupported", "installType " + type);
+        }
+    }
+
+    /** disabled and uninstallBlocked, for an app that is (or isn't) installed. */
+    private PolicyBackend.Result extras(String pkg, JSONObject v, boolean installed) {
+        if (!installed) return PolicyBackend.Result.of("compliant");
+        boolean changed = false;
+        boolean hide = v.optBoolean("disabled", false);
+        if (dpm.isApplicationHidden(admin, pkg) != hide) {
+            dpm.setApplicationHidden(admin, pkg, hide);
+            changed = true;
+        }
+        JSONObject mdm = v.optJSONObject("mdm");
+        boolean block = mdm != null && mdm.optBoolean("uninstallBlocked", false);
+        if (dpm.isUninstallBlocked(admin, pkg) != block) {
+            dpm.setUninstallBlocked(admin, pkg, block);
+            changed = true;
+        }
+        return PolicyBackend.Result.of(changed ? "applied" : "compliant");
+    }
+
+    /** Undo what the agent set on an app that is no longer in any policy (the app stays installed). */
+    void release(String pkg) {
+        try {
+            if (dpm.isApplicationHidden(admin, pkg)) dpm.setApplicationHidden(admin, pkg, false);
+            if (dpm.isUninstallBlocked(admin, pkg)) dpm.setUninstallBlocked(admin, pkg, false);
+        } catch (RuntimeException ignored) {
+            // App gone or not ours to manage; nothing to undo.
+        }
+    }
+
+    /**
+     * User-initiated install of an AVAILABLE app from the app store screen. The same checks as a
+     * required install apply: hash, package name and signer from the signed policy.
+     */
+    public void installAvailable(JSONObject v) throws Exception {
+        if (!"AVAILABLE".equals(v.optString("installType"))) throw new IllegalArgumentException("not an available app");
+        JSONObject mdm = v.optJSONObject("mdm");
+        if (mdm == null || !mdm.has("sha256")) throw new IllegalStateException("no content-store APK in the policy");
+        String wrongCpu = Abis.mismatch(Build.SUPPORTED_ABIS, v);
+        if (wrongCpu != null) throw new IllegalStateException(wrongCpu);
+        install(v.getString("packageName"), displayName(ctx, v), mdm, true);
+    }
+
+    /**
+     * {@code title}: the app's name for the notifications, from the policy until the APK is
+     * checked. {@code asked}: the user asked for it in the app store, so they also hear how it went.
+     */
+    private void install(String pkg, String title, JSONObject mdm, boolean asked) throws Exception {
+        try {
+            installWithProgress(pkg, title, mdm, asked);
+        } catch (Exception e) {
+            InstallNotifications.finished(ctx, pkg, title, false, e.getMessage(), asked);
+            throw e;
+        }
+    }
+
+    private void installWithProgress(String pkg, String named, JSONObject mdm, boolean asked) throws Exception {
+        String sha = mdm.getString("sha256");
+        File dir = new File(ctx.getCacheDir(), "apk");
+        //noinspection ResultOfMethodCallIgnored
+        dir.mkdirs();
+        File apk = new File(dir, sha + ".apk");
+        if (!apk.exists()) {
+            long max = mdm.optLong("size", MAX_APK);
+            http.download(sha, apk, Math.min(max, MAX_APK), (done, total) -> InstallNotifications.downloading(ctx, pkg, named, done, total));
+        } else if (!B64.sha256Hex(java.nio.file.Files.readAllBytes(apk.toPath())).equals(sha)) {
+            //noinspection ResultOfMethodCallIgnored
+            apk.delete();
+            throw new IllegalStateException("cached APK was corrupted; will download again");
+        }
+        InstallNotifications.working(ctx, pkg, named, false);
+        verifyArchive(apk, pkg, mdm.optString("signingCertSha256", null));
+        // The policy's name stays (it is what the store showed); the APK's own label otherwise.
+        String title = named.equals(pkg) ? label(apk, pkg) : named;
+        InstallNotifications.working(ctx, pkg, title, true);
+        PackageInstaller pi = ctx.getPackageManager().getPackageInstaller();
+        PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        params.setAppPackageName(pkg);
+        if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+        int id = pi.createSession(params);
+        try (PackageInstaller.Session s = pi.openSession(id)) {
+            try (InputStream in = new FileInputStream(apk); OutputStream out = s.openWrite("base.apk", 0, apk.length())) {
+                byte[] b = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(b)) > 0) out.write(b, 0, n);
+                s.fsync(out);
+            }
+            Intent i = new Intent(ctx, InstallResultReceiver.class).setAction(ACTION_RESULT).putExtra("package", pkg).putExtra("sha256", sha)
+                    .putExtra("title", title).putExtra("asked", asked);
+            PendingIntent p = PendingIntent.getBroadcast(ctx, id, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+            s.commit(p.getIntentSender());
+        }
+    }
+
+    /** The app's name from the downloaded APK, for the notification; the package name if it has none. */
+    private String label(File apk, String pkg) {
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            PackageInfo info = pm.getPackageArchiveInfo(apk.getPath(), 0);
+            if (info == null || info.applicationInfo == null) return pkg;
+            info.applicationInfo.sourceDir = apk.getPath();
+            info.applicationInfo.publicSourceDir = apk.getPath();
+            CharSequence l = info.applicationInfo.loadLabel(pm);
+            return l == null || l.length() == 0 ? pkg : l.toString();
+        } catch (RuntimeException e) {
+            return pkg;
+        }
+    }
+
+    /** Package name and signer must match the signed policy before anything is installed. */
+    private void verifyArchive(File apk, String pkg, String certSha256) {
+        PackageManager pm = ctx.getPackageManager();
+        int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+        PackageInfo info = pm.getPackageArchiveInfo(apk.getPath(), flags);
+        if (info == null) throw new IllegalStateException("not an installable APK");
+        if (!pkg.equals(info.packageName)) {
+            //noinspection ResultOfMethodCallIgnored
+            apk.delete();
+            throw new IllegalStateException("APK is " + info.packageName + ", policy says " + pkg);
+        }
+        if (certSha256 == null) return;
+        Signature[] sigs;
+        if (Build.VERSION.SDK_INT >= 28) {
+            sigs = info.signingInfo == null ? null
+                    : (info.signingInfo.hasMultipleSigners() ? info.signingInfo.getApkContentsSigners() : info.signingInfo.getSigningCertificateHistory());
+        } else {
+            sigs = info.signatures;
+        }
+        if (sigs != null) {
+            for (Signature s : sigs) if (B64.sha256Hex(s.toByteArray()).equals(certSha256)) return;
+        }
+        //noinspection ResultOfMethodCallIgnored
+        apk.delete();
+        throw new IllegalStateException("APK signer does not match the policy");
+    }
+
+    private void uninstall(String pkg) {
+        Intent i = new Intent(ctx, InstallResultReceiver.class).setAction(ACTION_RESULT).putExtra("package", pkg).putExtra("uninstall", true);
+        PendingIntent p = PendingIntent.getBroadcast(ctx, pkg.hashCode(), i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+        if (dpm.isUninstallBlocked(admin, pkg)) dpm.setUninstallBlocked(admin, pkg, false);
+        ctx.getPackageManager().getPackageInstaller().uninstall(pkg, p.getIntentSender());
+    }
+}

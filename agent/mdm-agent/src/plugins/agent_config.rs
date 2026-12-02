@@ -1,0 +1,96 @@
+//! `mdm.agent_config@1`: the agent's own numbers (poll interval, backoff). The run loop reads the
+//! merged value; the plugin only reports it as compliant so it shows in the console.
+
+use super::{Applied, Plugin};
+use crate::sys::Sys;
+use mdm_core::policy::MergedPolicy;
+use mdm_core::Platform;
+use serde_json::Value;
+
+pub struct AgentConfig;
+
+impl Plugin for AgentConfig {
+    fn name(&self) -> &'static str {
+        "mdm.agent_config"
+    }
+    fn majors(&self) -> &'static [u32] {
+        &[1]
+    }
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Windows, Platform::Linux]
+    }
+    fn apply(&self, _: &dyn Sys, _: &str, _: &Value, _: Option<&Value>) -> Applied {
+        Applied::ok(false, None)
+    }
+    fn remove(&self, _: &dyn Sys, _: &Value) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// `mdm.agent_ui@1`: what the user's apps show (read by `crate::local`); reported compliant.
+pub struct AgentUi;
+
+impl Plugin for AgentUi {
+    fn name(&self) -> &'static str {
+        "mdm.agent_ui"
+    }
+    fn majors(&self) -> &'static [u32] {
+        &[1]
+    }
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Windows, Platform::Linux]
+    }
+    fn apply(&self, _: &dyn Sys, _: &str, _: &Value, _: Option<&Value>) -> Applied {
+        Applied::ok(false, None)
+    }
+    fn remove(&self, _: &dyn Sys, _: &Value) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// `mdm.helpdesk@1`: helpdesk details the user's apps show (read by `crate::local`); reported
+/// compliant.
+pub struct Helpdesk;
+
+impl Plugin for Helpdesk {
+    fn name(&self) -> &'static str {
+        "mdm.helpdesk"
+    }
+    fn majors(&self) -> &'static [u32] {
+        &[1]
+    }
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Windows, Platform::Linux]
+    }
+    fn apply(&self, _: &dyn Sys, _: &str, _: &Value, _: Option<&Value>) -> Applied {
+        Applied::ok(false, None)
+    }
+    fn remove(&self, _: &dyn Sys, _: &Value) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Agent numbers from the merged policy, with the schema's defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Numbers {
+    pub poll_interval_secs: Option<u64>,
+    pub backoff_start_secs: u64,
+    pub backoff_cap_secs: u64,
+}
+
+pub fn numbers(merged: Option<&MergedPolicy>) -> Numbers {
+    let v = merged.and_then(|m| {
+        m.settings
+            .iter()
+            .find(|s| s.setting.type_name() == "mdm.agent_config")
+            .map(|s| &s.setting.value)
+    });
+    let get = |k: &str| v.and_then(|v| v.get(k)).and_then(Value::as_u64);
+    Numbers {
+        poll_interval_secs: get("poll_interval_secs").map(|s| s.clamp(60, 3600)),
+        backoff_start_secs: get("backoff_start_secs").unwrap_or(60).clamp(30, 600),
+        backoff_cap_secs: get("backoff_cap_secs")
+            .unwrap_or(259_200)
+            .clamp(3600, 1_209_600),
+    }
+}

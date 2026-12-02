@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.screen_lock@1",
+  "title": "Screen lock (Windows and Linux)",
+  "description": "Lock the screen after the session is idle. Windows: machine inactivity limit. Linux: GNOME through a locked system dconf database; devices without dconf report unsupported.",
+  "x-category": "Security",
+  "x-platforms": [
+    "windows",
+    "linux"
+  ],
+  "x-impact": "Locks the session after it has been idle. Windows applies it at the next restart; Linux at once on GNOME desktops (servers without a desktop report \"unsupported\").",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android; use android.screen_lock@1"
+  },
+  "type": "object",
+  "required": [
+    "idle_lock_secs"
+  ],
+  "properties": {
+    "idle_lock_secs": {
+      "type": "integer",
+      "minimum": 60,
+      "maximum": 7200,
+      "description": "Idle seconds before the screen locks.",
+      "title": "Lock after idle",
+      "x-unit": "seconds"
+    }
+  }
+}

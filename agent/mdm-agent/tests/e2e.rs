@@ -1,0 +1,1273 @@
+//! The agent against the real server code over a real socket: enroll, verified policy sync, drift
+//! check with ETag, commands with acks, refusal of a tampered response, unenroll. The OS is a
+//! `FakeSys`, so nothing on the test machine changes.
+
+use axum::{
+    body::Body,
+    http::{header, Method, Request, StatusCode},
+    Router,
+};
+use ed25519_dalek::SigningKey;
+use http_body_util::BodyExt;
+use mdm_agent::{agent, plugins, state::Store, sys::FakeSys};
+use mdm_core::envelope::{Envelope, KeyManifest};
+use mdm_core::keys::PayloadType;
+use mdm_core::policy::{CommandStatus, CommandType, SettingState};
+use mdm_core::{Platform, DEFAULT_TENANT_ID};
+use serde_json::{json, Value};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use x509_parser::prelude::FromDer;
+
+const ADMIN: &str = "test-admin-token-0123456789abcdef0123456789";
+
+async fn admin(app: &Router, m: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let r = Request::builder()
+        .method(m)
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {ADMIN}"));
+    let r = match body {
+        Some(b) => r
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(b.to_string()))
+            .unwrap(),
+        None => r.body(Body::empty()).unwrap(),
+    };
+    let resp = app.clone().oneshot(r).await.unwrap();
+    let s = resp.status();
+    let b = resp.into_body().collect().await.unwrap().to_bytes();
+    (s, serde_json::from_slice(&b).unwrap_or(Value::Null))
+}
+
+/// Signing set up as in the lab: offline root, policy and command keys, manifest v1.
+async fn signing(app: &Router) {
+    let root = SigningKey::from_bytes(&[7; 32]);
+    let (s, v) = admin(
+        app,
+        Method::POST,
+        "/api/v1/key-manifests/trust-roots",
+        Some(json!({"public_key": mdm_core::envelope::b64(root.verifying_key().as_bytes())})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let root_kid = v["kid"].as_str().unwrap().to_string();
+    let mut kids = vec![];
+    for role in ["policy", "command"] {
+        let (_, v) = admin(
+            app,
+            Method::POST,
+            "/api/v1/keys",
+            Some(json!({"role": role})),
+        )
+        .await;
+        kids.push(v["kid"].as_str().unwrap().to_string());
+    }
+    let (_, draft) = admin(app, Method::GET, "/api/v1/key-manifests/draft", None).await;
+    let m: KeyManifest = serde_json::from_value(draft).unwrap();
+    let env = Envelope::sign(PayloadType::KeyManifest, &root_kid, &root, &m).unwrap();
+    let (s, v) = admin(
+        app,
+        Method::POST,
+        "/api/v1/key-manifests",
+        Some(json!({"envelope": env})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    for k in kids {
+        let (s, v) = admin(
+            app,
+            Method::POST,
+            &format!("/api/v1/keys/{k}/activate"),
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn linux_agent_end_to_end(pool: PgPool) {
+    mdm_agent::net::install_crypto();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let api = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek.clone()),
+    );
+    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, device).await.unwrap() });
+    signing(&api).await;
+
+    let (_, g) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Linux desktops"})),
+    )
+    .await;
+    let gid = g["id"].as_str().unwrap().to_string();
+    let (_, t) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(json!({"platform": "linux", "device_group_id": gid})),
+    )
+    .await;
+
+    // Enroll. HTTPS is required unless the lab flag allows http.
+    let dir = std::env::temp_dir().join(format!("mdm-agent-test-{}", uuid::Uuid::new_v4()));
+    let store = Store::new(&dir);
+    let sys = FakeSys::new(Platform::Linux);
+    let args = |allow_http| agent::EnrollArgs {
+        server: server.clone(),
+        token: t["token"].as_str().unwrap().into(),
+        ca_sha256: None,
+        detected: Some("os=linux;distro=test".into()),
+        allow_http,
+        reenroll: false,
+    };
+    assert!(agent::enroll(&store, &sys, args(false)).await.is_err());
+    let st = agent::enroll(&store, &sys, args(true)).await.unwrap();
+    assert_eq!(st.trust.manifest_version(), 1);
+    assert!(st.offline_secret.is_some());
+    assert!(
+        agent::enroll(&store, &sys, args(true)).await.is_err(),
+        "no silent re-enrollment"
+    );
+    let (_, d) = admin(
+        &api,
+        Method::GET,
+        &format!("/api/v1/devices/{}", st.device_id),
+        None,
+    )
+    .await;
+    assert_eq!(d["platform"], "linux", "{d}");
+
+    // A policy with the agent's own numbers.
+    let (_, p) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Desktop baseline"})),
+    )
+    .await;
+    let pid = p["id"].as_str().unwrap().to_string();
+    let (s, v) = admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({"settings": [{"type": "mdm.agent_config@1", "value": {"poll_interval_secs": 120}}, {"type": "mdm.kiosk_unlock@1", "platforms": ["linux"], "value": {}},
+            {"type": "linux.sysctl@1", "id": "hardening", "value": {"values": {"net.ipv4.ip_forward": 0}}},
+            {"type": "windows.registry@1", "platforms": ["windows", "linux"], "value": {"values": [{"key": r"HKLM\SOFTWARE\X", "name": "a", "type": "dword", "data": 1}]}},
+            {"type": "windows.registry@1", "id": "windows-only", "value": {"values": [{"key": r"HKLM\SOFTWARE\Y", "name": "a", "type": "dword", "data": 1}]}},
+            {"type": "android.password@1", "value": {"passwordMinimumLength": 6}}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (s, v) = admin(
+        &api,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    let plugins = plugins::all();
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
+    let state = |t: &str| {
+        r.settings
+            .iter()
+            .find(|s| s.setting_type == t)
+            .map(|s| s.state)
+    };
+    assert_eq!(state("mdm.agent_config@1"), Some(SettingState::Compliant));
+    assert_eq!(
+        state("mdm.kiosk_unlock@1"),
+        Some(SettingState::Unsupported),
+        "no plugin: reported, not failed"
+    );
+    assert_eq!(
+        state("windows.registry@1"),
+        Some(SettingState::Unsupported),
+        "sent to Linux by an explicit platforms list: reported as not available"
+    );
+    // Without a platforms list the server tags each setting with its schema's platforms, so a
+    // Linux device skips Windows and Android settings instead of reporting them.
+    assert!(
+        !r.settings.iter().any(|s| s.id == "windows-only"),
+        "{:?}",
+        r.settings
+    );
+    assert_eq!(state("android.password@1"), None);
+    // sysctl ran; the fake kernel doesn't change, so it reports why it isn't compliant.
+    assert_eq!(state("linux.sysctl@1"), Some(SettingState::Failed));
+    assert!(sys
+        .file("/etc/sysctl.d/90-mydm-hardening.conf")
+        .unwrap()
+        .contains("net.ipv4.ip_forward = 0"));
+    sys.put("/proc/sys/net/ipv4/ip_forward", "0\n"); // now the "kernel" has the value
+    assert_eq!(r.next_secs, 120, "policy sets the poll interval");
+    let st = store.load().unwrap().unwrap();
+    assert!(st.merged_sha256.is_some());
+    assert!(!st.inventory_hashes.is_empty(), "inventory sent");
+
+    // The user's apps see the status over the local socket (agent_local@1), without secrets.
+    let nudge = std::sync::Arc::new(tokio::sync::Notify::new());
+    let local = mdm_agent::local::Local::new(
+        store.dir.clone(),
+        nudge.clone(),
+        std::sync::Arc::new(mdm_agent::sys::FakeSys::new(mdm_core::Platform::Linux)),
+    );
+    let addr = if cfg!(windows) {
+        format!(r"\\.\pipe\MyDM.Test.{}", uuid::Uuid::new_v4())
+    } else {
+        store.dir.join("agent.sock").display().to_string()
+    };
+    tokio::spawn(mdm_agent::local::serve_at(local.clone(), addr.clone()));
+    let (status, first, second, adm) = tokio::task::spawn_blocking(move || {
+        let mut c = (0..50)
+            .find_map(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                mdm_ui_core::Client::connect_to(&addr, false).ok()
+            })
+            .expect("local socket");
+        assert_eq!(c.v, 1);
+        (
+            c.status().unwrap(),
+            c.sync_now().unwrap(),
+            c.sync_now().unwrap(),
+            c.admin_status().unwrap(),
+        )
+    })
+    .await
+    .unwrap();
+    assert!(status.enrolled);
+    assert_eq!(status.device_id, Some(st.device_id.to_string()));
+    assert_eq!(
+        status.compliance,
+        mdm_core::local::Compliance::NonCompliant,
+        "sysctl failed"
+    );
+    assert_eq!(status.settings.len(), 4);
+    let text = serde_json::to_string(&status).unwrap();
+    assert!(!text.contains(&st.credential), "no device credential");
+    if let Some(sec) = &st.offline_secret {
+        assert!(!text.contains(sec.as_str()), "no offline secret");
+    }
+    assert!(first.started && !second.started, "sync_now is rate limited");
+    // Temporary admin rights: not in this policy. On Windows the pipe names the caller from its
+    // token (this test's own account).
+    assert!(!adm.available);
+    if cfg!(windows) {
+        let me = adm
+            .account
+            .expect("caller named from the pipe client's token");
+        let user = std::env::var("USERNAME").unwrap_or_default();
+        assert!(
+            // The account name, or its SID when the name lookup failed for a moment.
+            me.to_lowercase().ends_with(&user.to_lowercase()) || me.starts_with("S-1-5-21-"),
+            "{me} vs {user}"
+        );
+    }
+
+    // The server got the compliance report and inventory.
+    let (_, reps) = admin(
+        &api,
+        Method::GET,
+        &format!("/api/v1/devices/{}/reports", st.device_id),
+        None,
+    )
+    .await;
+    assert!(reps.to_string().contains("mdm.agent_config@1"), "{reps}");
+
+    // Nothing changed: ETag gives 304, the policy is still re-applied.
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert!(r.not_modified);
+    assert_eq!(r.settings.len(), 4);
+
+    // A message command: verified, run once, acknowledged.
+    let (s, c) = admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/devices/{}/commands", st.device_id),
+        Some(json!({"type": "message", "params": {"body": "Patch tonight"}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{c}");
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert_eq!(
+        r.commands_run,
+        vec![(CommandType::Message, CommandStatus::Done)]
+    );
+    assert!(
+        sys.ran()
+            .iter()
+            .any(|l| l == "wall Message from IT: Patch tonight"),
+        "{:?}",
+        sys.ran()
+    );
+    let (_, cmds) = admin(
+        &api,
+        Method::GET,
+        &format!("/api/v1/devices/{}/commands", st.device_id),
+        None,
+    )
+    .await;
+    assert!(cmds.to_string().contains("\"done\""), "{cmds}");
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert!(r.commands_run.is_empty(), "never run twice");
+
+    // A wipe is not available on desktops yet: reported unsupported, nothing run.
+    admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/devices/{}/commands", st.device_id),
+        Some(json!({"type": "wipe"})),
+    )
+    .await;
+    let n = sys.ran().len();
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert_eq!(
+        r.commands_run,
+        vec![(CommandType::Wipe, CommandStatus::Unsupported)]
+    );
+    assert_eq!(sys.ran().len(), n, "nothing ran: {:?}", &sys.ran()[n..]);
+
+    // Unlock a locked-out account: the name is checked by the server, then faillock resets it.
+    let (s, c) = admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/devices/{}/commands", st.device_id),
+        Some(json!({"type": "unlock_account", "params": {"account": "alice; rm -rf /"}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{c}");
+    admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/devices/{}/commands", st.device_id),
+        Some(json!({"type": "unlock_account", "params": {"account": "alice"}})),
+    )
+    .await;
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert_eq!(
+        r.commands_run,
+        vec![(CommandType::UnlockAccount, CommandStatus::Done)]
+    );
+    assert!(sys
+        .ran()
+        .contains(&"faillock --user alice --reset".to_string()));
+
+    // Unenroll: settings undone, state removed, then the agent removes its own package.
+    sys.answer("dpkg-query", 0, "install ok installed");
+    admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/devices/{}/commands", st.device_id),
+        Some(json!({"type": "unenroll"})),
+    )
+    .await;
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert!(r.unenrolled);
+    assert!(store.load().unwrap().is_none());
+    assert!(
+        sys.file("/etc/sysctl.d/90-mydm-hardening.conf").is_none(),
+        "settings undone at unenroll"
+    );
+    assert!(r.remove_agent);
+    assert!(
+        sys.ran()
+            .last()
+            .is_some_and(|l| l.starts_with("systemd-run") && l.contains("dpkg --purge mdm-agent")),
+        "{:?}",
+        sys.ran()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Unenroll with `params.settings: "keep"` (contract §21): the server refuses it for an agent that
+/// doesn't list the capability and for bad values; the agent keeps the hardening, saves the undo
+/// records, stays installed with `keep_agent`, and `restore-settings` puts the originals back.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn unenroll_keeps_the_hardening(pool: PgPool) {
+    mdm_agent::net::install_crypto();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let api = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek.clone()),
+    );
+    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, device).await.unwrap() });
+    signing(&api).await;
+    let (_, g) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Hardened"})),
+    )
+    .await;
+    let gid = g["id"].as_str().unwrap().to_string();
+    let (_, t) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(json!({"platform": "linux", "device_group_id": gid})),
+    )
+    .await;
+    let dir = std::env::temp_dir().join(format!("mdm-agent-keep-{}", uuid::Uuid::new_v4()));
+    let store = Store::new(&dir);
+    let sys = FakeSys::new(Platform::Linux);
+    sys.put("/proc/sys/kernel/kptr_restrict", "0\n");
+    let st = agent::enroll(
+        &store,
+        &sys,
+        agent::EnrollArgs {
+            server: server.clone(),
+            token: t["token"].as_str().unwrap().into(),
+            ca_sha256: None,
+            detected: None,
+            allow_http: true,
+            reenroll: false,
+        },
+    )
+    .await
+    .unwrap();
+    let (_, p) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Hardening"})),
+    )
+    .await;
+    let pid = p["id"].as_str().unwrap().to_string();
+    let (s, v) = admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({"settings": [
+            {"type": "linux.sysctl@1", "id": "hardening", "value": {"values": {"kernel.kptr_restrict": 2}}}
+        ]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    admin(
+        &api,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]})),
+    )
+    .await;
+    let plugins = plugins::all();
+    agent::round(&store, &sys, &plugins).await.unwrap();
+    let conf = "/etc/sysctl.d/90-mydm-hardening.conf";
+    assert!(sys.file(conf).is_some());
+    let cmds = format!("/api/v1/devices/{}/commands", st.device_id);
+
+    // Bad values are refused.
+    for params in [json!({"settings": "maybe"}), json!({"keep_agent": "yes"})] {
+        let (s, v) = admin(
+            &api,
+            Method::POST,
+            &cmds,
+            Some(json!({"type": "unenroll", "params": params})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    }
+    // An agent that doesn't list the capability (an older release) never gets `keep`.
+    sqlx::query("UPDATE device_inventory SET data = data - 'capabilities', sha256 = 'old' WHERE device_id = $1 AND section = 'mdm'")
+        .bind(st.device_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let keep = json!({"type": "unenroll", "params": {"settings": "keep", "keep_agent": true}});
+    let (s, v) = admin(&api, Method::POST, &cmds, Some(keep.clone())).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    // The next inventory round reports it again (the section's hash changed).
+    let mut stt = store.load().unwrap().unwrap();
+    stt.inventory_at = None;
+    stt.inventory_hashes.clear();
+    store.save(&stt).unwrap();
+    agent::round(&store, &sys, &plugins).await.unwrap();
+    let (s, v) = admin(&api, Method::POST, &cmds, Some(keep)).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert!(r.unenrolled);
+    assert!(!r.remove_agent, "keep_agent");
+    assert!(store.load().unwrap().is_none(), "enrollment forgotten");
+    assert!(sys.file(conf).is_some(), "the hardening stays");
+    let (_, list) = admin(&api, Method::GET, &format!("{cmds}?limit=5"), None).await;
+    let ack = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["type"] == "unenroll" && c["status"] == "done")
+        .expect("acknowledged");
+    assert!(
+        ack["result_detail"]
+            .as_str()
+            .unwrap()
+            .contains("settings kept: linux.sysctl#hardening"),
+        "{ack}"
+    );
+    let (_, d) = admin(
+        &api,
+        Method::GET,
+        &format!("/api/v1/devices/{}", st.device_id),
+        None,
+    )
+    .await;
+    assert_eq!(d["status"], "retired");
+
+    // Later, offline: the original value comes back.
+    let (undone, errors) = mdm_agent::kept::restore(&dir, &plugins, &sys).unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(undone, vec!["linux.sysctl#hardening".to_string()]);
+    assert!(sys.file(conf).is_none());
+    assert!(sys
+        .ran()
+        .contains(&"sysctl -w kernel.kptr_restrict=0".to_string()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The offline ceremony for one intermediate role (as in mdm-device's pki_flow test).
+async fn intermediate(api: &Router, role: &str, root: &[u8], root_key: &[u8]) {
+    let (s, ca) = admin(
+        api,
+        Method::POST,
+        "/api/v1/pki/intermediates",
+        Some(json!({"role": role})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{ca}");
+    let csr = mdm_pki::pem_to_der(ca["csr_pem"].as_str().unwrap()).unwrap();
+    let signed = mdm_pki::sign_intermediate(root, root_key, &csr, 5).unwrap();
+    let (s, v) = admin(
+        api,
+        Method::POST,
+        &format!(
+            "/api/v1/pki/intermediates/{}/certificate",
+            ca["id"].as_str().unwrap()
+        ),
+        Some(json!({"certificate_pem": mdm_pki::der_to_pem(&signed)})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn https_enrollment_is_pinned_and_logs_in_with_a_certificate(pool: PgPool) {
+    mdm_agent::net::install_crypto();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let api = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek.clone()),
+    );
+    let dstate = mdm_device::AppState::new(pool.clone()).with_kek(kek);
+    signing(&api).await;
+    let (root, root_key) = mdm_pki::new_root("Test Root", 15).unwrap();
+    let (s, _) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/pki/roots",
+        Some(json!({"certificate_pem": mdm_pki::der_to_pem(&root)})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    intermediate(&api, "device_identity", &root, &root_key).await;
+    intermediate(&api, "server_tls", &root, &root_key).await;
+    let (chain, key) = mdm_device::tls::issue_from_ca(&dstate, &["localhost".into()])
+        .await
+        .unwrap();
+    let cfg = mdm_device::tls::server_config(chain, key).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!(
+        "https://localhost:{}",
+        listener.local_addr().unwrap().port()
+    );
+    tokio::spawn(mdm_device::tls::serve(
+        listener,
+        cfg,
+        mdm_device::router(dstate),
+    ));
+
+    let (_, t) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(json!({"platform": "linux", "max_uses": 5})),
+    )
+    .await;
+    let dir = std::env::temp_dir().join(format!("mdm-agent-test-{}", uuid::Uuid::new_v4()));
+    let store = Store::new(&dir);
+    let sys = FakeSys::new(Platform::Linux);
+    let args = |pin: Option<String>| agent::EnrollArgs {
+        server: server.clone(),
+        token: t["token"].as_str().unwrap().into(),
+        ca_sha256: pin,
+        detected: None,
+        allow_http: false,
+        reenroll: false,
+    };
+    // No pin, or the pin of another root: refused before the token is sent.
+    assert!(agent::enroll(&store, &sys, args(None)).await.is_err());
+    let (other, _) = mdm_pki::new_root("Rogue", 1).unwrap();
+    let e = agent::enroll(&store, &sys, args(Some(mdm_pki::sha256_hex(&other))))
+        .await
+        .unwrap_err();
+    assert!(format!("{e:#}").contains("pinned root"), "{e:#}");
+    let (_, d) = admin(&api, Method::GET, "/api/v1/devices", None).await;
+    assert_eq!(
+        d["items"].as_array().map_or(0, |a| a.len()),
+        0,
+        "token never reached the server: {d}"
+    );
+
+    let st = agent::enroll(
+        &store,
+        &sys,
+        args(Some(mdm_pki::sha256_hex(&root).to_uppercase())),
+    )
+    .await
+    .unwrap();
+    assert_eq!(st.cert_chain.len(), 2, "device certificate issued");
+    assert!(st.device_key.is_some());
+    // Rounds now log in with the certificate only.
+    let r = agent::round(&store, &sys, &plugins::all()).await.unwrap();
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
+
+    // The certificate expires while the device is away: the recovery path renews it.
+    let expire = |days: i64, sha: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query("UPDATE issued_certs SET not_after = now() - make_interval(days => $1) WHERE sha256 = $2")
+                .bind(days as i32)
+                .bind(sha)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    let cert_sha = |st: &mdm_agent::state::State| {
+        mdm_core::secrets::sha256_hex(
+            mdm_agent::net::pem_certs(&st.cert_chain[..1]).unwrap()[0].as_ref(),
+        )
+    };
+    let st = store.load().unwrap().unwrap();
+    let old_sha = cert_sha(&st);
+    expire(1, old_sha.clone()).await;
+    let r = agent::round(&store, &sys, &plugins::all()).await.unwrap();
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
+    let st = store.load().unwrap().unwrap();
+    assert_ne!(
+        cert_sha(&st),
+        old_sha,
+        "new certificate through the recovery path"
+    );
+
+    // Beyond the grace window: no renewal, but a pending unenroll still arrives and runs.
+    expire(200, cert_sha(&st)).await;
+    let (_, c) = admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/devices/{}/commands", st.device_id),
+        Some(json!({"type": "lock"})),
+    )
+    .await;
+    assert!(c["id"].is_string(), "{c}");
+    admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/devices/{}/commands", st.device_id),
+        Some(json!({"type": "unenroll"})),
+    )
+    .await;
+    let r = agent::round(&store, &sys, &plugins::all()).await.unwrap();
+    assert_eq!(
+        r.commands_run,
+        vec![(CommandType::Unenroll, CommandStatus::Done)],
+        "only unenroll, not lock"
+    );
+    assert!(r.unenrolled);
+    assert!(store.load().unwrap().is_none());
+
+    // CRL of the device identity CA lists a revoked certificate.
+    let (ca_id, serial): (uuid::Uuid, String) = sqlx::query_as(
+        "SELECT ca_id, serial_hex FROM issued_certs WHERE device_id = $1 ORDER BY created_at LIMIT 1",
+    )
+    .bind(st.device_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE issued_certs SET revoked_at = now(), not_after = now() + interval '1 day' WHERE serial_hex = $1")
+        .bind(&serial)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let client = mdm_agent::net::Client::new(
+        &server,
+        Some(mdm_agent::net::Tls {
+            roots: &st.root_cas,
+            identity: None,
+        }),
+        None,
+    )
+    .unwrap();
+    let crl = client
+        .get(&format!("/pki/crl/{ca_id}"), None)
+        .await
+        .unwrap()
+        .ok()
+        .unwrap();
+    let (_, list) =
+        x509_parser::revocation_list::CertificateRevocationList::from_der(&crl.body).unwrap();
+    let listed: Vec<String> = list
+        .iter_revoked_certificates()
+        .map(|r| hex::encode(r.raw_serial()))
+        .collect();
+    assert!(
+        listed
+            .iter()
+            .any(|s| s.trim_start_matches('0') == serial.trim_start_matches('0')),
+        "{listed:?} vs {serial}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A desktop app from the content store: downloaded once and hash-checked, installed from the
+/// local copy, reinstalled from the cache with the server gone, and the cache pruned when the
+/// policy drops it (desktop.applications@1).
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn desktop_app_from_the_content_store(pool: PgPool) {
+    mdm_agent::net::install_crypto();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let blobs = std::env::temp_dir().join(format!("mdm-blobs-{}", uuid::Uuid::new_v4()));
+    let api = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek.clone())
+            .with_content(mdm_content::ContentStore::new(&blobs)),
+    );
+    let device = mdm_device::router(
+        mdm_device::AppState::new(pool.clone())
+            .with_kek(kek)
+            .with_content(mdm_content::ContentStore::new(&blobs)),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    let srv = tokio::spawn(async move { axum::serve(listener, device).await.unwrap() });
+    signing(&api).await;
+    let (_, g) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Apps"})),
+    )
+    .await;
+    let gid = g["id"].as_str().unwrap().to_string();
+    let (_, t) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(json!({"platform": "linux", "device_group_id": gid})),
+    )
+    .await;
+    let dir = std::env::temp_dir().join(format!("mdm-agent-test-{}", uuid::Uuid::new_v4()));
+    let store = Store::new(&dir);
+    let sys = FakeSys::new(Platform::Linux);
+    agent::enroll(
+        &store,
+        &sys,
+        agent::EnrollArgs {
+            server: server.clone(),
+            token: t["token"].as_str().unwrap().into(),
+            ca_sha256: None,
+            detected: None,
+            allow_http: true,
+            reenroll: false,
+        },
+    )
+    .await
+    .unwrap();
+
+    // Upload the package (raw bytes) and reference it by hash.
+    let pkg = b"!<arch>\ndebian-binary   pretend package".to_vec();
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/content")
+        .header(header::AUTHORIZATION, format!("Bearer {ADMIN}"))
+        .header(
+            header::CONTENT_TYPE,
+            "application/vnd.debian.binary-package",
+        )
+        .body(Body::from(pkg.clone()))
+        .unwrap();
+    let resp = api.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let b: Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let sha = b["sha256"].as_str().unwrap().to_string();
+    let (_, p) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Apps"})),
+    )
+    .await;
+    let pid = p["id"].as_str().unwrap().to_string();
+    let app = json!({"type": "desktop.applications@1", "id": "htop", "value": {
+        "name": "htop", "action": "install", "format": "deb", "package_name": "htop",
+        "mdm": {"sha256": sha}}});
+    let (s, v) = admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({"settings": [app]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    // A hash that is not in the store is refused at publish.
+    let mut bad = app.clone();
+    bad["value"]["mdm"]["sha256"] = json!("0".repeat(64));
+    let (s, _) = admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({"settings": [bad]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    admin(
+        &api,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]})),
+    )
+    .await;
+
+    // Not installed yet: downloaded, hash-checked, installed from the cached file.
+    sys.answer("dpkg-query", 1, "");
+    let plugins = plugins::all();
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
+    let cached = dir.join("content").join(format!("{sha}.deb"));
+    assert_eq!(std::fs::read(&cached).unwrap(), pkg);
+    let install = format!(
+        "env DEBIAN_FRONTEND=noninteractive apt-get install -y -q {}",
+        cached.display()
+    );
+    assert!(sys.ran().contains(&install), "{:?}", sys.ran());
+
+    // Removed by hand while the server is gone: reinstalled from the cache.
+    srv.abort();
+    let _ = srv.await;
+    let n = sys.ran().len();
+    agent::enforce_offline(&store, &sys, &plugins).unwrap();
+    assert!(sys.ran()[n..].contains(&install), "{:?}", &sys.ran()[n..]);
+
+    // Installed: compliant, nothing runs, the cache stays.
+    sys.answer("dpkg-query", 0, "install ok installed\t3.3.0-4");
+    let n = sys.ran().len();
+    let reps = agent::enforce_offline(&store, &sys, &plugins).unwrap();
+    assert_eq!(reps[0].state, SettingState::Compliant);
+    assert!(!sys.ran()[n..].iter().any(|c| c.contains("apt-get")));
+    assert!(cached.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&blobs);
+}
+
+/// The desktop app store: an app the policy offers (`desktop.store_app@1`) is neither downloaded
+/// nor installed until the user asks over the local socket; then the next round fetches and
+/// installs it, the request ends, and the store shows it installed.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn desktop_app_store_installs_on_request(pool: PgPool) {
+    mdm_agent::net::install_crypto();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let blobs = std::env::temp_dir().join(format!("mdm-blobs-{}", uuid::Uuid::new_v4()));
+    let api = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek.clone())
+            .with_content(mdm_content::ContentStore::new(&blobs)),
+    );
+    let device = mdm_device::router(
+        mdm_device::AppState::new(pool.clone())
+            .with_kek(kek)
+            .with_content(mdm_content::ContentStore::new(&blobs)),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, device).await.unwrap() });
+    signing(&api).await;
+    let (_, g) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Store"})),
+    )
+    .await;
+    let gid = g["id"].as_str().unwrap().to_string();
+    let (_, t) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(json!({"platform": "linux", "device_group_id": gid})),
+    )
+    .await;
+    let dir = std::env::temp_dir().join(format!("mdm-agent-test-{}", uuid::Uuid::new_v4()));
+    let store = Store::new(&dir);
+    let sys = FakeSys::new(Platform::Linux);
+    agent::enroll(
+        &store,
+        &sys,
+        agent::EnrollArgs {
+            server,
+            token: t["token"].as_str().unwrap().into(),
+            ca_sha256: None,
+            detected: None,
+            allow_http: true,
+            reenroll: false,
+        },
+    )
+    .await
+    .unwrap();
+    let pkg = b"!<arch>\ndebian-binary   pretend store package".to_vec();
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/content")
+        .header(header::AUTHORIZATION, format!("Bearer {ADMIN}"))
+        .header(
+            header::CONTENT_TYPE,
+            "application/vnd.debian.binary-package",
+        )
+        .body(Body::from(pkg.clone()))
+        .unwrap();
+    let resp = api.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let b: Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let sha = b["sha256"].as_str().unwrap().to_string();
+    let (_, p) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Store"})),
+    )
+    .await;
+    let pid = p["id"].as_str().unwrap().to_string();
+    let (s, v) = admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(
+            json!({"settings": [{"type": "desktop.store_app@1", "id": "htop", "value": {
+            "name": "htop", "format": "deb", "package_name": "htop",
+            "version": "3.3.0", "mdm": {"sha256": sha}}}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    admin(
+        &api,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]})),
+    )
+    .await;
+
+    // Offered only: nothing downloaded, nothing installed, compliant.
+    sys.answer("dpkg-query", 1, "");
+    let plugins = plugins::all();
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
+    assert_eq!(r.settings[0].state, SettingState::Compliant);
+    let cached = dir.join("content").join(format!("{sha}.deb"));
+    assert!(
+        !cached.exists(),
+        "offers aren't downloaded before a request"
+    );
+    assert!(!sys.ran().iter().any(|c| c.contains("apt-get")));
+    let local = mdm_agent::local::Local::new(
+        store.dir.clone(),
+        Default::default(),
+        std::sync::Arc::new(FakeSys::new(Platform::Linux)),
+    );
+    let st = local.status();
+    assert_eq!(st.apps.len(), 1);
+    assert_eq!(st.apps[0].state, mdm_core::local::StoreState::Available);
+
+    // Asked for: queued; anything the policy doesn't offer is refused.
+    let a = local.answer(r#"{"v":1,"op":"install_app","id":"htop"}"#);
+    assert!(a.install.unwrap().queued);
+    let e = local.answer(r#"{"v":1,"op":"install_app","id":"vim"}"#);
+    assert_eq!(e.error.unwrap().code, "not_offered");
+    assert_eq!(
+        local.status().apps[0].state,
+        mdm_core::local::StoreState::Installing
+    );
+
+    // The next round downloads and installs it; the request ends.
+    agent::round(&store, &sys, &plugins).await.unwrap();
+    assert_eq!(std::fs::read(&cached).unwrap(), pkg);
+    let install = format!(
+        "env DEBIAN_FRONTEND=noninteractive apt-get install -y -q {}",
+        cached.display()
+    );
+    assert!(sys.ran().contains(&install), "{:?}", sys.ran());
+    assert!(mdm_agent::appstore::load(&store.dir).is_empty());
+
+    // Installed: shown as installed, and not reinstalled if removed (it's the user's choice).
+    sys.answer("dpkg-query", 0, "install ok installed\t3.3.0-4");
+    agent::round(&store, &sys, &plugins).await.unwrap();
+    assert_eq!(
+        local.status().apps[0].state,
+        mdm_core::local::StoreState::Installed
+    );
+    sys.answer("dpkg-query", 1, "");
+    let n = sys.ran().len();
+    agent::round(&store, &sys, &plugins).await.unwrap();
+    assert!(!sys.ran()[n..].iter().any(|c| c.contains("apt-get")));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&blobs);
+}
+
+/// Self-update (agent_release@1): an offline release key in the key manifest, a release signed
+/// with it and stored by the server after its checks, the agent verifying it, downloading and
+/// hash-checking its package and starting the update script; a rolled-back version is remembered
+/// and never tried again.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn self_update_with_a_signed_release(pool: PgPool) {
+    use mdm_core::keys::{signing_kid, KeyRole};
+    use sha2::Digest;
+    mdm_agent::net::install_crypto();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let blobs = std::env::temp_dir().join(format!("mdm-blobs-{}", uuid::Uuid::new_v4()));
+    let api = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek.clone())
+            .with_content(mdm_content::ContentStore::new(&blobs)),
+    );
+    let device = mdm_device::router(
+        mdm_device::AppState::new(pool.clone())
+            .with_kek(kek)
+            .with_content(mdm_content::ContentStore::new(&blobs)),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, device).await.unwrap() });
+    signing(&api).await;
+
+    // The offline release key: registered by its public half, listed in manifest v2, activated.
+    let root = SigningKey::from_bytes(&[7; 32]);
+    let release = SigningKey::from_bytes(&[9; 32]);
+    let pk = release.verifying_key();
+    let pk64 = mdm_core::envelope::b64(pk.as_bytes());
+    let kid = signing_kid(KeyRole::Release, 1, pk.as_bytes());
+    let wrong = signing_kid(KeyRole::Release, 2, pk.as_bytes());
+    let (s, v) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/key-manifests/offline-keys",
+        Some(json!({"role": "release", "public_key": pk64, "kid": wrong})),
+    )
+    .await;
+    assert_eq!(
+        s,
+        StatusCode::BAD_REQUEST,
+        "a kid for the wrong version is refused: {v}"
+    );
+    let (s, v) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/key-manifests/offline-keys",
+        Some(json!({"role": "release", "public_key": pk64, "kid": kid})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (_, draft) = admin(&api, Method::GET, "/api/v1/key-manifests/draft", None).await;
+    let m: KeyManifest = serde_json::from_value(draft).unwrap();
+    let root_kid = m.trust_roots[0].kid.clone();
+    let env = Envelope::sign(PayloadType::KeyManifest, &root_kid, &root, &m).unwrap();
+    let (s, v) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/key-manifests",
+        Some(json!({"envelope": env})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (s, v) = admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/keys/{kid}/activate"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    // Enroll a Debian-packaged agent.
+    let (_, t) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(json!({"platform": "linux"})),
+    )
+    .await;
+    let dir = std::env::temp_dir().join(format!("mdm-agent-test-{}", uuid::Uuid::new_v4()));
+    let store = Store::new(&dir);
+    let sys = FakeSys::new(Platform::Linux);
+    sys.answer("dpkg-query", 0, "install ok installed");
+    agent::enroll(
+        &store,
+        &sys,
+        agent::EnrollArgs {
+            server: server.clone(),
+            token: t["token"].as_str().unwrap().into(),
+            ca_sha256: None,
+            detected: None,
+            allow_http: true,
+            reenroll: false,
+        },
+    )
+    .await
+    .unwrap();
+
+    // The new package, uploaded as an agent release, then the signed release.
+    let pkg = mdm_pkginfo::build::deb(
+        "mdm-agent",
+        "99.0.0",
+        match std::env::consts::ARCH {
+            "aarch64" => "arm64",
+            "x86" => "i386",
+            _ => "amd64",
+        },
+    );
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(format!(
+            "/api/v1/agent-releases/desktop?package=deb&arch={}&version=99.0.0",
+            mdm_agent::update::package_arch(std::env::consts::ARCH)
+        ))
+        .header(header::AUTHORIZATION, format!("Bearer {ADMIN}"))
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(pkg.clone()))
+        .unwrap();
+    let resp = api.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let sha = hex::encode(sha2::Sha256::digest(&pkg));
+    let now = chrono::Utc::now();
+    let rel = |version: &str, sha: &str| mdm_core::release::AgentRelease {
+        format: mdm_core::release::RELEASE_FORMAT.into(),
+        tenant_id: DEFAULT_TENANT_ID,
+        version: version.into(),
+        issued_at: now,
+        expires_at: now + chrono::Duration::days(30),
+        packages: vec![mdm_core::release::ReleasePackage {
+            flavour: format!("deb-{}", std::env::consts::ARCH),
+            sha256: sha.into(),
+            size: pkg.len() as u64,
+            os: vec![],
+        }],
+        notes: None,
+    };
+    let post = |env: Envelope| {
+        let api = api.clone();
+        async move {
+            admin(
+                &api,
+                Method::POST,
+                "/api/v1/agent-releases/signed",
+                Some(json!({ "envelope": env })),
+            )
+            .await
+        }
+    };
+    // Signed by another key under the release kid: refused.
+    let forged =
+        Envelope::sign(PayloadType::AgentRelease, &kid, &root, &rel("99.0.0", &sha)).unwrap();
+    assert_eq!(post(forged).await.0, StatusCode::BAD_REQUEST);
+    // A package that was never uploaded: refused.
+    let unknown = Envelope::sign(
+        PayloadType::AgentRelease,
+        &kid,
+        &release,
+        &rel("99.0.0", &"b".repeat(64)),
+    )
+    .unwrap();
+    assert_eq!(post(unknown).await.0, StatusCode::BAD_REQUEST);
+    let good = Envelope::sign(
+        PayloadType::AgentRelease,
+        &kid,
+        &release,
+        &rel("99.0.0", &sha),
+    )
+    .unwrap();
+    let (s, v) = post(good).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+
+    // The agent verifies, downloads, checks the hash and starts the update script.
+    let plugins = plugins::all();
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
+    let st = store.load().unwrap().unwrap();
+    let p = st.update.pending.clone().expect("update pending");
+    assert_eq!(p.to, "99.0.0");
+    assert!(
+        sys.ran().iter().any(|c| c
+            .starts_with("systemd-run --no-block --collect --unit=mydm-agent-update sh ")),
+        "{:?}",
+        sys.ran()
+    );
+    let script = sys
+        .files
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(k, _)| k.to_string_lossy().ends_with("update.sh"))
+        .map(|(_, v)| String::from_utf8_lossy(v).into_owned())
+        .unwrap();
+    assert!(script.contains("dpkg -i"));
+    assert_eq!(
+        std::fs::read(dir.join("update").join("mdm-agent-99.0.0.deb")).unwrap(),
+        pkg
+    );
+    assert!(
+        dir.join("update-health").exists(),
+        "a successful round marks the agent healthy"
+    );
+
+    // The script rolled back: reported, remembered, not tried again.
+    std::fs::write(dir.join("update").join("result"), "rolled-back 99.0.0\n").unwrap();
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert!(
+        r.problems.iter().any(|p| p.contains("rolled back")),
+        "{:?}",
+        r.problems
+    );
+    let st = store.load().unwrap().unwrap();
+    assert!(st.update.pending.is_none());
+    assert_eq!(st.update.failed, vec!["99.0.0".to_string()]);
+    let n = sys
+        .ran()
+        .iter()
+        .filter(|c| c.contains("mydm-agent-update"))
+        .count();
+    let mut st2 = st.clone();
+    st2.update.checked_at = None;
+    store.save(&st2).unwrap();
+    agent::round(&store, &sys, &plugins).await.unwrap();
+    assert_eq!(
+        sys.ran()
+            .iter()
+            .filter(|c| c.contains("mydm-agent-update"))
+            .count(),
+        n,
+        "not retried"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&blobs);
+}

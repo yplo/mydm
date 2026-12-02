@@ -1,0 +1,559 @@
+{
+  "template_format": 1,
+  "id": "windows-compliance-baseline",
+  "name": "Compliance baseline (Windows)",
+  "description": "Tests Windows PCs for common hardening controls: password and lockout policy, the Guest account, NTLMv2, screen lock, UAC, sign-in and policy-change auditing, the firewall, Remote Desktop NLA, Remote Registry and SMBv1. Each rule names the CIS recommendation (where the number is the same across benchmark versions), the PCI DSS 4.0 requirement and the NIST SP 800-53 Rev. 5 control it supports. Audit mode: nothing changes until you switch the setting to enforce; rules with a fix then apply it through the matching setting. This is a starting point written for MyDM, not a CIS Benchmark: import your own CIS, ComplianceAsCode or STIG content on the Compliance page for full coverage.",
+  "category": "Security",
+  "platforms": [
+    "windows"
+  ],
+  "settings": [
+    {
+      "type": "desktop.compliance_profile@1",
+      "id": "baseline",
+      "value": {
+        "mode": "audit",
+        "check_interval_hours": 24,
+        "profile": {
+          "id": "windows-compliance-baseline",
+          "version": 1,
+          "name": "MyDM Windows baseline (CIS, PCI DSS 4.0, NIST 800-53)",
+          "rules": [
+            {
+              "id": "password-length",
+              "title": "Passwords are at least 14 characters",
+              "severity": "high",
+              "check": {
+                "type": "security_policy",
+                "section": "System Access",
+                "key": "MinimumPasswordLength",
+                "expect": {
+                  "op": "at_least",
+                  "value": 14
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.1.4"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.6"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "IA-5(1)"
+                }
+              ],
+              "remediation": {
+                "setting_type": "windows.security_policy@1",
+                "value": {
+                  "account": {
+                    "MinimumPasswordLength": 14
+                  }
+                }
+              }
+            },
+            {
+              "id": "password-complexity",
+              "title": "Passwords must meet complexity requirements",
+              "severity": "high",
+              "check": {
+                "type": "security_policy",
+                "section": "System Access",
+                "key": "PasswordComplexity",
+                "expect": {
+                  "op": "equals",
+                  "value": 1
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.1.5"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.6"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "IA-5(1)"
+                }
+              ],
+              "remediation": {
+                "setting_type": "windows.security_policy@1",
+                "value": {
+                  "account": {
+                    "PasswordComplexity": true
+                  }
+                }
+              }
+            },
+            {
+              "id": "lockout-threshold",
+              "title": "Accounts lock after 1 to 5 failed sign-ins",
+              "severity": "high",
+              "check": {
+                "type": "security_policy",
+                "section": "System Access",
+                "key": "LockoutBadCount",
+                "expect": {
+                  "op": "between",
+                  "min": 1,
+                  "max": 5
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.2.2"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.4"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "AC-7"
+                }
+              ],
+              "remediation": {
+                "setting_type": "windows.security_policy@1",
+                "value": {
+                  "account": {
+                    "LockoutBadCount": 5
+                  }
+                }
+              }
+            },
+            {
+              "id": "guest-disabled",
+              "title": "The Guest account is disabled",
+              "severity": "medium",
+              "check": {
+                "type": "security_policy",
+                "section": "System Access",
+                "key": "EnableGuestAccount",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.2"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.2.2"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "AC-2"
+                }
+              ],
+              "remediation": {
+                "setting_type": "windows.security_policy@1",
+                "value": {
+                  "account": {
+                    "EnableGuestAccount": false
+                  }
+                }
+              }
+            },
+            {
+              "id": "lan-manager-auth",
+              "title": "Only NTLMv2 is sent; LM and NTLM are refused",
+              "severity": "high",
+              "check": {
+                "type": "registry",
+                "hive": "HKLM",
+                "key": "SYSTEM\\CurrentControlSet\\Control\\Lsa",
+                "value_name": "LmCompatibilityLevel",
+                "expect": {
+                  "op": "at_least",
+                  "value": 5
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.3.11.7"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.3.2"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "IA-5"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "SC-8"
+                }
+              ],
+              "remediation": {
+                "setting_type": "windows.registry@1",
+                "value": {
+                  "values": [
+                    {
+                      "key": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa",
+                      "name": "LmCompatibilityLevel",
+                      "type": "dword",
+                      "data": 5
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "inactivity-lock",
+              "title": "The screen locks after at most 15 minutes of inactivity",
+              "severity": "medium",
+              "check": {
+                "type": "registry",
+                "hive": "HKLM",
+                "key": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+                "value_name": "InactivityTimeoutSecs",
+                "expect": {
+                  "op": "between",
+                  "min": 1,
+                  "max": 900
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "8.2.8"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "AC-11"
+                }
+              ],
+              "remediation": {
+                "setting_type": "windows.registry@1",
+                "value": {
+                  "values": [
+                    {
+                      "key": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+                      "name": "InactivityTimeoutSecs",
+                      "type": "dword",
+                      "data": 900
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "uac-enabled",
+              "title": "User Account Control is on",
+              "severity": "high",
+              "check": {
+                "type": "registry",
+                "hive": "HKLM",
+                "key": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+                "value_name": "EnableLUA",
+                "expect": {
+                  "op": "equals",
+                  "value": 1
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.6"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "AC-6"
+                }
+              ],
+              "remediation": {
+                "setting_type": "windows.registry@1",
+                "value": {
+                  "values": [
+                    {
+                      "key": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+                      "name": "EnableLUA",
+                      "type": "dword",
+                      "data": 1
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "audit-logon",
+              "title": "Sign-ins are audited (success and failure)",
+              "severity": "medium",
+              "check": {
+                "type": "audit_policy",
+                "subcategory": "{0CCE9215-69AE-11D9-BED3-505054503030}",
+                "expect": {
+                  "success": true,
+                  "failure": true
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "17.5.4"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.2.1"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "AU-2"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "AU-12"
+                }
+              ],
+              "remediation": {
+                "setting_type": "windows.security_policy@1",
+                "value": {
+                  "audit": [
+                    {
+                      "subcategory": "0cce9215-69ae-11d9-bed3-505054503030",
+                      "audit": "success_and_failure"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "audit-credential-validation",
+              "title": "Credential validation is audited (success and failure)",
+              "severity": "medium",
+              "check": {
+                "type": "audit_policy",
+                "subcategory": "{0CCE923F-69AE-11D9-BED3-505054503030}",
+                "expect": {
+                  "success": true,
+                  "failure": true
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "17.1.1"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.2.1"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "AU-2"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "AU-12"
+                }
+              ],
+              "remediation": {
+                "setting_type": "windows.security_policy@1",
+                "value": {
+                  "audit": [
+                    {
+                      "subcategory": "0cce923f-69ae-11d9-bed3-505054503030",
+                      "audit": "success_and_failure"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "audit-policy-change",
+              "title": "Audit policy changes are audited",
+              "severity": "medium",
+              "check": {
+                "type": "audit_policy",
+                "subcategory": "{0CCE922F-69AE-11D9-BED3-505054503030}",
+                "expect": {
+                  "success": true,
+                  "failure": null
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "17.7.1"
+                },
+                {
+                  "framework": "pci_dss_4",
+                  "id": "10.2.1"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "AU-2"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "AU-12"
+                }
+              ],
+              "remediation": {
+                "setting_type": "windows.security_policy@1",
+                "value": {
+                  "audit": [
+                    {
+                      "subcategory": "0cce922f-69ae-11d9-bed3-505054503030",
+                      "audit": "success"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "firewall-private",
+              "title": "Windows Defender Firewall is on for private networks",
+              "severity": "high",
+              "check": {
+                "type": "registry",
+                "hive": "HKLM",
+                "key": "SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\StandardProfile",
+                "value_name": "EnableFirewall",
+                "expect": {
+                  "op": "equals",
+                  "value": 1
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "1.5.1"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "SC-7"
+                }
+              ]
+            },
+            {
+              "id": "firewall-public",
+              "title": "Windows Defender Firewall is on for public networks",
+              "severity": "high",
+              "check": {
+                "type": "registry",
+                "hive": "HKLM",
+                "key": "SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\PublicProfile",
+                "value_name": "EnableFirewall",
+                "expect": {
+                  "op": "equals",
+                  "value": 1
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "1.5.1"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "SC-7"
+                }
+              ]
+            },
+            {
+              "id": "rdp-nla",
+              "title": "Remote Desktop requires Network Level Authentication",
+              "severity": "medium",
+              "check": {
+                "type": "registry",
+                "hive": "HKLM",
+                "key": "SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp",
+                "value_name": "UserAuthentication",
+                "expect": {
+                  "op": "equals",
+                  "value": 1
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.7"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "AC-17"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "IA-2"
+                }
+              ],
+              "remediation": {
+                "setting_type": "windows.registry@1",
+                "value": {
+                  "values": [
+                    {
+                      "key": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp",
+                      "name": "UserAuthentication",
+                      "type": "dword",
+                      "data": 1
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "remote-registry-off",
+              "title": "Remote Registry service is disabled",
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "RemoteRegistry",
+                "expect": {
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.4"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "CM-7"
+                }
+              ]
+            },
+            {
+              "id": "smb1-off",
+              "title": "The SMBv1 client driver is disabled or absent",
+              "severity": "high",
+              "check": {
+                "type": "service",
+                "name": "mrxsmb10",
+                "expect": {
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "references": [
+                {
+                  "framework": "pci_dss_4",
+                  "id": "2.2.5"
+                },
+                {
+                  "framework": "nist_800_53r5",
+                  "id": "CM-7"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

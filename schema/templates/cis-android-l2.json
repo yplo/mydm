@@ -1,0 +1,55 @@
+{
+  "template_format": 1,
+  "id": "cis-android-l2",
+  "name": "Android hardening (CIS Level 2 aligned)",
+  "description": "Stricter Android hardening along the lines of CIS Level 2 (all of Level 1, tightened): a high-complexity screen lock of at least 8 characters, the screen locks after 1 minute, no notifications or lock-screen shortcuts, and screenshots, external storage, NFC beam and extra users are off. Expect users to notice; use it on high-security devices. Written by MyDM; not produced, certified or endorsed by CIS.",
+  "category": "Security",
+  "platforms": [
+    "android"
+  ],
+  "settings": [
+    {
+      "type": "android.password@1",
+      "id": "cis-passcode",
+      "value": {
+        "passwordQuality": "COMPLEXITY_HIGH",
+        "passwordMinimumLength": 8,
+        "passwordHistoryLength": 10,
+        "maximumFailedPasswordsForWipe": 10
+      }
+    },
+    {
+      "type": "android.screen_lock@1",
+      "id": "cis-screen-lock",
+      "value": {
+        "maximumTimeToLock": "60000",
+        "keyguardDisabledFeatures": [
+          "NOTIFICATIONS",
+          "UNREDACTED_NOTIFICATIONS",
+          "TRUST_AGENTS",
+          "SHORTCUTS"
+        ]
+      }
+    },
+    {
+      "type": "android.restrictions@1",
+      "id": "cis-restrictions",
+      "value": {
+        "debuggingFeaturesAllowed": false,
+        "safeBootDisabled": true,
+        "usbFileTransferDisabled": true,
+        "mountPhysicalMediaDisabled": true,
+        "screenCaptureDisabled": true,
+        "outgoingBeamDisabled": true,
+        "addUserDisabled": true
+      }
+    },
+    {
+      "type": "android.system_update@1",
+      "id": "cis-updates",
+      "value": {
+        "type": "AUTOMATIC"
+      }
+    }
+  ]
+}

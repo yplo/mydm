@@ -1,0 +1,1943 @@
+// Network boot: machines waiting at the boot menu, running installs, boot profiles and images,
+// registered hardware and enrollment codes; and the Reinstall section of a device page
+// (PLAN.md, Network boot installs and recovery (PXE)). Everything goes through /api/v1/boot.
+
+import {
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type KeyboardEvent,
+} from "react";
+import {
+  Ban,
+  Check,
+  Copy,
+  Cpu,
+  Disc3,
+  HardDrive,
+  Hourglass,
+  KeyRound,
+  ListChecks,
+  Pencil,
+  Plus,
+  Printer,
+  RotateCcw,
+  Trash2,
+  TriangleAlert,
+  Upload,
+  UserPlus,
+  X,
+} from "lucide-react";
+import { api, type Group } from "./api";
+import { fail, Msg, useLoad, type Flash } from "./pages";
+import { Empty, Note, PlatformIcon, Section, Status } from "./ui";
+import { fmtDateTime, t, tj, tn } from "./i18n";
+
+interface Image {
+  id: string;
+  name: string;
+  os_family: string;
+  version?: string;
+  sha256: string;
+  size: number;
+  retired_at?: string;
+  /** x86_64, aarch64 or i686; absent when not recorded (any machine may boot it). */
+  arch?: string;
+}
+interface Account {
+  name: string;
+  full_name?: string;
+  admin?: boolean;
+}
+interface ProfileSettings {
+  locale?: string;
+  keyboard?: string;
+  timezone?: string;
+  hostname?: string;
+  disk_layout?: string;
+  accounts?: Account[];
+  ssh_server?: boolean;
+  ssh_keys?: string[];
+}
+interface Profile {
+  id: string;
+  name: string;
+  image_id: string;
+  device_group_id?: string;
+  settings: ProfileSettings;
+  retired_at?: string;
+}
+interface Host {
+  id: string;
+  smbios_uuid?: string;
+  serial?: string;
+  macs: string[];
+  manufacturer?: string;
+  product?: string;
+  registered: boolean;
+  profile_id?: string;
+  hostname?: string;
+  device_id?: string;
+  reinstall_profile_id?: string;
+  reinstall_until?: string;
+  last_boot_at?: string;
+  last_ip?: string;
+  network?: Network;
+  /** The processor the machine reported at its last network boot (x86_64, aarch64, i686). */
+  arch?: string;
+  /** pcbios or efi. */
+  platform?: string;
+}
+/** IP configuration a machine reported at its last network boot. */
+export interface Network {
+  ipv4?: {
+    address: string;
+    netmask?: string;
+    gateway?: string;
+    source?: string;
+  };
+  ipv6?: {
+    address: string;
+    prefix?: number;
+    gateway?: string;
+    source?: string;
+  };
+  dns?: { ipv4?: string[]; ipv6?: string[] };
+  domain?: string;
+}
+interface Pairing {
+  id: string;
+  number: string;
+  kind: string;
+  client_ip: string;
+  status: string;
+  created_at: string;
+  expires_at: string;
+  host?: Host;
+}
+interface Session {
+  id: string;
+  host_id: string;
+  profile_id: string;
+  kind: string;
+  started_via: string;
+  approved_by?: string;
+  hostname?: string;
+  device_id?: string;
+  status: string;
+  last_message?: string;
+  created_at: string;
+}
+export interface Code {
+  id: string;
+  description?: string;
+  profile_id: string;
+  max_uses: number;
+  use_count: number;
+  expires_at: string;
+  revoked_at?: string;
+}
+
+const when = (v?: string) => fmtDateTime(v);
+const KEY_BACK = "Backspace"; // i18n-ignore
+/** How an IPv6 address was configured; protocol names, not translated. */
+const SOURCE6: Record<string, string> = {
+  dhcpv6: "DHCPv6", // i18n-ignore
+  slaac: "SLAAC", // i18n-ignore
+  "link-local": "link-local", // i18n-ignore
+  static: "static", // i18n-ignore
+};
+const HOST_RULE_EXAMPLE = "pc-{serial}"; // i18n-ignore
+const ACCOUNT_EXAMPLE = "itadmin"; // i18n-ignore
+
+// ---- what a boot profile installs ----
+
+/** Product names of the OS families boot images can hold; not translated. */
+const FAMILY: Record<string, string> = {
+  ubuntu: "Ubuntu", // i18n-ignore
+  rocky: "Rocky Linux", // i18n-ignore
+  debian: "Debian", // i18n-ignore
+  windows: "Windows",
+};
+
+/** The platform (for the glyph) and a label such as "Windows 11" or "Ubuntu 24.04" for an image. */
+export function osOf(image?: {
+  os_family: string;
+  version?: string;
+  arch?: string;
+}): {
+  platform: string;
+  label: string;
+} {
+  if (!image) return { platform: "", label: t("unknown OS") };
+  const family = FAMILY[image.os_family] ?? image.os_family;
+  const name = [family, image.version].filter(Boolean).join(" ");
+  return {
+    platform: image.os_family === "windows" ? "windows" : "linux",
+    label: image.arch ? `${name} · ${archLabel(image.arch)}` : name,
+  };
+}
+
+// ---- processor architectures ----
+
+/** How an architecture is named; x64 and Arm64 are product terms. */
+export function archLabel(a?: string): string {
+  switch (a) {
+    case "x86_64":
+      return "x64"; // i18n-ignore
+    case "aarch64":
+      return "Arm64"; // i18n-ignore
+    case "i686":
+      return t("32-bit x86");
+    default:
+      return t("any processor");
+  }
+}
+
+/**
+ * Whether an image installs on a machine (mirrors mdm_netboot::arch::fits): unknown on either
+ * side fits; a 32-bit image also fits a 64-bit BIOS machine; UEFI firmware starts only its own.
+ */
+export function archFits(
+  image?: { arch?: string },
+  host?: { arch?: string; platform?: string },
+): boolean {
+  const i = image?.arch;
+  const m = host?.arch;
+  const known = ["x86_64", "aarch64", "i686"];
+  if (!i || !m || !known.includes(i) || !known.includes(m)) return true;
+  return (
+    i === m || (i === "i686" && m === "x86_64" && host?.platform === "pcbios")
+  );
+}
+
+/** "x64, UEFI" for a machine; empty when it hasn't reported. */
+function machineArch(h?: Host): string {
+  if (!h?.arch) return "";
+  const fw =
+    h.platform === "efi"
+      ? "UEFI" // i18n-ignore
+      : h.platform === "pcbios"
+        ? "BIOS" // i18n-ignore
+        : "";
+  return [archLabel(h.arch), fw].filter(Boolean).join(", ");
+}
+
+interface Lookup {
+  profiles: Profile[];
+  images: Image[];
+  groups: Group[];
+}
+
+const imageOf = (l: Lookup, p?: Profile) =>
+  l.images.find((i) => i.id === p?.image_id);
+const groupName = (l: Lookup, p?: Profile) =>
+  l.groups.find((g) => g.id === p?.device_group_id)?.name;
+
+/** "Office PCs" with its OS glyph, for tables and lists. */
+function ProfileName({ l, id }: { l: Lookup; id?: string }) {
+  const p = l.profiles.find((x) => x.id === id);
+  if (!p) return <>—</>;
+  const os = osOf(imageOf(l, p));
+  return (
+    <span className="profile-name" title={os.label}>
+      <PlatformIcon platform={os.platform} size={14} />
+      {p.name}
+    </span>
+  );
+}
+
+/** Option text for a boot profile in a select: name and OS. */
+function profileOption(l: Lookup, p: Profile): string {
+  return `${p.name} · ${osOf(imageOf(l, p)).label}`;
+}
+
+/** Boot profiles as tiles to pick one: OS glyph, name, OS and the group it joins. */
+function ProfileTiles({
+  l,
+  value,
+  onChange,
+  only,
+  host,
+}: {
+  l: Lookup;
+  value: string;
+  onChange: (id: string) => void;
+  only?: (p: Profile) => boolean;
+  /** Offer only profiles whose image fits this machine's processor. */
+  host?: Host;
+}) {
+  const live = l.profiles.filter((p) => !p.retired_at && (!only || only(p)));
+  const list = live.filter((p) => archFits(imageOf(l, p), host));
+  const hidden = live.length - list.length;
+  const hiddenNote =
+    hidden > 0 ? (
+      <p className="hint">
+        {tn(
+          hidden,
+          "{n} profile for another processor is not shown (this machine is {arch}).",
+          "{n} profiles for another processor are not shown (this machine is {arch}).",
+          { arch: machineArch(host) },
+        )}
+      </p>
+    ) : null;
+  if (list.length === 0)
+    return (
+      <>
+        <p className="hint">
+          {t("No boot profile fits. Create one on the Boot profiles tab.")}
+        </p>
+        {hiddenNote}
+      </>
+    );
+  return (
+    <div className="profile-tiles" role="radiogroup">
+      {list.map((p) => {
+        const os = osOf(imageOf(l, p));
+        const group = groupName(l, p);
+        return (
+          <button
+            key={p.id}
+            type="button"
+            role="radio"
+            aria-checked={value === p.id}
+            className={
+              value === p.id ? "profile-tile selected" : "profile-tile"
+            }
+            onClick={() => onChange(p.id)}
+          >
+            <PlatformIcon platform={os.platform} size={22} />
+            <span className="profile-tile-text">
+              <b>{p.name}</b>
+              <span className="hint">
+                {group
+                  ? t("{os} · group {group}", { os: os.label, group })
+                  : os.label}
+              </span>
+            </span>
+            {value === p.id && (
+              <Check
+                className="profile-tile-check"
+                size={16}
+                aria-hidden="true"
+              />
+            )}
+          </button>
+        );
+      })}
+      {hiddenNote}
+    </div>
+  );
+}
+
+// ---- machines ----
+
+// Model on the first line, serial and MAC below it, so a long VM serial doesn't stretch the table.
+function MachineCell({ h }: { h?: Host }) {
+  if (!h) return <>—</>;
+  const model = [h.manufacturer, h.product].filter(Boolean).join(" ");
+  const ids = [
+    machineArch(h),
+    h.serial && t("serial {serial}", { serial: h.serial }),
+    h.macs[0] && t("MAC {mac}", { mac: h.macs[0] }),
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return (
+    <>
+      {model || t("Machine")}
+      {ids && <div className="hint machine-ids">{ids}</div>}
+    </>
+  );
+}
+
+/** IPv4 and IPv6 lines for a machine: address, mask or prefix, gateway, DHCP or static, DNS. */
+export function NetworkLines({ n, mac }: { n?: Network; mac?: string }) {
+  if (!n)
+    return (
+      <span className="hint">
+        {t("No network details reported (older boot loader or first boot).")}
+      </span>
+    );
+  const v4 = n.ipv4;
+  const v6 = n.ipv6;
+  return (
+    <dl className="net-lines">
+      <dt>IPv4</dt> {/* i18n-ignore */}
+      <dd>
+        {v4 ? (
+          <>
+            <span className="mono">
+              {v4.address}
+              {v4.netmask ? ` / ${v4.netmask}` : ""}
+            </span>{" "}
+            <span className="nb-chip">
+              {v4.source === "dhcp" ? t("DHCP") : t("static")}
+            </span>
+            {v4.gateway && (
+              <span className="net-gw">
+                {t("gateway {gw}", { gw: v4.gateway })}
+              </span>
+            )}
+          </>
+        ) : (
+          <span className="hint">{t("not configured")}</span>
+        )}
+      </dd>
+      <dt>IPv4 DNS</dt> {/* i18n-ignore */}
+      <dd className="mono">
+        {n.dns?.ipv4?.join(", ") || <span className="hint">{t("none")}</span>}
+      </dd>
+      <dt>IPv6</dt> {/* i18n-ignore */}
+      <dd>
+        {v6 ? (
+          <>
+            <span className="mono">
+              {v6.address}
+              {v6.prefix !== undefined ? `/${v6.prefix}` : ""}
+            </span>{" "}
+            {v6.source && (
+              <span className="nb-chip">{SOURCE6[v6.source] ?? v6.source}</span>
+            )}
+            {v6.gateway && (
+              <span className="net-gw">
+                {t("gateway {gw}", { gw: v6.gateway })}
+              </span>
+            )}
+          </>
+        ) : (
+          <span className="hint">{t("not configured")}</span>
+        )}
+      </dd>
+      <dt>IPv6 DNS</dt> {/* i18n-ignore */}
+      <dd className="mono">
+        {n.dns?.ipv6?.join(", ") || <span className="hint">{t("none")}</span>}
+      </dd>
+      {n.domain && (
+        <>
+          <dt>{t("Domain")}</dt>
+          <dd className="mono">{n.domain}</dd>
+        </>
+      )}
+      {mac && (
+        <>
+          <dt>MAC</dt> {/* i18n-ignore */}
+          <dd className="mono">{mac}</dd>
+        </>
+      )}
+    </dl>
+  );
+}
+
+function machine(h?: Host): string {
+  if (!h) return "—";
+  const model = [h.manufacturer, h.product].filter(Boolean).join(" ");
+  return [
+    model || t("Machine"),
+    h.serial && t("serial {serial}", { serial: h.serial }),
+    h.macs[0] && t("MAC {mac}", { mac: h.macs[0] }),
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** Six boxes for the pairing number: typing moves on, Backspace moves back, pasting fills them all. */
+export function DigitBoxes({
+  value,
+  onChange,
+  label,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  label: string;
+}) {
+  const refs = useRef<(HTMLInputElement | null)[]>([]);
+  const digits = value.slice(0, 6).split("");
+  const put = (i: number, d: string) => {
+    const next = Array.from({ length: 6 }, (_, j) =>
+      j === i ? d : (digits[j] ?? ""),
+    );
+    onChange(next.join(""));
+  };
+  const key = (i: number, e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === KEY_BACK && !digits[i] && i > 0) {
+      put(i - 1, "");
+      refs.current[i - 1]?.focus();
+      e.preventDefault();
+    }
+    if (e.key === "ArrowLeft" && i > 0) refs.current[i - 1]?.focus(); // i18n-ignore
+    if (e.key === "ArrowRight" && i < 5) refs.current[i + 1]?.focus(); // i18n-ignore
+  };
+  const paste = (e: ClipboardEvent<HTMLInputElement>) => {
+    const d = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+    if (d) {
+      e.preventDefault();
+      onChange(d);
+      refs.current[Math.min(d.length, 5)]?.focus();
+    }
+  };
+  return (
+    <div className="digit-boxes" role="group" aria-label={label}>
+      {Array.from({ length: 6 }, (_, i) => (
+        <input
+          key={i}
+          ref={(el) => {
+            refs.current[i] = el;
+          }}
+          inputMode="numeric"
+          autoComplete="off"
+          maxLength={1}
+          aria-label={t("Digit {n}", { n: i + 1 })}
+          value={digits[i] ?? ""}
+          onKeyDown={(e) => key(i, e)}
+          onPaste={paste}
+          onChange={(e) => {
+            const v = e.target.value.replace(/\D/g, "").slice(-1);
+            put(i, v);
+            if (v && i < 5) refs.current[i + 1]?.focus();
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
+function Waiting({ l }: { l: Lookup }) {
+  const [list, err, reload] = useLoad<Pairing[]>("/boot/pairings");
+  const [form, setForm] = useState<
+    Record<string, { profile_id: string; hostname: string; number: string }>
+  >({});
+  const [msg, setMsg] = useState<Flash>(null);
+  const waiting = (list ?? []).filter((p) => p.status === "waiting");
+  const blank = { profile_id: "", hostname: "", number: "" };
+  const set = (id: string, k: string, v: string) =>
+    setForm({ ...form, [id]: { ...blank, ...form[id], [k]: v } });
+  const decide = async (p: Pairing, approve: boolean) => {
+    const f = form[p.id] ?? blank;
+    try {
+      await api.post(
+        `/boot/pairings/${p.id}/${approve ? "approve" : "reject"}`,
+        {
+          number: f.number,
+          profile_id: f.profile_id || undefined,
+          hostname: f.hostname || undefined,
+        },
+      );
+      setMsg(
+        approve
+          ? t("Approved. {machine} continues with the install.", {
+              machine: machine(p.host),
+            })
+          : t("Rejected. The machine boots its own disk."),
+      );
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  return (
+    <Section
+      title={t("Waiting machines")}
+      icon={Hourglass}
+      actions={<button onClick={reload}>{t("Refresh")}</button>}
+    >
+      {err && <Note tone="bad">{err}</Note>}
+      {waiting.length === 0 ? (
+        <Empty icon={Hourglass}>
+          {t("No machine is waiting at the boot menu.")}
+        </Empty>
+      ) : (
+        waiting.map((p) => {
+          const f = form[p.id] ?? blank;
+          const ready = f.number.length === 6;
+          return (
+            <div key={p.id} className="waiting-card">
+              <div className="waiting-head">
+                <div>
+                  <b>
+                    <MachineCell h={p.host} />
+                  </b>
+                  <div className="hint">
+                    {t("{ip}, since {time}", {
+                      ip: p.client_ip,
+                      time: when(p.created_at),
+                    })}
+                  </div>
+                  <NetworkLines n={p.host?.network} />
+                </div>
+                <Status
+                  value={p.kind === "reinstall" ? "pending" : "queued"}
+                  label={
+                    p.kind === "reinstall"
+                      ? t("Reinstall a known device")
+                      : t("New install")
+                  }
+                />
+              </div>
+              <div className="waiting-body">
+                <div className="waiting-left">
+                  <div className="field-label">{t("Number on its screen")}</div>
+                  <DigitBoxes
+                    value={f.number}
+                    onChange={(v) => set(p.id, "number", v)}
+                    label={t("Number on its screen")}
+                  />
+                  <label className="field-label">
+                    {t("Host name")}
+                    <input
+                      placeholder={t("from the profile")}
+                      value={f.hostname}
+                      onChange={(e) => set(p.id, "hostname", e.target.value)}
+                    />
+                  </label>
+                </div>
+                <div>
+                  <div className="field-label">
+                    {t("Install with boot profile")}
+                  </div>
+                  <ProfileTiles
+                    l={l}
+                    value={f.profile_id}
+                    onChange={(id) => set(p.id, "profile_id", id)}
+                    host={p.host}
+                  />
+                </div>
+              </div>
+              <div className="waiting-foot">
+                <span className="warn-text">
+                  <TriangleAlert size={16} aria-hidden="true" />
+                  {t("Approving erases this machine's disk.")}
+                </span>
+                <span className="row">
+                  <button disabled={!ready} onClick={() => decide(p, false)}>
+                    <Ban aria-hidden="true" />
+                    {t("Reject")}
+                  </button>
+                  <button
+                    className="primary"
+                    disabled={!ready || !f.profile_id}
+                    onClick={() => decide(p, true)}
+                  >
+                    <Check aria-hidden="true" />
+                    {t("Approve and install")}
+                  </button>
+                </span>
+              </div>
+            </div>
+          );
+        })
+      )}
+      <p className="hint">
+        {t(
+          "Type the number shown on the machine's screen: it makes sure you approve the machine in front of you. Approving erases its disk.",
+        )}
+      </p>
+      <Msg msg={msg} />
+    </Section>
+  );
+}
+
+function Installs({ l }: { l: Lookup }) {
+  const [list, err, reload] = useLoad<Session[]>("/boot/sessions");
+  const [open, setOpen] = useState<string | null>(null);
+  const [detail] = useLoad<{
+    events: { id: number; at: string; kind: string; message?: string }[];
+  }>(open ? `/boot/sessions/${open}` : null, [open]);
+  return (
+    <Section
+      title={t("Installs")}
+      icon={ListChecks}
+      actions={<button onClick={reload}>{t("Refresh")}</button>}
+    >
+      {err && <Note tone="bad">{err}</Note>}
+      {!list || list.length === 0 ? (
+        <Empty icon={ListChecks}>{t("No network installs yet.")}</Empty>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>{t("Started")}</th>
+              <th>{t("Host name")}</th>
+              <th>{t("Boot profile")}</th>
+              <th>{t("Kind")}</th>
+              <th>{t("Status")}</th>
+              <th>{t("Last message")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((s) => (
+              <tr
+                key={s.id}
+                className={open === s.id ? "sel" : ""}
+                onClick={() => setOpen(open === s.id ? null : s.id)}
+              >
+                <td>{when(s.created_at)}</td>
+                <td>
+                  {s.device_id ? (
+                    <a href={`#/device/${s.device_id}`}>
+                      {s.hostname ?? s.device_id}
+                    </a>
+                  ) : (
+                    (s.hostname ?? "—")
+                  )}
+                </td>
+                <td>
+                  <ProfileName l={l} id={s.profile_id} />
+                </td>
+                <td>
+                  {s.kind === "recover" ? t("Reinstall") : t("New install")} (
+                  {s.started_via})
+                </td>
+                <td>
+                  <Status value={s.status} />
+                </td>
+                <td>{s.last_message ?? ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {open && detail && (
+        <ul className="events">
+          {detail.events.map((e) => (
+            <li key={e.id}>
+              <span className="hint">{when(e.at)}</span> {e.kind}
+              {e.message ? `: ${e.message}` : ""}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+// ---- the page ----
+
+type Tab = "machines" | "profiles" | "codes" | "images" | "hardware";
+
+export function NetBoot() {
+  const [profiles, , reloadProfiles] = useLoad<Profile[]>("/boot/profiles");
+  const [images, , reloadImages] = useLoad<Image[]>("/boot/images");
+  const [groups] = useLoad<Group[]>("/device-groups");
+  const [pairings] = useLoad<Pairing[]>("/boot/pairings");
+  const [tab, setTab] = useState<Tab>(
+    () =>
+      (new URLSearchParams(location.hash.split("?")[1] ?? "").get(
+        "tab",
+      ) as Tab) || "machines",
+  );
+  const l: Lookup = {
+    profiles: profiles ?? [],
+    images: images ?? [],
+    groups: groups ?? [],
+  };
+  const waiting = (pairings ?? []).filter((p) => p.status === "waiting").length;
+  const tabs: [Tab, string, typeof Cpu][] = [
+    ["machines", t("Machines"), Hourglass],
+    ["profiles", t("Boot profiles"), Cpu],
+    ["codes", t("Enrollment codes"), KeyRound],
+    ["images", t("Boot images"), Disc3],
+    ["hardware", t("Hardware"), HardDrive],
+  ];
+  return (
+    <>
+      <Note>
+        {tj(
+          "Machines start from the network through netboot.xyz, which reads its menu from the MDM. Known devices boot their own disk unless you choose {reinstall} on the device page. New machines show a pairing number to approve here, or take an enrollment code. Apps and settings come from the device group's policies once the agent enrolls; user files are not restored.",
+          { reinstall: <b>{t("Reinstall")}</b> },
+        )}
+      </Note>
+      <div className="tabs page-tabs" role="tablist">
+        {tabs.map(([id, label, I]) => (
+          <button
+            key={id}
+            role="tab"
+            aria-selected={tab === id}
+            className={tab === id ? "tab active" : "tab"}
+            onClick={() => setTab(id)}
+          >
+            <I size={16} aria-hidden="true" /> {label}
+            {id === "machines" && waiting > 0 && (
+              <span className="tab-count">
+                {tn(waiting, "{n} waiting", "{n} waiting")}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+      {tab === "machines" && (
+        <>
+          <Waiting l={l} />
+          <Installs l={l} />
+        </>
+      )}
+      {tab === "profiles" && <Profiles l={l} reload={reloadProfiles} />}
+      {tab === "codes" && <Codes l={l} />}
+      {tab === "images" && <Images images={l.images} reload={reloadImages} />}
+      {tab === "hardware" && <Hardware l={l} />}
+    </>
+  );
+}
+
+// ---- boot profiles ----
+
+interface ProfileForm {
+  id: string;
+  name: string;
+  image_id: string;
+  device_group_id: string;
+  hostname: string;
+  timezone: string;
+  locale: string;
+  keyboard: string;
+  accounts: Account[];
+  ssh_server: boolean;
+}
+
+const BLANK_PROFILE: ProfileForm = {
+  id: "",
+  name: "",
+  image_id: "",
+  device_group_id: "",
+  hostname: "",
+  timezone: "UTC",
+  locale: "en_US.UTF-8",
+  keyboard: "us",
+  accounts: [],
+  ssh_server: false,
+};
+
+function Profiles({ l, reload }: { l: Lookup; reload: () => void }) {
+  const [f, setF] = useState<ProfileForm | null>(null);
+  const [msg, setMsg] = useState<Flash>(null);
+  const edit = (p: Profile) =>
+    setF({
+      id: p.id,
+      name: p.name,
+      image_id: p.image_id,
+      device_group_id: p.device_group_id ?? "",
+      hostname: p.settings.hostname ?? "",
+      timezone: p.settings.timezone ?? "UTC",
+      locale: p.settings.locale ?? "en_US.UTF-8",
+      keyboard: p.settings.keyboard ?? "us",
+      accounts: (p.settings.accounts ?? []).map((a) => ({ ...a })),
+      ssh_server: !!p.settings.ssh_server,
+    });
+  const save = async () => {
+    if (!f) return;
+    const body = {
+      name: f.name,
+      image_id: f.image_id,
+      device_group_id: f.device_group_id || undefined,
+      settings: {
+        hostname: f.hostname,
+        timezone: f.timezone,
+        locale: f.locale,
+        keyboard: f.keyboard,
+        accounts: f.accounts
+          .filter((a) => a.name.trim())
+          .map((a) => ({
+            name: a.name.trim(),
+            full_name: (a.full_name ?? "").trim(),
+            admin: !!a.admin,
+          })),
+        ssh_server: f.ssh_server,
+      },
+    };
+    try {
+      if (f.id) await api.put(`/boot/profiles/${f.id}`, body);
+      else await api.post("/boot/profiles", body);
+      setMsg(t("Saved {name}.", { name: f.name }));
+      setF(null);
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const live = l.profiles.filter((p) => !p.retired_at);
+  return (
+    <Section
+      title={t("Boot profiles")}
+      icon={Cpu}
+      actions={
+        !f && (
+          <button
+            className="primary"
+            onClick={() => setF({ ...BLANK_PROFILE })}
+          >
+            <Plus aria-hidden="true" />
+            {t("New boot profile")}
+          </button>
+        )
+      }
+    >
+      <p className="hint">
+        {t(
+          "A boot profile says which OS to install (its boot image), which device group the machine joins, and how to set it up. The group's policies then bring its settings and apps.",
+        )}
+      </p>
+      {f && <ProfileEditor l={l} f={f} setF={setF} save={save} />}
+      {live.length === 0 && !f ? (
+        <Empty icon={Cpu}>
+          {t(
+            "No boot profiles yet. A profile says which OS to install and which device group the machine joins.",
+          )}
+        </Empty>
+      ) : (
+        <div className="profile-cards">
+          {live.map((p) => {
+            const img = imageOf(l, p);
+            const os = osOf(img);
+            const group = groupName(l, p);
+            const accounts = p.settings.accounts ?? [];
+            return (
+              <div key={p.id} className="profile-card">
+                <div className="profile-card-head">
+                  <PlatformIcon platform={os.platform} size={26} />
+                  <div>
+                    <b>{p.name}</b>
+                    <div className="hint">{os.label}</div>
+                  </div>
+                </div>
+                <dl>
+                  <dt>{t("Boot image")}</dt>
+                  <dd>{img?.name ?? "—"}</dd>
+                  <dt>{t("Device group")}</dt>
+                  <dd>{group ?? t("none")}</dd>
+                  <dt>{t("Host name rule")}</dt>
+                  <dd className="mono">
+                    {p.settings.hostname || "pc-{serial}" /* i18n-ignore */}
+                  </dd>
+                  <dt>{t("Accounts")}</dt>
+                  <dd>
+                    {accounts.length === 0
+                      ? t("none")
+                      : accounts.map((a) => (
+                          <span
+                            key={a.name}
+                            className={
+                              a.admin ? "nb-chip nb-chip-admin" : "nb-chip"
+                            }
+                          >
+                            {a.name}
+                            {a.admin ? ` · ${t("admin")}` : ""}
+                          </span>
+                        ))}
+                  </dd>
+                </dl>
+                <div className="row">
+                  <button onClick={() => edit(p)}>
+                    <Pencil aria-hidden="true" />
+                    {t("Edit")}
+                  </button>
+                  <button
+                    className="icon-only"
+                    title={t("Retire")}
+                    onClick={async () => {
+                      if (
+                        !confirm(
+                          t(
+                            "Retire {name}? Machines can't be installed with it any more; installed devices stay as they are.",
+                            { name: p.name },
+                          ),
+                        )
+                      )
+                        return;
+                      await api
+                        .del(`/boot/profiles/${p.id}`)
+                        .catch((e) => setMsg(fail(e)));
+                      reload();
+                    }}
+                  >
+                    <Trash2 aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <Msg msg={msg} />
+    </Section>
+  );
+}
+
+function ProfileEditor({
+  l,
+  f,
+  setF,
+  save,
+}: {
+  l: Lookup;
+  f: ProfileForm;
+  setF: (f: ProfileForm | null) => void;
+  save: () => void;
+}) {
+  const live = l.images.filter((i) => !i.retired_at);
+  const img = l.images.find((i) => i.id === f.image_id);
+  const linux = img && img.os_family !== "windows";
+  const setAcc = (i: number, a: Partial<Account>) =>
+    setF({
+      ...f,
+      accounts: f.accounts.map((x, j) => (j === i ? { ...x, ...a } : x)),
+    });
+  return (
+    <div className="profile-editor">
+      <h3>
+        {f.id ? t("Edit {name}", { name: f.name }) : t("New boot profile")}
+      </h3>
+      <fieldset>
+        <legend>{t("What to install")}</legend>
+        <label className="field-label">
+          {t("Name")}
+          <input
+            value={f.name}
+            placeholder={t("Office PCs")}
+            onChange={(e) => setF({ ...f, name: e.target.value })}
+          />
+        </label>
+        <div className="field-label">{t("Boot image")}</div>
+        {live.length === 0 ? (
+          <p className="hint">
+            {t("Add a boot image first, on the Boot images tab.")}
+          </p>
+        ) : (
+          <div className="profile-tiles" role="radiogroup">
+            {live.map((i) => {
+              const os = osOf(i);
+              return (
+                <button
+                  key={i.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={f.image_id === i.id}
+                  className={
+                    f.image_id === i.id
+                      ? "profile-tile selected"
+                      : "profile-tile"
+                  }
+                  onClick={() => setF({ ...f, image_id: i.id })}
+                >
+                  <PlatformIcon platform={os.platform} size={22} />
+                  <span className="profile-tile-text">
+                    <b>{os.label}</b>
+                    <span className="hint">{i.name}</span>
+                  </span>
+                  {f.image_id === i.id && (
+                    <Check
+                      className="profile-tile-check"
+                      size={16}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </fieldset>
+      <fieldset>
+        <legend>{t("Where it goes")}</legend>
+        <div className="form-grid">
+          <label>
+            {t("Device group")}
+            <select
+              value={f.device_group_id}
+              onChange={(e) => setF({ ...f, device_group_id: e.target.value })}
+            >
+              <option value="">{t("None")}</option>
+              {l.groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t("Host name rule")}
+            <input
+              placeholder={HOST_RULE_EXAMPLE}
+              value={f.hostname}
+              onChange={(e) => setF({ ...f, hostname: e.target.value })}
+            />{" "}
+            {/* i18n-ignore */}
+          </label>
+        </div>
+        <p className="hint">
+          {t(
+            "The group's policies install the apps and settings after the agent enrolls. {serial} in the host name rule is replaced by the machine's serial number.",
+          )}
+        </p>
+      </fieldset>
+      <fieldset>
+        <legend>{t("Install settings")}</legend>
+        <div className="form-grid">
+          <label>
+            {t("Time zone")}
+            <input
+              value={f.timezone}
+              onChange={(e) => setF({ ...f, timezone: e.target.value })}
+            />
+          </label>
+          <label>
+            {t("Locale")}
+            <input
+              value={f.locale}
+              onChange={(e) => setF({ ...f, locale: e.target.value })}
+            />
+          </label>
+          <label>
+            {t("Keyboard")}
+            <input
+              value={f.keyboard}
+              onChange={(e) => setF({ ...f, keyboard: e.target.value })}
+            />
+          </label>
+          {linux && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={f.ssh_server}
+                onChange={(e) => setF({ ...f, ssh_server: e.target.checked })}
+              />
+              {t("Install the SSH server (Linux)")}
+            </label>
+          )}
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>{t("Local accounts")}</legend>
+        {f.accounts.length > 0 && (
+          <table className="account-rows">
+            <thead>
+              <tr>
+                <th>{t("User name")}</th>
+                <th>{t("Full name")}</th>
+                <th>{t("Administrator")}</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {f.accounts.map((a, i) => (
+                <tr key={i}>
+                  <td>
+                    <input
+                      value={a.name}
+                      placeholder={ACCOUNT_EXAMPLE}
+                      onChange={(e) => setAcc(i, { name: e.target.value })}
+                    />{" "}
+                    {/* i18n-ignore */}
+                  </td>
+                  <td>
+                    <input
+                      value={a.full_name ?? ""}
+                      placeholder={t("IT Admin")}
+                      onChange={(e) => setAcc(i, { full_name: e.target.value })}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={t("Administrator")}
+                      checked={!!a.admin}
+                      onChange={(e) => setAcc(i, { admin: e.target.checked })}
+                    />
+                  </td>
+                  <td>
+                    <button
+                      className="icon-only"
+                      title={t("Remove")}
+                      onClick={() =>
+                        setF({
+                          ...f,
+                          accounts: f.accounts.filter((_, j) => j !== i),
+                        })
+                      }
+                    >
+                      <X aria-hidden="true" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <button
+          onClick={() =>
+            setF({
+              ...f,
+              accounts: [
+                ...f.accounts,
+                { name: "", full_name: "", admin: f.accounts.length === 0 },
+              ],
+            })
+          }
+        >
+          <UserPlus aria-hidden="true" />
+          {t("Add account")}
+        </button>
+        <p className="hint">
+          {t(
+            "No passwords are set at install. The administrator account's password is set and escrowed by the credential vault once the agent enrolls; other accounts choose theirs at first sign-in.",
+          )}
+        </p>
+      </fieldset>
+      <div className="row">
+        <button
+          className="primary"
+          disabled={!f.name || !f.image_id}
+          onClick={save}
+        >
+          <Check aria-hidden="true" />
+          {f.id ? t("Save profile") : t("Create profile")}
+        </button>
+        <button onClick={() => setF(null)}>{t("Cancel")}</button>
+      </div>
+    </div>
+  );
+}
+
+// ---- boot images ----
+
+function Images({ images, reload }: { images: Image[]; reload: () => void }) {
+  const [f, setF] = useState({
+    name: "",
+    os_family: "ubuntu",
+    version: "",
+    sha256: "",
+    arch: "",
+  });
+  const [msg, setMsg] = useState<Flash>(null);
+  const [busy, setBusy] = useState(false);
+  const setArch = async (i: Image, arch: string) => {
+    try {
+      await api.patch(`/boot/images/${i.id}`, { arch: arch || null });
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const upload = async (file?: File) => {
+    if (!file) return;
+    setBusy(true);
+    setMsg(t("Uploading {name}…", { name: file.name }));
+    try {
+      const b = await api.upload<{ sha256: string }>("/content", file);
+      setF({
+        ...f,
+        sha256: b.sha256,
+        name: f.name || file.name.replace(/\.iso$/i, ""),
+      });
+      setMsg(
+        t("Uploaded {name}. Check the details and add it.", {
+          name: file.name,
+        }),
+      );
+    } catch (e) {
+      setMsg(fail(e));
+    }
+    setBusy(false);
+  };
+  const add = async () => {
+    try {
+      await api.post("/boot/images", {
+        ...f,
+        version: f.version || undefined,
+        arch: f.arch || undefined,
+      });
+      setMsg(t("Added {name}.", { name: f.name }));
+      setF({
+        name: "",
+        os_family: "ubuntu",
+        version: "",
+        sha256: "",
+        arch: "",
+      });
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const live = images.filter((i) => !i.retired_at);
+  return (
+    <Section title={t("Boot images")} icon={Disc3}>
+      {live.length === 0 ? (
+        <Empty icon={Disc3}>
+          {t(
+            "No boot images yet. Upload the vendor's installation ISO: Ubuntu live-server, Rocky/Alma/RHEL DVD, or Windows 10/11.",
+          )}
+        </Empty>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>{t("Name")}</th>
+              <th>{t("OS")}</th>
+              <th>{t("Processor")}</th>
+              <th>{t("Size")}</th>
+              <th>SHA-256</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {live.map((i) => {
+              const os = osOf(i);
+              return (
+                <tr key={i.id}>
+                  <td>{i.name}</td>
+                  <td>
+                    <span className="profile-name">
+                      <PlatformIcon platform={os.platform} size={14} />
+                      {os.label}
+                    </span>
+                  </td>
+                  <td>
+                    <select
+                      aria-label={t("Processor")}
+                      value={i.arch ?? ""}
+                      onChange={(e) => setArch(i, e.target.value)}
+                    >
+                      <option value="">{t("any processor")}</option>
+                      <option value="x86_64">{archLabel("x86_64")}</option>
+                      <option value="aarch64">{archLabel("aarch64")}</option>
+                      <option value="i686">{archLabel("i686")}</option>
+                    </select>
+                  </td>
+                  <td>{t("{size} GB", { size: (i.size / 1e9).toFixed(2) })}</td>
+                  <td className="mono">{i.sha256.slice(0, 16)}…</td>
+                  <td>
+                    <button
+                      className="icon-only"
+                      title={t("Retire")}
+                      onClick={async () => {
+                        await api
+                          .del(`/boot/images/${i.id}`)
+                          .catch((e) => setMsg(fail(e)));
+                        reload();
+                      }}
+                    >
+                      <Trash2 aria-hidden="true" />
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      <h3>{t("Add a boot image")}</h3>
+      <div className="row">
+        <label className="button">
+          <Upload aria-hidden="true" />
+          {t("Upload an ISO")}
+          <input
+            type="file"
+            accept=".iso"
+            hidden
+            disabled={busy}
+            onChange={(e) => upload(e.target.files?.[0])}
+          />
+        </label>
+        <input
+          placeholder={t("Name")}
+          value={f.name}
+          onChange={(e) => setF({ ...f, name: e.target.value })}
+        />
+        <select
+          value={f.os_family}
+          onChange={(e) => setF({ ...f, os_family: e.target.value })}
+        >
+          <option value="ubuntu">Ubuntu</option> {/* i18n-ignore */}
+          <option value="rocky">{t("Rocky / Alma / RHEL")}</option>
+          <option value="debian">{t("Debian (not yet)")}</option>
+          <option value="windows">{t("Windows 10 / 11")}</option>
+        </select>
+        <input
+          placeholder={t("Version")}
+          value={f.version}
+          onChange={(e) => setF({ ...f, version: e.target.value })}
+        />
+        <select
+          aria-label={t("Processor")}
+          value={f.arch}
+          onChange={(e) => setF({ ...f, arch: e.target.value })}
+        >
+          <option value="">{t("Processor: read from the ISO")}</option>
+          <option value="x86_64">{archLabel("x86_64")}</option>
+          <option value="aarch64">{archLabel("aarch64")}</option>
+          <option value="i686">{archLabel("i686")}</option>
+        </select>
+        <button
+          className="primary"
+          disabled={!f.sha256 || !f.name}
+          onClick={add}
+        >
+          <Plus aria-hidden="true" />
+          {t("Add image")}
+        </button>
+      </div>
+      <Msg msg={msg} />
+    </Section>
+  );
+}
+
+// ---- hardware ----
+
+function Hardware({ l }: { l: Lookup }) {
+  const [hosts, err, reload] = useLoad<Host[]>("/boot/hosts");
+  const [f, setF] = useState({
+    serial: "",
+    mac: "",
+    profile_id: "",
+    hostname: "",
+  });
+  const [msg, setMsg] = useState<Flash>(null);
+  const live = l.profiles.filter((p) => !p.retired_at);
+  const register = async () => {
+    try {
+      await api.post("/boot/hosts", {
+        serial: f.serial || undefined,
+        macs: f.mac ? [f.mac] : [],
+        profile_id: f.profile_id || undefined,
+        hostname: f.hostname || undefined,
+      });
+      setMsg(
+        t(
+          "Registered. Its next network boot installs with the profile, with nobody at the keyboard.",
+        ),
+      );
+      setF({ serial: "", mac: "", profile_id: "", hostname: "" });
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  return (
+    <Section title={t("Hardware")} icon={HardDrive}>
+      {err && <Note tone="bad">{err}</Note>}
+      {!hosts || hosts.length === 0 ? (
+        <Empty icon={HardDrive}>
+          {t("No machine has booted from the network yet.")}
+        </Empty>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>{t("Machine")}</th>
+              <th>{t("Network")}</th>
+              <th>{t("Device")}</th>
+              <th>{t("Registered boot profile")}</th>
+              <th>{t("Reinstall armed")}</th>
+              <th>{t("Last boot")}</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {hosts.map((h) => (
+              <tr key={h.id}>
+                <td>
+                  <MachineCell h={h} />
+                </td>
+                <td>
+                  <NetworkLines n={h.network} />
+                </td>
+                <td>
+                  {h.device_id ? (
+                    <a href={`#/device/${h.device_id}`}>
+                      {h.hostname ?? t("open")}
+                    </a>
+                  ) : (
+                    "—"
+                  )}
+                </td>
+                <td>
+                  {h.registered ? <ProfileName l={l} id={h.profile_id} /> : "—"}
+                </td>
+                <td>
+                  {h.reinstall_until && new Date(h.reinstall_until) > new Date()
+                    ? t("until {time}", { time: when(h.reinstall_until) })
+                    : "—"}
+                </td>
+                <td>
+                  {when(h.last_boot_at)}{" "}
+                  {h.last_ip && <span className="hint">{h.last_ip}</span>}
+                </td>
+                <td>
+                  <button
+                    className="icon-only"
+                    title={t("Forget")}
+                    onClick={async () => {
+                      await api
+                        .del(`/boot/hosts/${h.id}`)
+                        .catch((e) => setMsg(fail(e)));
+                      reload();
+                    }}
+                  >
+                    <Trash2 aria-hidden="true" />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <h3>{t("Register hardware in advance")}</h3>
+      <p className="hint">
+        {t(
+          "A registered machine installs at its next network boot with nobody at the keyboard. Use it for machines you have unpacked and wired but not started.",
+        )}
+      </p>
+      <div className="row">
+        <input
+          placeholder={t("Serial number")}
+          value={f.serial}
+          onChange={(e) => setF({ ...f, serial: e.target.value })}
+        />
+        <input
+          placeholder={t("or MAC address")}
+          value={f.mac}
+          onChange={(e) => setF({ ...f, mac: e.target.value })}
+        />
+        <select
+          value={f.profile_id}
+          onChange={(e) => setF({ ...f, profile_id: e.target.value })}
+        >
+          <option value="">{t("Boot profile…")}</option>
+          {live.map((p) => (
+            <option key={p.id} value={p.id}>
+              {profileOption(l, p)}
+            </option>
+          ))}
+        </select>
+        <input
+          placeholder={t("Host name (optional)")}
+          value={f.hostname}
+          onChange={(e) => setF({ ...f, hostname: e.target.value })}
+        />
+        <button
+          className="primary"
+          disabled={!(f.serial || f.mac) || !f.profile_id}
+          onClick={register}
+        >
+          <Plus aria-hidden="true" />
+          {t("Register")}
+        </button>
+      </div>
+      <Msg msg={msg} />
+    </Section>
+  );
+}
+
+// ---- enrollment codes ----
+
+/** Ready-made lifetimes for a code, in hours (the API allows 1 to 168). */
+const LIFETIMES = [1, 8, 24, 72, 168];
+
+function lifetimeLabel(h: number): string {
+  return h < 24
+    ? tn(h, "{n} hour", "{n} hours")
+    : tn(h / 24, "{n} day", "{n} days");
+}
+
+/** Where a code stands: still usable, used up, expired or revoked. */
+export function codeState(
+  c: Code,
+  now = new Date(),
+): "active" | "used" | "expired" | "revoked" {
+  if (c.revoked_at) return "revoked";
+  if (c.use_count >= c.max_uses) return "used";
+  if (new Date(c.expires_at) <= now) return "expired";
+  return "active";
+}
+
+/** Opens a printable card with the code and what to do at the machine. */
+function printCard(code: string, profile: string, os: string, expires: string) {
+  const w = window.open("", "_blank", "width=480,height=440");
+  if (!w) return;
+  const esc = (s: string) =>
+    s.replace(
+      /[&<>"]/g,
+      (c) =>
+        ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c,
+    );
+  w.document.write(
+    `<!doctype html><meta charset="utf-8"><title>${esc(t("Enrollment code"))}</title>` +
+      `<body style="font-family:system-ui,sans-serif;padding:24px;color:#111;background:#fff">` +
+      `<div style="border:2px solid #111;border-radius:12px;padding:20px;max-width:380px">` +
+      `<div style="font-size:14px">${esc(t("MyDM network install"))}</div>` +
+      `<div style="font:600 30px ui-monospace,monospace;letter-spacing:3px;margin:12px 0">${esc(code)}</div>` +
+      `<div style="font-size:14px">${esc(t("Installs {profile} ({os}). Valid until {time}.", { profile, os, time: expires }))}</div>` +
+      `<ol style="font-size:14px;padding-left:20px">` +
+      `<li>${esc(t("Start the machine from the network (PXE)."))}</li>` +
+      `<li>${esc(t("At the MyDM menu choose Install: enter an enrolment code."))}</li>` +
+      `<li>${esc(t("Type the code. The disk is erased and the install starts."))}</li>` +
+      `</ol></div><script>window.print()</script></body>`,
+  );
+  w.document.close();
+}
+
+function Codes({ l }: { l: Lookup }) {
+  const [codes, , reload] = useLoad<Code[]>("/boot/codes");
+  const [f, setF] = useState({
+    profile_id: "",
+    max_uses: 1,
+    hours: 24,
+    description: "",
+  });
+  const [shown, setShown] = useState<{
+    code: string;
+    profile_id: string;
+    expires_at: string;
+    max_uses: number;
+  } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [msg, setMsg] = useState<Flash>(null);
+  const create = async () => {
+    try {
+      const r = await api.post<{ code: string; expires_at: string }>(
+        "/boot/codes",
+        { ...f, description: f.description || undefined },
+      );
+      setShown({
+        code: r.code,
+        profile_id: f.profile_id,
+        expires_at: r.expires_at,
+        max_uses: f.max_uses,
+      });
+      setCopied(false);
+      setMsg(null);
+      setF({ ...f, description: "" });
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const order = { active: 0, used: 1, expired: 2, revoked: 3 };
+  const list = [...(codes ?? [])].sort(
+    (a, b) =>
+      order[codeState(a)] - order[codeState(b)] ||
+      b.expires_at.localeCompare(a.expires_at),
+  );
+  const shownProfile = l.profiles.find((p) => p.id === shown?.profile_id);
+  const shownOs = osOf(imageOf(l, shownProfile)).label;
+  return (
+    <>
+      <Section title={t("New enrollment code")} icon={KeyRound}>
+        <p className="hint">
+          {t(
+            "Someone at the machine types the code at the boot menu instead of waiting for an approval. The code decides what is installed: its boot profile's OS and group. Codes are shown once.",
+          )}
+        </p>
+        {shown && (
+          <div className="code-card">
+            <div className="code-card-main">
+              <PlatformIcon
+                platform={osOf(imageOf(l, shownProfile)).platform}
+                size={28}
+              />
+              <div>
+                <div className="code-value mono">{shown.code}</div>
+                <div className="hint">
+                  {tn(
+                    shown.max_uses,
+                    "{profile} ({os}) · one machine · until {time}",
+                    "{profile} ({os}) · up to {n} machines · until {time}",
+                    {
+                      profile: shownProfile?.name ?? "—",
+                      os: shownOs,
+                      time: when(shown.expires_at),
+                    },
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="row">
+              <button
+                onClick={async () => {
+                  await navigator.clipboard
+                    ?.writeText(shown.code)
+                    .catch(() => undefined);
+                  setCopied(true);
+                }}
+              >
+                <Copy aria-hidden="true" />
+                {copied ? t("Copied") : t("Copy")}
+              </button>
+              <button
+                onClick={() =>
+                  printCard(
+                    shown.code,
+                    shownProfile?.name ?? "",
+                    shownOs,
+                    when(shown.expires_at),
+                  )
+                }
+              >
+                <Printer aria-hidden="true" />
+                {t("Print card")}
+              </button>
+              <button
+                className="icon-only"
+                title={t("Hide")}
+                onClick={() => setShown(null)}
+              >
+                <X aria-hidden="true" />
+              </button>
+            </div>
+            <p className="hint">
+              {t(
+                "At the boot menu choose Install: enter an enrolment code, then type the code. It is not shown again.",
+              )}
+            </p>
+          </div>
+        )}
+        <div className="field-label">{t("Boot profile")}</div>
+        <ProfileTiles
+          l={l}
+          value={f.profile_id}
+          onChange={(id) => setF({ ...f, profile_id: id })}
+        />
+        <div className="form-grid">
+          <label>
+            {t("Machines it may install")}
+            <input
+              type="number"
+              min={1}
+              max={500}
+              value={f.max_uses}
+              onChange={(e) =>
+                setF({
+                  ...f,
+                  max_uses: Math.max(
+                    1,
+                    Math.min(500, Number(e.target.value) || 1),
+                  ),
+                })
+              }
+            />
+          </label>
+          <label>
+            {t("Valid for")}
+            <select
+              value={f.hours}
+              onChange={(e) => setF({ ...f, hours: Number(e.target.value) })}
+            >
+              {LIFETIMES.map((h) => (
+                <option key={h} value={h}>
+                  {lifetimeLabel(h)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t("Description (optional)")}
+            <input
+              placeholder={t("Second floor PCs")}
+              value={f.description}
+              onChange={(e) => setF({ ...f, description: e.target.value })}
+            />
+          </label>
+        </div>
+        <div className="row">
+          <button className="primary" disabled={!f.profile_id} onClick={create}>
+            <Plus aria-hidden="true" />
+            {t("Create code")}
+          </button>
+        </div>
+        <Msg msg={msg} />
+      </Section>
+      <Section title={t("Enrollment codes")} icon={ListChecks}>
+        {list.length === 0 ? (
+          <Empty icon={KeyRound}>{t("No enrollment codes yet.")}</Empty>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>{t("Boot profile")}</th>
+                <th>{t("Description")}</th>
+                <th>{t("Used")}</th>
+                <th>{t("Expires")}</th>
+                <th>{t("Status")}</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((c) => {
+                const state = codeState(c);
+                return (
+                  <tr key={c.id}>
+                    <td>
+                      <ProfileName l={l} id={c.profile_id} />
+                    </td>
+                    <td>{c.description ?? ""}</td>
+                    <td>
+                      <div className="use-bar" aria-hidden="true">
+                        <span
+                          style={{
+                            width: `${Math.min(100, (100 * c.use_count) / Math.max(1, c.max_uses))}%`,
+                          }}
+                        />
+                      </div>
+                      <span className="hint">
+                        {t("{used} of {max}", {
+                          used: c.use_count,
+                          max: c.max_uses,
+                        })}
+                      </span>
+                    </td>
+                    <td>{when(c.expires_at)}</td>
+                    <td>
+                      <Status
+                        value={
+                          state === "used"
+                            ? "done"
+                            : state === "expired"
+                              ? "disabled"
+                              : state
+                        }
+                        label={
+                          {
+                            active: t("Active"),
+                            used: t("Used up"),
+                            expired: t("Expired"),
+                            revoked: t("Revoked"),
+                          }[state]
+                        }
+                      />
+                    </td>
+                    <td>
+                      {state === "active" && (
+                        <button
+                          className="icon-only"
+                          title={t("Revoke")}
+                          onClick={async () => {
+                            await api
+                              .del(`/boot/codes/${c.id}`)
+                              .catch((e) => setMsg(fail(e)));
+                            reload();
+                          }}
+                        >
+                          <Trash2 aria-hidden="true" />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </Section>
+    </>
+  );
+}
+
+// ---- device page ----
+
+/** Reinstall a Windows or Linux device at its next network boot, back to its last known state. */
+export function DeviceReinstall({
+  deviceId,
+  platform,
+}: {
+  deviceId: string;
+  platform: string;
+}) {
+  const [profiles] = useLoad<Profile[]>("/boot/profiles");
+  const [images] = useLoad<Image[]>("/boot/images");
+  const [groups] = useLoad<Group[]>("/device-groups");
+  const [hosts, , reloadHosts] = useLoad<Host[]>("/boot/hosts");
+  const [profile, setProfile] = useState("");
+  const [msg, setMsg] = useState<Flash>(null);
+  const l: Lookup = {
+    profiles: profiles ?? [],
+    images: images ?? [],
+    groups: groups ?? [],
+  };
+  const host = hosts?.find((h) => h.device_id === deviceId);
+  const armed =
+    host?.reinstall_until && new Date(host.reinstall_until) > new Date();
+  const last = l.profiles.find((p) => p.id === host?.profile_id);
+  const arm = async () => {
+    if (
+      !confirm(
+        t(
+          "At its next network boot this device's disk is erased and its OS reinstalled. Its group, name, policies, apps and accounts come back; user files do not. Continue?",
+        ),
+      )
+    )
+      return;
+    try {
+      await api.post(`/devices/${deviceId}/reinstall`, {
+        profile_id: profile || undefined,
+      });
+      setMsg(
+        t(
+          "Armed for 24 hours. Start the device from the network (PXE) to reinstall it.",
+        ),
+      );
+      reloadHosts();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const disarm = async () => {
+    try {
+      await api.del(`/devices/${deviceId}/reinstall`);
+      setMsg(t("Cancelled. The device boots its own disk."));
+      reloadHosts();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  return (
+    <>
+      <p className="hint">
+        {t(
+          "Erase this device and install it again from the network. It comes back in the same group under the same name, and the agent puts back its policies, apps and accounts. User files are not restored.",
+        )}
+      </p>
+      {armed ? (
+        <div className="row">
+          <Status
+            value="pending"
+            label={t("Reinstall armed until {time}", {
+              time: when(host?.reinstall_until),
+            })}
+          />
+          <button onClick={disarm}>
+            <Ban aria-hidden="true" />
+            {t("Cancel reinstall")}
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="field-label">
+            {last
+              ? t("Boot profile (last time: {name})", {
+                  name: profileOption(l, last),
+                })
+              : t("Boot profile")}
+          </div>
+          {/* Same OS family only: the device keeps its record, so it can't change platform. */}
+          <ProfileTiles
+            l={l}
+            value={profile || (last?.id ?? "")}
+            onChange={setProfile}
+            host={host}
+            only={(p) =>
+              (imageOf(l, p)?.os_family === "windows") ===
+              (platform === "windows")
+            }
+          />
+          <div className="row">
+            <button className="danger" onClick={arm}>
+              <RotateCcw aria-hidden="true" />
+              {t("Reinstall at next network boot")}
+            </button>
+          </div>
+        </>
+      )}
+      <Msg msg={msg} />
+    </>
+  );
+}
