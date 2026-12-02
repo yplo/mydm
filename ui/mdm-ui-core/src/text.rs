@@ -150,7 +150,7 @@ pub fn sorted(settings: &[SettingStatus]) -> Vec<&SettingStatus> {
     v
 }
 
-/// The whole status as text, for the details dialog and `mdm-tray --print`.
+/// The whole status as text, for the details dialog and `mydm-tray --print`.
 pub fn details(s: Option<&Status>, now: DateTime<Utc>) -> String {
     let (head, _) = headline(s);
     let mut out = format!("{head}\n");

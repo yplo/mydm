@@ -52,7 +52,7 @@ fn unlock_unit() -> String {
         .ok()
         .map(|p| p.to_string_lossy().to_string())
         .filter(|p| p.starts_with('/') && !p.contains(char::is_whitespace))
-        .unwrap_or_else(|| "/usr/bin/mdm-agent".into());
+        .unwrap_or_else(|| crate::names::BIN.into());
     format!(
         "# MyDM kiosk offline unlock console (managed by the MyDM agent; do not edit)
 [Unit]

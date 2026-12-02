@@ -1,15 +1,19 @@
 #!/bin/sh
 # Build the Linux agent packages inside a rust:1-bookworm container (see build.sh), for every
 # architecture in ARCHES (default: x86_64 aarch64 i686), cross-compiled from an x86_64 host:
-#   dist/mdm-agent-<version>-<arch>            static (musl) binary
-#   dist/mdm-tray-<version>-<arch>             static tray binary
-#   dist/mdm-agent_<version>_<debarch>.deb     Debian, Ubuntu (amd64, arm64, i386): the agent only
-#   dist/mdm-agent-<version>-1.<arch>.rpm      RHEL family, Fedora, SUSE: the agent only
-#   dist/mdm-agent-desktop_<version>_<debarch>.deb, dist/mdm-agent-desktop-<version>-1.<arch>.rpm
-#                                              desktop add-on: tray, status window, autostart
-# Headless machines install only mdm-agent; /mdm/install.sh adds mdm-agent-desktop where it finds
-# a graphical desktop. One static binary goes into every package, so it runs on any glibc or musl
-# distribution.
+#   dist/mydm-agent-<version>-<arch>            static (musl) binary
+#   dist/mydm-tray-<version>-<arch>             static tray binary
+#   dist/mydm-agent_<version>_<debarch>.deb     Debian, Ubuntu (amd64, arm64, i386): the agent only
+#   dist/mydm-agent-<version>-1.<arch>.rpm      RHEL family, Fedora, SUSE: the agent only
+#   dist/mydm-agent-desktop_<version>_<debarch>.deb, dist/mydm-agent-desktop-<version>-1.<arch>.rpm
+#                                               desktop add-on: tray, status window, autostart
+# Headless machines install only mydm-agent; /mdm/install.sh adds mydm-agent-desktop where it
+# finds a graphical desktop. One static binary goes into every package, so it runs on any glibc or
+# musl distribution.
+# Names (AGENTS.md "Names on devices"): packages, binaries and the systemd unit are mydm-*. Up to
+# 2 Dec 2026 they were mdm-agent, mdm-agent-desktop, mdm-tray and mdm-agent.service: these
+# packages replace those (deb Conflicts/Replaces/Provides, rpm Obsoletes/Provides), and
+# /usr/bin/mdm-agent stays as a link to mydm-agent for scripts and habits.
 # ARCH (one architecture) is still accepted for older callers.
 set -eu
 SRC=${SRC:-/src}
@@ -45,7 +49,7 @@ cat > "$AUTOSTART" <<'DESKTOP'
 Type=Application
 Name=MyDM
 Comment=Device management status
-Exec=/usr/bin/mdm-tray
+Exec=/usr/bin/mydm-tray
 Icon=preferences-system
 Terminal=false
 NoDisplay=true
@@ -61,7 +65,7 @@ Type=Application
 Name=MyDM
 GenericName=Device management
 Comment=This device's management status, settings and app store
-Exec=/usr/bin/mdm-tray --details
+Exec=/usr/bin/mydm-tray --details
 Icon=preferences-system
 Terminal=false
 Categories=Settings;System;
@@ -96,90 +100,106 @@ cargo build --release --locked -p pam-mydm --target "$GNU"
 PAM="$CARGO_TARGET_DIR/$GNU/release/libpam_mydm.so"
 BIN="$CARGO_TARGET_DIR/$TARGET/release/mdm-agent"
 TRAY="$CARGO_TARGET_DIR/$TARGET/release/mdm-tray"
-cp "$BIN" "$OUT/mdm-agent-$VERSION-$ARCH"
-cp "$TRAY" "$OUT/mdm-tray-$VERSION-$ARCH"
+cp "$BIN" "$OUT/mydm-agent-$VERSION-$ARCH"
+cp "$TRAY" "$OUT/mydm-tray-$VERSION-$ARCH"
 
-# ---- .deb: mdm-agent (headless) and mdm-agent-desktop (tray, menu entry, autostart) ----
+# ---- .deb: mydm-agent (headless) and mydm-agent-desktop (tray, menu entry, autostart) ----
 D=$(mktemp -d)
-install -D -m 0755 "$BIN" "$D/usr/bin/mdm-agent"
+install -D -m 0755 "$BIN" "$D/usr/bin/mydm-agent"
+ln -s mydm-agent "$D/usr/bin/mdm-agent"
 install -D -m 0644 "$PAM" "$D/usr/lib/$MULTIARCH/security/pam_mydm.so"
 mkdir -p "$D/DEBIAN"
 cat > "$D/DEBIAN/control" <<EOF
-Package: mdm-agent
+Package: mydm-agent
 Version: $VERSION
 Architecture: $DEBARCH
 Maintainer: MyDM <mdm@localhost>
 Section: admin
 Priority: optional
 Depends: systemd
-Suggests: mdm-agent-desktop
+Provides: mdm-agent
+Conflicts: mdm-agent
+Replaces: mdm-agent
+Suggests: mydm-agent-desktop
 Description: MyDM device management agent
  Enrolls the device with a MyDM server, applies signed policies and runs signed commands.
- Headless: the tray and the status window for desktops are in mdm-agent-desktop.
+ Headless: the tray and the status window for desktops are in mydm-agent-desktop.
+ Replaces the package mdm-agent (its name up to 2 Dec 2026).
 EOF
 cat > "$D/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
 if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
-  /usr/bin/mdm-agent install-service
+  /usr/bin/mydm-agent install-service
 fi
 EOF
 cat > "$D/DEBIAN/prerm" <<'EOF'
 #!/bin/sh
 set -e
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
-  /usr/bin/mdm-agent uninstall-service || true
+  /usr/bin/mydm-agent uninstall-service || true
 fi
 EOF
 chmod 0755 "$D/DEBIAN/postinst" "$D/DEBIAN/prerm"
-dpkg-deb --root-owner-group --build "$D" "$OUT/mdm-agent_${VERSION}_$DEBARCH.deb" >/dev/null
+dpkg-deb --root-owner-group --build "$D" "$OUT/mydm-agent_${VERSION}_$DEBARCH.deb" >/dev/null
 rm -rf "$D"
 
 D=$(mktemp -d)
-install -D -m 0755 "$TRAY" "$D/usr/bin/mdm-tray"
-install -D -m 0644 "$AUTOSTART" "$D/etc/xdg/autostart/mdm-tray.desktop"
-install -D -m 0644 "$APPENTRY" "$D/usr/share/applications/mdm-tray.desktop"
+install -D -m 0755 "$TRAY" "$D/usr/bin/mydm-tray"
+install -D -m 0644 "$AUTOSTART" "$D/etc/xdg/autostart/mydm-tray.desktop"
+install -D -m 0644 "$APPENTRY" "$D/usr/share/applications/mydm-tray.desktop"
 mkdir -p "$D/DEBIAN"
-# Replaces/Breaks: up to 1 Dec 2026 these files were in mdm-agent itself.
+# mdm-agent (<< $VERSION): up to 1 Dec 2026 the tray was in mdm-agent itself; mdm-agent-desktop:
+# this package's name up to 2 Dec 2026.
 cat > "$D/DEBIAN/control" <<EOF
-Package: mdm-agent-desktop
+Package: mydm-agent-desktop
 Version: $VERSION
 Architecture: $DEBARCH
 Maintainer: MyDM <mdm@localhost>
 Section: admin
 Priority: optional
-Depends: mdm-agent
-Replaces: mdm-agent (<< $VERSION)
+Depends: mydm-agent
+Provides: mdm-agent-desktop
+Conflicts: mdm-agent-desktop
+Replaces: mdm-agent-desktop, mdm-agent (<< $VERSION)
 Breaks: mdm-agent (<< $VERSION)
 Suggests: gnome-shell-extension-appindicator, zenity | kdialog
 Description: MyDM device management agent: desktop add-on
  The MyDM tray icon and the device status window (applications menu entry), started in every
  graphical session. Not needed on servers.
 EOF
-dpkg-deb --root-owner-group --build "$D" "$OUT/mdm-agent-desktop_${VERSION}_$DEBARCH.deb" >/dev/null
+dpkg-deb --root-owner-group --build "$D" "$OUT/mydm-agent-desktop_${VERSION}_$DEBARCH.deb" >/dev/null
 rm -rf "$D"
 
-# ---- .rpm: mdm-agent and its subpackage mdm-agent-desktop ----
+# ---- .rpm: mydm-agent and its subpackage mydm-agent-desktop ----
 R=$(mktemp -d)
 mkdir -p "$R/SOURCES" "$R/SPECS"
-cp "$BIN" "$R/SOURCES/mdm-agent"
-cp "$TRAY" "$R/SOURCES/mdm-tray"
+cp "$BIN" "$R/SOURCES/mydm-agent"
+cp "$TRAY" "$R/SOURCES/mydm-tray"
 cp "$PAM" "$R/SOURCES/pam_mydm.so"
-cp "$AUTOSTART" "$R/SOURCES/mdm-tray.desktop"
-cp "$APPENTRY" "$R/SOURCES/mdm-tray-app.desktop"
-cat > "$R/SPECS/mdm-agent.spec" <<EOF
-Name: mdm-agent
+cp "$AUTOSTART" "$R/SOURCES/mydm-tray.desktop"
+cp "$APPENTRY" "$R/SOURCES/mydm-tray-app.desktop"
+# The mdm-agent link is made in %posttrans, not packaged: when mydm-agent replaces mdm-agent, rpm
+# runs the old package's %preun (which calls /usr/bin/mdm-agent) after this package's %post, and
+# that must still be the old binary taking out its own service.
+cat > "$R/SPECS/mydm-agent.spec" <<EOF
+Name: mydm-agent
 Version: $VERSION
 Release: 1
 Summary: MyDM device management agent
 License: Proprietary
 Requires: systemd
+Provides: mdm-agent = %{version}-%{release}
+Obsoletes: mdm-agent < %{version}-%{release}
 %description
 Enrolls the device with a MyDM server, applies signed policies and runs signed commands.
-Headless: the tray and the status window for desktops are in mdm-agent-desktop.
+Headless: the tray and the status window for desktops are in mydm-agent-desktop.
+Replaces the package mdm-agent (its name up to 2 Dec 2026).
 %package desktop
 Summary: MyDM device management agent: desktop add-on
-Requires: mdm-agent
+Requires: mydm-agent
+Provides: mdm-agent-desktop = %{version}-%{release}
+Obsoletes: mdm-agent-desktop < %{version}-%{release}
 # Only on desktops that have them, so nothing else pulls in GUI packages.
 Recommends: (gnome-shell-extension-appindicator if gnome-shell)
 Recommends: (zenity if gnome-shell)
@@ -190,27 +210,31 @@ graphical session. Not needed on servers.
 %global debug_package %{nil}
 %global __strip /bin/true
 %install
-install -D -m 0755 %{_sourcedir}/mdm-agent %{buildroot}/usr/bin/mdm-agent
-install -D -m 0755 %{_sourcedir}/mdm-tray %{buildroot}/usr/bin/mdm-tray
+install -D -m 0755 %{_sourcedir}/mydm-agent %{buildroot}/usr/bin/mydm-agent
+install -D -m 0755 %{_sourcedir}/mydm-tray %{buildroot}/usr/bin/mydm-tray
 install -D -m 0644 %{_sourcedir}/pam_mydm.so %{buildroot}$RPMLIB/security/pam_mydm.so
-install -D -m 0644 %{_sourcedir}/mdm-tray.desktop %{buildroot}/etc/xdg/autostart/mdm-tray.desktop
-install -D -m 0644 %{_sourcedir}/mdm-tray-app.desktop %{buildroot}/usr/share/applications/mdm-tray.desktop
+install -D -m 0644 %{_sourcedir}/mydm-tray.desktop %{buildroot}/etc/xdg/autostart/mydm-tray.desktop
+install -D -m 0644 %{_sourcedir}/mydm-tray-app.desktop %{buildroot}/usr/share/applications/mydm-tray.desktop
 %files
-/usr/bin/mdm-agent
+/usr/bin/mydm-agent
 $RPMLIB/security/pam_mydm.so
 %files desktop
-/usr/bin/mdm-tray
-%config(noreplace) /etc/xdg/autostart/mdm-tray.desktop
-/usr/share/applications/mdm-tray.desktop
+/usr/bin/mydm-tray
+%config(noreplace) /etc/xdg/autostart/mydm-tray.desktop
+/usr/share/applications/mydm-tray.desktop
 %post
-if [ -d /run/systemd/system ]; then /usr/bin/mdm-agent install-service; fi
+if [ -d /run/systemd/system ]; then /usr/bin/mydm-agent install-service; fi
+%posttrans
+ln -sfn mydm-agent /usr/bin/mdm-agent
 %preun
-if [ "\$1" = 0 ] && [ -d /run/systemd/system ]; then /usr/bin/mdm-agent uninstall-service || true; fi
+if [ "\$1" = 0 ] && [ -d /run/systemd/system ]; then /usr/bin/mydm-agent uninstall-service || true; fi
+%postun
+if [ "\$1" = 0 ] && [ -L /usr/bin/mdm-agent ]; then rm -f /usr/bin/mdm-agent; fi
 EOF
 # No BuildArch in the spec: rpmbuild refuses a foreign BuildArch ("No compatible architectures
 # found"), while --target <arch>-linux packages the cross-built binaries for that architecture.
-rpmbuild --quiet --define "_topdir $R" --target "$ARCH-linux" -bb "$R/SPECS/mdm-agent.spec"
-cp "$R"/RPMS/*/mdm-agent-*.rpm "$OUT/"
+rpmbuild --quiet --define "_topdir $R" --target "$ARCH-linux" -bb "$R/SPECS/mydm-agent.spec"
+cp "$R"/RPMS/*/mydm-agent-*.rpm "$OUT/"
 rm -rf "$R"
 
 }

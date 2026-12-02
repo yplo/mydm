@@ -121,7 +121,7 @@
   "Request not approved": "요청이 승인되지 않음",
   "Request not sent": "요청을 보내지 못함",
   "Request sent": "요청을 보냄",
-  "Run in a terminal: mdm-agent admin request --minutes {minutes} --reason \"…\"": "터미널에서 실행: mdm-agent admin request --minutes {minutes} --reason \"…\"",
+  "Run in a terminal: mydm-agent admin request --minutes {minutes} --reason \"…\"": "터미널에서 실행: mydm-agent admin request --minutes {minutes} --reason \"…\"",
   "Running the installer": "설치 프로그램 실행 중",
   "Say why you need admin rights.": "관리자 권한이 필요한 이유를 입력하세요.",
   "Screen lock": "화면 잠금",

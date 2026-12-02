@@ -121,7 +121,7 @@
   "Request not approved": "Permintaan tidak diluluskan",
   "Request not sent": "Permintaan tidak dihantar",
   "Request sent": "Permintaan dihantar",
-  "Run in a terminal: mdm-agent admin request --minutes {minutes} --reason \"…\"": "Jalankan dalam terminal: mdm-agent admin request --minutes {minutes} --reason \"…\"",
+  "Run in a terminal: mydm-agent admin request --minutes {minutes} --reason \"…\"": "Jalankan dalam terminal: mydm-agent admin request --minutes {minutes} --reason \"…\"",
   "Running the installer": "Menjalankan pemasang",
   "Say why you need admin rights.": "Nyatakan sebab anda memerlukan hak pentadbir.",
   "Screen lock": "Kunci skrin",

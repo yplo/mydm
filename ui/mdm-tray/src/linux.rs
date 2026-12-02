@@ -7,7 +7,7 @@
 //! The menu is `mdm_ui_core::menu`, the same model Windows draws. The tray waits for a tray host
 //! instead of giving up: at sign-in it often starts before Plasma's or GNOME's watcher, and on GNOME
 //! without the extension it says once how to get the icon and stays reachable through the
-//! applications menu entry ("MyDM", `mdm-tray --details`).
+//! applications menu entry ("MyDM", `mydm-tray --details`).
 
 use crate::poll::{self, Cmd, Event};
 use crate::{icon, Options};
@@ -327,7 +327,7 @@ fn request_admin(
                 let _ = notes.send((
                     tr("Admin rights: a reason is needed"),
                     trf(
-                        "Run in a terminal: mdm-agent admin request --minutes {minutes} --reason \"…\"",
+                        "Run in a terminal: mydm-agent admin request --minutes {minutes} --reason \"…\"",
                         &[("minutes", &minutes)],
                     ),
                     true,
@@ -647,7 +647,7 @@ impl ksni::Tray for MdmTray {
     }
 }
 
-/// `mdm-tray --details` while a tray already runs (the applications menu entry): the dialog only.
+/// `mydm-tray --details` while a tray already runs (the applications menu entry): the dialog only.
 fn details_once() -> Result<()> {
     let status = mdm_ui_core::Client::connect()
         .and_then(|mut c| c.status())
@@ -873,7 +873,7 @@ impl Installs {
             None => sh.line.clone(),
         };
         let mut hints: HashMap<&str, zbus::zvariant::Value> = HashMap::new();
-        hints.insert("desktop-entry", zbus::zvariant::Value::from("mdm-tray"));
+        hints.insert("desktop-entry", zbus::zvariant::Value::from("mydm-tray"));
         hints.insert("category", zbus::zvariant::Value::from("transfer"));
         hints.insert("suppress-sound", zbus::zvariant::Value::Bool(true));
         // Normal the first time (GNOME shows a banner), low for updates (no banner each second).
@@ -983,7 +983,7 @@ async fn notify(bus: &zbus::Connection, title: &str, body: &str, warning: bool) 
         "urgency",
         zbus::zvariant::Value::U8(if warning { 2 } else { 1 }),
     );
-    hints.insert("desktop-entry", zbus::zvariant::Value::from("mdm-tray"));
+    hints.insert("desktop-entry", zbus::zvariant::Value::from("mydm-tray"));
     let actions: Vec<&str> = vec![];
     let icon = if warning {
         "dialog-warning"

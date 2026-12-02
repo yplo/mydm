@@ -146,8 +146,8 @@ jobs:
             agent/dist/*.deb
             agent/dist/*.rpm
             agent/dist/*.msi
-            agent/dist/mdm-agent-*-${{ matrix.arch }}
-            agent/dist/mdm-tray-*-${{ matrix.arch }}
+            agent/dist/mydm-agent-*-${{ matrix.arch }}
+            agent/dist/mydm-tray-*-${{ matrix.arch }}
 
   image:
     # The one mdm image (supervisor, services, console): built on every run, started against

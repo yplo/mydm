@@ -901,7 +901,7 @@ unsafe fn wait_for_answer(st: &mut Waiting, program: &str) -> bool {
     st.granted
 }
 
-/// `mdm-tray --run-as-admin <program> [args]` (the right-click entry "Run as administrator (ask
+/// `mydm-tray --run-as-admin <program> [args]` (the right-click entry "Run as administrator (ask
 /// IT)"): with admin rights already, Windows' prompt opens the program at once. Otherwise ask for
 /// rights (duration and reason), wait up to a minute for an answer, and open it then; with no
 /// answer, queue it with the request: the tray opens it once an admin approves.
@@ -1263,7 +1263,7 @@ unsafe fn details(hwnd: HWND) {
     }
 }
 
-/// `mdm-tray --details` while a tray already runs: the details dialog only.
+/// `mydm-tray --details` while a tray already runs: the details dialog only.
 unsafe fn details_once() {
     let status = mdm_ui_core::Client::connect()
         .and_then(|mut c| c.status())

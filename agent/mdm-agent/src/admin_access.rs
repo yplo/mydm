@@ -595,7 +595,7 @@ fn sudo_wrapper_text() -> String {
         .ok()
         .map(|p| p.to_string_lossy().to_string())
         .filter(|p| p.starts_with('/') && !p.contains(['\'', '"', '$', '`', '\\', '\n']))
-        .unwrap_or_else(|| "/usr/bin/mdm-agent".into());
+        .unwrap_or_else(|| crate::names::BIN.into());
     format!(
         "#!/bin/sh\n{WRAPPER_MARK}\n\
 # Put here by the MyDM agent and removed with the setting. Runs as you; it grants nothing itself.\n\
@@ -646,11 +646,7 @@ const VERB_TYPES: &[(&str, &str)] = &[
 ];
 
 fn tray_exe() -> String {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("mdm-tray.exe")))
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|| "C:\\Program Files\\MyDM\\mdm-tray.exe".into())
+    crate::names::beside_agent(crate::names::TRAY_EXE, crate::names::OLD_TRAY_EXE)
 }
 
 /// Write the entry where it is missing or different. Returns whether anything changed.
@@ -680,7 +676,7 @@ fn ensure_verbs(sys: &dyn Sys) -> Result<bool, String> {
     Ok(changed)
 }
 
-/// The Ask IT tile's credential provider (`mdm-credprov.dll`, installed beside the agent): its
+/// The Ask IT tile's credential provider (`mydm-credprov.dll`, installed beside the agent): its
 /// COM class and its registration for the credential UI. The agent registers it only while the
 /// policy turns the tile on, so taking the setting away takes the tile out of every prompt.
 pub const PROVIDER_CLSID: &str = "{E2CA05E5-9BF4-453E-BD0C-F9C536F14437}";
@@ -696,11 +692,7 @@ fn provider_keys() -> [String; 2] {
 }
 
 pub fn provider_dll() -> String {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("mdm-credprov.dll")))
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|| "C:\\Program Files\\MyDM\\mdm-credprov.dll".into())
+    crate::names::beside_agent(crate::names::CREDPROV_DLL, crate::names::OLD_CREDPROV_DLL)
 }
 
 fn ensure_provider(sys: &dyn Sys) -> Result<bool, String> {

@@ -240,13 +240,9 @@ impl Plugin for Branding {
 
 // ---- Windows ----
 
-/// The tray program, copied as the screensaver (`mdm-tray.exe` beside the agent).
+/// The tray program, copied as the screensaver (`mydm-tray.exe` beside the agent).
 fn tray_exe() -> String {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("mdm-tray.exe")))
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|| r"C:\Program Files\MyDM\mdm-tray.exe".into())
+    crate::names::beside_agent(crate::names::TRAY_EXE, crate::names::OLD_TRAY_EXE)
 }
 
 /// Desktop Wallpaper policy's `WallpaperStyle` (Desktop.admx: 0 centre … 5 span).

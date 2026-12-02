@@ -763,7 +763,7 @@ mod local_http {
     fn talk<S: Read + Write>(s: &mut S, path: &str) -> io::Result<Option<String>> {
         write!(
             s,
-            "GET {path} HTTP/1.0\r\nHost: localhost\r\nUser-Agent: mdm-agent\r\nConnection: close\r\n\r\n"
+            "GET {path} HTTP/1.0\r\nHost: localhost\r\nUser-Agent: mydm-agent\r\nConnection: close\r\n\r\n"
         )?;
         s.flush()?;
         let mut raw = Vec::new();

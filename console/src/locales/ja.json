@@ -1238,7 +1238,7 @@
   "Passive": "パッシブ",
   "Password": "パスワード",
   "Password removed.": "パスワードを削除しました。",
-  "Password rules, lockout, screen lock, firewall, registry, group policy, security policy, kernel parameters and compliance fixes stay. The MDM's update server, certificates, Wi-Fi profiles and admin rights grants are removed anyway. Nothing puts changed settings back after this; an administrator can undo the kept settings later with “mdm-agent restore-settings” (agent installed).": "パスワード規則、ロックアウト、画面ロック、ファイアウォール、レジストリ、グループ ポリシー、セキュリティ ポリシー、カーネル パラメーター、コンプライアンス修正は残ります。MDM の更新サーバー、証明書、Wi-Fi プロファイル、管理者権限の付与はいずれにしても削除されます。この後、変更された設定が元に戻されることはありません。残した設定は、管理者があとで「mdm-agent restore-settings」で元に戻せます (エージェントがインストールされている場合)。",
+  "Password rules, lockout, screen lock, firewall, registry, group policy, security policy, kernel parameters and compliance fixes stay. The MDM's update server, certificates, Wi-Fi profiles and admin rights grants are removed anyway. Nothing puts changed settings back after this; an administrator can undo the kept settings later with “mydm-agent restore-settings” (agent installed).": "パスワード規則、ロックアウト、画面ロック、ファイアウォール、レジストリ、グループ ポリシー、セキュリティ ポリシー、カーネル パラメーター、コンプライアンス修正は残ります。MDM の更新サーバー、証明書、Wi-Fi プロファイル、管理者権限の付与はいずれにしても削除されます。この後、変更された設定が元に戻されることはありません。残した設定は、管理者があとで「mydm-agent restore-settings」で元に戻せます (エージェントがインストールされている場合)。",
   "Password set.": "パスワードを設定しました。",
   "Path {path}": "パス {path}",
   "Pattern": "パターン",

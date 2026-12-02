@@ -147,8 +147,8 @@ if vm 'command -v nmcli' >/dev/null 2>&1; then
 fi
 has_app && bad "test application left installed after unenroll" || ok "test application removed on unenroll (uninstall_on_removal)"
 # ... and the agent removes its own package a few seconds later.
-for i in $(seq 1 60); do vm 'command -v mdm-agent' >/dev/null 2>&1 || break; sleep 5; done
-vm '! command -v mdm-agent && ! systemctl cat mdm-agent.service' >/dev/null 2>&1 && ok "agent uninstalled itself" || bad "agent still installed after unenroll"
+for i in $(seq 1 60); do vm 'command -v mydm-agent' >/dev/null 2>&1 || break; sleep 5; done
+vm '! command -v mydm-agent && ! systemctl cat mydm-agent.service' >/dev/null 2>&1 && ok "agent uninstalled itself" || bad "agent still installed after unenroll"
 
 "$VMRUN" -T ws stop "$VMX" soft >/dev/null 2>&1
 echo "== $name: $pass passed, $fail failed (VM stopped)"

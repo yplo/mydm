@@ -78,7 +78,7 @@ jobs:
           for arch in x86_64 aarch64 i686; do
             case "$arch" in x86_64) deb=amd64 ;; aarch64) deb=arm64 ;; i686) deb=i386 ;; esac
             d="bundles/$arch"; mkdir -p "$d"
-            for f in dist/mdm-agent*; do
+            for f in dist/mydm-agent[-_]*; do
               case "$(basename "$f")" in *"-$arch"|*"-$arch.msi"|*".$arch.rpm"|*"_$deb.deb") cp "$f" "$d/" ;; esac
             done
             server/target/release/mdmctl keytool index-make --version "$version" --dir "$d" \
@@ -87,9 +87,9 @@ jobs:
             server/target/release/mdmctl keytool index-sign --key-env MDM_INDEX_KEY --in "$d/agent-index.json"
             tar -C "$d" -czf "dist/mydm-agents-$version-$arch.tar.gz" .
           done
-          tar -C dist -czf "bundles/all.tar.gz" $(cd dist && ls mdm-agent* agent-index.json agent-index.json.sig)
+          tar -C dist -czf "bundles/all.tar.gz" $(cd dist && ls mydm-agent[-_]* agent-index.json agent-index.json.sig)
           mv bundles/all.tar.gz "dist/mydm-agents-$version-all.tar.gz"
-          (cd dist && sha256sum mdm-* mydm-agents-* agent-index.json > SHA256SUMS)
+          (cd dist && sha256sum mydm-agent* mydm-tray* agent-index.json > SHA256SUMS)
       - name: GitHub Release
         run: |
           set -eu
@@ -116,7 +116,7 @@ jobs:
         run: |
           set -eu
           mkdir bundle
-          cp dist/mdm-agent* dist/agent-index.json dist/agent-index.json.sig bundle/
+          cp dist/mydm-agent[-_]* dist/agent-index.json dist/agent-index.json.sig bundle/
           v="${TAG#v}"
           docker build -f deploy/Containerfile.agents --build-arg BASE="$IMAGE@$DIGEST" \
             -t "$IMAGE:$v-agents" -t "$IMAGE:latest-agents" bundle

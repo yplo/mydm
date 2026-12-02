@@ -29,6 +29,7 @@ pub mod inventory;
 pub mod kept;
 pub mod kiosk_unlock;
 pub mod local;
+pub mod names;
 pub mod net;
 pub mod pe;
 pub mod plugins;

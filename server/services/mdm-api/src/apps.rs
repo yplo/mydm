@@ -533,7 +533,12 @@ pub fn desktop_meta(bytes: &[u8]) -> Result<DesktopMeta, String> {
         });
     }
     let info = mdm_pkginfo::inspect(bytes).map_err(|e| e.to_string())?;
-    let addon = info.package_name.as_deref() == Some("mdm-agent-desktop");
+    // Package names: mydm-agent and mydm-agent-desktop, before 2 Dec 2026 mdm-agent and
+    // mdm-agent-desktop (older releases stay uploadable).
+    let addon = matches!(
+        info.package_name.as_deref(),
+        Some("mydm-agent-desktop" | "mdm-agent-desktop")
+    );
     let package = match (info.format, addon) {
         ("msi", false) => "msi",
         ("deb", false) => "deb",
@@ -543,9 +548,9 @@ pub fn desktop_meta(bytes: &[u8]) -> Result<DesktopMeta, String> {
         (other, _) => return Err(format!("a {other} file is not an agent package")),
     };
     if let Some(name) = info.package_name.as_deref() {
-        if name != "mdm-agent" && !addon {
+        if !matches!(name, "mydm-agent" | "mdm-agent") && !addon {
             return Err(format!(
-                "the package is {name}, not mdm-agent or mdm-agent-desktop"
+                "the package is {name}, not mydm-agent or mydm-agent-desktop"
             ));
         }
     }
@@ -1097,6 +1102,17 @@ mod release_meta_tests {
         assert!(resolve_release(&q(Some("deb"), None, None), &addon).is_err());
         let agent = desktop_meta(&mdm_pkginfo::build::deb("mdm-agent", "0.4.0", "arm64")).unwrap();
         assert!(resolve_release(&q(Some("deb-desktop"), None, None), &agent).is_err());
+        // The names since 2 Dec 2026 (mydm-*) and before (mdm-*) are both agent packages.
+        let new = desktop_meta(&mdm_pkginfo::build::deb("mydm-agent", "0.4.0", "arm64")).unwrap();
+        assert_eq!(new.package, Some("deb"));
+        let new_addon = desktop_meta(&mdm_pkginfo::build::deb(
+            "mydm-agent-desktop",
+            "0.4.0",
+            "arm64",
+        ))
+        .unwrap();
+        assert_eq!(new_addon.package, Some("deb-desktop"));
+        assert!(desktop_meta(&mdm_pkginfo::build::deb("htop", "3.0", "amd64")).is_err());
         let rpm_addon = DesktopMeta {
             package: Some("rpm-desktop"),
             arch: Some("x86_64"),

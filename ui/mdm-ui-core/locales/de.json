@@ -121,7 +121,7 @@
   "Request not approved": "Anfrage nicht genehmigt",
   "Request not sent": "Anfrage nicht gesendet",
   "Request sent": "Anfrage gesendet",
-  "Run in a terminal: mdm-agent admin request --minutes {minutes} --reason \"…\"": "In einem Terminal ausführen: mdm-agent admin request --minutes {minutes} --reason \"…\"",
+  "Run in a terminal: mydm-agent admin request --minutes {minutes} --reason \"…\"": "In einem Terminal ausführen: mydm-agent admin request --minutes {minutes} --reason \"…\"",
   "Running the installer": "Installationsprogramm läuft",
   "Say why you need admin rights.": "Geben Sie an, warum Sie Admin-Rechte brauchen.",
   "Screen lock": "Bildschirmsperre",

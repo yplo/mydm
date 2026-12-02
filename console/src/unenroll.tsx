@@ -70,7 +70,7 @@ export function UnenrollPanel({ deviceId, platform, mdmSection, onDone, onCancel
           {settings === "keep" && (
             <Note>
               {t(
-                "Password rules, lockout, screen lock, firewall, registry, group policy, security policy, kernel parameters and compliance fixes stay. The MDM's update server, certificates, Wi-Fi profiles and admin rights grants are removed anyway. Nothing puts changed settings back after this; an administrator can undo the kept settings later with “mdm-agent restore-settings” (agent installed).",
+                "Password rules, lockout, screen lock, firewall, registry, group policy, security policy, kernel parameters and compliance fixes stay. The MDM's update server, certificates, Wi-Fi profiles and admin rights grants are removed anyway. Nothing puts changed settings back after this; an administrator can undo the kept settings later with “mydm-agent restore-settings” (agent installed).",
               )}
             </Note>
           )}

@@ -107,7 +107,7 @@ impl Client {
         let mut b = reqwest::Client::builder()
             .timeout(Duration::from_secs(60))
             .connect_timeout(Duration::from_secs(15))
-            .user_agent(format!("mdm-agent/{AGENT_VERSION}"));
+            .user_agent(format!("mydm-agent/{AGENT_VERSION}"));
         let mut bearer = bearer;
         if base.starts_with("https://") {
             let tls = tls.context("HTTPS needs the pinned root CA")?;

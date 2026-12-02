@@ -381,7 +381,7 @@ async fn linux_agent_end_to_end(pool: PgPool) {
     assert!(
         sys.ran()
             .last()
-            .is_some_and(|l| l.starts_with("systemd-run") && l.contains("dpkg --purge mdm-agent")),
+            .is_some_and(|l| l.starts_with("systemd-run") && l.contains("dpkg --purge mydm-agent")),
         "{:?}",
         sys.ran()
     );
@@ -1120,7 +1120,7 @@ async fn self_update_with_a_signed_release(pool: PgPool) {
     let dir = std::env::temp_dir().join(format!("mdm-agent-test-{}", uuid::Uuid::new_v4()));
     let store = Store::new(&dir);
     let sys = FakeSys::new(Platform::Linux);
-    sys.answer("dpkg-query", 0, "install ok installed");
+    sys.answer("dpkg-query", 0, "mydm-agent install ok installed");
     agent::enroll(
         &store,
         &sys,
@@ -1232,7 +1232,7 @@ async fn self_update_with_a_signed_release(pool: PgPool) {
         .unwrap();
     assert!(script.contains("dpkg -i"));
     assert_eq!(
-        std::fs::read(dir.join("update").join("mdm-agent-99.0.0.deb")).unwrap(),
+        std::fs::read(dir.join("update").join("mydm-agent-99.0.0.deb")).unwrap(),
         pkg
     );
     assert!(

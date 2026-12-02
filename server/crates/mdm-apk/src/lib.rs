@@ -728,8 +728,9 @@ mod real_apk {
     /// Parses the Android agent's own debug APK when it has been built (android/README.md).
     #[test]
     fn parses_agent_apk_if_built() {
-        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../android/app/build/outputs/apk/offline/debug/app-offline-debug.apk");
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../../android/app/build/outputs/apk/offline/debug/mydm-agent-offline-debug.apk",
+        );
         let Ok(f) = std::fs::File::open(&p) else {
             return;
         };

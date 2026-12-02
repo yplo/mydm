@@ -2,7 +2,7 @@
 
 `meta-mydm` puts the MyDM agent into images built with the Yocto Project (poky or any
 distribution on OpenEmbedded-Core). It reuses the Linux agent as it is: the same static (musl)
-`mdm-agent` binary the MDM ships to Debian, RHEL and SUSE devices, so an embedded device
+`mydm-agent` binary the MDM ships to Debian, RHEL and SUSE devices, so an embedded device
 enrolls, verifies signed policies and commands, and reports inventory exactly like a desktop.
 
 Layer compatibility: scarthgap (5.0 LTS) to wrynose (6.0 LTS). Machines: x86-64 and AArch64.
@@ -14,9 +14,9 @@ Tested: poky scarthgap (yocto-5.0.21) on `qemux86-64` with SysV init (see "Lab t
 yocto/
   meta-mydm/
     conf/layer.conf
-    recipes-mdm/mdm-agent/mdm-agent.bb        the agent, its service and provisioning
-    recipes-mdm/mdm-agent/files/              mdm-provision, mdm-agent.init (SysV),
-                                              mdm-agent.service, mdm-provision.service, agent.conf
+    recipes-mdm/mydm-agent/mydm-agent.bb      the agent, its service and provisioning
+    recipes-mdm/mydm-agent/files/            mdm-provision, mydm-agent.init (SysV),
+                                              mydm-agent.service, mdm-provision.service, agent.conf
     recipes-core/images/mydm-image-minimal.bb lab/reference image (core-image-minimal + agent)
   kas/mydm-qemux86-64.yml                     reference build (kas)
   kas/lab.yml                                 the dev PC's build limits
@@ -31,9 +31,9 @@ yocto/
    `local.conf` or your distro configuration:
 
    ```
-   IMAGE_INSTALL:append = " mdm-agent"
+   IMAGE_INSTALL:append = " mydm-agent"
    MDM_AGENT_VERSION = "0.3.1"
-   MDM_AGENT_SHA256 = "<sha256 of mdm-agent-0.3.1-<arch>>"
+   MDM_AGENT_SHA256 = "<sha256 of mydm-agent-0.3.1-<arch>>"
    # Where the binary is (default: agent/dist next to the layer), or fetch it:
    # MDM_AGENT_DIST = "/path/to/dist"
    # MDM_AGENT_URI = "https://files.example/mdm-agent-0.3.1-aarch64;downloadfilename=${MDM_AGENT_FILE}"
@@ -48,18 +48,18 @@ yocto/
 | --- | --- | --- |
 | `MDM_AGENT_VERSION` | `0.0.0` | Agent version (the package version and the binary's file name) |
 | `MDM_AGENT_SHA256` | (required) | SHA-256 of the binary; checked in `do_install` |
-| `MDM_AGENT_DIST` | `<layer>/../../agent/dist` | Directory with `mdm-agent-<version>-<arch>` |
+| `MDM_AGENT_DIST` | `<layer>/../../agent/dist` | Directory with `mydm-agent-<version>-<arch>` |
 | `MDM_AGENT_URI` | `file://${MDM_AGENT_FILE}` | Any fetcher URI instead (then also checked by the fetcher) |
 | `MDM_STATE_DIR` | `/var/lib/mdm` | Enrollment, device key, held policy. Must be writable and persistent; when it is elsewhere, `/var/lib/mdm` becomes a link to it |
-| `MDM_SERVER`, `MDM_CA_SHA256`, `MDM_ENROLL_TOKEN` | empty | Optional enrollment baked into the package `mdm-agent-enroll` (`/etc/mydm/enroll.conf`) |
+| `MDM_SERVER`, `MDM_CA_SHA256`, `MDM_ENROLL_TOKEN` | empty | Optional enrollment baked into the package `mydm-agent-enroll` (`/etc/mydm/enroll.conf`) |
 
-The init system follows `DISTRO_FEATURES`: systemd units (`mdm-agent.service`,
+The init system follows `DISTRO_FEATURES`: systemd units (`mydm-agent.service`,
 `mdm-provision.service`) or the SysV script `/etc/init.d/mdm-agent`, which needs only a POSIX
 shell (BusyBox is enough) and restarts the agent 30 s after a failure.
 
 ## Enrollment on the device
 
-Interactive: `mdm-agent enroll --server https://mdm.example:8443 --token <token> --ca-sha256 <hash>`
+Interactive: `mydm-agent enroll --server https://mdm.example:8443 --token <token> --ca-sha256 <hash>`
 (the console's **Enroll** page shows the values).
 
 Unattended, at boot, `mdm-provision` enrolls once from the first file it finds:
@@ -68,7 +68,7 @@ Unattended, at boot, `mdm-provision` enrolls once from the first file it finds:
 | --- | --- |
 | `<state dir>/enroll.conf` | Written by a factory or provisioning tool |
 | `/boot/mydm-enroll.conf`, `/boot/firmware/mydm-enroll.conf` | Copied onto the boot partition from any PC |
-| `/etc/mydm/enroll.conf` | Baked into the image (`mdm-agent-enroll`) |
+| `/etc/mydm/enroll.conf` | Baked into the image (`mydm-agent-enroll`) |
 
 ```
 server=https://mdm.example:8443

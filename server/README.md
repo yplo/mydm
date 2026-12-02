@@ -102,7 +102,7 @@ Access: `GET /me` (role, permissions and `preferences`: the person's console lan
 
 Expired device certificates (`src/recover.rs`, TLS listener only): the handshake proves the device holds the key, and `/device/v1/recover/renew` (within 180 days of expiry), `GET /device/v1/recover/commands` and `POST /device/v1/recover/acks` (pending unenroll and wipe only) accept a certificate this MDM issued that isn't revoked, for a device that isn't retired. CRLs: `GET /pki/crl/{ca_id}` (public, DER, valid 24 h, regenerated per request).
 
-Desktop agent packages: `POST /agent-releases/desktop[?package=deb|rpm|suse|static|msi|deb-desktop|rpm-desktop|suse-desktop&arch=x86_64|aarch64|i686&version=…]` (raw body; `i686` = 32-bit x86; `*-desktop` = the Linux desktop add-on `mdm-agent-desktop`) makes a package current. Package type, architecture and version are read from the file (MSI Property table and summary Template, .deb control, .rpm header, ELF header; version without epoch or package revision); given values are only checked against it and a mismatch is refused (400), as is a .deb or .rpm not named `mdm-agent` or `mdm-agent-desktop`. Only `suse` (an RPM flavour) and a static binary's version must be given. A signed `agent_release@1` is refused when its version isn't the one its packages were uploaded as (a `-lab…` suffix on the upload is allowed); `/mdm/install.sh` and `/mdm/install.ps1` are rendered with the SHA-256 of every current package, and the device service serves packages publicly at `/mdm/agent/{sha256}`.
+Desktop agent packages: `POST /agent-releases/desktop[?package=deb|rpm|suse|static|msi|deb-desktop|rpm-desktop|suse-desktop&arch=x86_64|aarch64|i686&version=…]` (raw body; `i686` = 32-bit x86; `*-desktop` = the Linux desktop add-on `mydm-agent-desktop`) makes a package current. Package type, architecture and version are read from the file (MSI Property table and summary Template, .deb control, .rpm header, ELF header; version without epoch or package revision); given values are only checked against it and a mismatch is refused (400), as is a .deb or .rpm not named `mydm-agent` or `mydm-agent-desktop`. Only `suse` (an RPM flavour) and a static binary's version must be given. A signed `agent_release@1` is refused when its version isn't the one its packages were uploaded as (a `-lab…` suffix on the upload is allowed); `/mdm/install.sh` and `/mdm/install.ps1` are rendered with the SHA-256 of every current package, and the device service serves packages publicly at `/mdm/agent/{sha256}`.
 
 Local accounts (`src/accounts.rs`): `POST /auth/login` then `/auth/login/verify` with TOTP, HOTP, a recovery code or a WebAuthn assertion (`src/webauthn.rs`; needs `MDM_CONSOLE_URL`); `GET|POST /users`, `PATCH|DELETE /users/{id}` (name, role, scope, security key; a role or scope change ends the account's sessions; delete keeps the row with `deleted_at`, renamed, so the username is free), `POST /users/import` (`dry_run`; new accounts get a generated first password, returned once), `POST /users/{id}/reset` (a new password or disabling also ends sessions); the last enabled Owner account can't be demoted, disabled or deleted (409); `GET|POST /me/factors`, `POST /me/factors/{id}/confirm`, `DELETE /me/factors/{id}`.
 
@@ -179,19 +179,19 @@ the install scripts), then sign and publish:
 
 ```sh
 mdm-keytool release-sign --key release-1.json --tenant <tenant uuid> --version 0.2.0 \
-  --package msi-x86_64=mdm-agent-0.2.0-x86_64.msi --package deb-x86_64=mdm-agent_0.2.0_amd64.deb \
-  --package deb-desktop-x86_64=mdm-agent-desktop_0.2.0_amd64.deb \
-  --package rpm-x86_64=mdm-agent-0.2.0-1.x86_64.rpm --package rpm-desktop-x86_64=mdm-agent-desktop-0.2.0-1.x86_64.rpm \
-  --package static-x86_64=mdm-agent-0.2.0-x86_64 \
+  --package msi-x86_64=mydm-agent-0.2.0-x86_64.msi --package deb-x86_64=mydm-agent_0.2.0_amd64.deb \
+  --package deb-desktop-x86_64=mydm-agent-desktop_0.2.0_amd64.deb \
+  --package rpm-x86_64=mydm-agent-0.2.0-1.x86_64.rpm --package rpm-desktop-x86_64=mydm-agent-desktop-0.2.0-1.x86_64.rpm \
+  --package static-x86_64=mydm-agent-0.2.0-x86_64 \
   --os msi-x86_64=windows:19045 --os deb-x86_64=ubuntu:22.04 --os deb-x86_64=debian:12 --out release.json
 curl … -d "{\"envelope\": $(cat release.json)}" $API/api/v1/agent-releases/signed
 ```
 
-Linux packages come in two parts: `mdm-agent` (headless) and the desktop add-on `mdm-agent-desktop` (tray, status window, autostart), keys `<deb|rpm|suse>-desktop-<arch>`. `release-sign` refuses a release that lists a deb, rpm or suse agent without its add-on (a desktop device updating from it would lose its tray); `--headless-only` overrides that for lab releases. Devices with the add-on (or with `/usr/bin/mdm-tray` from an older combined package) update both in one transaction.
+Linux packages come in two parts: `mydm-agent` (headless) and the desktop add-on `mydm-agent-desktop` (tray, status window, autostart), keys `<deb|rpm|suse>-desktop-<arch>`. `release-sign` refuses a release that lists a deb, rpm or suse agent without its add-on (a desktop device updating from it would lose its tray); `--headless-only` overrides that for lab releases. Devices with the add-on (or with `/usr/bin/mdm-tray` from an older combined package) update both in one transaction.
 
 `--os FLAVOUR=ID[:MIN[:MAX]]` limits a package to OS versions (Windows build numbers, os-release
 `VERSION_ID`); a device on an OS a release no longer lists stays on the newest release that does
-(its maximum agent version). Devices check hourly (`mdm-agent update` checks now), install through
+(its maximum agent version). Devices check hourly (`mydm-agent update` checks now), install through
 a script outside the service and roll back if the new agent hasn't synced within 10 minutes; a
 rolled-back version is reported (`agent_update_failed`) and never retried on that device.
 
@@ -228,7 +228,7 @@ curl -fsSL http://mdm.lan/mdm/install.sh -o /tmp/mdm-install.sh && echo "<sha256
 
 The scripts detect the distribution (deb, rpm, zypper, or a static binary on
 other systemd distributions) or the Windows edition and architecture, install
-the agent from the content store and run `mdm-agent enroll`. The agent passes
+the agent from the content store and run `mydm-agent enroll`. The agent passes
 what was detected as `detected` at enrollment; it is stored on the device.
 The agent and `/content/v1/agent/...` don't exist yet, so the scripts are the
 contract for them.

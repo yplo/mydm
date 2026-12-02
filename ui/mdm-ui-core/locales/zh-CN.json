@@ -121,7 +121,7 @@
   "Request not approved": "请求未获批准",
   "Request not sent": "请求未发送",
   "Request sent": "请求已发送",
-  "Run in a terminal: mdm-agent admin request --minutes {minutes} --reason \"…\"": "在终端中运行：mdm-agent admin request --minutes {minutes} --reason \"…\"",
+  "Run in a terminal: mydm-agent admin request --minutes {minutes} --reason \"…\"": "在终端中运行：mydm-agent admin request --minutes {minutes} --reason \"…\"",
   "Running the installer": "正在运行安装程序",
   "Say why you need admin rights.": "请说明你需要管理员权限的原因。",
   "Screen lock": "屏幕锁定",

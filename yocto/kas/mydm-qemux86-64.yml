@@ -1,5 +1,5 @@
 # Reference build: poky (scarthgap, the current LTS) for QEMU x86-64 with the MyDM agent.
-#   MDM_AGENT_VERSION=<v> MDM_AGENT_SHA256=<sha256 of agent/dist/mdm-agent-<v>-x86_64> \
+#   MDM_AGENT_VERSION=<v> MDM_AGENT_SHA256=<sha256 of agent/dist/mydm-agent-<v>-x86_64> \
 #     kas build yocto/kas/mydm-qemux86-64.yml
 # The lab run on the dev PC adds yocto/kas/lab.yml (build limits) and is scripted in
 # server/deploy/lab-yocto-test.sh. See yocto/README.md.

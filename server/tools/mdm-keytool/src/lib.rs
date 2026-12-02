@@ -11,7 +11,7 @@
 //! mdm-keytool manifest-sign --key root-1.json --in draft.json --out signed.json
 //! mdm-keytool release-key-new --version 1 --out release-1.json   # offline release key
 //! mdm-keytool release-sign --key release-1.json --tenant <uuid> --version 0.2.0 \
-//!     --package msi-x86_64=mdm-agent.msi --package deb-x86_64=mdm-agent.deb \
+//!     --package msi-x86_64=mydm-agent.msi --package deb-x86_64=mydm-agent.deb \
 //!     --os msi-x86_64=windows:19045 --os deb-x86_64=ubuntu:22.04 --out release.json
 //! ```
 //!
@@ -312,9 +312,18 @@ fn index_key_new(args: &[String]) -> Result<()> {
 }
 
 /// The package kind and architecture of a release file, from the names the build writes:
-/// `mdm-agent-<v>-<arch>.msi`, `mdm-agent_<v>_<debarch>.deb`, `mdm-agent-<v>-1.<arch>.rpm`,
-/// `mdm-agent-<v>-<arch>` (static). Anything else (the tray, checksums) is not an agent package.
+/// `mydm-agent-<v>-<arch>.msi`, `mydm-agent_<v>_<debarch>.deb`, `mydm-agent-<v>-1.<arch>.rpm`,
+/// `mydm-agent-<v>-<arch>` (static), and the same with `mdm-agent` (the names before 2 Dec 2026).
+/// Anything else (the tray, checksums) is not an agent package.
 fn flavour_of(name: &str, version: &str) -> Option<String> {
+    let renamed;
+    let name = match name.strip_prefix("mydm-agent") {
+        Some(rest) => {
+            renamed = format!("mdm-agent{rest}");
+            renamed.as_str()
+        }
+        None => name,
+    };
     let deb_arch = |a: &str| {
         match a {
             "amd64" => "x86_64",
@@ -519,6 +528,29 @@ mod tests {
             Some("static-x86_64")
         );
         assert_eq!(f("mdm-tray-0.5.0-x86_64"), None);
+        assert_eq!(f("mydm-tray-0.5.0-x86_64"), None);
+        assert_eq!(
+            f("mydm-agent-0.5.0-x86_64.msi").as_deref(),
+            Some("msi-x86_64")
+        );
+        assert_eq!(
+            f("mydm-agent_0.5.0_amd64.deb").as_deref(),
+            Some("deb-x86_64")
+        );
+        assert_eq!(
+            f("mydm-agent-0.5.0-1.aarch64.rpm").as_deref(),
+            Some("rpm-aarch64")
+        );
+        assert_eq!(f("mydm-agent-0.5.0-i686").as_deref(), Some("static-i686"));
+        assert_eq!(
+            f("mydm-agent-desktop_0.5.0_arm64.deb").as_deref(),
+            Some("deb-desktop-aarch64")
+        );
+        assert_eq!(
+            f("mydm-agent-desktop-0.5.0-1.x86_64.rpm").as_deref(),
+            Some("rpm-desktop-x86_64")
+        );
+        assert_eq!(f("mymdm-agent-0.5.0-x86_64.msi"), None);
         assert_eq!(f("mdm-agent-0.4.0-x86_64.msi"), None);
         assert_eq!(f("SHA256SUMS"), None);
         assert_eq!(

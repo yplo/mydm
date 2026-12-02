@@ -260,7 +260,7 @@ async fn bundled_packages_rollout_and_server_update(pool: PgPool) {
     let dir = std::env::temp_dir().join(format!("mdm-agent-test-{}", uuid::Uuid::new_v4()));
     let store = Store::new(&dir);
     let sys = FakeSys::new(Platform::Linux);
-    sys.answer("dpkg-query", 0, "install ok installed");
+    sys.answer("dpkg-query", 0, "mydm-agent install ok installed");
     agent::enroll(
         &store,
         &sys,
@@ -313,7 +313,7 @@ async fn bundled_packages_rollout_and_server_update(pool: PgPool) {
         Some("99.0.0")
     );
     assert_eq!(
-        std::fs::read(dir.join("update").join("mdm-agent-99.0.0.deb")).unwrap(),
+        std::fs::read(dir.join("update").join("mydm-agent-99.0.0.deb")).unwrap(),
         deb
     );
 
@@ -542,7 +542,7 @@ async fn trial_group_first_then_promotion(pool: PgPool) {
         let dir = std::env::temp_dir().join(format!("mdm-agent-test-{}", uuid::Uuid::new_v4()));
         let store = Store::new(&dir);
         let sys = FakeSys::new(Platform::Linux);
-        sys.answer("dpkg-query", 0, "install ok installed");
+        sys.answer("dpkg-query", 0, "mydm-agent install ok installed");
         agent::enroll(
             &store,
             &sys,

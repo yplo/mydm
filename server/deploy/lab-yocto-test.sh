@@ -30,7 +30,7 @@ case "$(uname -s)" in
     CACHE_IN=$(to_wsl "$CACHE") ;;
   *) w() { "$@"; }; ROOT_IN=$ROOT; CACHE=${YOCTO_CACHE:-$ROOT/../mydm-yocto-cache}; CACHE_IN=$CACHE ;;
 esac
-BIN="mdm-agent-$VERSION-x86_64"
+BIN="mydm-agent-$VERSION-x86_64"
 # kas runs bitbake as the user builder; 1000 owns the WSL mounts of the Windows drives.
 kas() {
   w nice -n 10 podman run --rm --user root --network host -v "$VOLUME:/work" -v "$CACHE_IN:/cache" \
@@ -72,7 +72,7 @@ cmd_status() { api "$API/devices/$dev/commands" | python3 -c "import sys,json; d
 cmd_show() { api "$API/devices/$dev/commands" | python3 -c "import sys,json; d=json.load(sys.stdin); d=d.get('items',d) if isinstance(d,dict) else d; print([x for x in d if x['type']=='$1'][:1])"; }
 cmd_wait() {
   for i in $(seq 1 20); do
-    dev_sh 'mdm-agent sync' >/dev/null 2>&1
+    dev_sh 'mydm-agent sync' >/dev/null 2>&1
     st=$(cmd_status "$1")
     [ "$st" = done ] && return 0
     [ "$st" = failed ] && return 1
@@ -97,11 +97,11 @@ test_run() {
   wait_ssh 120 || { echo "FAIL: no SSH into the guest"; w podman logs --tail 40 "$QEMU"; stop_qemu; exit 1; }
   echo "== guest: $(dev_sh '. /etc/os-release; echo $PRETTY_NAME; uname -m')"
   # A factory-fresh state (images booted by earlier runs without `snapshot` kept theirs).
-  dev_sh '/etc/init.d/mdm-agent stop >/dev/null; rm -rf /var/lib/mdm/* /etc/sysctl.d/90-mydm-* /var/log/mdm-agent.log; /etc/init.d/mdm-agent start >/dev/null; sleep 3'
+  dev_sh '/etc/init.d/mydm-agent stop >/dev/null; rm -rf /var/lib/mdm/* /etc/sysctl.d/90-mydm-* /var/log/mydm-agent.log; /etc/init.d/mydm-agent start >/dev/null; sleep 3'
 
   dev_sh 'cat /usr/lib/mdm/built-in' | grep -q build_system=yocto && ok "agent built into the image (marker)" || bad "no built-in marker"
-  dev_sh '/etc/init.d/mdm-agent status' | grep -q "is running" && ok "SysV init service running" || bad "service not running"
-  dev_sh 'grep -q "no enrollment file" /var/log/mdm-agent.log' && ok "provisioning waits without an enrollment file" || bad "provisioning log missing"
+  dev_sh '/etc/init.d/mydm-agent status' | grep -q "is running" && ok "SysV init service running" || bad "service not running"
+  dev_sh 'grep -q "no enrollment file" /var/log/mydm-agent.log' && ok "provisioning waits without an enrollment file" || bad "provisioning log missing"
 
   # Group, policy, one-time token for this run.
   gid=$(api "$API/device-groups" | json "next((g['id'] for g in d if g['name']=='Yocto lab'), '')")
@@ -116,17 +116,17 @@ test_run() {
 
   # Provisioning file in the state directory, then a service restart (starts mdm-provision).
   printf 'server=https://10.0.2.2:8443\ntoken=%s\nca_sha256=%s\n' "$token" "$PIN" | dev_sh 'umask 077; cat > /var/lib/mdm/enroll.conf'
-  dev_sh '/etc/init.d/mdm-agent restart' >/dev/null
+  dev_sh '/etc/init.d/mydm-agent restart' >/dev/null
   for i in $(seq 1 30); do dev_sh 'test -e /var/lib/mdm/provisioned' && break; sleep 3; done
-  dev_sh 'test -e /var/lib/mdm/provisioned && test -e /var/lib/mdm/state.json' && ok "enrolled from the provisioning file" || { bad "provisioning did not enroll"; dev_sh 'tail -20 /var/log/mdm-agent.log'; }
+  dev_sh 'test -e /var/lib/mdm/provisioned && test -e /var/lib/mdm/state.json' && ok "enrolled from the provisioning file" || { bad "provisioning did not enroll"; dev_sh 'tail -20 /var/log/mydm-agent.log'; }
   dev_sh 'test ! -e /var/lib/mdm/enroll.conf' && ok "enrollment file (token) deleted" || bad "enrollment file left behind"
-  dev=$(dev_sh 'mdm-agent status' | sed -n 's/^device: *//p' | tr -d '\r')
-  dev_sh 'mdm-agent status' | grep -q "login:        certificate" && ok "certificate login ($dev)" || bad "no device certificate"
+  dev=$(dev_sh 'mydm-agent status' | sed -n 's/^device: *//p' | tr -d '\r')
+  dev_sh 'mydm-agent status' | grep -q "login:        certificate" && ok "certificate login ($dev)" || bad "no device certificate"
 
-  dev_sh 'mdm-agent sync' >/dev/null 2>&1
+  dev_sh 'mydm-agent sync' >/dev/null 2>&1
   [ "$(dev_sh 'cat /proc/sys/kernel/kptr_restrict' | tr -d '\r')" = 2 ] && ok "linux.sysctl@1 applied" || bad "sysctl not applied"
   api "$API/devices/$dev/reports" | grep -q "linux.sysctl@1" && ok "compliance report received" || bad "no compliance report"
-  dev_sh 'echo 0 > /proc/sys/kernel/kptr_restrict; mdm-agent sync' >/dev/null 2>&1
+  dev_sh 'echo 0 > /proc/sys/kernel/kptr_restrict; mydm-agent sync' >/dev/null 2>&1
   [ "$(dev_sh 'cat /proc/sys/kernel/kptr_restrict' | tr -d '\r')" = 2 ] && ok "drift put back" || bad "drift not corrected"
 
   inv=$(api "$API/devices/$dev/inventory")
@@ -136,7 +136,7 @@ test_run() {
   else
     ok "older server: image section ignored, agent unaffected"
   fi
-  dev_sh 'mdm-agent update' 2>&1 | grep -qi "error" && bad "update check failed" || ok "no self-update on an image (flavour image-x86_64)"
+  dev_sh 'mydm-agent update' 2>&1 | grep -qi "error" && bad "update check failed" || ok "no self-update on an image (flavour image-x86_64)"
 
   api -d '{"type":"message","params":{"title":"Lab","body":"Hello from the Yocto lab run"}}' "$API/devices/$dev/commands" >/dev/null
   cmd_wait message && ok "message command" || bad "message command: $(cmd_status message)"
@@ -146,7 +146,7 @@ test_run() {
   cmd_wait reboot && ok "reboot acknowledged" || { bad "reboot command: $(cmd_show reboot)"; }
   for i in $(seq 1 45); do dev_sh true 2>/dev/null || break; sleep 4; done
   if wait_ssh 120; then
-    dev_sh '/etc/init.d/mdm-agent status' | grep -q "is running" && dev_sh 'mdm-agent sync' >/dev/null 2>&1 &&
+    dev_sh '/etc/init.d/mydm-agent status' | grep -q "is running" && dev_sh 'mydm-agent sync' >/dev/null 2>&1 &&
       ok "rebooted; service back and syncing" || bad "service not back after the reboot"
   else
     bad "guest did not come back after the reboot"
@@ -156,11 +156,11 @@ test_run() {
   api -d '{"type":"unenroll"}' "$API/devices/$dev/commands" >/dev/null
   cmd_wait unenroll || bad "unenroll command: $(cmd_status unenroll)"
   sleep 3
-  dev_sh 'test ! -e /var/lib/mdm/state.json && test -x /usr/bin/mdm-agent && test -e /var/lib/mdm/provisioned' &&
+  dev_sh 'test ! -e /var/lib/mdm/state.json && test -x /usr/bin/mydm-agent && test -e /var/lib/mdm/provisioned' &&
     ok "unenrolled; agent kept in the image" || bad "unenroll state"
   [ "$(dev_sh 'cat /proc/sys/kernel/kptr_restrict' | tr -d '\r')" != 2 ] && ok "sysctl undone on unenroll" || bad "sysctl left after unenroll"
-  dev_sh '/etc/init.d/mdm-agent restart >/dev/null; sleep 5; grep -c "already provisioned" /var/log/mdm-agent.log' | grep -q '^[1-9]' &&
-    dev_sh 'mdm-agent status' | grep -q "not enrolled" && ok "no automatic re-enrollment after unenroll" || bad "re-enrollment check"
+  dev_sh '/etc/init.d/mydm-agent restart >/dev/null; sleep 5; grep -c "already provisioned" /var/log/mydm-agent.log' | grep -q '^[1-9]' &&
+    dev_sh 'mydm-agent status' | grep -q "not enrolled" && ok "no automatic re-enrollment after unenroll" || bad "re-enrollment check"
 
   api -X DELETE "$API/enrollment-tokens/$tok_id" >/dev/null
   dev_sh 'poweroff' >/dev/null 2>&1

@@ -960,7 +960,10 @@ async fn agent_exe(
         .ok_or(ApiError::NotFound)?;
     let exe = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
         let msi = std::fs::read(path)?;
-        Ok(mdm_pkginfo::msi_file(&msi, "mdm-agent.exe")?)
+        // mydm-agent.exe since 2 Dec 2026, mdm-agent.exe in older MSIs (AGENTS.md "Names on
+        // devices"); Windows PE keeps calling it mdm-agent.exe either way.
+        Ok(mdm_pkginfo::msi_file(&msi, "mydm-agent.exe")
+            .or_else(|_| mdm_pkginfo::msi_file(&msi, "mdm-agent.exe"))?)
     })
     .await
     .map_err(|e| ApiError::Internal(e.into()))?

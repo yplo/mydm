@@ -121,7 +121,7 @@
   "Request not approved": "リクエストは承認されませんでした",
   "Request not sent": "リクエストは送信されませんでした",
   "Request sent": "リクエストを送信しました",
-  "Run in a terminal: mdm-agent admin request --minutes {minutes} --reason \"…\"": "ターミナルで実行: mdm-agent admin request --minutes {minutes} --reason \"…\"",
+  "Run in a terminal: mydm-agent admin request --minutes {minutes} --reason \"…\"": "ターミナルで実行: mydm-agent admin request --minutes {minutes} --reason \"…\"",
   "Running the installer": "インストーラーを実行しています",
   "Say why you need admin rights.": "管理者権限が必要な理由を入力してください。",
   "Screen lock": "画面ロック",

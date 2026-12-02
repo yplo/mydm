@@ -8,14 +8,15 @@ LICENSE = "LGPL-2.1-only"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/LGPL-2.1-only;md5=1a6d268fd218675ffea8be556788b780"
 
 # ---- Which agent goes into the image (yocto/README.md) ----
-# The static binary from `sh agent/packaging/build.sh linux` (agent/dist/mdm-agent-<version>-<arch>),
+# The static binary from `sh agent/packaging/build.sh linux` (agent/dist/mydm-agent-<version>-<arch>; mdm-agent-<version>-<arch> before 2 Dec 2026, set
+# MDM_AGENT_FILE for those),
 # the package the MDM lists as flavour static-<arch>. Its SHA-256 is required and checked.
 MDM_AGENT_VERSION ??= "0.0.0"
 MDM_AGENT_SHA256 ??= ""
 MDM_AGENT_ARCH = "${TARGET_ARCH}"
 MDM_AGENT_DIST ??= "${MYDM_LAYERDIR}/../../agent/dist"
-MDM_AGENT_FILE ??= "mdm-agent-${MDM_AGENT_VERSION}-${MDM_AGENT_ARCH}"
-# Or fetch it, e.g. "https://files.example/mdm-agent-0.3.1-x86_64;downloadfilename=${MDM_AGENT_FILE}".
+MDM_AGENT_FILE ??= "mydm-agent-${MDM_AGENT_VERSION}-${MDM_AGENT_ARCH}"
+# Or fetch it, e.g. "https://files.example/mydm-agent-0.3.1-x86_64;downloadfilename=${MDM_AGENT_FILE}".
 MDM_AGENT_URI ??= "file://${MDM_AGENT_FILE}"
 
 # ---- Device settings ----
@@ -33,8 +34,8 @@ PV = "${MDM_AGENT_VERSION}"
 FILESEXTRAPATHS:prepend = "${MDM_AGENT_DIST}:"
 SRC_URI = "${MDM_AGENT_URI} \
            file://mdm-provision \
-           file://mdm-agent.init \
-           file://mdm-agent.service \
+           file://mydm-agent.init \
+           file://mydm-agent.service \
            file://mdm-provision.service \
            file://agent.conf \
 "
@@ -48,9 +49,9 @@ COMPATIBLE_HOST = "(x86_64|aarch64).*-linux.*"
 
 inherit update-rc.d systemd
 
-INITSCRIPT_NAME = "mdm-agent"
+INITSCRIPT_NAME = "mydm-agent"
 INITSCRIPT_PARAMS = "defaults 95 05"
-SYSTEMD_SERVICE:${PN} = "mdm-agent.service mdm-provision.service"
+SYSTEMD_SERVICE:${PN} = "mydm-agent.service mdm-provision.service"
 
 do_configure[noexec] = "1"
 do_compile[noexec] = "1"
@@ -62,7 +63,9 @@ do_install() {
     echo "${MDM_AGENT_SHA256}  $bin" | sha256sum -c - >/dev/null || \
         bbfatal "${MDM_AGENT_FILE} does not match MDM_AGENT_SHA256"
 
-    install -D -m 0755 "$bin" ${D}${bindir}/mdm-agent
+    install -D -m 0755 "$bin" ${D}${bindir}/mydm-agent
+    # The name up to 2 Dec 2026, for scripts and habits (AGENTS.md "Names on devices").
+    ln -s mydm-agent ${D}${bindir}/mdm-agent
     install -D -m 0755 ${MDM_UNPACK}/mdm-provision ${D}${sbindir}/mdm-provision
     install -d -m 0755 ${D}${sysconfdir}/mydm
     sed -e 's#@STATE_DIR@#${MDM_STATE_DIR}#' ${MDM_UNPACK}/agent.conf > ${D}${sysconfdir}/mydm/agent.conf
@@ -72,7 +75,7 @@ do_install() {
     # updates it), no self-removal on unenroll, and the `image` inventory section.
     install -d -m 0755 ${D}${nonarch_libdir}/mdm
     {
-        echo "# Written by meta-mydm (mdm-agent recipe); read by mdm-agent."
+        echo "# Written by meta-mydm (mydm-agent recipe); read by mydm-agent."
         echo "build_system=yocto"
         echo "machine=${MACHINE}"
         echo "distro_id=${DISTRO}"
@@ -80,7 +83,7 @@ do_install() {
         echo "state_dir=${MDM_STATE_DIR}"
     } > ${D}${nonarch_libdir}/mdm/built-in
 
-    # `mdm-agent status` and the other commands use /var/lib/mdm unless told otherwise:
+    # `mydm-agent status` and the other commands use /var/lib/mdm unless told otherwise:
     # point it at the state directory when that is somewhere else.
     if [ "${MDM_STATE_DIR}" != "${localstatedir}/lib/mdm" ]; then
         install -d ${D}${localstatedir}/lib
@@ -90,11 +93,11 @@ do_install() {
     fi
 
     if ${@bb.utils.contains('DISTRO_FEATURES', 'systemd', 'true', 'false', d)}; then
-        install -D -m 0644 ${MDM_UNPACK}/mdm-agent.service ${D}${systemd_system_unitdir}/mdm-agent.service
+        install -D -m 0644 ${MDM_UNPACK}/mydm-agent.service ${D}${systemd_system_unitdir}/mydm-agent.service
         install -D -m 0644 ${MDM_UNPACK}/mdm-provision.service ${D}${systemd_system_unitdir}/mdm-provision.service
     fi
     if ${@bb.utils.contains('DISTRO_FEATURES', 'sysvinit', 'true', 'false', d)}; then
-        install -D -m 0755 ${MDM_UNPACK}/mdm-agent.init ${D}${sysconfdir}/init.d/mdm-agent
+        install -D -m 0755 ${MDM_UNPACK}/mydm-agent.init ${D}${sysconfdir}/init.d/mydm-agent
     fi
 
     if [ -n "${MDM_SERVER}" ]; then
@@ -107,6 +110,14 @@ do_install() {
         chmod 0600 ${D}${sysconfdir}/mydm/enroll.conf
     fi
 }
+
+# The recipe and its packages were mdm-agent and mdm-agent-enroll up to 2 Dec 2026.
+RPROVIDES:${PN} += "mdm-agent"
+RREPLACES:${PN} += "mdm-agent"
+RCONFLICTS:${PN} += "mdm-agent"
+RPROVIDES:${PN}-enroll += "mdm-agent-enroll"
+RREPLACES:${PN}-enroll += "mdm-agent-enroll"
+RCONFLICTS:${PN}-enroll += "mdm-agent-enroll"
 
 PACKAGES =+ "${PN}-enroll"
 FILES:${PN}-enroll = "${sysconfdir}/mydm/enroll.conf"

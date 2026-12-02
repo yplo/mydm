@@ -9,6 +9,25 @@ publishing").
 
 On `main` after 26.12.2; no new migrations so far.
 
+- **The agent is now `mydm-agent`** (packages, files and services had the generic `mdm` name).
+  Windows: `C:\Program Files\MyDM\mydm-agent.exe`, `mydm-tray.exe`, `mydm-credprov.dll` (service
+  still `MyDMAgent`, same MSI product). Linux: packages `mydm-agent` and `mydm-agent-desktop`,
+  `/usr/bin/mydm-agent` (`/usr/bin/mdm-agent` stays as a link), `mydm-agent.service`, tray
+  `mydm-tray`. Release files `mydm-agent-<version>-…`; the Yocto recipe `mydm-agent`; the Android
+  APK file `mydm-agent-<flavour>-<type>.apk`. Enrollment, state (`/var/lib/mdm`,
+  `C:\ProgramData\MDM`) and the server are unchanged.
+  - **Runs by itself:** approving the release on **Updates** moves agents over: the MSI upgrades in
+    place, the .deb/.rpm replace `mdm-agent`, the old unit is stopped and removed, and a rollback
+    still hands the device back to the older agent. Install scripts, manual agent uploads and
+    `mdmctl keytool index-make` take both names.
+  - **By hand:** scripts, monitoring checks and allow lists outside MyDM that name `mdm-agent`,
+    `mdm-agent.service`, `mdm-tray.exe` or `mdm-credprov.dll`; static Linux installs (no .deb or
+    .rpm) keep the old names until the one-line install is run again; Yocto images change at their
+    next build; Linux devices whose upgrade rolled back need the one-line install once the release
+    is fixed.
+  - **Rolling back:** as for any agent release (halt it on **Updates**; a device that fails the
+    health check returns to its older agent by itself).
+  - Details per platform: [Windows and Linux guide](WINDOWS-LINUX.md#upgrading-from-v26122-or-older-agent-renamed-to-mydm-agent).
 - New setting type `linux.apk_package@1` (Alpine packages from Alpine feeds). Older agents report
   it as not supported.
 - Feed presets for EPEL, Fedora and Alpine with their publishers' signing keys pinned; yum/dnf

@@ -329,7 +329,7 @@ fn open(addr: &str, check_server: bool, _timeout: std::time::Duration) -> Result
     let mut tries = 0;
     let f = loop {
         // SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION: whoever serves the pipe may learn who
-        // we are but can't act as us (or as an admin running `mdm-tray --print` elevated), even
+        // we are but can't act as us (or as an admin running `mydm-tray --print` elevated), even
         // before the session check below runs.
         use std::os::windows::fs::OpenOptionsExt;
         match std::fs::OpenOptions::new()

@@ -76,7 +76,7 @@ try:
     time.sleep(3)
     subprocess.run(["scp", "-q"] + OPTS + [deb, f"lab@{ip}:/tmp/mdm-kiosk.deb"], check=True)
     vm("rm -rf /tmp/x && dpkg-deb -x /tmp/mdm-kiosk.deb /tmp/x && mkdir -p /opt/mdm-kiosk "
-       "&& install -m 0755 /tmp/x/usr/bin/mdm-agent /opt/mdm-kiosk/mdm-agent")
+       "&& install -m 0755 /tmp/x/usr/bin/mydm-agent /opt/mdm-kiosk/mdm-agent")
     vm(f"/opt/mdm-kiosk/mdm-agent --dir {DIR} enroll --server https://127.0.0.1:18643 --token {token} --ca-sha256 {ca}")
     gid = open(os.path.join(lab, "group-kiosk-linux.txt")).read().strip()
     devs = api(f"/devices?device_group_id={gid}")["items"]

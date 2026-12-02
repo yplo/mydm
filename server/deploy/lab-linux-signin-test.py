@@ -74,7 +74,7 @@ try:
     time.sleep(3)
     subprocess.run(["scp", "-q"] + OPTS + [deb, f"lab@{ip}:/tmp/mdm-signin.deb"], check=True)
     vm("rm -rf /tmp/x && dpkg-deb -x /tmp/mdm-signin.deb /tmp/x && mkdir -p /opt/mdm-signin "
-       "&& install -m 0755 /tmp/x/usr/bin/mdm-agent /opt/mdm-signin/mdm-agent "
+       "&& install -m 0755 /tmp/x/usr/bin/mydm-agent /opt/mdm-signin/mdm-agent "
        "&& install -m 0644 /tmp/x/usr/lib/x86_64-linux-gnu/security/pam_mydm.so /usr/lib/x86_64-linux-gnu/security/pam_mydm.so")
     out = vm(f"/opt/mdm-signin/mdm-agent --dir {DIR} enroll --server https://127.0.0.1:18643 --token {token} --ca-sha256 {ca}")
     devs = [d for d in api("/devices")["items"] if d["platform"] == "linux"]

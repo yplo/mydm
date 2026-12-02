@@ -817,6 +817,8 @@ pub fn refuse_block_rule(rule: &Rule) -> Option<&'static str> {
         "shadow-utils",
         "passwd",
         "openssh-server",
+        "mydm-agent",
+        "mydm-agent-desktop",
         "mdm-agent",
         "mdm-agent-desktop",
         "kmod",
@@ -854,6 +856,7 @@ pub fn refuse_block_rule(rule: &Rule) -> Option<&'static str> {
         RuleKind::Package => {
             let p = lc(&rule.package);
             if LINUX_CORE.contains(&p.as_str())
+                || p.starts_with("mydm-agent")
                 || p.starts_with("mdm-agent")
                 || p.starts_with("linux-image")
             {
@@ -2010,6 +2013,7 @@ mod tests {
         );
         assert!(refuse_block_rule(&Rule::package("systemd", None)).is_some());
         assert!(refuse_block_rule(&Rule::package("mdm-agent-desktop", None)).is_some());
+        assert!(refuse_block_rule(&Rule::package("mydm-agent", None)).is_some());
         assert!(refuse_block_rule(&Rule::package("teamviewer", None)).is_none());
         assert!(
             refuse_block_rule(&Rule::android("com.android.systemui", &"a".repeat(64))).is_some()

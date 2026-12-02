@@ -42,7 +42,7 @@ codes; generate a fresh one per batch.
 On a device or emulator without accounts:
 
 ```sh
-adb -s <serial> install app-offline-debug.apk
+adb -s <serial> install mydm-agent-offline-debug.apk
 adb -s <serial> shell dpm set-device-owner net.yplo.mydm.agent/.AdminReceiver
 adb -s <serial> shell am start -n net.yplo.mydm.agent/.provisioning.AdbEnrollActivity \
     --es server_url https://<server>:8443 --es enroll_token <token> --es ca_sha256 <root sha256>

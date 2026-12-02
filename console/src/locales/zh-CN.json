@@ -1238,7 +1238,7 @@
   "Passive": "被动",
   "Password": "密码",
   "Password removed.": "已删除密码。",
-  "Password rules, lockout, screen lock, firewall, registry, group policy, security policy, kernel parameters and compliance fixes stay. The MDM's update server, certificates, Wi-Fi profiles and admin rights grants are removed anyway. Nothing puts changed settings back after this; an administrator can undo the kept settings later with “mdm-agent restore-settings” (agent installed).": "密码规则、锁定、屏幕锁定、防火墙、注册表、组策略、安全策略、内核参数和合规修复将保留。MDM 的更新服务器、证书、Wi-Fi 配置文件和管理员权限授予仍会被移除。此后不会再恢复被更改的设置；管理员以后可以用“mdm-agent restore-settings”撤销保留的设置（需已安装代理）。",
+  "Password rules, lockout, screen lock, firewall, registry, group policy, security policy, kernel parameters and compliance fixes stay. The MDM's update server, certificates, Wi-Fi profiles and admin rights grants are removed anyway. Nothing puts changed settings back after this; an administrator can undo the kept settings later with “mydm-agent restore-settings” (agent installed).": "密码规则、锁定、屏幕锁定、防火墙、注册表、组策略、安全策略、内核参数和合规修复将保留。MDM 的更新服务器、证书、Wi-Fi 配置文件和管理员权限授予仍会被移除。此后不会再恢复被更改的设置；管理员以后可以用“mydm-agent restore-settings”撤销保留的设置（需已安装代理）。",
   "Password set.": "已设置密码。",
   "Path {path}": "路径 {path}",
   "Pattern": "模式",

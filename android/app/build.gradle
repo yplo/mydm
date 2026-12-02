@@ -2,6 +2,11 @@ plugins {
     id "com.android.application"
 }
 
+// APK file names mydm-agent-<flavour>-<build type>.apk (AGENTS.md "Names on devices").
+base {
+    archivesName = "mydm-agent"
+}
+
 android {
     namespace "net.yplo.mydm.agent"
     compileSdk 35

@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 #[derive(Parser)]
 #[command(
-    name = "mdm-agent",
+    name = "mydm-agent",
     version = mdm_agent::net::AGENT_VERSION,
     about = "MyDM agent for Windows and Linux"
 )]
@@ -134,7 +134,7 @@ enum AdminCmd {
     List,
 }
 
-/// `mdm-agent admin sudo -- <command>`: sudo at once when the rights are there; otherwise ask,
+/// `mydm-agent admin sudo -- <command>`: sudo at once when the rights are there; otherwise ask,
 /// wait, and run it with sudo if approved in time, or queue it with the request.
 /// The real sudo (never a wrapper earlier on the PATH), replacing this process.
 fn exec_real_sudo(command: &[String]) -> Result<()> {
@@ -205,7 +205,7 @@ fn admin_sudo(
             if let Some(q) = a.current.as_ref().and_then(|r| r.command.as_ref()) {
                 println!(
                     "Queued: `{}` runs as root once your request is approved. The tray app tells \
-                     you when it has run; `mdm-agent admin status` shows its result.",
+                     you when it has run; `mydm-agent admin status` shows its result.",
                     mdm_core::admin_access::display_argv(&q.argv)
                 );
             }
@@ -243,7 +243,7 @@ fn wait_for_decision(
     if waiting(&a) {
         eprintln!(
             "No answer yet: your request stays queued. When it is approved you get the rights \
-             automatically (the tray app tells you); `mdm-agent admin status` shows where it is."
+             automatically (the tray app tells you); `mydm-agent admin status` shows where it is."
         );
     }
     Ok(a)
@@ -350,7 +350,7 @@ fn main() -> ExitCode {
         return match mdm_agent::service::run_as_service() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("mdm-agent: {e:#}");
+                eprintln!("mydm-agent: {e:#}");
                 ExitCode::FAILURE
             }
         };
@@ -359,7 +359,7 @@ fn main() -> ExitCode {
     match rt.block_on(main_inner()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("mdm-agent: {e:#}");
+            eprintln!("mydm-agent: {e:#}");
             ExitCode::FAILURE
         }
     }
@@ -588,7 +588,7 @@ async fn main_inner() -> Result<()> {
                 if let Ok(Some(f)) = mdm_agent::kept::load(&store.dir) {
                     let n: usize = f.generations.iter().map(|g| g.records.len()).sum();
                     println!(
-                        "{n} security setting(s) kept from an earlier unenroll; `mdm-agent restore-settings` undoes them"
+                        "{n} security setting(s) kept from an earlier unenroll; `mydm-agent restore-settings` undoes them"
                     );
                 }
             }

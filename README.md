@@ -111,7 +111,7 @@ Signed self-update of the Windows and Linux agent with automatic rollback when t
 
 #### Unenroll keeping the hardening
 
-Harden a machine through the MDM, unenroll it to run offline and keep the hardening, then undo it later with `mdm-agent restore-settings`; the default unenroll still removes every setting.
+Harden a machine through the MDM, unenroll it to run offline and keep the hardening, then undo it later with `mydm-agent restore-settings`; the default unenroll still removes every setting.
 
 #### Sign in with a MyDM account
 

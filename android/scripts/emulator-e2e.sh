@@ -11,7 +11,7 @@ set -eu
 SERIAL=${SERIAL:-emulator-5554}
 API=${API:-http://127.0.0.1:8080}
 DEVICE_URL_FROM_EMULATOR=${DEVICE_URL_FROM_EMULATOR:-http://10.0.2.2:8081}
-APK=${APK:-android/app/build/outputs/apk/offline/debug/app-offline-debug.apk}
+APK=${APK:-android/app/build/outputs/apk/offline/debug/mydm-agent-offline-debug.apk}
 TESTAPP=${TESTAPP:-android/testapp/build/outputs/apk/debug/testapp-debug.apk}
 ADB=${ADB:-adb}
 : "${ADMIN:?set ADMIN to an admin token}"

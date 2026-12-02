@@ -28,13 +28,13 @@ release() {
     --package "msi-x86_64=$DIST/mdm-agent-$1-x86_64.msi" --os msi-x86_64=windows:19045 --out "$ROOT/.lab/release-win-$1.json" 2>/dev/null
   printf '{"envelope":%s}' "$(cat "$ROOT/.lab/release-win-$1.json")" | api -o /dev/null -w '%{http_code}' -d @- "$API/agent-releases/signed"
 }
-A='& "C:\Program Files\MyDM\mdm-agent.exe"'
+A='& "C:\Program Files\MyDM\mydm-agent.exe"'
 version() { vm "$A --version" 2>/dev/null | awk '{print $2}' | tr -d '\r'; }
 wait_version() { for i in $(seq 1 $(($2 / 10))); do [ "$(version)" = "$1" ] && return 0; sleep 10; done; return 1; }
 
 # Start from BASE: its exe is put in place by hand (the agent on the VM may predate self-update).
 scp -q -i "$ROOT/.lab/vm_ed25519" -o BatchMode=yes "$DIST/mdm-agent-$BASE-x86_64.exe" "lab@$ip:C:/Users/lab/mdm-agent-base.exe"
-vm 'Stop-Service MyDMAgent; Get-Process mdm-agent -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2; Copy-Item C:\Users\lab\mdm-agent-base.exe "C:\Program Files\MyDM\mdm-agent.exe" -Force; Remove-Item C:\ProgramData\MDM\update -Recurse -Force -ErrorAction SilentlyContinue; Start-Service MyDMAgent' >/dev/null 2>&1
+vm 'Stop-Service MyDMAgent; Get-Process mydm-agent, mdm-agent -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2; Copy-Item C:\Users\lab\mdm-agent-base.exe "C:\Program Files\MyDM\mydm-agent.exe" -Force; Remove-Item C:\ProgramData\MDM\update -Recurse -Force -ErrorAction SilentlyContinue; Start-Service MyDMAgent' >/dev/null 2>&1
 [ "$(version)" = "$BASE" ] && ok "running $BASE" || bad "base agent not in place ($(version))"
 
 upload "$GOOD" >/dev/null

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "mdm:setting/desktop.temporary_admin@1",
   "title": "Temporary admin rights (Windows and Linux)",
-  "description": "Signed-in users can ask for local administrator rights for a limited time, from the MyDM tray app or with `mdm-agent admin request`. An admin approves or denies the request in the console (Admin rights page), or the accounts and groups listed here get the rights at once. The agent adds the account to the local Administrators group (Linux: a sudo rule for the account) and takes it out again when the time runs out, also when the device is offline. Every request, decision, grant and removal is in the audit log.",
+  "description": "Signed-in users can ask for local administrator rights for a limited time, from the MyDM tray app or with `mydm-agent admin request`. An admin approves or denies the request in the console (Admin rights page), or the accounts and groups listed here get the rights at once. The agent adds the account to the local Administrators group (Linux: a sudo rule for the account) and takes it out again when the time runs out, also when the device is offline. Every request, decision, grant and removal is in the audit log.",
   "x-category": "Security",
   "x-platforms": [
     "windows",
@@ -47,13 +47,13 @@
     "queued_commands": {
       "type": "boolean",
       "title": "Linux: run a queued command when approved",
-      "description": "With `mdm-agent admin sudo -- <command>`, a user whose request isn't approved within a minute can leave the command with the request. Approvers see it; once approved it runs as root, once, without a shell. Only programs owned by root that the user can't change.",
+      "description": "With `mydm-agent admin sudo -- <command>`, a user whose request isn't approved within a minute can leave the command with the request. Approvers see it; once approved it runs as root, once, without a shell. Only programs owned by root that the user can't change.",
       "default": true
     },
     "sudo_wrapper": {
       "type": "boolean",
       "title": "Linux: plain sudo asks for rights",
-      "description": "Adds a sudo in /usr/local/bin (before /usr/bin on the default path): for a user without rights, `sudo <command>` asks for them like `mdm-agent admin sudo`, otherwise it hands over to the real /usr/bin/sudo unchanged. Options such as `sudo -i`, scripts that call /usr/bin/sudo directly and other paths are not affected. Refused if another program already sits at /usr/local/bin/sudo.",
+      "description": "Adds a sudo in /usr/local/bin (before /usr/bin on the default path): for a user without rights, `sudo <command>` asks for them like `mydm-agent admin sudo`, otherwise it hands over to the real /usr/bin/sudo unchanged. Options such as `sudo -i`, scripts that call /usr/bin/sudo directly and other paths are not affected. Refused if another program already sits at /usr/local/bin/sudo.",
       "default": false
     },
     "uac_tile": {

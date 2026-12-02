@@ -83,7 +83,7 @@ def wait_boot(minutes=8):
 
 def service_round():
     """A round by the agent service itself (SYSTEM, which Assigned Access needs): restart it."""
-    vm("Stop-ScheduledTask MyDMKiosk; Get-Process mdm-agent -ErrorAction SilentlyContinue | "
+    vm("Stop-ScheduledTask MyDMKiosk; Get-Process mydm-agent, mdm-agent -ErrorAction SilentlyContinue | "
        "Where-Object { $_.Path -like '*MDM-kiosk*' } | Stop-Process -Force; Start-ScheduledTask MyDMKiosk")
     time.sleep(45)
 

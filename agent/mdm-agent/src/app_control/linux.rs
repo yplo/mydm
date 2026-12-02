@@ -384,7 +384,11 @@ const OWN_PREFIXES: &[&str] = &[
     "/opt/mydm/",
     "/usr/lib/mydm/",
 ];
+// New names first, then the names before 2 Dec 2026 (crate::names).
 const OWN_FILES: &[&str] = &[
+    "/usr/bin/mydm-agent",
+    "/usr/bin/mydm-tray",
+    "/usr/local/bin/mydm-agent",
     "/usr/bin/mdm-agent",
     "/usr/bin/mdm-tray",
     "/usr/sbin/mdm-agent",
@@ -614,7 +618,7 @@ impl Resolver {
         }
         if p.package
             .as_deref()
-            .is_some_and(|x| x.starts_with("mdm-agent"))
+            .is_some_and(|x| x.starts_with("mydm-agent") || x.starts_with("mdm-agent"))
             && p.package_verified
         {
             p.mydm = true;

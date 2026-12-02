@@ -7,7 +7,8 @@
 #   aarch64       llvm-mingw (aarch64-pc-windows-gnullvm): Debian has no arm64 MinGW. The
 #                 toolchain archive is pinned by version and SHA-256 below.
 # MinGW builds can't delay-load pdh.dll, so network installs (WinPE) need an MSVC-built agent.
-# Output: dist/mdm-agent-<version>-<arch>.msi, dist/win-<arch>/mdm-agent.exe and mdm-tray.exe.
+# Output: dist/mydm-agent-<version>-<arch>.msi, dist/win-<arch>/mdm-agent.exe and mdm-tray.exe
+# (cargo's names; the MSI installs them as mydm-agent.exe and mydm-tray.exe).
 set -eu
 SRC=${SRC:-/src}
 OUT=${OUT:-$SRC/agent/dist}

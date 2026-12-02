@@ -143,7 +143,7 @@ The tray runs as the user and needs no admin rights; it only reads the agent's s
 socket and can ask for a sync or for an app you offer, never change a setting or see a password. Control it with the
 `mdm.agent_ui@1` setting: `show_sync_button` hides **Sync now**, `show_settings: off` hides the
 settings list, and `support_contact` adds your help desk's phone number or address to the menu.
-On a server without a desktop, `mdm-tray --print` (or `mdm-agent status`) shows the same in a
+On a server without a desktop, `mydm-tray --print` (or `mydm-agent status`) shows the same in a
 terminal.
 
 ### Temporary admin rights
@@ -188,7 +188,7 @@ in the prompt.
 
 ![While the rights last, the tile starts the program at once](images/windows-uac-ask-it-granted.png)
 
-**Linux: sudo on demand.** `mdm-agent admin sudo -- apt install htop` runs the command with sudo
+**Linux: sudo on demand.** `mydm-agent admin sudo -- apt install htop` runs the command with sudo
 straight away when you have the rights. Otherwise it asks, waits up to a minute, and runs it if IT
 approves. If not, the command is queued with your request: IT sees it, and once approved it runs
 once as root (its output is kept in `/var/log/mdm/` and shown to IT). Only programs that are part of
@@ -196,9 +196,9 @@ the system (owned by root) can be queued this way. If your IT department turned 
 asks for rights**, typing `sudo <command>` does the same by itself; `sudo -i` and other options,
 and scripts that call `/usr/bin/sudo` directly, behave as usual.
 
-In a terminal: `mdm-agent admin status`, `mdm-agent admin request --minutes 30 --reason "install
-the printer driver"`, `mdm-agent admin end`. Administrators see every request on the device with
-`mdm-agent admin list`. The rights end by themselves when the time is up; programs you started as
+In a terminal: `mydm-agent admin status`, `mydm-agent admin request --minutes 30 --reason "install
+the printer driver"`, `mydm-agent admin end`. Administrators see every request on the device with
+`mydm-agent admin list`. The rights end by themselves when the time is up; programs you started as
 administrator keep running until you close them.
 
 ## Signing in with a MyDM account
@@ -436,7 +436,7 @@ manager.
 Remote actions on the device page: sync, message (`wall` on Linux, a pop-up on Windows), lock,
 restart (after one minute), unlock account (clears a lockout after too many failed sign-ins) and
 unenroll. Wipe isn't available on desktops.
-`mdm-agent status` and `mdm-agent sync` on the device show what the agent holds and did.
+`mydm-agent status` and `mydm-agent sync` on the device show what the agent holds and did.
 
 **Unenroll** opens a panel with two choices. By default it undoes every setting, putting back the
 values the PC had before, and then uninstalls the agent. **Keep the security hardening** is for a
@@ -444,7 +444,7 @@ machine set up through the MDM that will then run offline. Password and lockout 
 firewall, registry, group policy, security policy, kernel parameters and compliance fixes stay. The
 MDM's update server, certificates, Wi-Fi profiles and admin rights grants are still removed. Untick
 **Also remove the agent** to leave it installed. The values from before the MDM's changes are kept in
-`kept-settings.json` in the agent's folder. While the agent is installed, `mdm-agent
+`kept-settings.json` in the agent's folder. While the agent is installed, `mydm-agent
 restore-settings` (as administrator or root, no network needed) puts them back. `--list` shows what
 it would undo. Nothing corrects changes after unenrollment. The vault-managed admin password and the
 BitLocker recovery keys stay as they are, so view them in the console first. Agents older than this
@@ -462,3 +462,71 @@ and console pages as Android:
 
 Enrolled Windows and Linux devices show up in **Devices** with their inventory (hardware, OS,
 installed packages or programs, network) and a per-setting compliance report.
+
+## Upgrading from v26.12.2 or older: agent renamed to mydm-agent
+
+Since the release after v26.12.2 ([Upgrading](UPGRADING.md)) the agent's packages and files carry the product name: `mydm-agent`
+instead of `mdm-agent`. Nothing changes in how devices are enrolled or managed, and agents move over
+by themselves; this section says what changes and what (little) an admin may want to do.
+
+### What changes
+
+| | Up to v26.12.2 | From the next release |
+| --- | --- | --- |
+| Windows files (`C:\Program Files\MyDM`) | `mdm-agent.exe`, `mdm-tray.exe`, `mdm-credprov.dll` | `mydm-agent.exe`, `mydm-tray.exe`, `mydm-credprov.dll` |
+| Windows service | `MyDMAgent` | `MyDMAgent` (unchanged) |
+| Windows MSI file | `mdm-agent-<version>-<arch>.msi` | `mydm-agent-<version>-<arch>.msi` (same product, same UpgradeCode) |
+| Linux packages | `mdm-agent`, `mdm-agent-desktop` | `mydm-agent`, `mydm-agent-desktop` |
+| Linux files | `/usr/bin/mdm-agent`, `/usr/bin/mdm-tray` | `/usr/bin/mydm-agent` (`/usr/bin/mdm-agent` stays as a link), `/usr/bin/mydm-tray` |
+| Linux service | `mdm-agent.service` | `mydm-agent.service` |
+| Linux release files | `mdm-agent_<v>_<arch>.deb`, `mdm-agent-<v>-1.<arch>.rpm`, `mdm-agent-<v>-<arch>` | the same with `mydm-agent` |
+| Yocto recipe | `mdm-agent`, `mdm-agent-enroll` | `mydm-agent`, `mydm-agent-enroll` (they provide and replace the old names) |
+| Android APK file | `app-offline-debug.apk` | `mydm-agent-offline-debug.apk` (same app, `net.yplo.mydm.agent`) |
+
+Not renamed: the state and log folders (`/var/lib/mdm`, `/var/log/mdm`, `C:\ProgramData\MDM`),
+enrollment, certificates, policies, the local socket and everything on the server. A device keeps
+its identity, its held policy and its vault history through the upgrade.
+
+### How existing agents move over
+
+- **Self-update (the usual way).** Approve the new release on the console's **Updates** page as
+  for any release. The device's current agent downloads and installs it:
+  - Windows: `msiexec` upgrades the MSI in place (the old files go, the new ones come, the
+    `MyDMAgent` service keeps its name). The Ask IT and sign-in tiles point at the new DLL from
+    the agent's next round.
+  - Debian and Ubuntu: `dpkg` installs `mydm-agent` (and `mydm-agent-desktop` where the desktop
+    add-on was installed), which removes `mdm-agent` and `mdm-agent-desktop`.
+  - RHEL family, Fedora and SUSE: `rpm` installs `mydm-agent`, which obsoletes `mdm-agent`.
+  - The old `mdm-agent.service` is stopped and removed, `mydm-agent.service` started; the agent is
+    never running twice.
+  - If the new agent can't complete a sync within 10 minutes, the old agent's rollback still works:
+    the older version takes over the service again and reports the update as rolled back. On Linux
+    that older agent no longer finds its package under its old name, so it can't update itself any
+    more: after fixing the release, run the one-line install again on those devices (the
+    console lists them with the update as failed).
+- **Static Linux installs** (distributions without .deb or .rpm) keep the file
+  `/usr/local/bin/mdm-agent` and `mdm-agent.service` after a self-update; the agent works the same.
+  Running the one-line install again (it repairs in place) moves them to the new names.
+- **Reinstall or repair** with the one-line command works with old and new packages alike: the
+  install scripts look for `mydm-agent` first and `mdm-agent` second, so a server that still offers
+  v26.12.2 packages can enroll devices with them.
+- **Agent releases you upload by hand** (Apps, Agent releases) may use either name; the server
+  accepts `mydm-agent`/`mydm-agent-desktop` and `mdm-agent`/`mdm-agent-desktop` packages, and
+  `mdmctl keytool index-make` recognises both file names.
+- **Android** is not affected on devices: only the APK's file name changes.
+- **Yocto images** pick the new recipe up at their next build: change `IMAGE_INSTALL` to
+  ` mydm-agent` (the old name still works through `RPROVIDES`), and point `MDM_AGENT_FILE` at
+  `mydm-agent-<version>-<arch>` (or keep it at an older `mdm-agent-…` file). Devices get it with the
+  next image update.
+
+### Manual steps to check
+
+- Scripts, monitoring checks and runbooks that name the files or the service: change `mdm-agent`
+  to `mydm-agent` (Linux keeps `/usr/bin/mdm-agent` as a link, so commands still work; the service
+  is now `systemctl status mydm-agent`). On Windows, `C:\Program Files\MyDM\mdm-agent.exe` is gone:
+  use `mydm-agent.exe`.
+- Allow lists outside MyDM (endpoint protection exclusions, AppLocker or WDAC rules you manage
+  yourself) that name `mdm-agent.exe`, `mdm-tray.exe` or `mdm-credprov.dll` by file name: add the
+  new names before you roll the release out. MyDM's own app control already allows both.
+- Configuration management that installs the package by name (Ansible, Puppet, Salt): install
+  `mydm-agent` (it replaces `mdm-agent`, so removing the old one first is not needed).

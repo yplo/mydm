@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- MSI for the Windows agent, built on Linux with msitools' wixl (build-msi.sh): the server side
-     never needs Windows (AGENTS.md). Installs C:\Program Files\MyDM\mdm-agent.exe and the MyDMAgent
-     service (LocalSystem, automatic). Enrollment is a separate step (mdm-agent enroll), run by
-     /mdm/install.ps1 after msiexec. -->
+     never needs Windows (AGENTS.md). Installs C:\Program Files\MyDM\mydm-agent.exe and the MyDMAgent
+     service (LocalSystem, automatic). Enrollment is a separate step (mydm-agent enroll), run by
+     /mdm/install.ps1 after msiexec.
+     Up to 2 Dec 2026 the files were mdm-agent.exe, mdm-tray.exe and mdm-credprov.dll. The
+     UpgradeCode never changes, so this MSI replaces those (the old product is removed first); the
+     components got new GUIDs with their new file names. -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="MyDM Agent" Language="1033" Version="$(var.Version)" Manufacturer="MyDM"
            UpgradeCode="7D0B6F0E-3B0A-4F7E-9C51-2D4A8F1E6A10">
@@ -14,8 +17,8 @@
       <Directory Id="ProgramMenuFolder" />
       <Directory Id="$(var.ProgramFilesDir)">
         <Directory Id="INSTALLDIR" Name="MyDM">
-          <Component Id="Agent" Guid="3E6C1C2A-9F44-4C0B-8B0E-5A1D2F7C9B31" Win64="$(var.Win64)">
-            <File Id="AgentExe" Name="mdm-agent.exe" Source="$(var.Exe)" KeyPath="yes" />
+          <Component Id="Agent" Guid="A41F7C3D-5B2E-4E81-9D06-6C3B8E1F2A47" Win64="$(var.Win64)">
+            <File Id="AgentExe" Name="mydm-agent.exe" Source="$(var.Exe)" KeyPath="yes" />
             <ServiceInstall Id="AgentService" Name="MyDMAgent" DisplayName="MyDM Agent"
                             Description="Applies MyDM device policies and runs signed commands."
                             Type="ownProcess" Start="auto" ErrorControl="normal" Arguments="service" />
@@ -23,23 +26,23 @@
                             Remove="uninstall" Wait="yes" />
           </Component>
           <!-- tray-begin: the tray runs as each signed-in user (no admin rights), started at sign-in.
-               build-msi.sh drops these lines when there is no mdm-tray.exe. -->
-          <Component Id="Tray" Guid="8B2D4E61-7C3A-4F19-A6D2-0E5B9C4F7A23" Win64="$(var.Win64)">
-            <File Id="TrayExe" Name="mdm-tray.exe" Source="$(var.Tray)" KeyPath="yes">
+               build-msi.sh drops these lines when there is no tray exe. -->
+          <Component Id="Tray" Guid="C7E2905B-1D4F-4A3C-B8E6-3F9A0D5C7B12" Win64="$(var.Win64)">
+            <File Id="TrayExe" Name="mydm-tray.exe" Source="$(var.Tray)" KeyPath="yes">
               <!-- "MyDM" in the Start menu: the device status dialog (also when the tray is hidden). -->
               <Shortcut Id="TrayStartMenu" Directory="ProgramMenuFolder" Name="MyDM"
                         Description="This device's management status, settings and app store"
                         Arguments="--details" WorkingDirectory="INSTALLDIR" Advertise="no" />
             </File>
             <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run"
-                           Name="MyDM Tray" Type="string" Value="&quot;[INSTALLDIR]mdm-tray.exe&quot;" />
+                           Name="MyDM Tray" Type="string" Value="&quot;[INSTALLDIR]mydm-tray.exe&quot;" />
           </Component>
           <!-- tray-end -->
           <!-- credprov-begin: the Ask IT tile for the administrator prompt. Only the file: the agent
                registers it while desktop.temporary_admin@1 uac_tile is on, and removes it with the
-               setting. build-msi.sh drops these lines when there is no mdm-credprov.dll. -->
-          <Component Id="CredProv" Guid="5F0C7B2E-61A4-4D8E-9C3B-27E4A9D1F608" Win64="$(var.Win64)">
-            <File Id="CredProvDll" Name="mdm-credprov.dll" Source="$(var.CredProv)" KeyPath="yes" />
+               setting. build-msi.sh drops these lines when there is no credential provider DLL. -->
+          <Component Id="CredProv" Guid="2B8D6E14-9A7C-4F35-8E21-D4C6B0A9F73E" Win64="$(var.Win64)">
+            <File Id="CredProvDll" Name="mydm-credprov.dll" Source="$(var.CredProv)" KeyPath="yes" />
           </Component>
           <!-- credprov-end -->
         </Directory>

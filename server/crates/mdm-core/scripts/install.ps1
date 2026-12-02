@@ -47,7 +47,7 @@ $sha = $Packages[$key]
 if (-not $sha) { throw "mydm: this server has no agent package for $key yet (upload one under Apps, Agent releases)" }
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$msi = Join-Path $env:TEMP 'mdm-agent.msi'
+$msi = Join-Path $env:TEMP 'mydm-agent.msi'
 Invoke-WebRequest -UseBasicParsing -Uri "$From/mdm/agent/$sha" -OutFile $msi
 $got = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($got -ne $sha) {
@@ -62,7 +62,9 @@ $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/i', "`"$msi`"",
 if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "mydm: agent install failed (msiexec exit $($p.ExitCode), see $logDir\agent-install.log)" }
 Remove-Item $msi -Force -ErrorAction SilentlyContinue
 
-$agent = Join-Path $env:ProgramFiles 'MyDM\mdm-agent.exe'
+# mydm-agent.exe; mdm-agent.exe in agent MSIs from before 2 Dec 2026, which a server may still hold.
+$agent = Join-Path $env:ProgramFiles 'MyDM\mydm-agent.exe'
+if (-not (Test-Path $agent)) { $agent = Join-Path $env:ProgramFiles 'MyDM\mdm-agent.exe' }
 $enrollArgs = @('enroll', '--server', $Server, '--token', $Token,
     '--detected', "os=windows;edition=$($os.Caption);version=$($os.BuildNumber);arch=$arch;package=msi")
 if ($CaSha256) { $enrollArgs += @('--ca-sha256', $CaSha256) }

@@ -1,16 +1,18 @@
 #!/bin/sh
 # Build (and optionally Authenticode-sign) the Windows agent MSI inside a debian:bookworm-slim
 # container with msitools' wixl and osslsigncode (see build.sh). No Windows tools involved.
-#   EXE=<mdm-agent.exe>  ARCH=x86_64|i686|aarch64 (default x86_64)
+#   EXE=<mdm-agent.exe as cargo builds it>  ARCH=x86_64|i686|aarch64 (default x86_64)
 #   SIGN_P12=<code-signing .p12>  SIGN_PASS_FILE=<file with its password>
-# Output: dist/mdm-agent-<version>-<arch>.msi (signed when SIGN_P12 is set).
+# Output: dist/mydm-agent-<version>-<arch>.msi (signed when SIGN_P12 is set).
+# cargo names the binaries mdm-agent.exe, mdm-tray.exe and mdm_credprov.dll; the MSI installs them
+# as mydm-agent.exe, mydm-tray.exe and mydm-credprov.dll (AGENTS.md "Names on devices").
 # wixl knows x86 and x64 only: the arm64 MSI is laid out as x64 (64-bit components in Program
 # Files) and its summary Template is then set to Arm64, which is what Windows Installer checks.
 set -eu
 SRC=${SRC:-/src}
 OUT=${OUT:-$SRC/agent/dist}
 ARCH=${ARCH:-x86_64}
-: "${EXE:?EXE must point at mdm-agent.exe}"
+: "${EXE:?EXE must point at the agent exe (mdm-agent.exe)}"
 case "$ARCH" in
   x86_64) WIXARCH=x64; WIN64=yes; PFDIR=ProgramFiles64Folder; MACHINE=8664 ;;
   aarch64) WIXARCH=x64; WIN64=yes; PFDIR=ProgramFiles64Folder; MACHINE=aa64 ;;
@@ -27,32 +29,37 @@ pe_machine() {
 }
 VERSION=${MDM_AGENT_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$SRC/server/Cargo.toml" | head -1)}
 mkdir -p "$OUT"
-msi="$OUT/mdm-agent-$VERSION-$ARCH.msi"
+msi="$OUT/mydm-agent-$VERSION-$ARCH.msi"
 rm -f "$msi" "$msi.unsigned"
 # wixl resolves sources relative to the .wxs and refuses absolute paths: stage both together.
 stage=$(mktemp -d)
-cp "$EXE" "$stage/mdm-agent.exe"
+cp "$EXE" "$stage/mydm-agent.exe"
 cp "$SRC/agent/packaging/mdm-agent.wxs" "$stage/"
-# The tray goes in when mdm-tray.exe sits next to the agent (or TRAY_EXE names it).
-TRAY_EXE=${TRAY_EXE:-$(dirname "$EXE")/mdm-tray.exe}
+# The tray goes in when mdm-tray.exe (or mydm-tray.exe) sits next to the agent, or TRAY_EXE names it.
+if [ -z "${TRAY_EXE:-}" ]; then
+  TRAY_EXE=$(dirname "$EXE")/mydm-tray.exe
+  [ -f "$TRAY_EXE" ] || TRAY_EXE=$(dirname "$EXE")/mdm-tray.exe
+fi
 tray=""
 if [ -f "$TRAY_EXE" ]; then
-  cp "$TRAY_EXE" "$stage/mdm-tray.exe"
-  tray="-D Tray=mdm-tray.exe"
+  cp "$TRAY_EXE" "$stage/mydm-tray.exe"
+  tray="-D Tray=mydm-tray.exe"
 else
   echo "note: no mdm-tray.exe next to the agent; the MSI has no tray" >&2
   sed -i '/tray-begin/,/tray-end/d' "$stage/mdm-agent.wxs"
 fi
 # The Ask IT tile (credential provider DLL) goes in when mdm-credprov.dll sits next to the agent.
-# (cargo names it mdm_credprov.dll; the MSI installs it as mdm-credprov.dll.)
+# (cargo names it mdm_credprov.dll; the MSI installs it as mydm-credprov.dll.)
 if [ -z "${CREDPROV_DLL:-}" ]; then
-  CREDPROV_DLL=$(dirname "$EXE")/mdm-credprov.dll
-  [ -f "$CREDPROV_DLL" ] || CREDPROV_DLL=$(dirname "$EXE")/mdm_credprov.dll
+  for c in mydm-credprov.dll mdm-credprov.dll mdm_credprov.dll; do
+    CREDPROV_DLL=$(dirname "$EXE")/$c
+    [ -f "$CREDPROV_DLL" ] && break
+  done
 fi
 credprov=""
 if [ -f "$CREDPROV_DLL" ]; then
-  cp "$CREDPROV_DLL" "$stage/mdm-credprov.dll"
-  credprov="-D CredProv=mdm-credprov.dll"
+  cp "$CREDPROV_DLL" "$stage/mydm-credprov.dll"
+  credprov="-D CredProv=mydm-credprov.dll"
 else
   echo "note: no mdm-credprov.dll next to the agent; the MSI has no Ask IT tile" >&2
   sed -i '/credprov-begin/,/credprov-end/d' "$stage/mdm-agent.wxs"
@@ -61,18 +68,18 @@ fi
 if [ -n "${SIGN_P12:-}" ]; then
   bpass=""
   [ -n "${SIGN_PASS_FILE:-}" ] && bpass=$(cat "$SIGN_PASS_FILE")
-  for exe in "$stage/mdm-agent.exe" "$stage/mdm-tray.exe" "$stage/mdm-credprov.dll"; do
+  for exe in "$stage/mydm-agent.exe" "$stage/mydm-tray.exe" "$stage/mydm-credprov.dll"; do
     [ -f "$exe" ] || continue
     osslsigncode sign -pkcs12 "$SIGN_P12" -pass "$bpass" -n "MyDM Agent" -h sha256 -in "$exe" -out "$exe.signed"
     mv "$exe.signed" "$exe"
   done
 fi
-for exe in "$stage/mdm-agent.exe" "$stage/mdm-tray.exe" "$stage/mdm-credprov.dll"; do
+for exe in "$stage/mydm-agent.exe" "$stage/mydm-tray.exe" "$stage/mydm-credprov.dll"; do
   [ -f "$exe" ] || continue
   got=$(pe_machine "$exe")
   [ "$got" = "$MACHINE" ] || { echo "$(basename "$exe") is built for PE machine $got, not $ARCH ($MACHINE)" >&2; exit 1; }
 done
-(cd "$stage" && wixl -a $WIXARCH -D Version="$VERSION" -D Exe=mdm-agent.exe -D Win64=$WIN64 \
+(cd "$stage" && wixl -a $WIXARCH -D Version="$VERSION" -D Exe=mydm-agent.exe -D Win64=$WIN64 \
   -D ProgramFilesDir=$PFDIR $tray $credprov -o agent.msi mdm-agent.wxs)
 if [ "$ARCH" = aarch64 ]; then
   # Same subject and author as wixl wrote, a new package code, platform Arm64.

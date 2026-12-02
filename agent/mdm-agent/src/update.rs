@@ -68,13 +68,8 @@ pub fn flavour(sys: &dyn Sys) -> String {
         // Part of a device image (Yocto): it changes only with the image; no release lists
         // this flavour, and `check` doesn't ask.
         _ if crate::image::built_in(sys).is_some() => "image",
-        _ if sys
-            .run("dpkg-query", &["-W", "-f=${Status}", "mdm-agent"])
-            .is_ok_and(|o| o.ok() && o.stdout.contains(" installed")) =>
-        {
-            "deb"
-        }
-        _ if sys.run("rpm", &["-q", "mdm-agent"]).is_ok_and(|o| o.ok()) => {
+        _ if crate::names::PACKAGES.iter().any(|p| deb_installed(sys, p)) => "deb",
+        _ if crate::names::PACKAGES.iter().any(|p| rpm_installed(sys, p)) => {
             if sys.exists(Path::new("/etc/SUSE-brand")) {
                 "suse"
             } else {
@@ -86,26 +81,41 @@ pub fn flavour(sys: &dyn Sys) -> String {
     format!("{kind}-{arch}")
 }
 
-/// Whether an update must also install the Linux desktop add-on (`mdm-agent-desktop`: tray,
-/// status window): when it is installed, or when the tray is there without it (packages before
-/// the split carried the tray inside `mdm-agent`; updating only the agent would remove it).
+/// Whether a Debian package is installed (`dpkg-query` status).
+fn deb_installed(sys: &dyn Sys, name: &str) -> bool {
+    sys.run("dpkg-query", &["-W", "-f=${Package} ${Status}", name])
+        .is_ok_and(|o| {
+            o.ok() && o.stdout.starts_with(&format!("{name} ")) && o.stdout.contains(" installed")
+        })
+}
+
+/// Whether an rpm package is installed (`rpm -q` fails for one that is not).
+fn rpm_installed(sys: &dyn Sys, name: &str) -> bool {
+    sys.run("rpm", &["-q", name]).is_ok_and(|o| o.ok())
+}
+
+/// Whether an update must also install the Linux desktop add-on (`mydm-agent-desktop`, before
+/// the rename `mdm-agent-desktop`: tray, status window): when it is installed, or when the tray
+/// is there without it (packages before the split carried the tray inside the agent package;
+/// updating only the agent would remove it).
 pub fn wants_desktop_addon(sys: &dyn Sys, flavour: &str) -> bool {
+    let tray = || {
+        crate::names::TRAY_BINS
+            .iter()
+            .any(|t| sys.exists(Path::new(t)))
+    };
     match flavour.split('-').next() {
         Some("deb") => {
-            sys.run(
-                "dpkg-query",
-                &["-W", "-f=${Package} ${Status}", "mdm-agent-desktop"],
-            )
-            .is_ok_and(|o| {
-                o.ok()
-                    && o.stdout.starts_with("mdm-agent-desktop ")
-                    && o.stdout.contains(" installed")
-            }) || sys.exists(Path::new("/usr/bin/mdm-tray"))
+            crate::names::DESKTOP_PACKAGES
+                .iter()
+                .any(|p| deb_installed(sys, p))
+                || tray()
         }
         Some("rpm" | "suse") => {
-            sys.run("rpm", &["-q", "mdm-agent-desktop"])
-                .is_ok_and(|o| o.ok() && o.stdout.starts_with("mdm-agent-desktop-"))
-                || sys.exists(Path::new("/usr/bin/mdm-tray"))
+            crate::names::DESKTOP_PACKAGES
+                .iter()
+                .any(|p| rpm_installed(sys, p))
+                || tray()
         }
         _ => false,
     }
@@ -210,7 +220,7 @@ pub async fn check(
         return Ok(None);
     };
     // Agent and desktop add-on go together, in one package transaction.
-    let mut wanted_pkgs = vec![("mdm-agent", pkg.clone())];
+    let mut wanted_pkgs = vec![(crate::names::PACKAGE, pkg.clone())];
     if wants_desktop_addon(sys, &pkg.flavour) {
         let Some(addon) = r.desktop_addon(&pkg.flavour) else {
             tracing::warn!(
@@ -220,7 +230,7 @@ pub async fn check(
             );
             return Ok(None);
         };
-        wanted_pkgs.push(("mdm-agent-desktop", addon.clone()));
+        wanted_pkgs.push((crate::names::DESKTOP_PACKAGE, addon.clone()));
     }
     let d = dir(state_dir);
     let mut files = Vec::new();
@@ -319,10 +329,17 @@ fn start(
         }
         _ => {
             let kind = flavour.split('-').next().unwrap_or("static");
-            let bin = if kind == "static" {
-                "/usr/local/bin/mdm-agent"
+            // A static install is replaced in place, under whatever name it has (an older
+            // agent's update keeps `/usr/local/bin/mdm-agent`).
+            let exe = std::env::current_exe()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let bin = if kind != "static" {
+                crate::names::BIN
+            } else if exe == crate::names::OLD_STATIC_BIN {
+                crate::names::OLD_STATIC_BIN
             } else {
-                "/usr/bin/mdm-agent"
+                crate::names::STATIC_BIN
             };
             let paths: Vec<&Path> = pkgs.iter().map(|p| p.as_path()).collect();
             let script = linux_script(kind, bin, &paths, &d, &health, version);
@@ -381,7 +398,8 @@ sleep 5
 ok=0
 for i in $(seq 1 60); do {install} && ok=1 && break; log "install failed (package database busy?), retrying"; sleep 30; done
 [ "$ok" = 1 ] || {{ log "install of $new failed"; echo "rolled-back $new" > "$d/result"; exit 1; }}
-systemctl restart mdm-agent.service
+restart() {{ systemctl restart mydm-agent.service 2>/dev/null || systemctl restart mdm-agent.service; }}
+restart
 log "installed $new; waiting for a sync"
 for i in $(seq 1 {checks}); do
   sleep 10
@@ -392,7 +410,7 @@ for i in $(seq 1 {checks}); do
 done
 log "$new did not sync: rolling back"
 cp -p "$d/rollback-bin" "$bin.rollback" && mv -f "$bin.rollback" "$bin"
-systemctl restart mdm-agent.service
+restart
 echo "rolled-back $new" > "$d/result"
 exit 1
 "#,
@@ -412,7 +430,7 @@ Copy-Item $exe (Join-Path $d 'rollback-bin.exe') -Force
 $start = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 Start-Sleep -Seconds 5
 # The tray runs from the install folder in each user session; it comes back at the next sign-in.
-Get-Process mdm-tray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process mydm-tray, mdm-tray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 $code = 1618
 for ($i = 0; $i -lt 60 -and $code -eq 1618; $i++) {{
   $p = Start-Process msiexec.exe -ArgumentList '/i', $pkg, '/qn', '/norestart', '/l+v', (Join-Path $d 'msi.log') -Wait -PassThru
@@ -431,7 +449,7 @@ for ($i = 0; $i -lt {checks}; $i++) {{
 }}
 Log "$new did not sync: rolling back"
 Stop-Service MyDMAgent -Force -ErrorAction SilentlyContinue
-Get-Process mdm-agent -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process mydm-agent, mdm-agent -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 2
 Copy-Item (Join-Path $d 'rollback-bin.exe') $exe -Force
 Start-Service MyDMAgent
@@ -498,8 +516,12 @@ mod tests {
     #[test]
     fn flavour_detection() {
         let sys = FakeSys::new(Platform::Linux);
-        sys.answer("dpkg-query", 0, "install ok installed");
+        sys.answer("dpkg-query", 0, "mydm-agent install ok installed");
         assert!(flavour(&sys).starts_with("deb-"));
+        // Installed before the rename.
+        let old = FakeSys::new(Platform::Linux);
+        old.answer("dpkg-query", 0, "mdm-agent install ok installed");
+        assert!(flavour(&old).starts_with("deb-"));
         let rpm = FakeSys::new(Platform::Linux);
         rpm.answer("dpkg-query", 1, "");
         assert!(flavour(&rpm).starts_with("rpm-"));
@@ -518,8 +540,11 @@ mod tests {
     #[test]
     fn desktop_addon_detection() {
         let installed = FakeSys::new(Platform::Linux);
-        installed.answer("dpkg-query", 0, "mdm-agent-desktop install ok installed");
+        installed.answer("dpkg-query", 0, "mydm-agent-desktop install ok installed");
         assert!(wants_desktop_addon(&installed, "deb-x86_64"));
+        let old = FakeSys::new(Platform::Linux);
+        old.answer("dpkg-query", 0, "mdm-agent-desktop install ok installed");
+        assert!(wants_desktop_addon(&old, "deb-x86_64"));
         // Only the add-on's own status counts (not mdm-agent's).
         let agent_only = FakeSys::new(Platform::Linux);
         agent_only.answer("dpkg-query", 0, "install ok installed");
@@ -539,7 +564,7 @@ mod tests {
     fn scripts_wait_for_health_and_roll_back() {
         let s = linux_script(
             "deb",
-            "/usr/bin/mdm-agent",
+            "/usr/bin/mydm-agent",
             &[Path::new("/var/lib/mdm/update/x.deb")],
             Path::new("/var/lib/mdm/update"),
             Path::new("/var/lib/mdm/update-health"),
@@ -558,7 +583,7 @@ mod tests {
         assert!(s.contains("echo \"rolled-back $new\""));
         assert!(s.contains("for i in $(seq 1 60); do\n  sleep 10"));
         let w = windows_script(
-            Path::new(r"C:\Program Files\MyDM\mdm-agent.exe"),
+            Path::new(r"C:\Program Files\MyDM\mydm-agent.exe"),
             Path::new(r"C:\ProgramData\MDM\update\x.msi"),
             Path::new(r"C:\ProgramData\MDM\update"),
             Path::new(r"C:\ProgramData\MDM\update-health"),
@@ -566,5 +591,10 @@ mod tests {
         );
         assert!(w.contains("'/i', $pkg"));
         assert!(w.contains("Copy-Item (Join-Path $d 'rollback-bin.exe') $exe -Force"));
+        // Restarts the unit under its new name, or the old one (static install updated by an
+        // older agent).
+        assert!(s.contains(
+            "systemctl restart mydm-agent.service 2>/dev/null || systemctl restart mdm-agent.service"
+        ));
     }
 }

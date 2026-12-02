@@ -730,13 +730,17 @@ pub fn enforce_offline(
 
 /// Run forever: rounds at the poll interval, exponential backoff with jitter on failure.
 pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
+    // Renamed binaries (names.rs): an older agent's rollback may have put itself back beside us.
+    crate::names::hand_over_after_rollback(&store.dir);
+    crate::names::remove_stale_old_binary(&store.dir);
+    crate::names::watch_for_rollback(store.dir.clone());
     let plugins = plugins::all();
     let mut failures: u32 = 0;
     // MQTT push wakes the loop early; it only nudges, the round verifies everything.
     let nudge = std::sync::Arc::new(tokio::sync::Notify::new());
     let push = crate::push::run(store, nudge.clone());
     tokio::pin!(push);
-    // The user's apps (tray, `mdm-agent status`) read status and ask for a round here.
+    // The user's apps (tray, `mydm-agent status`) read status and ask for a round here.
     let os: std::sync::Arc<dyn Sys> = std::sync::Arc::new(crate::sys::OsSys::new());
     let local = crate::local::Local::new(store.dir.clone(), nudge.clone(), os.clone());
     // Temporary admin rights end on time, with or without the server.
@@ -755,7 +759,7 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
     // The sign-in surfaces (credential provider, PAM module) hand typed MyDM credentials here.
     crate::signin::spawn(store.dir.clone());
     loop {
-        // Installed before enrollment (packages start the service): wait for `mdm-agent enroll`.
+        // Installed before enrollment (packages start the service): wait for `mydm-agent enroll`.
         if store.load().ok().flatten().is_none() {
             tokio::time::sleep(Duration::from_secs(5)).await;
             continue;

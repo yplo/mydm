@@ -1,6 +1,6 @@
 # MyDM agent for Windows and Linux
 
-`mdm-agent` is one Rust binary for Windows and Linux (README phase 5). It shares the wire contract,
+`mydm-agent` is one Rust binary for Windows and Linux (README phase 5). It shares the wire contract,
 signature checks and the policy merge with the server through `server/crates/mdm-core`, so a desktop
 verifies and merges exactly like the server and the Android agent. The crate is a member of the
 server's Cargo workspace (one lockfile), although it lives here.
@@ -22,13 +22,13 @@ trait; tests use `FakeSys`, so nothing on the test machine changes.
 
 | Command | What it does |
 | --- | --- |
-| `mdm-agent enroll --server https://mdm.example --token <t> --ca-sha256 <hex>` | Enrolls (run by `/mdm/install.sh` and `/mdm/install.ps1`). Before sending the token it checks that the server chains to the pinned root CA. Generates the device key and CSR; the server returns the device certificate. `--reenroll` replaces an existing enrollment |
-| `mdm-agent run` | The service: a sync round at the poll interval, exponential backoff with jitter on failure |
-| `mdm-agent sync` | One round now, printing commands run and each setting's state |
-| `mdm-agent compliance <profile.json> [--json]` | Audits this device against a compliance profile file (draft `compliance_profile@1`, `mdm_core::compliance`) and prints each rule's result with the value found, the score and the state; nothing changes. Exits 2 when the device is not compliant. Checks: registry values and keys (HKLM, HKU), file presence, mode, owner, group and lines, services (systemd, Windows service manager), sysctl (`/proc/sys`), packages (dpkg, rpm, Windows installed programs) |
-| `mdm-agent status` | Enrollment, key manifest version, groups, merged policy hash, last sync and error |
-| `mdm-agent admin status` / `request [--minutes N] [--reason "…"]` / `end` | Temporary admin rights for the signed-in user, through the running service's local socket (`src/admin_access.rs`; docs/contracts/v1.md §18). `mdm-agent admin list` (administrator or root) lists every request on the device |
-| `mdm-agent install-service` / `uninstall-service` | Install (idempotent, also a repair) or remove the service: systemd unit `mdm-agent.service`, or the Windows service `MyDMAgent` (LocalSystem, automatic, restarted on failure, logs to `agent.log` in the state directory). Before enrollment the service waits |
+| `mydm-agent enroll --server https://mdm.example --token <t> --ca-sha256 <hex>` | Enrolls (run by `/mdm/install.sh` and `/mdm/install.ps1`). Before sending the token it checks that the server chains to the pinned root CA. Generates the device key and CSR; the server returns the device certificate. `--reenroll` replaces an existing enrollment |
+| `mydm-agent run` | The service: a sync round at the poll interval, exponential backoff with jitter on failure |
+| `mydm-agent sync` | One round now, printing commands run and each setting's state |
+| `mydm-agent compliance <profile.json> [--json]` | Audits this device against a compliance profile file (draft `compliance_profile@1`, `mdm_core::compliance`) and prints each rule's result with the value found, the score and the state; nothing changes. Exits 2 when the device is not compliant. Checks: registry values and keys (HKLM, HKU), file presence, mode, owner, group and lines, services (systemd, Windows service manager), sysctl (`/proc/sys`), packages (dpkg, rpm, Windows installed programs) |
+| `mydm-agent status` | Enrollment, key manifest version, groups, merged policy hash, last sync and error |
+| `mydm-agent admin status` / `request [--minutes N] [--reason "…"]` / `end` | Temporary admin rights for the signed-in user, through the running service's local socket (`src/admin_access.rs`; docs/contracts/v1.md §18). `mydm-agent admin list` (administrator or root) lists every request on the device |
+| `mydm-agent install-service` / `uninstall-service` | Install (idempotent, also a repair) or remove the service: systemd unit `mydm-agent.service`, or the Windows service `MyDMAgent` (LocalSystem, automatic, restarted on failure, logs to `agent.log` in the state directory). Before enrollment the service waits |
 
 State lives in `%ProgramData%\MDM` or `/var/lib/mdm` (`--dir` or `MDM_AGENT_DIR` to change it):
 `state.json` (owner-only) and `device-key.pem`. `MDM_LOG` sets the log filter (default `info`).
@@ -46,7 +46,7 @@ State lives in `%ProgramData%\MDM` or `/var/lib/mdm` (`--dir` or `MDM_AGENT_DIR`
    the agent's own package from a transient systemd unit (dpkg/rpm) or a one-shot SYSTEM scheduled task
    (msiexec for every "MyDM Agent" MSI registration), retrying while the package database or Windows
    Installer is busy; `params.keep_agent: true` keeps it; `params.settings: "keep"` leaves the security
-   settings in place and saves their undo records for `mdm-agent restore-settings`, contract §21). Anything else is acknowledged `unsupported`.
+   settings in place and saves their undo records for `mydm-agent restore-settings`, contract §21). Anything else is acknowledged `unsupported`.
 3. Each merged setting goes to its plugin; unknown types or majors are reported `unsupported`.
    Plugins record what they changed, so a setting a later policy drops is undone. On `304 Not
    Modified` the held policy is applied again, which is the drift check.
@@ -57,7 +57,7 @@ State lives in `%ProgramData%\MDM` or `/var/lib/mdm` (`--dir` or `MDM_AGENT_DIR`
 
 When a round fails (server unreachable), the agent applies the held, already verified policy
 again, so a setting changed by hand is put back while offline, and retries at least every 15
-minutes. `mdm-agent sync` does the same and says so.
+minutes. `mydm-agent sync` does the same and says so.
 
 ## Lab test
 
@@ -110,7 +110,7 @@ Firewall drift: after applying, the plugin reads the firewall back (`nft list ta
 profiles and the group's rules) and keeps a hash of that listing; a different listing at the next
 sync applies the setting again. Block rules always win over allow rules on both systems.
 
-The service and a `mdm-agent sync` run by hand take an exclusive lock on `state.lock` in the state
+The service and a `mydm-agent sync` run by hand take an exclusive lock on `state.lock` in the state
 directory for a whole round, so they never overwrite each other's undo records.
 
 
@@ -150,7 +150,7 @@ profile and Docker Desktop's uninstall entry. Linux: the Engine API on Docker's 
 system store exists) and through `runuser` for accounts with a Podman runtime directory. Never starts or
 stops anything. Left out of enrollment and dropped when an older server answers 400 (with
 `security_tools`: `inventory::NEWER_SECTIONS`). See what this machine reports with
-`mdm-agent inventory containers` (`mdm-agent inventory` prints every section; nothing is sent).
+`mydm-agent inventory containers` (`mydm-agent inventory` prints every section; nothing is sent).
 
 **Disk encryption** (`src/disk_encryption.rs`, contract §22): the plugin writes the BitLocker policy
 values a TPM + PIN unlock needs (with undo) and reports the verdict of `mdm_core::disk_encryption::evaluate`.
@@ -200,12 +200,12 @@ Tests: unit tests in the module (FakeSys) and `tests/admin_access.rs` against th
 `--ignored lab_seed_for_screenshots` with `MDM_SEED_DATABASE_URL` fills a scratch database for
 console screenshots.
 
-On demand (contract §18): `mdm-agent admin request` waits up to `--wait` seconds (60) for a
-decision. `mdm-agent admin sudo -- <command>` (Linux) runs sudo at once with rights, otherwise asks,
+On demand (contract §18): `mydm-agent admin request` waits up to `--wait` seconds (60) for a
+decision. `mydm-agent admin sudo -- <command>` (Linux) runs sudo at once with rights, otherwise asks,
 waits, and queues the command (`admin_queue`); `take_due_commands` / `run_command` run it once as
 root from the 15-second watcher after an approval naming its digest. On Windows the setting adds the
 right-click entry (`ensure_verbs`, `HKLM\SOFTWARE\Classes\{exefile,Msi.Package}\shell\MyDM.RunAsAdmin`)
-that starts `mdm-tray --run-as-admin`; queued Windows programs (`launch`) are opened by the user's
+that starts `mydm-tray --run-as-admin`; queued Windows programs (`launch`) are opened by the user's
 tray (`admin_launched`), never by the agent. `server/deploy/lab-win-admin-test.sh <ip>` runs the
 Windows scenarios on a lab VM (`RESUME=1` skips setup).
 
@@ -268,7 +268,7 @@ and not writable by others; on Windows the pipe's server must be in session 0 (s
 standard user).
 `MDM_AGENT_SOCKET` on the client side skips that check (tests, lab).
 
-`mdm-tray` (`ui/mdm-tray`) is the tray icon; its menu comes from `mdm_ui_core::menu` (one model, drawn by `win.rs` and `linux.rs`, so every desktop shows the same entries). Helpdesk details come from `mdm.helpdesk@1` (`Status.helpdesk`, only well-formed details; links open only as `mailto:` or `https://`). On Linux the item is spawned before a tray host exists and registers when one appears; `--details` while a tray runs opens only the dialog (menu entries). The tray is: a coloured disc with a mark (green check: meets
+`mydm-tray` (`ui/mdm-tray`) is the tray icon; its menu comes from `mdm_ui_core::menu` (one model, drawn by `win.rs` and `linux.rs`, so every desktop shows the same entries). Helpdesk details come from `mdm.helpdesk@1` (`Status.helpdesk`, only well-formed details; links open only as `mailto:` or `https://`). On Linux the item is spawned before a tray host exists and registers when one appears; `--details` while a tray runs opens only the dialog (menu entries). The tray is: a coloured disc with a mark (green check: meets
 policy; amber "!": needs attention; blue dots: syncing; grey dash: not enrolled or agent stopped),
 a menu with the headline, last sync, a **Settings** submenu with each setting's state, an **App
 store** submenu (choosing an app asks for its install; notifications when it finishes), **Sync now**
@@ -279,8 +279,8 @@ for the details. Linux: StatusNotifierItem over D-Bus (`ksni`, pure Rust, no GTK
 musl build works), shown by KDE Plasma, Xfce, Cinnamon, MATE, Budgie and GNOME with the
 AppIndicator extension (Ubuntu ships it); notifications through `org.freedesktop.Notifications`.
 It runs as the user, one per session, started by the `Run` key (MSI) or
-`/etc/xdg/autostart/mdm-tray.desktop` (.deb, .rpm). `mdm-tray --print` prints the status as text;
-`--show-menu` / `--details` open the menu or details once (lab screenshots). Linux screenshots without a desktop VM: `sh agent/packaging/tray-desktop.sh up <static mdm-tray>` starts an Ubuntu 24.04 Xfce desktop on Xvfb in a container with a fake agent socket (`tray-fake-agent.py`), then `click`, `move`, `key` and `shot <name>` drive it. Agent updates and
+`/etc/xdg/autostart/mydm-tray.desktop` (.deb, .rpm). `mydm-tray --print` prints the status as text;
+`--show-menu` / `--details` open the menu or details once (lab screenshots). Linux screenshots without a desktop VM: `sh agent/packaging/tray-desktop.sh up <static mydm-tray>` starts an Ubuntu 24.04 Xfce desktop on Xvfb in a container with a fake agent socket (`tray-fake-agent.py`), then `click`, `move`, `key` and `shot <name>` drive it. Agent updates and
 removal stop running trays before msiexec; they come back at the next sign-in.
 
 ## Packages
@@ -334,18 +334,40 @@ e.g. `msi-aarch64`, `deb-i686`.
   updates itself within its own flavour (`update::flavour`: Rust's `x86` is `i686`).
 
 Linux comes in two packages (owner, 1 Dec 2026: the tray adds about 6.5 MB installed and 1.4 to 2.3 MB
-to a package, so servers shouldn't carry it): `mdm-agent` (the static agent binary, headless; runs
-`mdm-agent install-service` after install and `uninstall-service` on removal) and the desktop add-on
-`mdm-agent-desktop` (`mdm-tray`, its XDG autostart file and the applications menu entry; depends on
-`mdm-agent`; the .deb replaces older `mdm-agent` packages that still held those files). Package keys
+to a package, so servers shouldn't carry it): `mydm-agent` (the static agent binary, headless; runs
+`mydm-agent install-service` after install and `uninstall-service` on removal) and the desktop add-on
+`mydm-agent-desktop` (`mydm-tray`, its XDG autostart file and the applications menu entry; depends on
+`mydm-agent`; the .deb replaces older `mdm-agent` packages that still held those files). Package keys
 `<deb|rpm|suse>-desktop-<arch>`. `/mdm/install.sh` adds the add-on where it finds a graphical desktop
 (`graphical.target`, a display manager, or X/Wayland sessions; `--desktop yes|no` overrides), in the
 same transaction as the agent. Self-update installs the add-on with the agent when it is installed or
-when `/usr/bin/mdm-tray` is there from an older combined package (`update::wants_desktop_addon`), and
+when `/usr/bin/mydm-tray` or `/usr/bin/mdm-tray` is there (the latter from an older combined package) (`update::wants_desktop_addon`), and
 skips a release that lacks it; `mdm-keytool release-sign` refuses such releases unless `--headless-only`.
+
+**Names on devices** (owner, 2 Dec 2026; AGENTS.md "Names on devices"): what devices and admins see is
+`mydm-…`: packages `mydm-agent` and `mydm-agent-desktop`, `/usr/bin/mydm-agent` and `mydm-tray`, the
+unit `mydm-agent.service`, `mydm-agent.exe`, `mydm-tray.exe` and `mydm-credprov.dll` in
+`C:\Program Files\MyDM`, release files `mydm-agent-<v>-<arch>.msi`, `mydm-agent_<v>_<debarch>.deb`,
+`mydm-agent-<v>-1.<arch>.rpm`, `mydm-agent-<v>-<arch>` and the APK `mydm-agent-<flavour>-<type>.apk`.
+cargo crates and their build output keep their names (`-p mdm-agent`, `target/…/mdm-agent.exe`);
+the packaging scripts rename the files. Up to 2 Dec 2026 everything was `mdm-…`, and upgrades from
+those packages work in place: the .deb has `Conflicts`/`Replaces`/`Provides: mdm-agent` (and
+`mdm-agent-desktop`), the .rpm `Obsoletes`/`Provides`, the MSI keeps its UpgradeCode (new
+component GUIDs for the renamed files). `/usr/bin/mdm-agent` stays as a link (packaged in the .deb,
+made in `%posttrans` by the .rpm so the old package's `%preun` still runs the old binary).
+`install-service` stops and removes `mdm-agent.service` before it starts `mydm-agent.service`. An
+older agent's update script restarts `mdm-agent.service` (gone after the upgrade, harmless) and on
+rollback copies the old binary back to `mdm-agent` / `mdm-agent.exe`; the new agent notices that
+(`names::hand_over_after_rollback`: the old name is a regular file and the script's result is
+`rolled-back <its version>`) and hands the service over to it, so rollback still works across the
+rename. Static installs updated by an older agent keep `/usr/local/bin/mdm-agent` and the old unit
+until the next `install.sh`. State and log folders (`/var/lib/mdm`, `C:\ProgramData\MDM`,
+`/var/log/mdm`), the local sockets and every wire name keep `mdm`, so a rolled-back agent finds its
+state. The agent, the server (`/api/v1/agent-releases/desktop`), the agent index (`mdmctl keytool
+index-make`) and the install scripts accept both names.
 Binaries are built without symbols (`CARGO_PROFILE_RELEASE_STRIP=symbols` in the build scripts). The MSI (msitools `wixl`, `packaging/mdm-agent.wxs`) installs
-`C:\Program Files\MyDM\mdm-agent.exe` and the `MyDMAgent` service, and `mdm-tray.exe` with an
-HKLM `Run` entry when `mdm-tray.exe` sits next to the agent exe (or `TRAY_EXE` names it); `osslsigncode` signs it.
+`C:\Program Files\MyDM\mydm-agent.exe` and the `MyDMAgent` service, and `mydm-tray.exe` with an
+HKLM `Run` entry when `mydm-tray.exe` sits next to the agent exe (or `TRAY_EXE` names it); `osslsigncode` signs it.
 `/mdm/install.ps1` only installs an MSI with a valid Authenticode signature, so in the lab sign with
 the lab code-signing certificate (`sh` `agent/packaging/lab-codesign.sh` in a container writes
 `.lab/codesign.p12`, `.pass` and `.cer`) and trust `.lab/codesign.cer` on the lab VM (LocalMachine
@@ -356,7 +378,7 @@ both added by `build.rs` (winresource): `asInvoker` (the service runs as LocalSy
 script and MSI run elevated, so no UAC prompt that would break scripted runs), Windows 10/11 as the
 supported OS (no compatibility shims or version lie), long paths and the UTF-8 code page; product
 "MyDM Agent", company "MyDM", file and product version from `MDM_AGENT_VERSION` (or the crate
-version). Check with `(Get-Item mdm-agent.exe).VersionInfo`. MSVC builds use rc.exe from the
+version). Check with `(Get-Item mydm-agent.exe).VersionInfo`. MSVC builds use rc.exe from the
 Windows SDK, MinGW cross-builds `<arch>-w64-mingw32-windres` (llvm-mingw's for arm64). Test executables get neither.
 
 `packaging/systemd-test.Containerfile` is a Debian image with systemd as PID 1, for trying the

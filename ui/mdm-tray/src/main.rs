@@ -1,10 +1,10 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
-//! `mdm-tray`: the MyDM icon in the notification area (Windows) or the StatusNotifierItem tray
+//! `mydm-tray` (cargo package `mdm-tray`): the MyDM icon in the notification area (Windows) or the StatusNotifierItem tray
 //! (Linux: KDE Plasma, Xfce, Cinnamon, MATE, Budgie, and GNOME with the AppIndicator extension)
 //! (PLAN.md, "Optional settings view and app store": tray icon with menu).
 //!
 //! It runs as the signed-in user, started at sign-in (Windows: the `Run` key the MSI writes;
-//! Linux: `/etc/xdg/autostart/mdm-tray.desktop`), and talks to the agent service only over its
+//! Linux: `/etc/xdg/autostart/mydm-tray.desktop`), and talks to the agent service only over its
 //! local socket (`mdm-ui-core`). It shows whether the device meets policy, when it last synced,
 //! each setting's state, and offers "Sync now" (when the admin allows it) and a details view.
 //! It holds no secret and needs no admin rights.
@@ -43,11 +43,11 @@ fn main() -> std::process::ExitCode {
         return screensaver::run(m);
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("mdm-tray [--print] [--show-menu] [--details]\nMyDM status in the notification area / system tray.");
+        println!("mydm-tray [--print] [--show-menu] [--details]\nMyDM status in the notification area / system tray.");
         return std::process::ExitCode::SUCCESS;
     }
     if args.iter().any(|a| a == "--version") {
-        println!("mdm-tray {}", env!("CARGO_PKG_VERSION"));
+        println!("mydm-tray {}", env!("CARGO_PKG_VERSION"));
         return std::process::ExitCode::SUCCESS;
     }
     if args.iter().any(|a| a == "--print") {
@@ -57,7 +57,7 @@ fn main() -> std::process::ExitCode {
             mdm_ui_core::text::details(s.as_ref().ok(), chrono::Utc::now())
         );
         if let Err(e) = s {
-            eprintln!("mdm-tray: {e:#}");
+            eprintln!("mydm-tray: {e:#}");
             return std::process::ExitCode::FAILURE;
         }
         return std::process::ExitCode::SUCCESS;
@@ -101,7 +101,7 @@ fn main() -> std::process::ExitCode {
     match r {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("mdm-tray: {e:#}");
+            eprintln!("mydm-tray: {e:#}");
             std::process::ExitCode::FAILURE
         }
     }

@@ -271,7 +271,7 @@ mydm/
                                sign-in socket (agent_signin@1); wired in by desktop.user_signin@1, never into sshd
   ui/mdm-credprov/             Ask IT tile: credential provider DLL for the Windows administrator prompt
                                (Rust COM with the `windows` crate; text.rs is platform-neutral and tested;
-                               cargo builds mdm_credprov.dll, the MSI installs it as mdm-credprov.dll, the
+                               cargo builds mdm_credprov.dll, the MSI installs it as mydm-credprov.dll, the
                                agent registers it only while `uac_tile` is on); signin_tile.rs: the sign-in screen's
                                work-account tile (CPUS_LOGON, second COM class), registered by desktop.user_signin@1
   android/                     Gradle project (wrapper 8.14.4, AGP 8.5, Java 17, no Kotlin)
@@ -290,7 +290,7 @@ mydm/
                                (rows from settingsExport.ts; never add a spreadsheet library);
                                translations in src/i18n.ts and src/locales/<tag>.json (scripts/i18n-*.mjs)
   deploy/Containerfile         the one mdm image (supervisor, services, console); deploy/compose.yml: mdm + PostgreSQL
-  yocto/meta-mydm/             Yocto Project layer: mdm-agent recipe (the static Linux agent, hash-checked), systemd
+  yocto/meta-mydm/             Yocto Project layer: mydm-agent recipe (the static Linux agent, hash-checked), systemd
                                units and SysV script, mdm-provision (enrollment from a file at boot), marker
                                /usr/lib/mdm/built-in, mydm-image-minimal; yocto/kas/ reference build (poky scarthgap)
 ```
@@ -403,6 +403,8 @@ Lab server on this PC (owner, 30 Nov 2026): the mdm image in Podman, not native 
 Yocto Project (`yocto/README.md`): `sh server/deploy/lab-yocto-test.sh build` builds the static agent and `mydm-image-minimal` with kas in podman (build directory in the podman volume `mydm-yocto`, downloads and shared state in `D:\Development\mydm-yocto-cache`, 4 threads at nice 10; the first build pulls the public shared state from sstate.yoctoproject.org), `test` boots it in QEMU against the lab server (guest sees the host as 10.0.2.2:8443, SSH on host port 2222), `clean` removes volume and caches. The build is a heavy job (one at a time). Agent code that must behave differently in an image checks `crate::image::built_in` (the recipe's marker), never the distribution name.
 
 ## 6. Conventions
+
+**Names on devices** (owner, 2 Dec 2026; `agent/README.md` "Names on devices"): everything a device user or an admin sees is branded `mydm`: packages `mydm-agent` / `mydm-agent-desktop`, binaries `mydm-agent`, `mydm-tray`, `mydm-credprov.dll`, the systemd unit `mydm-agent.service` (Windows service `MyDMAgent`, folder `C:\Program Files\MyDM`), release and CI file names (`mydm-agent-<v>-<arch>.msi`, `mydm-agent_<v>_<debarch>.deb`, `mydm-agent-<v>-1.<arch>.rpm`, `mydm-agent-<v>-<arch>`, `mydm-tray-<v>-<arch>`, `mydm-agent-<flavour>-<type>.apk`), the Yocto recipe `mydm-agent`, and command names in docs and UI text (`mydm-agent status`). Internal names keep `mdm`: cargo crates (`-p mdm-agent`, so `target/…/mdm-agent.exe`; the packaging scripts rename), state and log folders, sockets, setting types, wire and API names, env vars. Until 2 Dec 2026 the device names were `mdm-…`: keep accepting them wherever an older install, an older release or an older agent's update script can still produce them (`mdm_agent::names`: package queries, `/usr/bin/mdm-agent` link, old unit migration, rollback hand-over; server release upload and netboot; `mdmctl keytool index-make`; install scripts). Never rename a device-visible name again without the same upgrade path (deb `Conflicts`/`Replaces`/`Provides`, rpm `Obsoletes`/`Provides`, same MSI UpgradeCode) and a lab upgrade run from the last release.
 
 **Android (Java)**
 
@@ -525,6 +527,7 @@ The loop from `PLAN.md` "Working rules":
 
 Outstanding work, branches waiting to merge and blockers are in `TODO.md`; read it first.
 
+- Device-visible names `mydm-…` (branch `feature/mydm-names`, 3 Dec 2026; "Names on devices" in §6): packages, binaries, unit and release files renamed with in-place upgrades from v26.12.2 and rollback hand-over (`agent/mdm-agent/src/names.rs`); lab upgrade and rollback runs on Ubuntu, Rocky and Windows 11 (`server/deploy/lab-rename-upgrade-test.sh`).
 - Phase 0 contracts in `docs/contracts/v1.md` approved and frozen by the owner (25 Nov 2026), with Rust and Java implementations checked against shared test vectors.
 - Phase 1 server (see `server/README.md`): tenants, device groups, enrollment tokens, device registry, inventory with change history, hash-chained audit log with `hash_version`; offline trust root (`mdm-keytool`), key manifests drafted by the server and signed offline, online policy/command keys under a rollable KEK; policies with immutable signed versions validated against the setting schemas; group assignments with signed group manifests (rollback = reassign); signed commands with expiry, outbox and acks; compliance reports; offline unlock codes; `/device/v1` enroll (returns trust roots, key manifest, offline secret), check-in, credential rotation, inventory, sync (ETag), acks, reports, key-manifests; `/device/discovery` (unsigned) and `/mdm/install.*` scripts.
 - User-facing desktop UI (branch `feature/agent-ui`, 28 Nov 2026): local agent socket `agent_local@1` (status, per-setting states, `sync_now`), `mdm-ui-core` client and `mdm-tray` for Windows (notification area) and Linux (StatusNotifierItem), packaged in the MSI, .deb and .rpm; tested end to end in `agent/mdm-agent/tests/e2e.rs`. Signed MSI 0.3.0 runs on the Windows 11 VM (29 Nov 2026; screenshots in `docs/WINDOWS-LINUX.md`). Desktop app store (0.3.1): `desktop.store_app@1`, `install_app` on the socket, **App store** tray menu; e2e `desktop_app_store_installs_on_request`. Android status, app store and unlock screens redesigned (cards, status shield, light and dark theme, per-setting states in `AgentStore.status()`). Screenshots on VMs and the emulator still to do.

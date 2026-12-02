@@ -27,13 +27,31 @@ fn linux(sys: &dyn Sys) -> Result<String, String> {
         // and the image's provisioning doesn't enroll again once it has run (meta-mydm).
         return Ok("the agent is part of the device image and stays installed, idle".into());
     }
-    let script = if ok(sys, "dpkg-query", &["-W", "-f=${Status}", "mdm-agent"]) {
-        "dpkg --purge mdm-agent"
-    } else if ok(sys, "rpm", &["-q", "mdm-agent"]) {
-        "rpm -e mdm-agent"
+    // Package names: crate::names (mydm-agent, before the rename mdm-agent).
+    let deb = crate::names::PACKAGES
+        .into_iter()
+        .find(|p| ok(sys, "dpkg-query", &["-W", "-f=${Status}", p]));
+    let rpm = || {
+        crate::names::PACKAGES
+            .into_iter()
+            .find(|p| ok(sys, "rpm", &["-q", p]))
+    };
+    let script = if let Some(p) = deb {
+        format!("dpkg --purge {p}")
+    } else if let Some(p) = rpm() {
+        format!("rpm -e {p}")
     } else {
-        // Static install from /mdm/install.sh.
-        "/usr/local/bin/mdm-agent uninstall-service; rm -f /usr/local/bin/mdm-agent"
+        // Static install from /mdm/install.sh (under the old name when an older agent updated it).
+        let bin = if sys.exists(std::path::Path::new(crate::names::STATIC_BIN)) {
+            crate::names::STATIC_BIN
+        } else {
+            crate::names::OLD_STATIC_BIN
+        };
+        format!(
+            "{bin} uninstall-service; rm -f {} {}",
+            crate::names::STATIC_BIN,
+            crate::names::OLD_STATIC_BIN
+        )
     };
     // A few seconds' delay so the round finishes and the service stops on its own first; then
     // retry for up to an hour, because the package database may be locked (unattended upgrades
@@ -96,7 +114,7 @@ fn windows(sys: &dyn Sys) -> Result<String, String> {
     let file = format!(r"{dir}\MDM\remove-agent.ps1");
     let script = format!(
         "$log = Join-Path $env:ProgramData 'MDM\\agent-uninstall.log'\r\n\
-         Get-Process mdm-tray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\r\n\
+         Get-Process mydm-tray, mdm-tray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\r\n\
          foreach ($c in @({list})) {{\r\n\
          \x20 for ($i = 0; $i -lt 120; $i++) {{\r\n\
          \x20   $p = Start-Process msiexec.exe -ArgumentList '/x',$c,'/qn','/norestart','/l+v',$log -Wait -PassThru\r\n\
@@ -141,24 +159,24 @@ mod tests {
     fn linux_picks_the_package_manager() {
         let sys = FakeSys::new(Platform::Linux);
         sys.answer("dpkg-query", 0, "install ok installed");
-        assert!(start(&sys).unwrap().contains("dpkg --purge mdm-agent"));
+        assert!(start(&sys).unwrap().contains("dpkg --purge mydm-agent"));
         let last = sys.ran().last().unwrap().clone();
         assert!(
             last.starts_with(
                 "systemd-run --no-block --collect --unit=mydm-agent-uninstall sh -c sleep 5;"
-            ) && last.contains("dpkg --purge mdm-agent && exit 0")
+            ) && last.contains("dpkg --purge mydm-agent && exit 0")
         );
 
         let rpm = FakeSys::new(Platform::Linux);
         rpm.answer("dpkg-query", 1, "");
-        assert!(start(&rpm).unwrap().contains("rpm -e mdm-agent"));
+        assert!(start(&rpm).unwrap().contains("rpm -e mydm-agent"));
 
         let stat = FakeSys::new(Platform::Linux);
         stat.answer("dpkg-query", 127, "");
         stat.answer("rpm", 127, "");
         assert!(start(&stat)
             .unwrap()
-            .contains("rm -f /usr/local/bin/mdm-agent"));
+            .contains("rm -f /usr/local/bin/mydm-agent /usr/local/bin/mdm-agent"));
 
         // Built into a Yocto image (with rpm packaging): nothing is removed or started.
         let img = FakeSys::new(Platform::Linux);

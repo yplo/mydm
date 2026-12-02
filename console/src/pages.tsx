@@ -1599,9 +1599,9 @@ export function Apps({ go }: { go: Go }) {
             <option value="suse">{t(".rpm for SUSE")}</option>
             <option value="static">{t("static binary (other distributions)")}</option>
             <option value="msi">{t("MSI (Windows, Authenticode-signed)")}</option>
-            <option value="deb-desktop">mdm-agent-desktop .deb</option> {/* i18n-ignore */}
-            <option value="rpm-desktop">mdm-agent-desktop .rpm</option> {/* i18n-ignore */}
-            <option value="suse-desktop">mdm-agent-desktop .rpm (SUSE)</option> {/* i18n-ignore */}
+            <option value="deb-desktop">mydm-agent-desktop .deb</option> {/* i18n-ignore */}
+            <option value="rpm-desktop">mydm-agent-desktop .rpm</option> {/* i18n-ignore */}
+            <option value="suse-desktop">mydm-agent-desktop .rpm (SUSE)</option> {/* i18n-ignore */}
           </select>
         </label>
         <label className="field">

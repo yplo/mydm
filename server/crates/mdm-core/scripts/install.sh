@@ -82,13 +82,13 @@ fetch() {
 
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 case "$pkgtype" in deb) ext=deb ;; rpm|suse) ext=rpm ;; *) ext=bin ;; esac
-pkg="$tmp/mdm-agent.$ext"
+pkg="$tmp/mydm-agent.$ext"
 fetch "$FROM/mdm/agent/$sha" "$pkg"
 got="$(sha256sum "$pkg" | cut -d' ' -f1)"
 [ "$got" = "$sha" ] || fail "agent package hash mismatch (got $got, expected $sha); not installing"
 log "agent package $want verified ($sha)"
 
-# The desktop add-on (mdm-agent-desktop: tray, status window) only where people sign in to a
+# The desktop add-on (mydm-agent-desktop: tray, status window) only where people sign in to a
 # graphical desktop, so servers stay headless and small. --desktop yes|no overrides the guess.
 has_desktop() {
   [ "$(systemctl get-default 2>/dev/null)" = graphical.target ] && return 0
@@ -115,7 +115,7 @@ if [ -n "$desk" ] && [ "$pkgtype" != static ]; then
     done
   done
   if [ -n "$dsha" ]; then
-    addon="$tmp/mdm-agent-desktop.$ext"
+    addon="$tmp/mydm-agent-desktop.$ext"
     fetch "$FROM/mdm/agent/$dsha" "$addon"
     got="$(sha256sum "$addon" | cut -d' ' -f1)"
     [ "$got" = "$dsha" ] || fail "desktop add-on hash mismatch (got $got, expected $dsha); not installing"
@@ -128,10 +128,12 @@ elif [ -n "$desk" ]; then
   log "desktop found; the static agent has no desktop add-on"
 fi
 
-if command -v mdm-agent >/dev/null 2>&1; then
+# The agent is mydm-agent; before 2 Dec 2026 it was mdm-agent (the packages replace it, and a
+# server may still hold an agent release from before that).
+if command -v mydm-agent >/dev/null 2>&1 || command -v mdm-agent >/dev/null 2>&1; then
   log "agent already installed; repairing in place"
 fi
-# Agent and add-on in one transaction (earlier packages had the tray inside mdm-agent).
+# Agent and add-on in one transaction (earlier packages had the tray inside the agent package).
 # shellcheck disable=SC2086
 case "$pkgtype" in
   deb) apt-get install -y --reinstall $pkgs >> "$LOG" 2>&1 || fail "apt install failed (see $LOG)" ;;
@@ -142,12 +144,13 @@ case "$pkgtype" in
       dnf install -y $pkgs >> "$LOG" 2>&1 || fail "dnf install failed (see $LOG)"
     fi ;;
   static)
-    install -m 0755 "$pkg" /usr/local/bin/mdm-agent
-    /usr/local/bin/mdm-agent install-service >> "$LOG" 2>&1 || fail "service setup failed (see $LOG)" ;;
+    install -m 0755 "$pkg" /usr/local/bin/mydm-agent.new && mv -f /usr/local/bin/mydm-agent.new /usr/local/bin/mydm-agent
+    ln -sfn mydm-agent /usr/local/bin/mdm-agent
+    /usr/local/bin/mydm-agent install-service >> "$LOG" 2>&1 || fail "service setup failed (see $LOG)" ;;
   *) fail "unknown package type $pkgtype" ;;
 esac
 
-AGENT="$(command -v mdm-agent)" || fail "mdm-agent not found after install"
+AGENT="$(command -v mydm-agent || command -v mdm-agent)" || fail "mydm-agent not found after install"
 set -- enroll --server "$SERVER" --token "$TOKEN" \
   --detected "os=linux;distro=${ID:-};version=${VERSION_ID:-};arch=$arch;package=$pkgtype"
 [ -n "$CA_SHA256" ] && set -- "$@" --ca-sha256 "$CA_SHA256"

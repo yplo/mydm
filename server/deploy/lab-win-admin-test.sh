@@ -85,7 +85,7 @@ publish() { # publish <settings json array>
   echo "   policy version $v"
   nudge
   # A round now, so the policy is on the device before the next step (no MQTT in this lab).
-  vm "& 'C:\Program Files\MyDM\mdm-agent.exe' sync" >/dev/null 2>&1
+  vm "& 'C:\Program Files\MyDM\mydm-agent.exe' sync" >/dev/null 2>&1
 }
 # Without MQTT push in this lab the agent learns approvals at its next poll: poll every minute.
 POLL='{"type":"mdm.agent_config@1","id":"default","value":{"poll_interval_secs":60}}'

@@ -284,7 +284,7 @@ export function AdminRights({ go }: { go: (r: string) => void }) {
     >
       <p className="hint">
         {tj("Users ask from the MyDM tray app or with {command}. Turn the feature on with the {setting} setting in a policy; accounts and groups listed there get rights without asking you. Rights end by themselves when the time is up, also offline.", {
-          command: <code>mdm-agent admin request</code>,
+          command: <code>mydm-agent admin request</code>,
           setting: <strong>{t("Temporary admin rights")}</strong>,
         })}
       </p>

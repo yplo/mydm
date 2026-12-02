@@ -6,11 +6,13 @@
 use anyhow::{Context, Result};
 
 pub const SERVICE_NAME: &str = "MyDMAgent";
-pub const UNIT_PATH: &str = "/etc/systemd/system/mdm-agent.service";
+pub const UNIT_PATH: &str = "/etc/systemd/system/mydm-agent.service";
+/// The unit's name up to 2 Dec 2026 (`crate::names`): `install` takes it out.
+pub const OLD_UNIT_PATH: &str = "/etc/systemd/system/mdm-agent.service";
 
 pub fn systemd_unit(exe: &str) -> String {
     format!(
-        "# Installed by mdm-agent install-service\n\
+        "# Installed by mydm-agent install-service\n\
 [Unit]\n\
 Description=MyDM agent\n\
 Documentation=https://mdm.invalid/docs/WINDOWS-LINUX.md\n\
@@ -35,13 +37,24 @@ WantedBy=multi-user.target\n"
 
 #[cfg(not(windows))]
 pub fn install() -> Result<()> {
+    use crate::names::{OLD_UNIT, UNIT};
     let exe = std::env::current_exe()?.to_string_lossy().to_string();
+    // The unit under its old name (installed by an agent from before the rename): stop it first,
+    // so two agents never run at once, and remove it. When the old package is taken out later in
+    // the same upgrade (rpm runs its %preun after our %post), its own uninstall finds nothing.
+    if std::path::Path::new(OLD_UNIT_PATH).exists() {
+        let _ = std::process::Command::new("systemctl")
+            .args(["disable", "--now", OLD_UNIT])
+            .status();
+        std::fs::remove_file(OLD_UNIT_PATH)
+            .with_context(|| format!("removing {OLD_UNIT_PATH} (run as root)"))?;
+    }
     std::fs::write(UNIT_PATH, systemd_unit(&exe))
         .with_context(|| format!("writing {UNIT_PATH} (run as root)"))?;
     for args in [
         &["daemon-reload"][..],
-        &["enable", "--now", "mdm-agent.service"],
-        &["restart", "mdm-agent.service"],
+        &["enable", "--now", UNIT],
+        &["restart", UNIT],
     ] {
         let s = std::process::Command::new("systemctl")
             .args(args)
@@ -54,12 +67,20 @@ pub fn install() -> Result<()> {
 
 #[cfg(not(windows))]
 pub fn uninstall() -> Result<()> {
-    let _ = std::process::Command::new("systemctl")
-        .args(["disable", "--now", "mdm-agent.service"])
-        .status();
-    match std::fs::remove_file(UNIT_PATH) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-        _ => {}
+    for (unit, path) in [
+        (crate::names::UNIT, UNIT_PATH),
+        (crate::names::OLD_UNIT, OLD_UNIT_PATH),
+    ] {
+        if !std::path::Path::new(path).exists() {
+            continue;
+        }
+        let _ = std::process::Command::new("systemctl")
+            .args(["disable", "--now", unit])
+            .status();
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
     }
     let _ = std::process::Command::new("systemctl")
         .arg("daemon-reload")

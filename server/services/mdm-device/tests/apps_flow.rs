@@ -340,7 +340,7 @@ async fn content_apps_and_qr(pool: PgPool) {
     assert_eq!(by_id("tool")["architectures"], json!(["x86_64"]));
 
     let apk_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../android/app/build/outputs/apk/offline/debug/app-offline-debug.apk");
+        .join("../../../android/app/build/outputs/apk/offline/debug/mydm-agent-offline-debug.apk");
     let Ok(apk) = std::fs::read(&apk_path) else {
         eprintln!("skipping APK steps: {} not built", apk_path.display());
         let _ = std::fs::remove_dir_all(&dir);
@@ -544,7 +544,7 @@ async fn desktop_agent_releases(pool: PgPool) {
     )
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-    assert!(String::from_utf8_lossy(&b).contains("not mdm-agent"));
+    assert!(String::from_utf8_lossy(&b).contains("not mydm-agent"));
     let (s, b) = send(&admin, raw(url, deb.clone(), "application/octet-stream")).await;
     assert_eq!(s, StatusCode::CREATED, "{}", String::from_utf8_lossy(&b));
     let rel = v(&b);
