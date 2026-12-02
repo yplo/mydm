@@ -76,7 +76,7 @@ describe("branding images", () => {
     const ids = INDUSTRIES.map((i) => i.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids[0]).toBe("general");
-    for (const i of ["healthcare", "education", "finance", "retail", "manufacturing", "logistics", "hospitality", "government", "technology"]) expect(ids).toContain(i);
+    for (const i of ["healthcare", "education", "finance", "retail", "manufacturing", "logistics", "hospitality", "government", "technology", "transport"]) expect(ids).toContain(i);
     // A stand-in canvas that accepts every call, counting the strokes and fills.
     let marks = 0;
     const gradient = { addColorStop: () => {} };
@@ -94,7 +94,8 @@ describe("branding images", () => {
       const before = marks;
       drawMotif(ctx, i.motif, 50, 50, 40, "#fff");
       if (i.motif !== "none") expect(marks).toBeGreaterThan(before);
-      drawWallpaper(ctx, { width: 384, height: 216, title: "Example Ltd", palette: i.palette, seed: 3, motif: i.motif });
+      drawWallpaper(ctx, { width: 384, height: 216, title: "Example Ltd", palette: i.palette, seed: 3, motif: i.motif, overlay: true });
+      drawWallpaper(ctx, { width: 144, height: 312, title: "Example Ltd", palette: i.palette, seed: 3, motif: i.motif, overlay: true });
       drawLogo(ctx, { width: 800, height: 300, title: "Example Ltd", colour: "#123456", motif: i.motif });
       drawLogo(ctx, { width: 120, height: 120, title: "Example Ltd", colour: "#123456", motif: i.motif });
     }

@@ -15,6 +15,7 @@ On `main` after 26.12.2; no new migrations so far.
   feeds can check each package's own signature.
 - App allow and block lists on Windows now also write AppLocker rules, and Android learns from app
   launches in training mode.
+- New setting **Push port (MQTT)** (`agent.mqtt_port`, default 8883; field `mqtt_port` of `mdm.agent_config@1`) for servers whose 8883 is mapped to another port outside. Nothing to do if you keep 8883. Agents released before this setting always use 8883. The managed `Settings: <group>` policies get the new field once, so every device syncs one new policy version after the upgrade.
 - Images: `latest` now names the newest release only; builds of `main` are tagged `main`. Images are signed (cosign, keyless) with an SBOM and provenance; see the README, "Verifying the image".
 
 ## Every upgrade

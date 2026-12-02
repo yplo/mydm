@@ -20,7 +20,9 @@ MyDM (My Device Management) is a self-hosted MDM for **Windows, Linux and Androi
   - [Planned](#planned)
 - [Running it](#running-it)
   - [Ports](#ports)
+  - [Custom ports](#custom-ports)
   - [Docker Compose](#docker-compose)
+  - [The -agents image for offline sites](#the--agents-image-for-offline-sites)
   - [docker run](#docker-run)
 - [Current status](#current-status)
 - [Documents](#documents)
@@ -177,7 +179,7 @@ Two policies, policy versions or templates (for example a CIS template and your 
 
 #### Branding images
 
-Your organization's wallpaper, lock screen, Windows screensaver, Windows "About" logo and a Linux boot logo (Plymouth), and the Android home and lock screen wallpaper, with users optionally kept from changing them. Upload an image, or create one in the console: a soft rolling-hills landscape in your colours with the organization's name in the middle, or a text logo, from ten industry starting points (healthcare, education, finance, retail and more). The Windows boot logo (firmware) and the Android boot animation (system image) are out of an MDM's reach.
+Your organization's wallpaper, lock screen, Windows screensaver, Windows "About" logo and a Linux boot logo (Plymouth), and the Android home and lock screen wallpaper, with users optionally kept from changing them. Upload an image, or create one in the console: a soft rolling-hills landscape in your colours with the organization's name in the middle, or a text logo, from eleven industry starting points (healthcare, education, finance, retail and more). The Windows boot logo (firmware) and the Android boot animation (system image) are out of an MDM's reach.
 
 ### Apps and updates
 
@@ -336,6 +338,14 @@ cosign verify ghcr.io/yplo/mydm:26.12.2 \
 
 MyDM doesn't run DHCP: for network boot, point your DHCP server's PXE options (next-server and boot file) at the MyDM host ([guide](docs/NETBOOT.md)). The server never calls the internet, except `mdm-staging` (with `MDM_STAGING=connected`) reaching app feeds, the Microsoft Update Catalog and the agent index over HTTPS (443), directly or through a proxy.
 
+### Custom ports
+
+Every port can move. Inside the container each listener is an environment variable: `MDM_PUBLIC_LISTEN` (console, `0.0.0.0:8080`), `MDM_DEVICE_LISTEN` (`0.0.0.0:8081`), `MDM_DEVICE_TLS_LISTEN` (`0.0.0.0:8443`), `MDM_BROKER_LISTEN` (`0.0.0.0:8883`) and `MDM_NETBOOT_TFTP_LISTEN`. When only the host side of a port changes (`-p 9443:8443`), tell devices the outside address:
+
+- `MDM_PUBLIC_URL` (enrollment and sync, e.g. `https://mdm.example:9443`), `MDM_BOOTSTRAP_URL` (install scripts), `MDM_NETBOOT_URL` (network boot), `MDM_WSUS_URL` (Windows Update) and `MDM_CONSOLE_URL` (security-key sign-in) carry the port in the address.
+- The push port is the setting **Push port (MQTT)** (`agent.mqtt_port`, Settings page, per device group too; default 8883). Devices learn it in their next policy. Agents older than the release that adds this setting keep using 8883 and fall back to polling if it is closed.
+- TFTP stays on 69/udp on the host side, because PXE firmware always asks there; inside the container it can listen anywhere.
+
 ### Docker Compose
 
 Save as `compose.yml` next to an `mdm.env` file that you never commit:
@@ -395,6 +405,26 @@ docker compose --env-file mdm.env up -d               # or: podman compose --env
 ```
 
 Then open `http://<host>:8080`, sign in with the admin token ([web admin guide](docs/WEB-ADMIN.md)), then set up the offline trust root, signing keys and certificates ([server README, "Keys and secrets"](server/README.md#keys-and-secrets)). The published image already carries the publisher's agent-index key, so the Updates page can fetch agent packages from GitHub releases when staging is connected; offline sites use the `-agents` image or upload a bundle from the release page.
+
+### The -agents image for offline sites
+
+`<version>-agents` (and `latest-agents`) is the same server image with one extra layer: every agent package of that release (Windows MSIs, `.deb`, `.rpm` and static Linux builds for x86_64, aarch64 and i686, with the Linux desktop add-on) and the publisher's signed `agent-index.json` in `/usr/share/mdm/agents` (`MDM_AGENT_BUNDLE_DIR`).
+
+| | Plain image (`latest`, `26.12.2`) | `-agents` image (`latest-agents`, `26.12.2-agents`) |
+| --- | --- | --- |
+| Server, console, device API | Same | Same |
+| Agent packages | Downloaded from GitHub releases when first needed (needs `MDM_STAGING=connected` and internet access), or uploaded as an offline bundle on the **Updates** page | Inside the image; checked against the signed index at start and copied into the content store when a device, an install script or a rollout first needs one |
+| Size | About 200 MB unpacked | About 120 MB more (the agent packages) |
+| Use it for | Servers that can reach github.com | Air-gapped or offline sites, labs without internet |
+
+Run it exactly like the plain image; only the tag changes, and nothing else needs setting:
+
+```yaml
+  mdm:
+    image: ghcr.io/yplo/mydm:latest-agents      # or docker.io/yplo/mydm:26.12.2-agents
+```
+
+Updating the server also updates the bundled agents; devices still install only agent releases you have approved and rolled out, signed by your own offline release key.
 
 ### docker run
 

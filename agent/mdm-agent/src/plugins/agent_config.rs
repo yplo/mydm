@@ -76,6 +76,8 @@ pub struct Numbers {
     pub poll_interval_secs: Option<u64>,
     pub backoff_start_secs: u64,
     pub backoff_cap_secs: u64,
+    /// Push broker port (`mqtt_port`); `None` keeps the default 8883.
+    pub mqtt_port: Option<u16>,
 }
 
 pub fn numbers(merged: Option<&MergedPolicy>) -> Numbers {
@@ -92,5 +94,8 @@ pub fn numbers(merged: Option<&MergedPolicy>) -> Numbers {
         backoff_cap_secs: get("backoff_cap_secs")
             .unwrap_or(259_200)
             .clamp(3600, 1_209_600),
+        mqtt_port: get("mqtt_port")
+            .and_then(|p| u16::try_from(p).ok())
+            .filter(|p| *p > 0),
     }
 }

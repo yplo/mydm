@@ -66,6 +66,14 @@
       "maximum": 10,
       "default": 5,
       "title": "Wrong unlock codes before a delay"
+    },
+    "mqtt_port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 8883,
+      "title": "Push port (MQTT)",
+      "description": "The port devices reach the MQTT push broker on: 8883 unless the server's port is mapped to another one outside (Docker, a firewall or a proxy). Agents that don't know this field keep using 8883."
     }
   }
 }

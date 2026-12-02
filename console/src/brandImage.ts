@@ -28,7 +28,7 @@ export const PALETTES: Palette[] = [
 ];
 
 /** A small symbol drawn above the name (and in logos): original line art, no trademarks. */
-export type Motif = "none" | "pulse" | "book" | "bars" | "bag" | "gear" | "route" | "cloche" | "columns" | "circuit";
+export type Motif = "none" | "pulse" | "book" | "bars" | "bag" | "gear" | "route" | "cloche" | "columns" | "circuit" | "train";
 
 export interface Industry {
   id: string;
@@ -87,6 +87,11 @@ export const INDUSTRIES: Industry[] = [
     id: "technology",
     palette: { id: "technology", sky: ["#120d38", "#3b2f8f", "#7fd3e8"], glow: "#c9f3ff", hills: ["#5fc2d6", "#3d97c2", "#3a6aa8", "#33447f", "#21265a"], roll: 0.9 },
     motif: "circuit",
+  },
+  {
+    id: "transport",
+    palette: { id: "transport", sky: ["#14365e", "#3f7fbf", "#d4e6f5"], glow: "#ffffff", hills: ["#a6c9ad", "#78aa88", "#4f866a", "#30604b"], roll: 0.4, clouds: true },
+    motif: "train",
   },
 ];
 
@@ -199,6 +204,20 @@ export function drawMotif(ctx: CanvasRenderingContext2D, motif: Motif, cx: numbe
       path([[-0.44, 0.42], [0.44, 0.42]]);
       for (const x of [-0.3, -0.1, 0.1, 0.3]) path([[x, -0.08], [x, 0.32]]);
       break;
+    case "train": { // the front of a train on its rails
+      ctx.beginPath();
+      ctx.roundRect(cx - 0.32 * u, cy - 0.46 * u, 0.64 * u, 0.74 * u, 0.16 * u);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.roundRect(cx - 0.22 * u, cy - 0.34 * u, 0.44 * u, 0.24 * u, 0.05 * u);
+      ctx.stroke();
+      circle(-0.16, 0.12, 0.05, true);
+      circle(0.16, 0.12, 0.05, true);
+      path([[-0.2, 0.28], [-0.32, 0.46]]);
+      path([[0.2, 0.28], [0.32, 0.46]]);
+      path([[-0.44, 0.46], [0.44, 0.46]]);
+      break;
+    }
     case "circuit": // nodes joined by circuit traces
       path([[-0.42, -0.2], [-0.12, -0.2], [0.04, -0.36], [0.4, -0.36]]);
       path([[-0.42, 0.2], [0.1, 0.2], [0.26, 0.04], [0.4, 0.04]]);
@@ -310,6 +329,8 @@ export interface WallpaperOptions {
   seed: number;
   /** A symbol above the name (industry presets). */
   motif?: Motif;
+  /** The same symbol large and faint across the sky, as a background overlay. */
+  overlay?: boolean;
 }
 
 /** Draw the hills wallpaper with the name in the middle. */
@@ -348,6 +369,12 @@ export function drawWallpaper(ctx: CanvasRenderingContext2D, o: WallpaperOptions
         ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
       }
     }
+  }
+  // A large, faint industry icon in the sky; the hills are drawn over its lower part.
+  if (o.overlay && o.motif && o.motif !== "none") {
+    const unit = Math.min(w, h);
+    const portrait = h > w;
+    drawMotif(ctx, o.motif, portrait ? w / 2 : w * 0.8, portrait ? h * 0.17 : h * 0.4, unit * (portrait ? 0.6 : 0.5), "rgba(255,255,255,0.17)");
   }
   const ridges = hillRidges(o.seed, w, h, p.hills.length, 96, p.roll ?? 1);
   ridges.forEach((pts, i) => {

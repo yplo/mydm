@@ -63,6 +63,9 @@ pub struct State {
     pub merged_sha256: Option<String>,
     #[serde(default = "default_poll")]
     pub poll_interval_secs: u64,
+    /// Push broker port from `mdm.agent_config@1` `mqtt_port` (`None`: 8883).
+    #[serde(default)]
+    pub mqtt_port: Option<u16>,
     /// What each plugin changed, by `type#id`, so a dropped setting can be undone.
     #[serde(default)]
     pub applied: BTreeMap<String, Value>,

@@ -757,6 +757,7 @@ async fn agent_timing_reaches_device_through_settings(pool: PgPool) {
     let cfg = agent_config(&r, &a).expect("agent_config delivered");
     assert_eq!(cfg["poll_interval_secs"], 120);
     assert_eq!(cfg["drift_check_secs"], 900);
+    assert_eq!(cfg["mqtt_port"], 8883, "push port default delivered");
     let (_, asg) = admin(
         &l,
         Method::GET,

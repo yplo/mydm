@@ -108,7 +108,7 @@ public final class PushService extends Service {
             throw new IllegalStateException("MQTT needs an https server with a pinned root");
         }
         String host = server.getHost();
-        int port = cfg.optInt("mqtt_port", 8883);
+        int port = store.backendState().optInt("mqtt_port", cfg.optInt("mqtt_port", 8883));
         String tenant = cfg.getString("tenant_id");
         String device = cfg.getString("device_id");
         // Same pinned TLS and device certificate as the HTTPS client.

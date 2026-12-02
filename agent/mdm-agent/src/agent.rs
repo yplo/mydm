@@ -123,6 +123,7 @@ pub async fn enroll(store: &Store, sys: &dyn Sys, a: EnrollArgs) -> Result<State
         seen_commands: Default::default(),
         merged_sha256: None,
         poll_interval_secs: e.poll_interval_secs.map(u64::from).unwrap_or(300),
+        mqtt_port: None,
         applied: Default::default(),
         offline_secret: e.offline_secret,
         inventory_hashes: Default::default(),
@@ -280,6 +281,9 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     let numbers = agent_config::numbers(o.merged.as_ref());
     if let Some(p) = numbers.poll_interval_secs {
         st.poll_interval_secs = p;
+    }
+    if o.merged.is_some() {
+        st.mqtt_port = numbers.mqtt_port;
     }
     // Self-update: the outcome of an update this agent (or its predecessor) started.
     let mut update_events = vec![];

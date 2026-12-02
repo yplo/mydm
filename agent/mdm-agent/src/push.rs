@@ -17,6 +17,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Notify;
 
+/// Default push broker port; `mdm.agent_config@1` `mqtt_port` overrides it.
 pub const MQTT_PORT: u16 = 8883;
 const KEEPALIVE: Duration = Duration::from_secs(60);
 const MAX_PACKET: usize = 256 * 1024;
@@ -83,7 +84,7 @@ async fn connect_and_listen(store: &Store, nudge: &Notify) -> Result<()> {
     })?;
     let tcp = tokio::time::timeout(
         Duration::from_secs(20),
-        tokio::net::TcpStream::connect((host.as_str(), MQTT_PORT)),
+        tokio::net::TcpStream::connect((host.as_str(), st.mqtt_port.unwrap_or(MQTT_PORT))),
     )
     .await??;
     let name = rustls::pki_types::ServerName::try_from(host.clone())?;

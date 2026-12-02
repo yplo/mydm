@@ -117,6 +117,7 @@ function industryName(id: string): string {
     hospitality: t("Hospitality"),
     government: t("Government"),
     technology: t("Technology"),
+    transport: t("Transport"),
   };
   return names[id] ?? id;
 }
@@ -134,7 +135,7 @@ function IndustryTile({ industry, s, title, selected, onPick }: { industry: Indu
     const scale = Math.min(112 / s.width, 64 / s.height);
     c.width = Math.max(1, Math.round(s.width * scale));
     c.height = Math.max(1, Math.round(s.height * scale));
-    if (s.kind === "wallpaper") drawWallpaper(ctx, { width: c.width, height: c.height, title, palette: industry.palette, seed: 7, motif: industry.motif });
+    if (s.kind === "wallpaper") drawWallpaper(ctx, { width: c.width, height: c.height, title, palette: industry.palette, seed: 7, motif: industry.motif, overlay: true });
     else drawLogo(ctx, { width: c.width, height: c.height, title: title || SAMPLE, colour: logoColour(industry), motif: industry.motif, background: "#ffffff" });
   }, [industry, s, title]);
   return (
@@ -162,6 +163,7 @@ function Generator({ s, onDone }: { s: ImageSpec; onDone: (f: File) => Promise<v
   const [colour, setColour] = useState(accent && /^#[0-9a-f]{6}$/i.test(accent) ? accent : "#ffffff");
   const [industryId, setIndustryId] = useState("general");
   const [showMotif, setShowMotif] = useState(true);
+  const [overlay, setOverlay] = useState(true);
   const industry = INDUSTRIES.find((i) => i.id === industryId) ?? INDUSTRIES[0];
   const motif = showMotif ? industry.motif : "none";
   // Every palette on offer: the general ones and each industry's.
@@ -181,7 +183,7 @@ function Generator({ s, onDone }: { s: ImageSpec; onDone: (f: File) => Promise<v
   const bmpOnly = s.formats.length === 1 && s.formats[0] === "bmp";
 
   const draw = (ctx: CanvasRenderingContext2D, w: number, h: number, scale: number) => {
-    if (s.kind === "wallpaper") drawWallpaper(ctx, { width: w, height: h, title, subtitle, palette, seed, motif });
+    if (s.kind === "wallpaper") drawWallpaper(ctx, { width: w, height: h, title, subtitle, palette, seed, motif, overlay });
     else drawLogo(ctx, { width: w, height: h, title, colour, motif, background: bmpOnly ? "#ffffff" : undefined });
     void scale;
   };
@@ -265,6 +267,11 @@ function Generator({ s, onDone }: { s: ImageSpec; onDone: (f: File) => Promise<v
         {industry.motif !== "none" && (
           <label className="check">
             <input type="checkbox" checked={showMotif} onChange={(e) => setShowMotif(e.target.checked)} /> {t("Show the industry symbol")}
+          </label>
+        )}
+        {industry.motif !== "none" && showMotif && s.kind === "wallpaper" && (
+          <label className="check">
+            <input type="checkbox" checked={overlay} onChange={(e) => setOverlay(e.target.checked)} /> {t("Large industry icon in the background")}
           </label>
         )}
         <p className="hint">{t("{w} × {h} pixels", { w: String(s.width), h: String(s.height) })}</p>

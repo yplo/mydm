@@ -310,6 +310,14 @@ public final class DpcBackend implements PolicyBackend {
                             }
                             break;
                         case "mdm.agent_config":
+                            // Push port for PushService (mqtt_port; older servers leave it out).
+                            if (s.major() == 1) {
+                                int mqttPort = ((JSONObject) s.value).optInt("mqtt_port", 0);
+                                if (mqttPort > 0 && mqttPort < 65536) bs.put("mqtt_port", mqttPort);
+                                else bs.remove("mqtt_port");
+                            }
+                            r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
+                            break;
                         case "mdm.agent_ui":
                             // Read by the agent itself from the merged policy.
                             r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);

@@ -266,9 +266,11 @@ a Linux boot logo and the Windows "About" logo. Each image field shows a preview
   The images are drawn by the console itself; nothing is downloaded.
 - **Start from an industry** above the preview offers ready-made starting points in the same style:
   General, Healthcare, Education, Finance, Retail, Manufacturing, Logistics, Hospitality,
-  Government and Technology. Each has its own colours and a simple line symbol above the name (a
-  pulse line, an open book, a rising chart, a shopping bag, a gear, a route, a serving dome, a
-  columned building, circuit traces); **Show the industry symbol** turns the symbol off. Logo
+  Government, Technology and Transport. Each has its own colours and a simple line symbol above the
+  name (a pulse line, an open book, a rising chart, a shopping bag, a gear, a route, a serving dome,
+  a columned building, circuit traces, a train), repeated large and faint across the sky as a
+  background icon; **Show the industry symbol** and **Large industry icon in the background** turn
+  them off. Logo
   fields use the same symbols: beside the name in a wide logo, on the tile of a square one. The
   symbols are generic drawings, not anyone's trademark.
 
