@@ -7,7 +7,8 @@
 #     sh android/scripts/appctl-emulator-test.sh
 #
 # Enrolls the debug APK as device owner, sideloads the lab test app, then: training reports the
-# installed app and suggests it with its signing certificate; a block list suspends it (and the
+# installed app and suggests it with its signing certificate, and with usage access counts its
+# launches; a block list suspends it (and the
 # block reaches the server); hide hides it; an enforced allow list naming nothing hides it and
 # turns installs from unknown sources off while system apps stay; dropping the setting brings
 # everything back. Wipes the emulator first (-wipe-data) and stops it at the end.
@@ -77,6 +78,15 @@ srcs() { adb_ shell pm list users >/dev/null; adb_ shell dumpsys user | tr -d '\
 srcs_before=$(srcs)
 sleep 20
 sync_now
+# Training from launches: usage access given (a user's switch in Settings; adb in the lab), then
+# the test app opened three times.
+adb_ shell appops set "$PKG" GET_USAGE_STATS allow
+for i in 1 2 3; do
+  adb_ shell monkey -p "$TPKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+  sleep 3
+  adb_ shell input keyevent KEYCODE_HOME
+  sleep 2
+done
 sync_now
 
 # Training: the installed app with its certificate.
@@ -84,6 +94,9 @@ lst=$(jget "$(api -d "{\"name\":\"Phones $run\",\"platform\":\"android\",\"kind\
 sug=$(api "$API/api/v1/app-control/suggest?list_id=$lst&days=1")
 ok 'printf %s "$sug" | grep -q "\"package\":\"$TPKG\""' "training reports the installed test app"
 ok 'printf %s "$sug" | grep -q "android_package" && printf %s "$sug" | grep -q signing_cert_sha256' "suggested with its package name and signing certificate"
+runs=$(printf %s "$sug" | python -c "import json,sys; print(max([x.get('runs',0) for x in json.load(sys.stdin)['suggestions'] if '$TPKG' in json.dumps(x)] or [0]))" 2>/dev/null || echo 0)
+echo "  launches of the test app recorded: $runs"
+ok '[ "$runs" -ge 3 ]' "training counts the test app's launches (usage access)"
 cert=$(printf %s "$sug" | tr -d '\n' | sed -n "s/.*\"package\":\"$TPKG\",\"signing_cert_sha256\":\"\([0-9a-f]*\)\".*/\1/p" | head -n1)
 [ -n "$cert" ] || cert=$(printf %s "$sug" | tr -d '\n' | sed -n "s/.*\"signing_cert_sha256\":\"\([0-9a-f]*\)\",\"package\":\"$TPKG\".*/\1/p" | head -n1)
 

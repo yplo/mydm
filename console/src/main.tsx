@@ -61,10 +61,10 @@ const NAV: [string, [string, PageInfo][]][] = [
       ["policies", { label: t("Policies"), icon: FileSliders, perm: "policy.view", subtitle: t("Settings for devices, published as signed versions.") }],
       ["templates", { label: t("Admin Templates"), icon: LayoutTemplate, perm: "policy.view", subtitle: t("Windows Administrative Templates (ADMX): import them, then set any of their policies in a policy.") }],
       ["apps", { label: t("Apps"), icon: Package, perm: "app.view", subtitle: t("Apps on your devices, the app catalog and the MyDM agent packages.") }],
-      ["app-updates", { label: t("App updates"), icon: RefreshCw, perm: "app.view", subtitle: t("New versions from Chocolatey, NuGet, winget and apt repositories, held in quarantine, then approved and rolled out per group.") }],
+      ["app-updates", { label: t("App updates"), icon: RefreshCw, perm: "app.view", subtitle: t("New versions from Chocolatey, NuGet, winget, apt and yum/dnf repositories and F-Droid, held in quarantine, then approved and rolled out per group.") }],
       ["drivers", { label: t("Driver updates"), icon: Cpu, perm: "app.view", subtitle: t("Driver updates for the hardware your Windows devices report, from the Microsoft Update Catalog. Approved drivers are kept by the MDM; devices never contact Microsoft for them.") }],
       ["app-control", { label: t("App control"), icon: ShieldBan, perm: "app_control.view", subtitle: t("Allow and block lists for Windows, Linux and Android: train on devices, approve what they run, then enforce. Users' requests for blocked apps land here too.") }],
-      ["packages", { label: t("Package browser"), icon: PackageSearch, perm: "app.view", subtitle: t("Browse what Chocolatey, NuGet, winget and apt repositories offer and the Windows Update products, and pick the apps you allow.") }],
+      ["packages", { label: t("Package browser"), icon: PackageSearch, perm: "app.view", subtitle: t("Browse what Chocolatey, NuGet, winget, apt and yum/dnf repositories, F-Droid and Google Play offer and the Windows Update products, and pick the apps you allow.") }],
     ],
   ],
   [

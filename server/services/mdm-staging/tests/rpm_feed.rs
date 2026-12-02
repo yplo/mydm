@@ -38,6 +38,12 @@ async fn file(State(files): State<Files>, uri: axum::http::Uri) -> impl IntoResp
 }
 
 async fn serve_repo() -> String {
+    serve(true).await
+}
+
+/// The fixture repository, with or without `repomd.xml.asc` (a repository that signs only its
+/// packages, as Fedora and EPEL do).
+async fn serve(signed_list: bool) -> String {
     let primary = std::fs::read_to_string(format!("{FIXTURE}/primary_name.txt")).unwrap();
     let mut files = HashMap::new();
     for p in [
@@ -46,6 +52,9 @@ async fn serve_repo() -> String {
         primary.trim(),
         "Packages/h/hello-1.0-1.el9.x86_64.rpm",
     ] {
+        if p.ends_with(".asc") && !signed_list {
+            continue;
+        }
         files.insert(
             format!("/repo/{p}"),
             std::fs::read(format!("{FIXTURE}/{p}")).unwrap(),
@@ -251,6 +260,135 @@ async fn rpm_feed_browse_track_and_convert(pool: PgPool) {
             .iter()
             .any(|a| a["name"] == "Hello" && a["platform"] == "linux"),
         "{apps}"
+    );
+    let _ = std::fs::remove_dir_all(&content);
+}
+
+/// Fedora/EPEL style: no signature on `repomd.xml`, so the feed checks each package's own
+/// signature (`package_signatures`): the package signed by the feed's key converts without review
+/// notes; with another key the list is still read but the package lands in review.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn rpm_feed_with_package_signatures(pool: PgPool) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let content = std::env::temp_dir().join(format!("mdm-staging-test-{}", uuid::Uuid::now_v7()));
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_content(mdm_content::ContentStore::new(&content));
+    let app = mdm_api::router(state);
+    let staging = mdm_staging::Staging {
+        pool: pool.clone(),
+        tenant_id: DEFAULT_TENANT_ID,
+        store: mdm_content::ContentStore::new(&content),
+        feed_keys: vec![],
+        max_bytes: 10 << 20,
+        egress: Default::default(),
+    };
+    let url = serve(false).await;
+    let mut ids = Vec::new();
+    for (name, k, packages) in [
+        ("list must be signed", "key.asc", false),
+        ("epel like", "key.asc", true),
+        ("epel wrong key", "other.asc", true),
+    ] {
+        let (s, feed) = admin(
+            &app,
+            Method::POST,
+            "/api/v1/app-feeds",
+            Some(json!({"name": name, "kind": "rpm", "url": url,
+                        "options": {"signed_by": key(k), "package_signatures": packages}})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{feed}");
+        ids.push(feed["id"].as_str().unwrap().to_string());
+    }
+    // package_signatures needs a key to check them with.
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-feeds",
+        Some(json!({"name": "no key", "kind": "rpm", "url": url,
+                    "options": {"trusted": true, "package_signatures": true}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+
+    assert_eq!(staging.refresh_indexes(Utc::now()).await.unwrap(), 2);
+    let page = |id: String| {
+        let app = app.clone();
+        async move {
+            admin(
+                &app,
+                Method::GET,
+                &format!("/api/v1/app-feeds/{id}/packages"),
+                None,
+            )
+            .await
+            .1
+        }
+    };
+    let refused = page(ids[0].clone()).await;
+    assert_eq!(refused["total"], 0);
+    assert!(
+        refused["index"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("package_signatures"),
+        "{refused}"
+    );
+    for id in &ids[1..] {
+        let p = page(id.clone()).await;
+        assert_eq!(p["total"], 2, "{p}");
+        assert_eq!(p["index"]["signed"], false, "{p}");
+    }
+
+    for id in &ids[1..] {
+        let (s, v) = admin(
+            &app,
+            Method::POST,
+            "/api/v1/app-updates/sources/import",
+            Some(
+                json!({"packages": [{"feed_id": id, "package_id": "hello", "name": "Hello"}],
+                        "track": {"approval": "manual"}}),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+    let sum = staging.poll_due(Utc::now()).await.unwrap();
+    assert!(sum.converted >= 2, "{sum:?}");
+    let (_, sources) = admin(&app, Method::GET, "/api/v1/app-updates/sources", None).await;
+    let review_of = |feed: &str| {
+        let src = sources
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["feed_id"] == feed)
+            .map(|s| s["id"].as_str().unwrap().to_string())
+            .unwrap();
+        let app = app.clone();
+        async move {
+            let (_, src) = admin(
+                &app,
+                Method::GET,
+                &format!("/api/v1/app-updates/sources/{src}"),
+                None,
+            )
+            .await;
+            src["versions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["version"] == "1.0-1.el9")
+                .unwrap_or_else(|| panic!("{src}"))["review"]
+                .clone()
+        }
+    };
+    assert_eq!(review_of(&ids[1]).await, json!([]));
+    let bad = review_of(&ids[2]).await;
+    assert!(
+        bad.to_string().contains(
+            "package signature check failed: the package is not signed by a configured key"
+        ),
+        "{bad}"
     );
     let _ = std::fs::remove_dir_all(&content);
 }

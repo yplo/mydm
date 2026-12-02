@@ -1,0 +1,66 @@
+#%SCHEMA: 676B6370
+# ADB block, size: 568, compat: 0, ver: 0
+info:
+  name: hi
+  version: 2.0-r1
+  hashes: fcf6fa7da4ffc45a2dcfea30ee79ff00e5023025
+  description: MyDM test package hi
+  arch: x86_64
+  license: MIT
+  url: https://example.invalid/hi
+  build-time: 1764633600
+  installed-size: 23
+paths: # 5 items
+  - acl:
+      mode: 0755
+      user: root
+      group: root
+  - name: usr
+    acl:
+      mode: 0755
+      user: root
+      group: root
+  - name: usr/bin
+    acl:
+      mode: 0755
+      user: root
+      group: root
+    files: # 1 items
+      - name: hi
+        acl:
+          mode: 0777
+          user: root
+          group: root
+        size: 18
+        mtime: 1796222680
+        target: 00a02e2e2f73686172652f68692f68692e747874
+  - name: usr/share
+    acl:
+      mode: 0755
+      user: root
+      group: root
+  - name: usr/share/hi
+    acl:
+      mode: 0755
+      user: root
+      group: root
+    files: # 2 items
+      - name: hi.txt
+        acl:
+          mode: 0644
+          user: root
+          group: root
+        size: 11
+        mtime: 1796222680
+        hash: e46d923238669003b4fe01e91799444c05069d8a9255e07a76ee7e31d8aa9a23
+      - name: two.txt
+        acl:
+          mode: 0644
+          user: root
+          group: root
+        size: 12
+        mtime: 1796222680
+        hash: f957b19529906961933c5c30f8713c500a9bb5d9d0695c40d48c97a26a3594ec
+# sig v00 h04 af11b3efe38d57dce4d89bdb522cde06b30297eb2fcff2948f4e6bbdf31aaefca42d31304c592a5a8fd1f39668e748ec5256981ba4ec..: UNTRUSTED signature
+# data block, size: 19
+# data block, size: 20

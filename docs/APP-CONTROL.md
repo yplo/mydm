@@ -1,6 +1,6 @@
 # Application allow and block lists
 
-> **Built on 2 Dec 2026** (branch `feature/app-control`). Tested in the lab on 2 Dec 2026 on a Windows 11 VM, an Ubuntu 24.04 VM and the Android emulator (training, audit, enforce, approval, undo). Screenshots are still to come. The design behind it is in [PLAN.md, "Application allow and block lists (app control)"](../PLAN.md#application-allow-and-block-lists-app-control).
+> **Built on 2 Dec 2026** (branch `feature/app-control`). Tested in the lab on 2 Dec 2026 on a Windows 11 VM, an Ubuntu 24.04 VM and the Android emulator (training, audit, enforce, approval, undo). AppLocker and Android training from app launches followed the same day (branch `feature/app-control-more`). The design behind it is in [PLAN.md, "Application allow and block lists (app control)"](../PLAN.md#application-allow-and-block-lists-app-control).
 
 App control decides which programs may run on your Windows, Linux and Android devices.
 
@@ -55,6 +55,12 @@ Some lines are flagged for a closer look:
 
 Tick what to keep and save it as a new allow list, or pick apps from the same view to start a block list.
 
+![A list with its entries and the suggestions from training](images/app-control-list.png)
+
+The **Training** tab lists every training run, for groups and single devices:
+
+![Training runs](images/app-control-training.png)
+
 ## Training one device for a set time
 
 Sometimes you want to profile a single PC, for example one reference machine per department, or a device whose user says a tool stopped working.
@@ -66,6 +72,8 @@ Sometimes you want to profile a single PC, for example one reference machine per
 Training on one device runs on top of whatever its policy says. If the policy already enforces a list, enforcement stays on and the device also records what ran and what was blocked. The device stops training on its own when the time is up, even when it is offline.
 
 You need the permission `app_control.train` (Owner, Admin, Policy author and Helpdesk have it).
+
+![The App control section of a device page: training, suspension and the device's recent events](images/app-control-device.png)
 
 ## Approving apps
 
@@ -148,14 +156,22 @@ When a user chooses **Request approval** in the notification, the dialog box or 
 
 Approving exceptions needs `app_control.exception` (Owner, Admin, Helpdesk).
 
+**App control → Events** lists what was blocked or would have been blocked, on which device, by which method (`wdac`, `applocker`, `fanotify`, `dpc` for Android, `watch` for the agent's own process watch) and for which user:
+
+![Blocked and would-be-blocked programs from a Windows PC and an Android phone](images/app-control-events.png)
+
 ## What each platform does
 
 | | Windows | Linux | Android |
 | --- | --- | --- | --- |
-| How it blocks | App Control for Business (WDAC), built on the device from Microsoft's templates; where it can't be used (Windows older than 1903, or AppLocker asked for, which isn't in the agent yet) the agent ends blocked programs as they start | fanotify checks every program as it starts (eBPF is planned); blocked packages are also pinned so apt and dnf can't install them | Blocked apps are suspended (the user sees "blocked by your IT admin"), hidden or uninstalled; for an allow list, unlisted apps are hidden and installs from other sources are off |
+| How it blocks | App Control for Business (WDAC), built on the device from Microsoft's templates; or AppLocker when the policy asks for it (**Enforcement → Windows: AppLocker**; every Windows 11 edition, Home and Pro included); where neither can be used (Windows older than 1903) the agent ends blocked programs as they start | fanotify checks every program as it starts, before it runs; blocked packages are also pinned so apt and dnf can't install them | Blocked apps are suspended (the user sees "blocked by your IT admin"), hidden or uninstalled; for an allow list, unlisted apps are hidden and installs from other sources are off |
 | Rules can match | Publisher and product, Store package, file hash, protected path | Package and its repository, file hash, protected path | Package name and signing certificate |
-| How training sees programs | Every program that starts (the agent's process watch), with its signer, product and version; App Control's audit events | Every program that starts (fanotify), with its package and repository | Installed apps, once a day |
+| How training sees programs | Every program that starts (the agent's process watch), with its signer, product and version; App Control's or AppLocker's audit events | Every program that starts (fanotify), with its package and repository | Installed apps, once a day; with **usage access** also every time an app is opened (the user turns it on under **Settings → Apps → Special app access → Usage access → MyDM**; without it training sees installed apps only, and the setting's detail says so) |
 | Not covered | Store apps are matched by package family only when App Control can find them. Windows records a program in audit mode once until the next restart, so a program that ran during training shows no new would-block event | Scripts are blocked only through the interpreter that runs them; the system's own programs always run | On a personal phone with a work profile, only work apps; personal apps are never reported. Request approval is in the block notification |
+
+### AppLocker instead of App Control for Business
+
+Choose **Enforcement → Windows: AppLocker** in the setting when you want AppLocker, for example because the site already uses it. Windows 11 enforces AppLocker on every edition, Home and Pro included; Windows 10 only on Enterprise and Education. MyDM writes the PC's local AppLocker policy (no Group Policy editor needed), keeps the policy that was there before and puts it back when the setting goes, and turns on the Application Identity service that AppLocker needs. It covers programs, installers, scripts and packaged apps (not DLLs, which would slow every program start). One difference from App Control: **administrators running a program elevated** ("Run as administrator") may always run it, as in Microsoft's default AppLocker rules; their normal, unelevated programs follow the list like everyone else's.
 
 The device page shows which method the device uses, for example "App control: WDAC (enforce)". A device that can't enforce a list reports the setting **unsupported**, not failed.
 

@@ -60,7 +60,7 @@ installing anything.
 ![On-device app store](images/android-store.png)
 
 While an app downloads and installs, the phone shows a notification with a progress bar: the
-download with its size ("83 MB of 157 MB") and percent, then checking the file and installing with a
+download with its size ("75 MB of 157 MB") and percent, then checking the file and installing with a
 moving bar. It uses its own **Downloads** notification channel, which never makes a sound, so users
 can turn it down without losing messages from IT. When the user asked for the app in the store, a
 short notice says it is installed (or why it didn't install); the store button then says **Open**.

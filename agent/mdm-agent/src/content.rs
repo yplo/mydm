@@ -39,6 +39,15 @@ fn file_name(value: &Value) -> Option<(String, String)> {
     Some((sha, name))
 }
 
+/// The cache file name of a setting's own package: Alpine packages (`linux.apk_package@1`, no
+/// `format` field) get `.apk`, which `apk add` needs to take the argument as a file.
+fn setting_file(type_name: &str, value: &Value) -> Option<(String, String)> {
+    if type_name == crate::plugins::applications::APK_TYPE {
+        return file_name(value).map(|(sha, _)| (sha.clone(), format!("{sha}.apk")));
+    }
+    file_name(value)
+}
+
 /// Keys whose value is one `{sha256, name}` image (`desktop.branding@1`: `wallpaper.image`,
 /// `about.logo`, …), cached like a listed file.
 const IMAGE_KEYS: &[&str] = &["image", "logo"];
@@ -110,7 +119,7 @@ fn wanted(merged: &MergedPolicy) -> BTreeSet<(String, String)> {
             ));
             continue;
         }
-        if let Some(f) = file_name(&m.setting.value) {
+        if let Some(f) = setting_file(m.setting.type_name(), &m.setting.value) {
             out.push(f);
         }
         // Kiosk apps carry their package inside the setting (`apps[].package`).
@@ -263,7 +272,7 @@ pub fn attach(state_dir: &Path, merged: &mut MergedPolicy) {
                 }
             }
         }
-        let Some((_, name)) = file_name(&m.setting.value) else {
+        let Some((_, name)) = setting_file(m.setting.type_name(), &m.setting.value) else {
             continue;
         };
         let file = dir(state_dir).join(&name);

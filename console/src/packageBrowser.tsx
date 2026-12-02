@@ -254,7 +254,7 @@ function AllowListBox({ picks, setPicks, onSearch }: { picks: Pick[]; setPicks: 
  * community), listed and searched on the server; other feeds searched by staging. */
 function FeedPackages({ feed, picks, setPicks, query }: { feed: Feed; picks: Pick[]; setPicks: (p: Pick[]) => void; query: string }) {
   // Feeds whose whole index staging reads (apt, F-Droid): listed from the server.
-  const hasIndex = feed.kind === "apt" || feed.kind === "rpm" || feed.kind === "fdroid";
+  const hasIndex = feed.kind === "apt" || feed.kind === "rpm" || feed.kind === "alpine" || feed.kind === "fdroid";
   // Feeds whose catalog staging copies for offline search (Chocolatey, winget community): listed
   // from the server once copied, searched live until then.
   const hasCatalog = feed.kind === "nuget_v2" || feed.kind === "winget_github";
@@ -392,7 +392,13 @@ function FeedPackages({ feed, picks, setPicks, query }: { feed: Feed; picks: Pic
             ? t("{n} packages, index read {when}, {signature}.", {
                 n: idx.packages,
                 when: when(idx.refreshed_at),
-                signature: hasCatalog ? t("catalog copied for offline search") : idx.signed ? t("signature checked") : t("unsigned repository (marked trusted)"),
+                signature: hasCatalog
+                  ? t("catalog copied for offline search")
+                  : idx.signed
+                    ? t("signature checked")
+                    : feed.options?.package_signatures
+                      ? t("each package's signature checked on download")
+                      : t("unsigned repository (marked trusted)"),
               })
             : t("Staging hasn't read this repository's index yet.")}
         </p>

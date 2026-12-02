@@ -13,6 +13,8 @@
 //!   installer, by parsing the script (it is never run).
 //! - [`fetch`]: size-capped downloads checked against the feed's checksum.
 
+pub mod adb;
+pub mod alpine;
 pub mod apt;
 pub mod authenticode;
 pub mod catalog;
@@ -79,6 +81,9 @@ pub enum FeedKind {
     /// An RPM repository (yum/dnf: Rocky, Alma, RHEL, Fedora, EPEL, vendor repositories):
     /// `.rpm` packages for Linux, read from its signed `repomd.xml` ([`rpm`]).
     Rpm,
+    /// An Alpine (apk) repository: `.apk` packages for Linux, read from its signed
+    /// `APKINDEX.tar.gz` (v2) or `packages.adb` (apk-tools v3) ([`alpine`]).
+    Alpine,
     #[serde(other)]
     Unknown,
 }
@@ -96,6 +101,7 @@ impl FeedKind {
             FeedKind::Apt => "apt",
             FeedKind::Fdroid => "fdroid",
             FeedKind::Rpm => "rpm",
+            FeedKind::Alpine => "alpine",
             FeedKind::Unknown => "unknown",
         }
     }
@@ -106,15 +112,19 @@ impl FeedKind {
     /// The platform its packages install on.
     pub fn platform(self) -> &'static str {
         match self {
-            FeedKind::Apt | FeedKind::Rpm => "linux",
+            FeedKind::Apt | FeedKind::Rpm | FeedKind::Alpine => "linux",
             FeedKind::Fdroid => "android",
             _ => "windows",
         }
     }
-    /// Feeds whose whole package list staging reads as one signed index (apt, rpm, F-Droid),
-    /// kept in `feed_packages` for the package browser, rather than searched on request.
+    /// Feeds whose whole package list staging reads as one signed index (apt, rpm, Alpine,
+    /// F-Droid), kept in `feed_packages` for the package browser, rather than searched on
+    /// request.
     pub fn has_index(self) -> bool {
-        matches!(self, FeedKind::Apt | FeedKind::Fdroid | FeedKind::Rpm)
+        matches!(
+            self,
+            FeedKind::Apt | FeedKind::Fdroid | FeedKind::Rpm | FeedKind::Alpine
+        )
     }
     /// Feeds without a signed index whose whole catalog staging can still copy for offline
     /// search ([`catalog`]): NuGet v2 (Chocolatey) and the winget community repository.
@@ -182,6 +192,9 @@ pub enum Format {
     Apk,
     /// An RPM package (rpm feeds).
     Rpm,
+    /// An Alpine package (Alpine feeds), for `linux.apk_package@1`. Not `Apk`, which is
+    /// Android's.
+    Alpine,
     /// A format a newer staging wrote that this one doesn't know (must-ignore): never installed,
     /// always reviewed.
     #[serde(other)]
@@ -237,6 +250,9 @@ pub struct InstallerPlan {
     /// Android packages: version code and signer the downloaded APK must have.
     #[serde(default)]
     pub android: Option<ApkPlan>,
+    /// Alpine packages: what the index says the downloaded `.apk` must be.
+    #[serde(default)]
+    pub alpine: Option<alpine::AlpinePlan>,
 }
 
 /// What a version resolves to: metadata, the installer plan, and why it needs a person.
@@ -291,6 +307,8 @@ pub struct FeedClient {
     current_accepted: std::sync::atomic::AtomicBool,
     /// The rpm index read last (rpm feeds).
     rpm_index: std::sync::Mutex<Option<std::sync::Arc<rpm::Index>>>,
+    /// The Alpine index read last (Alpine feeds).
+    alpine_index: std::sync::Mutex<Option<std::sync::Arc<alpine::Index>>>,
 }
 
 impl FeedClient {
@@ -321,7 +339,41 @@ impl FeedClient {
             apt_index: std::sync::Mutex::new(None),
             fdroid_index: std::sync::Mutex::new(None),
             rpm_index: std::sync::Mutex::new(None),
+            alpine_index: std::sync::Mutex::new(None),
         }
+    }
+
+    /// Start from an Alpine index read earlier.
+    pub fn with_alpine_index(self, index: Option<std::sync::Arc<alpine::Index>>) -> FeedClient {
+        *self.alpine_index.lock().unwrap_or_else(|e| e.into_inner()) = index;
+        self
+    }
+
+    /// The Alpine index: the one held when read less than `max_age` ago, else the repository's
+    /// current one (parsed again only when the index file changed).
+    pub async fn alpine_index(
+        &self,
+        max_age: chrono::Duration,
+    ) -> Result<std::sync::Arc<alpine::Index>> {
+        let held = self
+            .alpine_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(i) = &held {
+            if Utc::now() - i.fetched_at < max_age {
+                return Ok(i.clone());
+            }
+        }
+        let fresh = std::sync::Arc::new(alpine::fetch_index(self, held.as_deref()).await?);
+        *self.alpine_index.lock().unwrap_or_else(|e| e.into_inner()) = Some(fresh.clone());
+        Ok(fresh)
+    }
+
+    /// Resolve an Alpine version to its `.apk`.
+    pub async fn resolve_alpine(&self, id: &str, version: &str) -> Result<Resolved> {
+        let i = self.alpine_index(chrono::Duration::minutes(10)).await?;
+        alpine::resolve(&i, id, version)
     }
 
     /// Start from an apt index read earlier (staging keeps one per feed between rounds).
@@ -376,6 +428,23 @@ impl FeedClient {
     pub async fn resolve_rpm(&self, id: &str, version: &str) -> Result<Resolved> {
         let i = self.rpm_index(chrono::Duration::minutes(10)).await?;
         rpm::resolve(&self.cfg.url, &i, id, version)
+    }
+
+    /// For an rpm feed with `package_signatures`: check a downloaded `.rpm`'s own signature
+    /// ([`rpm::verify_package`]). `Some(reason)` when it fails, `None` when it passes or the
+    /// feed doesn't ask for it.
+    pub async fn check_rpm_package(&self, path: &std::path::Path) -> Result<Option<String>> {
+        let o = rpm::options(&self.cfg.options).map_err(FeedError::Refused)?;
+        if self.kind != FeedKind::Rpm || !o.package_signatures {
+            return Ok(None);
+        }
+        let keys = apt::keys(&o.signed_by).map_err(FeedError::Refused)?;
+        let path = path.to_path_buf();
+        let r = tokio::task::spawn_blocking(move || rpm::verify_package(&path, &keys))
+            .await
+            .map_err(|e| FeedError::Parse(e.to_string()))?;
+        Ok(r.err()
+            .map(|e| format!("package signature check failed: {e}")))
     }
 
     /// Start from an F-Droid index read earlier.
@@ -472,6 +541,10 @@ impl FeedClient {
                 let i = self.rpm_index(chrono::Duration::minutes(10)).await?;
                 Ok(rpm::search(&i, query, skip, limit))
             }
+            FeedKind::Alpine => {
+                let i = self.alpine_index(chrono::Duration::minutes(10)).await?;
+                Ok(alpine::search(&i, query, skip, limit))
+            }
             FeedKind::Unknown => Err(FeedError::Parse("unknown feed kind".into())),
         }
     }
@@ -495,6 +568,11 @@ impl FeedClient {
                 let i = self.rpm_index(chrono::Duration::minutes(10)).await?;
                 // Already newest first by epoch, version and release.
                 return Ok(rpm::versions(&i, id));
+            }
+            FeedKind::Alpine => {
+                let i = self.alpine_index(chrono::Duration::minutes(10)).await?;
+                // Newest first by apk's own version order.
+                return Ok(alpine::versions(&i, id));
             }
             FeedKind::Unknown => return Err(FeedError::Parse("unknown feed kind".into())),
         };
@@ -558,7 +636,7 @@ impl FeedClient {
             if let Some(c) = &cred {
                 req = self.authorize(req, c);
             }
-            let resp = req.send().await?;
+            let resp = send_get(req).await?;
             let st = resp.status().as_u16();
             if (st == 401 || st == 403)
                 && configured
@@ -612,12 +690,7 @@ impl FeedClient {
             net::check_public_target(&url, lab)
                 .await
                 .map_err(FeedError::Refused)?;
-            let resp = self
-                .open
-                .get(url.clone())
-                .header("Accept", accept)
-                .send()
-                .await?;
+            let resp = send_get(self.open.get(url.clone()).header("Accept", accept)).await?;
             if resp.status().is_redirection() {
                 let next = resp
                     .headers()
@@ -768,4 +841,18 @@ pub(crate) fn enc(s: &str) -> String {
         }
     }
     out
+}
+/// Send a GET, once more when it failed before any answer came: a server that closed an idle
+/// kept-alive connection (Apache after a long index download, dl.fedoraproject.org) makes the
+/// first request on the reused connection fail with "connection closed before message
+/// completed". A GET changes nothing, so repeating it is safe.
+async fn send_get(req: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
+    let again = req.try_clone();
+    match req.send().await {
+        Err(e) if e.is_request() && !e.is_timeout() => match again {
+            Some(again) => again.send().await,
+            None => Err(e),
+        },
+        r => r,
+    }
 }

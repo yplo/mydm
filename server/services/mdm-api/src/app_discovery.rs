@@ -669,8 +669,9 @@ pub async fn import(State(st): State<AppState>, Json(b): Json<Import>) -> ApiRes
             .map(|f| mdm_feeds::FeedKind::parse(&f.kind));
         let is_apt = matches!(
             kind,
-            Some(mdm_feeds::FeedKind::Apt | mdm_feeds::FeedKind::Rpm)
+            Some(mdm_feeds::FeedKind::Apt | mdm_feeds::FeedKind::Rpm | mdm_feeds::FeedKind::Alpine)
         );
+        let is_rpm = kind == Some(mdm_feeds::FeedKind::Rpm);
         let is_fdroid = kind == Some(mdm_feeds::FeedKind::Fdroid);
         for line in b.text.lines() {
             let line = line.split('#').next().unwrap_or("").trim();
@@ -682,6 +683,9 @@ pub async fn import(State(st): State<AppState>, Json(b): Json<Import>) -> ApiRes
                 .unwrap_or("");
             if is_apt {
                 id = id.split('/').next().unwrap_or("");
+            }
+            if is_rpm {
+                id = rpm_list_name(id);
             }
             // A pasted F-Droid page (https://f-droid.org/packages/org.example.app/): the path
             // segment after `packages`, from the parsed link.
@@ -808,6 +812,19 @@ pub struct AddToPolicy {
 /// The platforms a package format installs on, so a Windows installer isn't offered to Linux PCs
 /// (or a .deb to Windows ones) when the setting type covers both. Unknown formats are left to the
 /// schema's `x-platforms`, filled in at publish.
+/// A package name from a line of `dnf list installed` / `yum list installed`, which write
+/// `name.arch`: the architecture suffix dropped (`htop.x86_64` -> `htop`), other dots kept
+/// (`python3.11`).
+fn rpm_list_name(id: &str) -> &str {
+    const ARCHES: &[&str] = &[
+        "x86_64", "noarch", "aarch64", "i686", "i386", "ppc64le", "s390x", "armv7hl", "src",
+    ];
+    match id.rsplit_once('.') {
+        Some((name, arch)) if !name.is_empty() && ARCHES.contains(&arch) => name,
+        _ => id,
+    }
+}
+
 fn platforms_for_format(format: Option<&str>) -> Vec<mdm_core::platform::Platform> {
     use mdm_core::platform::Platform;
     match format.map(str::to_ascii_lowercase).as_deref() {
@@ -829,7 +846,16 @@ pub async fn add_to_policy(
     let src = app_updates::source(&st.pool, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    // Alpine packages have their own setting type (older agents report it unsupported rather
+    // than failing on an unknown package format), with no app store or upgrade-only variant.
+    let alpine = mdm_feeds::FeedKind::parse(&src.feed_kind) == mdm_feeds::FeedKind::Alpine;
     let setting_type = match b.mode.as_str() {
+        "install" if alpine => "linux.apk_package@1",
+        "upgrade" | "store" if alpine => {
+            return Err(ApiError::BadRequest(
+                "Alpine packages can only be added to install (mode install)".into(),
+            ))
+        }
         "install" => "desktop.applications@1",
         "upgrade" => "desktop.app_upgrade@1",
         "store" => "desktop.store_app@1",
@@ -949,6 +975,14 @@ pub async fn add_to_policy(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dnf_list_lines_give_package_names() {
+        assert_eq!(super::rpm_list_name("htop.x86_64"), "htop");
+        assert_eq!(super::rpm_list_name("tzdata.noarch"), "tzdata");
+        assert_eq!(super::rpm_list_name("python3.11"), "python3.11");
+        assert_eq!(super::rpm_list_name("htop"), "htop");
+    }
+
     use super::platforms_for_format;
     use mdm_core::platform::Platform;
 

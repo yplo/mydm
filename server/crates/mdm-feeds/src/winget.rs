@@ -227,7 +227,12 @@ pub fn plan(
             }
             (vec![], props)
         }
-        Format::Exe | Format::Deb | Format::Apk | Format::Rpm | Format::Unknown => {
+        Format::Exe
+        | Format::Deb
+        | Format::Apk
+        | Format::Rpm
+        | Format::Alpine
+        | Format::Unknown => {
             let mut a = split(s(&sw["Silent"]));
             if a.is_empty() {
                 a = match installer_type.as_str() {
@@ -291,6 +296,7 @@ pub fn plan(
         display_name: s(&entry["DisplayName"]),
         display_version: s(&entry["DisplayVersion"]),
         android: None,
+        alpine: None,
     })
 }
 

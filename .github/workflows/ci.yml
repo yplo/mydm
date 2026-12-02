@@ -175,7 +175,10 @@ jobs:
             type=ref,event=pr
             type=semver,pattern={{version}}
             type=sha,format=short
-            type=raw,value=latest,enable={{is_default_branch}}
+            # latest = the newest release only (owner, 2 Dec 2026); main builds are tagged main.
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+          flavor: |
+            latest=false
       - name: Build
         uses: docker/build-push-action@v6
         with:
@@ -230,3 +233,12 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
+      - name: Docker Hub description (short description and overview from docs/DOCKERHUB.md)
+        if: github.event_name == 'push' && vars.DOCKERHUB_USERNAME != '' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        uses: peter-evans/dockerhub-description@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ vars.DOCKERHUB_USERNAME }}/mydm
+          short-description: "Offline-first, self-hosted MDM for Windows, Linux and Android: the whole server in one image"
+          readme-filepath: docs/DOCKERHUB.md

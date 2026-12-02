@@ -14,7 +14,10 @@
 //!   starting. It is activated with `CiTool --update-policy` (Windows 11 22H2+) or the
 //!   `PS_UpdateAndCompareCIPolicy` WMI method, and removed with `CiTool --remove-policy`. Code
 //!   Integrity's events 3076/3077 report what it blocked or would block.
-//! - **AppLocker** only on request and only on editions that enforce it.
+//! - **AppLocker** when a policy asks for it (`enforcement.windows: applocker`): the machine's local
+//!   AppLocker policy, built in [`super::applocker`] and set with `Set-AppLockerPolicy`; Windows 11
+//!   enforces it on every edition since KB5024351. Its own logs (8003/8004, 8006/8007,
+//!   8021/8022) report what it blocked or would block.
 //!
 //! The server never needs Windows for any of this (AGENTS.md, "Windows distribution").
 
@@ -62,9 +65,14 @@ fn edition(sys: &dyn Sys) -> String {
     }
 }
 
-fn applocker_edition(sys: &dyn Sys) -> bool {
+/// AppLocker is enforced on Enterprise, Education and Server, and on every Windows 11 edition
+/// since KB5024351 (owner, 2 Dec 2026).
+fn applocker_ok(sys: &dyn Sys) -> bool {
     let e = edition(sys).to_ascii_lowercase();
-    e.contains("enterprise") || e.contains("education") || e.starts_with("server")
+    build(sys) >= 22000
+        || e.contains("enterprise")
+        || e.contains("education")
+        || e.starts_with("server")
 }
 
 /// App Control for Business with several policies needs Windows 10 1903 (build 18362) or later.
@@ -74,12 +82,22 @@ fn wdac_ok(sys: &dyn Sys) -> bool {
 
 pub fn support(sys: &dyn Sys, s: &DesktopSetting) -> Support {
     match s.mode {
-        Mode::Train if wdac_ok(sys) => {
+        Mode::Train
+            if s.enforcement.windows == WindowsMechanism::Applocker && applocker_ok(sys) =>
+        {
+            return Support::Yes("AppLocker (audit) and process watch (training)".into())
+        }
+        Mode::Train if wdac_ok(sys) && s.enforcement.windows != WindowsMechanism::Applocker => {
             return Support::Yes(
                 "App Control for Business (audit) and process watch (training)".into(),
             )
         }
         Mode::Train => return Support::Yes("process watch (training)".into()),
+        Mode::Audit
+            if s.enforcement.windows == WindowsMechanism::Applocker && applocker_ok(sys) =>
+        {
+            return Support::Yes("AppLocker (audit)".into())
+        }
         Mode::Audit if wdac_ok(sys) && s.enforcement.windows != WindowsMechanism::Applocker => {
             return Support::Yes("App Control for Business (audit)".into())
         }
@@ -87,13 +105,11 @@ pub fn support(sys: &dyn Sys, s: &DesktopSetting) -> Support {
         _ => {}
     }
     match s.enforcement.windows {
-        WindowsMechanism::Applocker if !applocker_edition(sys) => Support::No(format!(
-            "AppLocker rules are only enforced on Enterprise, Education and Server; this is {}",
+        WindowsMechanism::Applocker if !applocker_ok(sys) => Support::No(format!(
+            "this Windows ({}) doesn't enforce AppLocker rules: use App Control for Business, or Windows 11",
             edition(sys)
         )),
-        WindowsMechanism::Applocker => Support::Yes(
-            "AppLocker isn't in this agent yet: programs are ended as they start".into(),
-        ),
+        WindowsMechanism::Applocker => Support::Yes("AppLocker (enforce)".into()),
         _ if wdac_ok(sys) => Support::Yes("App Control for Business (enforce)".into()),
         _ => Support::Yes(
             "this Windows is older than 1903, so programs are ended as they start".into(),
@@ -109,8 +125,12 @@ struct Watch {
 static WATCH: Mutex<Option<Watch>> = Mutex::new(None);
 /// The deployed App Control policy's inputs, so it is rebuilt only when they change.
 static DEPLOYED: Mutex<Option<String>> = Mutex::new(None);
-/// App Control is in force (the watch then doesn't end programs itself).
+/// App Control or AppLocker enforces (the watch then doesn't end programs itself).
 static WDAC_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Our AppLocker policy is set (its logs are read instead of Code Integrity's).
+static APPLOCKER_ON: AtomicBool = AtomicBool::new(false);
+/// The deployed AppLocker policy's inputs.
+static AL_DEPLOYED: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn configure(rt: &Arc<Runtime>, sys: &dyn Sys, cfg: &Config) -> Vec<String> {
     let mut problems = vec![];
@@ -149,12 +169,13 @@ pub fn configure(rt: &Arc<Runtime>, sys: &dyn Sys, cfg: &Config) -> Vec<String> 
     // App Control for Business: audit and enforce.
     // Training uses an audit-mode policy too: Code Integrity then logs every program and DLL
     // outside Windows (event 3076), also the short-lived ones the process watch misses.
-    let want_wdac = matches!(cfg.mode, Mode::Train | Mode::Audit | Mode::Enforce)
-        && cfg.eff.windows != WindowsMechanism::Applocker
-        && wdac_ok(sys);
+    let on = matches!(cfg.mode, Mode::Train | Mode::Audit | Mode::Enforce);
+    let want_applocker = on && cfg.eff.windows == WindowsMechanism::Applocker && applocker_ok(sys);
+    let want_wdac = on && cfg.eff.windows != WindowsMechanism::Applocker && wdac_ok(sys);
     if !real {
         return problems;
     }
+    problems.extend(configure_applocker(rt, sys, cfg, want_applocker));
     if want_wdac {
         let plan = plan_policy(rt, cfg);
         let key = plan.key();
@@ -197,7 +218,68 @@ pub fn configure(rt: &Arc<Runtime>, sys: &dyn Sys, cfg: &Config) -> Vec<String> 
                 Err(e) => problems.push(format!("removing the App Control policy: {e}")),
             }
         }
-        WDAC_ACTIVE.store(false, Ordering::SeqCst);
+        if !APPLOCKER_ON.load(Ordering::SeqCst) {
+            WDAC_ACTIVE.store(false, Ordering::SeqCst);
+        }
+    }
+    problems
+}
+
+fn configure_applocker(rt: &Arc<Runtime>, sys: &dyn Sys, cfg: &Config, want: bool) -> Vec<String> {
+    let mut problems = vec![];
+    if want {
+        let plan = plan_policy(rt, cfg);
+        let key = plan.key();
+        let mut dep = AL_DEPLOYED.lock().unwrap_or_else(|e| e.into_inner());
+        if dep.as_deref() == Some(key.as_str()) {
+            return problems;
+        }
+        // Remember the service's start type the first time.
+        let had = rt
+            .book
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .applocker
+            .is_some();
+        if !had {
+            let start = appidsvc_start(sys).unwrap_or(3);
+            rt.book.lock().unwrap_or_else(|e| e.into_inner()).applocker =
+                Some(super::AppLockerUndo {
+                    appidsvc_start: start,
+                });
+            rt.flush();
+        }
+        match deploy_applocker(sys, &plan) {
+            Ok(()) => {
+                *dep = Some(key);
+                APPLOCKER_ON.store(true, Ordering::SeqCst);
+                WDAC_ACTIVE.store(cfg.mode == Mode::Enforce, Ordering::SeqCst);
+            }
+            Err(e) => {
+                WDAC_ACTIVE.store(false, Ordering::SeqCst);
+                problems.push(format!(
+                    "AppLocker: {e}; programs are ended as they start instead"
+                ));
+            }
+        }
+    } else {
+        let undo = rt
+            .book
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .applocker
+            .clone();
+        if let Some(undo) = undo {
+            match remove_applocker(sys, &undo) {
+                Ok(()) => {
+                    rt.book.lock().unwrap_or_else(|e| e.into_inner()).applocker = None;
+                    rt.flush();
+                    *AL_DEPLOYED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                }
+                Err(e) => problems.push(format!("removing the AppLocker policy: {e}")),
+            }
+        }
+        APPLOCKER_ON.store(false, Ordering::SeqCst);
     }
     problems
 }
@@ -263,8 +345,13 @@ pub fn user_writable_path(path: &str) -> bool {
     let windir = std::env::var("SystemRoot")
         .unwrap_or_else(|_| r"C:\Windows".into())
         .to_ascii_lowercase();
+    let program_data = std::env::var("ProgramData")
+        .unwrap_or_else(|_| r"C:\ProgramData".into())
+        .to_ascii_lowercase();
     let safe = [
         format!("{windir}\\"),
+        // Microsoft Defender's platform updates (only SYSTEM writes there).
+        format!("{program_data}\\microsoft\\windows defender\\platform\\"),
         r"c:\program files\".into(),
         r"c:\program files (x86)\".into(),
     ];
@@ -315,7 +402,12 @@ pub fn identity_from(
             .map(|p| p.trim().to_string()),
         version: info.version.clone().filter(|v| !v.is_empty()),
         package_family: info.family.clone().filter(|f| !f.is_empty()),
-        system: signed && cn == "Microsoft Windows",
+        // Windows itself, and Microsoft Defender's platform updates kept outside the Windows folder.
+        system: signed
+            && (cn == "Microsoft Windows"
+                || (publisher_of(&subject).as_deref() == Some("Microsoft Corporation")
+                    && lower.contains(r"\microsoft\windows defender\platform\")
+                    && !user_writable_path(&path))),
         mydm,
         user_writable: user_writable_path(&path),
         path: Some(path),
@@ -520,16 +612,26 @@ fn watch(rt: Arc<Runtime>, stop: Arc<AtomicBool>) {
         if cfg.mode != Mode::Off || cfg.record {
             let since = last_events;
             last_events = Utc::now();
-            let events = ci_events(since);
+            let al = APPLOCKER_ON.load(Ordering::SeqCst);
+            let tag = if al { "applocker" } else { "wdac" };
+            let events = if al {
+                applocker_events(since)
+            } else {
+                ci_events(since)
+            };
             if !events.is_empty() {
-                tracing::info!(events = events.len(), first = ?events.first(), "app control: Code Integrity events");
+                tracing::info!(events = events.len(), first = ?events.first(), tag, "app control: Windows events");
             }
             let missing: Vec<String> = {
                 let seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
                 let mut m: Vec<String> = events
                     .iter()
                     .map(|(p, _)| p.clone())
-                    .filter(|p| !p.starts_with(r"\Device\") && !seen.contains_key(p))
+                    .filter(|p| {
+                        !p.starts_with(r"\Device\")
+                            && !seen.contains_key(p)
+                            && !seen.keys().any(|k| k.eq_ignore_ascii_case(p))
+                    })
                     .collect();
                 m.sort();
                 m.dedup();
@@ -544,27 +646,22 @@ fn watch(rt: Arc<Runtime>, stop: Arc<AtomicBool>) {
             }
             let now = Utc::now();
             for (path, audit) in events {
-                let p = SEEN
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(&path)
-                    .cloned()
-                    .unwrap_or_else(|| ProgramIdentity {
-                        sha256: sha256_file(Path::new(&path)),
-                        file_name: Path::new(&path)
-                            .file_name()
-                            .map(|f| f.to_string_lossy().to_string()),
-                        user_writable: user_writable_path(&path),
-                        path: Some(path.clone()),
-                        ..Default::default()
-                    });
+                let p = seen_get(&path).unwrap_or_else(|| ProgramIdentity {
+                    sha256: sha256_file(Path::new(&path)),
+                    file_name: Path::new(&path)
+                        .file_name()
+                        .map(|f| f.to_string_lossy().to_string()),
+                    user_writable: user_writable_path(&path),
+                    path: Some(path.clone()),
+                    ..Default::default()
+                });
                 if p.system || p.mydm {
                     continue;
                 }
                 if !audit {
-                    rt.record_os_block(&p, None, None, false, "wdac", now);
+                    rt.record_os_block(&p, None, None, false, tag, now);
                 } else if cfg.mode == Mode::Audit {
-                    rt.record_os_block(&p, None, None, true, "wdac", now);
+                    rt.record_os_block(&p, None, None, true, tag, now);
                 } else if cfg.record {
                     // Training: a run App Control saw that the watch may have missed.
                     rt.observe(&p, false, now);
@@ -579,6 +676,36 @@ fn watch(rt: Arc<Runtime>, stop: Arc<AtomicBool>) {
         std::thread::sleep(TICK);
     }
     rt.flush();
+}
+
+/// A program seen here by its path (AppLocker's logs may change the case).
+fn seen_get(path: &str) -> Option<ProgramIdentity> {
+    let seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    seen.get(path).cloned().or_else(|| {
+        seen.iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(path))
+            .map(|(_, v)| v.clone())
+    })
+}
+
+/// AppLocker's blocked and would-block events since a time, from its three logs.
+fn applocker_events(since: chrono::DateTime<Utc>) -> Vec<(String, bool)> {
+    let mut out = vec![];
+    for (log, audit, block) in super::applocker::LOGS {
+        let q = format!(
+            "/q:*[System[(EventID={audit} or EventID={block}) and TimeCreated[@SystemTime>='{}']]]",
+            since.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        );
+        if let Ok(o) = std::process::Command::new("wevtutil.exe")
+            .args(["qe", log, &q, "/f:xml", "/c:500"])
+            .output()
+        {
+            out.extend(super::applocker::parse_events(&String::from_utf8_lossy(
+                &o.stdout,
+            )));
+        }
+    }
+    out
 }
 
 /// The desktop session a process runs in (the tray asks as `session:<n>`).
@@ -705,6 +832,9 @@ pub struct Plan {
     pub deny_paths: Vec<String>,
     pub allow_families: Vec<String>,
     pub deny_families: Vec<String>,
+    /// Files of `allow_files`/`deny_files` matched by a publisher entry without a product
+    /// (AppLocker then allows or blocks any product of that publisher).
+    pub wide_files: Vec<String>,
     /// The agent's own folder, always allowed.
     pub own_dir: Option<String>,
 }
@@ -762,6 +892,9 @@ pub fn plan_from(
                 }
                 RuleKind::Publisher | RuleKind::Hash => {
                     let files = files_for(&e.rule);
+                    if e.rule.kind == RuleKind::Publisher && e.rule.product.is_none() {
+                        p.wide_files.extend(files.iter().cloned());
+                    }
                     if allow {
                         p.allow_files.extend(files)
                     } else {
@@ -797,6 +930,7 @@ pub fn plan_from(
         &mut p.deny_paths,
         &mut p.allow_families,
         &mut p.deny_families,
+        &mut p.wide_files,
     ] {
         v.sort();
         v.dedup();
@@ -991,6 +1125,211 @@ fn deploy(sys: &dyn Sys, plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
+// =============================================================================================
+// AppLocker
+// =============================================================================================
+
+/// Step 1 of an AppLocker deploy: Windows' own rules for this PC's files (publisher, else
+/// Authenticode hash), one XML per group, and the packaged apps of listed families. Lists come
+/// in files and only cmdlets are used, so it runs in Constrained Language Mode.
+pub const AL_RULES_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
+$work = $env:MYDM_WORK
+function lines($n) { $f = Join-Path $work $n; if (Test-Path -LiteralPath $f) { @(Get-Content -LiteralPath $f | Where-Object { $_ } | ForEach-Object { "$_" }) } else { @() } }
+foreach ($n in 'al-allow', 'al-allow-wide', 'al-deny', 'al-deny-wide') {
+  $out = Join-Path $work "$n.xml"
+  if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Force }
+  $files = @(lines "$n.txt" | Where-Object { Test-Path -LiteralPath $_ })
+  if ($files.Count -gt 0) {
+    $x = Get-AppLockerFileInformation -Path $files | New-AppLockerPolicy -RuleType Publisher, Hash -User Everyone -IgnoreMissingFileInformation -Xml
+    Set-Content -LiteralPath $out -Value "$x" -Encoding UTF8
+  }
+}
+$fams = foreach ($l in (lines 'al-families.txt')) {
+  $f = $l.Substring(2)
+  $pkg = Get-AppxPackage -AllUsers | Where-Object PackageFamilyName -eq $f | Select-Object -First 1
+  if ($pkg) { $l.Substring(0, 1) + '|' + $pkg.Name + '|' + $pkg.Publisher }
+}
+Set-Content -LiteralPath (Join-Path $work 'al-families-out.txt') -Value @($fams) -Encoding UTF8
+'ok'"#;
+
+/// Step 2: keep the policy that was there, start the Application Identity service, set ours and
+/// check Windows uses it.
+pub const AL_APPLY_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
+$work = $env:MYDM_WORK
+$before = Join-Path $work 'applocker-before.xml'
+if (-not (Test-Path -LiteralPath $before)) {
+  $old = Get-AppLockerPolicy -Local -Xml
+  Set-Content -LiteralPath $before -Value "$old" -Encoding UTF8
+}
+sc.exe start AppIDSvc | Out-Null
+Set-AppLockerPolicy -XmlPolicy (Join-Path $work 'mydm-applocker.xml')
+$eff = Get-AppLockerPolicy -Effective -Xml
+if ("$eff" -notlike '*MyDM app control*') {
+  gpupdate.exe /target:computer /force | Out-Null
+  $eff = Get-AppLockerPolicy -Effective -Xml
+  if ("$eff" -notlike '*MyDM app control*') { throw 'the policy is set but Windows does not use it' }
+}
+'ok'"#;
+
+/// Puts back the policy that was there before (or none).
+pub const AL_REMOVE_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
+$work = $env:MYDM_WORK
+$before = Join-Path $work 'applocker-before.xml'
+$empty = Join-Path $work 'applocker-empty.xml'
+if ((Test-Path -LiteralPath $before) -and ((Get-Content -LiteralPath $before -Raw) -like '*RuleCollection*')) {
+  Set-AppLockerPolicy -XmlPolicy $before
+} else {
+  Set-AppLockerPolicy -XmlPolicy $empty
+}
+if (Test-Path -LiteralPath $before) { Remove-Item -LiteralPath $before -Force }
+'ok'"#;
+
+fn run_ps(script: &str, work: &Path) -> Result<(), String> {
+    let o = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("MYDM_WORK", work)
+        .output()
+        .map_err(|e| e.to_string())?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    if o.status.success() && text.trim_end().ends_with("ok") {
+        Ok(())
+    } else {
+        Err(text.chars().take(500).collect())
+    }
+}
+
+/// The Application Identity service: a protected service, so `sc.exe config` is refused even to
+/// administrators; its start type is set in the registry (found on the Windows 11 lab VM).
+const APPIDSVC_KEY: &str = r"HKLM\SYSTEM\CurrentControlSet\Services\AppIDSvc";
+
+/// The Application Identity service's start type (2 auto, 3 demand, 4 disabled).
+fn appidsvc_start(sys: &dyn Sys) -> Option<u32> {
+    match sys.reg_get(APPIDSVC_KEY, "Start") {
+        Ok(Some(crate::sys::RegValue::Dword(n))) => Some(n),
+        _ => {
+            let o = sys.run("sc.exe", &["qc", "AppIDSvc"]).ok()?;
+            parse_start_type(&o.text())
+        }
+    }
+}
+
+fn set_appidsvc_start(sys: &dyn Sys, n: u32) -> Result<(), String> {
+    sys.reg_set(APPIDSVC_KEY, "Start", &crate::sys::RegValue::Dword(n))
+        .map_err(|e| format!("Application Identity service start type: {e}"))
+}
+
+pub fn parse_start_type(text: &str) -> Option<u32> {
+    text.lines()
+        .find(|l| l.trim_start().starts_with("START_TYPE"))
+        .and_then(|l| l.split(':').nth(1))
+        .and_then(|v| v.split_whitespace().next())
+        .and_then(|n| n.parse().ok())
+}
+
+fn deploy_applocker(sys: &dyn Sys, plan: &Plan) -> Result<(), String> {
+    use super::applocker::{Family, Generated, Input};
+    let work = work_dir();
+    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    let split = |files: &[String]| -> (Vec<String>, Vec<String>) {
+        files
+            .iter()
+            .cloned()
+            .partition(|f| !plan.wide_files.contains(f))
+    };
+    let (allow, allow_wide) = split(&plan.allow_files);
+    let (deny, deny_wide) = split(&plan.deny_files);
+    let families: Vec<String> = plan
+        .allow_families
+        .iter()
+        .map(|f| format!("a|{f}"))
+        .chain(plan.deny_families.iter().map(|f| format!("d|{f}")))
+        .collect();
+    for (name, list) in [
+        ("al-allow.txt", &allow),
+        ("al-allow-wide.txt", &allow_wide),
+        ("al-deny.txt", &deny),
+        ("al-deny-wide.txt", &deny_wide),
+        ("al-families.txt", &families),
+    ] {
+        std::fs::write(work.join(name), list.join("\r\n")).map_err(|e| e.to_string())?;
+    }
+    run_ps(AL_RULES_SCRIPT, &work)?;
+    let mut generated = vec![];
+    for (name, allow, any_product) in [
+        ("al-allow.xml", true, false),
+        ("al-allow-wide.xml", true, true),
+        ("al-deny.xml", false, false),
+        ("al-deny-wide.xml", false, true),
+    ] {
+        if let Ok(raw) = std::fs::read(work.join(name)) {
+            generated.push(Generated {
+                xml: decode_xml(&raw),
+                allow,
+                any_product,
+            });
+        }
+    }
+    let fams = std::fs::read(work.join("al-families-out.txt"))
+        .map(|r| decode_xml(&r))
+        .unwrap_or_default();
+    let families = fams
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.trim().splitn(3, '|');
+            let (k, name, publisher) = (it.next()?, it.next()?, it.next()?);
+            Some(Family {
+                name: name.into(),
+                publisher: publisher.into(),
+                allow: k == "a",
+            })
+        })
+        .collect();
+    let input = Input {
+        allow_list: plan.allow_list,
+        audit: plan.audit,
+        own_dir: plan.own_dir.clone(),
+        allow_paths: plan.allow_paths.clone(),
+        deny_paths: plan.deny_paths.clone(),
+        families,
+        generated,
+    };
+    let xml = super::applocker::policy_xml(&input);
+    std::fs::write(work.join("mydm-applocker.xml"), xml.as_bytes()).map_err(|e| e.to_string())?;
+    set_appidsvc_start(sys, 2)?;
+    run_ps(AL_APPLY_SCRIPT, &work)?;
+    tracing::info!(
+        audit = plan.audit,
+        allow_list = plan.allow_list,
+        "AppLocker policy active"
+    );
+    Ok(())
+}
+
+fn remove_applocker(sys: &dyn Sys, undo: &super::AppLockerUndo) -> Result<(), String> {
+    let work = work_dir();
+    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    std::fs::write(
+        work.join("applocker-empty.xml"),
+        super::applocker::EMPTY_POLICY.as_bytes(),
+    )
+    .map_err(|e| e.to_string())?;
+    run_ps(AL_REMOVE_SCRIPT, &work)?;
+    let start = match undo.appidsvc_start {
+        n @ 2..=4 => n,
+        _ => 3,
+    };
+    set_appidsvc_start(sys, start)?;
+    if start != 2 {
+        let _ = sys.run("sc.exe", &["stop", "AppIDSvc"]);
+    }
+    tracing::info!("AppLocker policy removed");
+    Ok(())
+}
+
 /// The cmdlets write UTF-8 (or UTF-16 with a BOM on older builds).
 fn decode_xml(raw: &[u8]) -> String {
     if raw.starts_with(&[0xFF, 0xFE]) {
@@ -1074,6 +1413,26 @@ mod tests {
         let id = identity_from(&tool, None, None);
         assert!(!id.signed && !id.system && id.user_writable && id.publisher.is_none());
         assert!(user_writable_path(r"C:\Windows\Temp\x.exe"));
+        let defender = PsInfoPub {
+            path: r"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.26100.4-0\MpCmdRun.exe"
+                .into(),
+            status: Some("Valid".into()),
+            subject: Some(
+                "CN=Microsoft Windows Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+                    .into(),
+            ),
+            ..Default::default()
+        };
+        let id = identity_from(&defender, None, None);
+        assert!(
+            id.system && !id.user_writable,
+            "Defender's platform updates are part of Windows"
+        );
+        let unsigned = PsInfoPub {
+            status: Some("NotSigned".into()),
+            ..defender
+        };
+        assert!(!identity_from(&unsigned, None, None).system);
         assert!(!user_writable_path(
             r"C:\Program Files\Mozilla Firefox\firefox.exe"
         ));
@@ -1238,8 +1597,27 @@ mod tests {
             matches!(support(&sys, &s), Support::Yes(d) if d.contains("App Control for Business"))
         );
         s.enforcement.windows = WindowsMechanism::Applocker;
+        // Windows 11 enforces AppLocker on every edition (KB5024351).
+        assert!(matches!(support(&sys, &s), Support::Yes(d) if d == "AppLocker (enforce)"));
+        s.mode = Mode::Audit;
+        assert!(matches!(support(&sys, &s), Support::Yes(d) if d == "AppLocker (audit)"));
+        s.mode = Mode::Enforce;
+        set("CurrentBuildNumber", "19045");
         assert!(matches!(support(&sys, &s), Support::No(_)));
         set("EditionID", "Enterprise");
         assert!(matches!(support(&sys, &s), Support::Yes(_)));
+    }
+
+    #[test]
+    fn applocker_scripts_and_service_state() {
+        let qc = "SERVICE_NAME: AppIDSvc\r\n        TYPE               : 20  WIN32_SHARE_PROCESS\r\n        START_TYPE         : 3   DEMAND_START\r\n";
+        assert_eq!(parse_start_type(qc), Some(3));
+        assert_eq!(parse_start_type("nothing"), None);
+        for s in [AL_RULES_SCRIPT, AL_APPLY_SCRIPT, AL_REMOVE_SCRIPT] {
+            assert!(
+                !s.contains("[Convert]") && !s.contains("[xml]") && !s.contains("[Text."),
+                "no type literals (Constrained Language Mode)"
+            );
+        }
     }
 }

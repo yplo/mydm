@@ -16,7 +16,7 @@ export interface Feed {
   kind: string;
   url: string;
   has_credential: boolean;
-  options?: { proxy?: string; suite?: string; components?: string[]; architecture?: string; trusted?: boolean };
+  options?: { proxy?: string; suite?: string; components?: string[]; architecture?: string; trusted?: boolean; package_signatures?: boolean };
   poll_minutes: number;
   trust_dates: boolean;
   enabled: boolean;
@@ -93,6 +93,7 @@ const KINDS: [string, string, string][] = [
   ["winget_rest", t("Private winget REST source"), "https://winget.example.com/api/"],
   ["apt", t("apt repository (Debian, Ubuntu, vendor)"), "https://deb.debian.org/debian"],
   ["rpm", t("RPM repository (yum/dnf: Rocky, RHEL, Fedora, EPEL)"), "https://dl.rockylinux.org/pub/rocky/9/AppStream/x86_64/os/"],
+  ["alpine", t("Alpine repository (apk)"), "https://dl-cdn.alpinelinux.org/alpine/v3.23/main"],
   ["fdroid", t("F-Droid repository (Android apps)"), "https://f-droid.org/repo"],
 ];
 
@@ -104,7 +105,7 @@ interface Preset {
   kind: string;
   url: string;
   description: string;
-  options: { suite?: string; components?: string[]; architecture?: string; signed_by?: string; trusted?: boolean; fingerprint?: string };
+  options: { suite?: string; components?: string[]; architecture?: string; signed_by?: string; trusted?: boolean; package_signatures?: boolean; fingerprint?: string; index?: string };
   fingerprints: string[];
 }
 
@@ -112,7 +113,7 @@ interface Preset {
 export const FDROID_FINGERPRINT = "43238D512C1E5EB2D6569F4A3AFBF5523418B82E0A3ED1552770ABB9A9C9CCAB";
 
 /** The setting type a tracked app's versions go into policies as. */
-export const settingTypeOf = (kind: string) => (kind === "fdroid" ? "android.applications@1" : "desktop.applications@1"); // i18n-ignore
+export const settingTypeOf = (kind: string) => (kind === "fdroid" ? "android.applications@1" : kind === "alpine" ? "linux.apk_package@1" : "desktop.applications@1"); // i18n-ignore
 
 /** Android ABIs a tracked F-Droid app may prefer, in the default order. */
 const ABIS = ["arm64-v8a", "armeabi-v7a", "x86_64", "x86"];
@@ -135,7 +136,8 @@ const STATUS_LABEL: Record<string, string> = {
 function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) {
   const [form, setForm] = useState({ name: t("Chocolatey community"), kind: "nuget_v2", url: KINDS[0][2], credential: "", poll_minutes: 360, proxy: "" });
   const [apt, setApt] = useState({ suite: "bookworm", components: "main", architecture: "amd64", signed_by: "", trusted: false });
-  const [rpm, setRpm] = useState({ architecture: "x86_64", signed_by: "", trusted: false });
+  const [rpm, setRpm] = useState({ architecture: "x86_64", signed_by: "", trusted: false, package_signatures: false });
+  const [alpine, setAlpine] = useState({ architecture: "x86_64", signed_by: "", trusted: false, index: "v2" });
   const [fingerprint, setFingerprint] = useState(FDROID_FINGERPRINT);
   const [msg, setMsg] = useState<Flash>(null);
   const [presets] = useLoad<Preset[]>("/app-feeds/presets");
@@ -148,7 +150,9 @@ function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) 
     setForm({ ...form, kind: p.kind, url: p.url, name: p.name });
     if (p.kind === "apt")
       setApt({ suite: o.suite ?? "", components: (o.components ?? []).join(" "), architecture: o.architecture ?? "amd64", signed_by: o.signed_by ?? "", trusted: !!o.trusted });
-    if (p.kind === "rpm") setRpm({ architecture: o.architecture ?? "x86_64", signed_by: o.signed_by ?? "", trusted: !!o.trusted });
+    if (p.kind === "rpm")
+      setRpm({ architecture: o.architecture ?? "x86_64", signed_by: o.signed_by ?? "", trusted: !!o.trusted, package_signatures: !!o.package_signatures });
+    if (p.kind === "alpine") setAlpine({ architecture: o.architecture ?? "x86_64", signed_by: o.signed_by ?? "", trusted: !!o.trusted, index: o.index ?? "v2" });
     if (p.kind === "fdroid" && o.fingerprint) setFingerprint(o.fingerprint);
   };
   const add = async () => {
@@ -169,6 +173,15 @@ function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) 
           architecture: rpm.architecture.trim() || "x86_64",
           signed_by: rpm.signed_by.trim() || undefined,
           trusted: rpm.trusted || undefined,
+          package_signatures: rpm.package_signatures || undefined,
+        });
+      }
+      if (form.kind === "alpine") {
+        Object.assign(options, {
+          architecture: alpine.architecture.trim() || "x86_64",
+          signed_by: alpine.signed_by.trim() || undefined,
+          trusted: alpine.trusted || undefined,
+          index: alpine.index === "v3" ? "v3" : undefined,
         });
       }
       if (form.kind === "fdroid") options.fingerprint = fingerprint.trim();
@@ -220,9 +233,10 @@ function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) 
                       {f.options.trusted ? ` · ${t("unsigned (trusted)")}` : ""}
                     </div>
                   )}
-                  {f.kind === "rpm" && (
+                  {(f.kind === "rpm" || f.kind === "alpine") && (
                     <div className="muted">
                       {f.options?.architecture ?? "x86_64"}
+                      {f.options?.package_signatures ? ` · ${t("package signatures checked")}` : ""}
                       {f.options?.trusted ? ` · ${t("unsigned (trusted)")}` : ""}
                     </div>
                   )}
@@ -276,7 +290,7 @@ function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) 
             value={form.kind}
             onChange={(e) => {
               const k = KINDS.find((x) => x[0] === e.target.value)!;
-              setForm({ ...form, kind: k[0], url: k[2], name: k[0] === "winget_github" ? t("winget community") : k[0] === "apt" ? t("Debian") : k[0] === "rpm" ? "Rocky Linux AppStream" : k[0] === "fdroid" ? "F-Droid" : form.name }); // i18n-ignore
+              setForm({ ...form, kind: k[0], url: k[2], name: k[0] === "winget_github" ? t("winget community") : k[0] === "apt" ? t("Debian") : k[0] === "rpm" ? "Rocky Linux AppStream" : k[0] === "alpine" ? "Alpine main" : k[0] === "fdroid" ? "F-Droid" : form.name }); // i18n-ignore
             }}
           >
             {KINDS.map(([k, label]) => (
@@ -354,7 +368,48 @@ function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) 
           </label>
           <p className="hint">{t("The repository's public key, armored (its gpgkey file, as in /etc/pki/rpm-gpg). Staging reads the package list only when repodata/repomd.xml carries a valid signature from this key (repomd.xml.asc), and checks every package against the SHA-256 the list gives. Repositories that sign only their packages need the box below.")}</p>
           <label className="check">
+            <input
+              type="checkbox"
+              checked={rpm.package_signatures}
+              onChange={(e) => setRpm({ ...rpm, package_signatures: e.target.checked })}
+            />{" "}
+            {t("Check each package's signature instead: repomd.xml may be unsigned, every downloaded package must be signed by this key")}
+          </label>
+          <label className="check">
             <input type="checkbox" checked={rpm.trusted} onChange={(e) => setRpm({ ...rpm, trusted: e.target.checked })} />{" "}
+            {t("Unsigned repository: read it without a signature (every version then needs review)")}
+          </label>
+        </>
+      )}
+      {form.kind === "alpine" && (
+        <>
+          <p className="hint">{t("As a line of /etc/apk/repositories names it: the repository folder above the architecture folders, or the address of a packages.adb index itself. Only https:// addresses.")}</p>
+          <div className="row">
+            <label className="field">
+              <span className="label">{t("Architecture")}</span>
+              <input value={alpine.architecture} placeholder="x86_64" onChange={(e) => setAlpine({ ...alpine, architecture: e.target.value })} /> {/* i18n-ignore */}
+            </label>
+            <label className="field">
+              <span className="label">{t("Index format")}</span>
+              <select value={alpine.index} onChange={(e) => setAlpine({ ...alpine, index: e.target.value })}>
+                <option value="v2">{t("APKINDEX.tar.gz (every Alpine release)")}</option>
+                <option value="v3">{t("packages.adb (apk-tools 3)")}</option>
+              </select>
+            </label>
+          </div>
+          <label className="field">
+            <span className="label">{t("Repository signing keys")}</span>
+            <textarea
+              rows={5}
+              className="mono"
+              value={alpine.signed_by}
+              placeholder="-----BEGIN PUBLIC KEY-----" /* i18n-ignore */
+              onChange={(e) => setAlpine({ ...alpine, signed_by: e.target.value })}
+            />
+          </label>
+          <p className="hint">{t("The repository's public keys, one or more PEM blocks (the .rsa.pub files of /etc/apk/keys). Staging reads the index only when it carries a valid signature from one of them, and checks every package against the index and its own signature. Packages go into policies as linux.apk_package@1 settings.")}</p>
+          <label className="check">
+            <input type="checkbox" checked={alpine.trusted} onChange={(e) => setAlpine({ ...alpine, trusted: e.target.checked })} />{" "}
             {t("Unsigned repository: read it without a signature (every version then needs review)")}
           </label>
         </>
@@ -851,7 +906,7 @@ export function AppUpdateDetail({ id }: { id: string }) {
         </Note>
       )}
       <Msg msg={msg} />
-      <AddToPolicy sourceId={s.id} name={s.name} onDone={done} />
+      <AddToPolicy sourceId={s.id} name={s.name} onDone={done} installOnly={s.feed_kind === "alpine"} />
       <Section title={t("Rules")} icon={ShieldCheck}>
         <div className="row">
           <label className="field">
@@ -1704,10 +1759,10 @@ function Blocklist({ feeds }: { feeds: Feed[] | null }) {
 }
 
 /** Put a tracked app in a policy: on every device, only where installed, or in the app store. */
-function AddToPolicy({ sourceId, name, onDone }: { sourceId: string; name: string; onDone: (m: Flash) => void }) {
+function AddToPolicy({ sourceId, name, onDone, installOnly }: { sourceId: string; name: string; onDone: (m: Flash) => void; installOnly?: boolean }) {
   const [policies] = useLoad<{ id: string; name: string }[]>("/policies");
   const [policy, setPolicy] = useState("");
-  const [mode, setMode] = useState("upgrade");
+  const [mode, setMode] = useState(installOnly ? "install" : "upgrade");
   const add = async () => {
     try {
       const r = await api.post<{ version: number; package_version: string }>(`/app-updates/sources/${sourceId}/add-to-policy`, { policy_id: policy, mode });
@@ -1734,9 +1789,9 @@ function AddToPolicy({ sourceId, name, onDone }: { sourceId: string; name: strin
         <label className="field">
           <span className="label">{t("On devices")}</span>
           <select value={mode} onChange={(e) => setMode(e.target.value)}>
-            <option value="upgrade">{t("Upgrade where installed: only devices that already have it, never installed fresh")}</option>
+            {!installOnly && <option value="upgrade">{t("Upgrade where installed: only devices that already have it, never installed fresh")}</option>}
             <option value="install">{t("Install everywhere: every device in the groups")}</option>
-            <option value="store">{t("Offer in the app store: users install it themselves")}</option>
+            {!installOnly && <option value="store">{t("Offer in the app store: users install it themselves")}</option>}
           </select>
         </label>
       </div>

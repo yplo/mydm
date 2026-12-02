@@ -428,7 +428,10 @@ installed name (`display_name_match: prefix`), as installers add the version or 
 ("Notepad++ (64-bit x64)", "WinMerge 2.16.60.2 x64"). The agent downloads the package once, checks the hash, keeps a copy so it can reinstall it with the
 server unreachable, and installs it silently. If someone uninstalls it, the next sync puts it back. With
 **Uninstall when this setting is removed**, dropping the setting (or unenrolling) removes what the agent
-installed. A .deb or .rpm gets its dependencies from the device's own repositories.
+installed. A .deb or .rpm gets its dependencies from the device's own repositories: the agent
+installs a .deb with `apt-get` and an .rpm with `dnf`, `yum` (RHEL and CentOS 7, Amazon Linux 2)
+or `zypper` (openSUSE, SLES), and falls back to `dpkg` or `rpm` only where there is no package
+manager.
 
 Remote actions on the device page: sync, message (`wall` on Linux, a pop-up on Windows), lock,
 restart (after one minute), unlock account (clears a lockout after too many failed sign-ins) and

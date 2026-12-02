@@ -49,10 +49,11 @@ Each name links to its description below. Everything listed is built and on `mai
 | [Enrolling Android devices](docs/ANDROID-ENROLLMENT.md) | QR code on a factory-reset phone, adb for the lab, what happens after enrollment, troubleshooting |
 | [Managing Android devices](docs/ANDROID-MANAGEMENT.md) | Policies, groups and rollback, apps, kiosk, remote actions, offline unlock codes, compliance and inventory |
 | [Windows and Linux devices](docs/WINDOWS-LINUX.md) | One-line install and enrollment, the tray, the settings the desktop agent applies, temporary admin rights, the vault and BitLocker keys |
-| [App store management](docs/APP-STORE.md) | Adding apps from Chocolatey, NuGet, winget, apt repositories, F-Droid and Google Play; searching feeds and type-ahead suggestions (`zip` finds NanaZip, 7-Zip…); offering apps in the store; what users see while an app installs on Windows, GNOME, KDE Plasma, Xfce and Android |
+| [App store management](docs/APP-STORE.md) | Adding apps from Chocolatey, NuGet, winget, apt repositories, yum/dnf (rpm) repositories, Alpine (apk) repositories, F-Droid and Google Play; searching feeds and type-ahead suggestions (`zip` finds NanaZip, 7-Zip…); offering apps in the store; what users see while an app installs on Windows, GNOME, KDE Plasma, Xfce and Android |
 | [Application allow and block lists](docs/APP-CONTROL.md) | Allow and block lists per policy, training on a group or one device to get a suggested list, approving and linking apps, keeping listed apps updated through the feeds, notifications and exceptions |
 | [CIS hardening templates](docs/CIS-HARDENING.md) | The Level 1 and Level 2 templates per platform, what they enforce and what they only check |
 | [Installing and recovering PCs from the network](docs/NETBOOT.md) | PXE boot through netboot.xyz: pairing a new machine from the console, enrollment codes, Ubuntu and Windows installs, reinstalling a known device back to its group, apps and accounts |
+| [Upgrading](docs/UPGRADING.md) | Moving an existing server to a newer release: migrations, new variables, proxies, agent package changes, rolling back |
 | [Wire contracts](docs/contracts/v1.md) | For developers: canonical JSON, signed envelopes, key manifests, policies, commands, the device API |
 
 <p>
@@ -190,11 +191,11 @@ Required applications on Windows and Linux (MSI, silent EXE, .deb, .rpm) from th
 
 #### Upstream app updates
 
-Upstream app updates from Chocolatey, NuGet and winget with a quarantine delay, manual or automatic approval (also from past approvals) and staged rollout per group, which can be paused, resumed or rolled back; apps found installed on PCs are linked to feed packages; an "Apps & updates" page lists every version with filters; feeds can go through a proxy.
+Upstream app updates from Chocolatey, NuGet, winget, apt and yum/dnf repositories and F-Droid with a quarantine delay, manual or automatic approval (also from past approvals) and staged rollout per group, which can be paused, resumed or rolled back; apps found installed on PCs are linked to feed packages; an "Apps & updates" page lists every version with filters; feeds can go through a proxy.
 
 #### Package browser
 
-List and search what Chocolatey, NuGet, winget, apt repositories (Debian, Ubuntu, vendor) and rpm repositories (Rocky, RHEL, Fedora, EPEL; yum/dnf) offer, signature and SHA-256 checked, and the Windows Update products. Staging keeps copies of the catalogs, so search works offline and finds any part of a name, tags or a near miss. Pick the apps you allow with name suggestions and multi-select, or paste a list; picks become tracked apps under the same quarantine, approval and blocklist rules. Guide with search examples: [App store management](docs/APP-STORE.md#finding-apps).
+List and search what Chocolatey, NuGet, winget, apt repositories (Debian, Ubuntu, vendor), rpm repositories (Rocky, Alma, RHEL, Fedora, EPEL; yum/dnf, with each package's own signature checked where the repository signs only its packages) and Alpine repositories (apk; APKINDEX.tar.gz and apk-tools 3's packages.adb, installed on Alpine devices with `apk add`) offer, signature and SHA-256 checked, and the Windows Update products. Staging keeps copies of the catalogs, so search works offline and finds any part of a name, tags or a near miss. Pick the apps you allow with name suggestions and multi-select, or paste a list; picks become tracked apps under the same quarantine, approval and blocklist rules. Guide with search examples: [App store management](docs/APP-STORE.md#finding-apps).
 
 #### F-Droid and Google Play apps
 
@@ -244,7 +245,7 @@ On-request temporary admin rights on Windows and Linux: users ask from the tray 
 
 #### App allow and block lists
 
-Allow and block lists for Windows, Linux and Android, built from the apps devices reported: train on a group or on one device for a set time, approve what ran (or let auto-approve rules do it), match listed apps to feed packages so they stay updated, check the list against what devices ran, then audit and enforce. Windows uses App Control for Business, Linux fanotify and package pins, Android suspends or hides apps. Users see a notification, a dialog box or the tray's Blocked apps list and can request approval. Guide: [Application allow and block lists](docs/APP-CONTROL.md).
+Allow and block lists for Windows, Linux and Android, built from the apps devices reported: train on a group or on one device for a set time, approve what ran (or let auto-approve rules do it), match listed apps to feed packages so they stay updated, check the list against what devices ran, then audit and enforce. Windows uses App Control for Business or, on request, AppLocker (every Windows 11 edition), Linux fanotify and package pins, Android suspends or hides apps and, with usage access, trains on the apps people open. Users see a notification, a dialog box or the tray's Blocked apps list and can request approval. Guide: [Application allow and block lists](docs/APP-CONTROL.md).
 
 #### Access control and sign-in
 
@@ -310,7 +311,7 @@ Designed in [`PLAN.md`](PLAN.md), not built yet: Google Android Management API (
 
 ## Running it
 
-MyDM is one container image plus PostgreSQL 17. CI publishes the image to the GitHub Container Registry as `ghcr.io/yplo/mydm` and to Docker Hub as `docker.io/yplo/mydm` (the same tags: `latest`, each version such as `0.4.0`, and `<version>-agents` with every agent package bundled for sites without internet access). The examples below use GHCR; `yplo/mydm` from Docker Hub works the same way. Agent packages and the signed agent index are on the [GitHub releases page](https://github.com/yplo/mydm/releases).
+MyDM is one container image plus PostgreSQL 17. CI publishes the image to the GitHub Container Registry as `ghcr.io/yplo/mydm` and to Docker Hub as `docker.io/yplo/mydm` (the same tags: `latest` for the newest release, each version such as `26.12.2`, and `<version>-agents` with every agent package bundled for sites without internet access). The examples below use GHCR; `yplo/mydm` from Docker Hub works the same way. Agent packages and the signed agent index are on the [GitHub releases page](https://github.com/yplo/mydm/releases).
 
 ### Ports
 
@@ -407,7 +408,7 @@ For network boot add `-e MDM_NETBOOT_URL=http://<host>:8081 -e MDM_NETBOOT_TFTP_
 
 ## Current status
 
-As of 1 Dec 2026: phases 0 and 1 are done; phases 3 and 5 are largely built and tested in the lab; phases 6, 7, 14 and 15 have started (compliance profiles, the built-in WSUS endpoint and network boot installs are on main). On 30 Nov 2026 the agent UI and app store, temporary admin rights, upstream app updates with app discovery and rollout control, policy templates, languages, the Settings page, device users, compliance profiles, network boot, container inventory and the built-in WSUS endpoint were merged; on 1 Dec 2026 the CIS hardening templates, policy compare and merge, disk encryption with the startup PIN, install progress, unenroll keeping the hardening, the Ask IT tile, the system status page, F-Droid and Google Play apps and the network boot redesign. App allow and block lists were built on 2 Dec 2026 (branch `feature/app-control`, tested on Windows 11, Ubuntu and Android lab machines). Still on branches: see [`TODO.md`](TODO.md). The phased build plan, with timeline, working rules and each phase's exit tests, is in [`PLAN.md`](PLAN.md) "Build plan".
+First release: **26.12.2** (2 Dec 2026), on the [GitHub releases page](https://github.com/yplo/mydm/releases) with images `ghcr.io/yplo/mydm` and `yplo/mydm` on Docker Hub; releases are named by date (`yy.m.d`). As of 1 Dec 2026: phases 0 and 1 are done; phases 3 and 5 are largely built and tested in the lab; phases 6, 7, 14 and 15 have started (compliance profiles, the built-in WSUS endpoint and network boot installs are on main). On 30 Nov 2026 the agent UI and app store, temporary admin rights, upstream app updates with app discovery and rollout control, policy templates, languages, the Settings page, device users, compliance profiles, network boot, container inventory and the built-in WSUS endpoint were merged; on 1 Dec 2026 the CIS hardening templates, policy compare and merge, disk encryption with the startup PIN, install progress, unenroll keeping the hardening, the Ask IT tile, the system status page, F-Droid and Google Play apps and the network boot redesign. App allow and block lists were built on 2 Dec 2026 (branch `feature/app-control`, tested on Windows 11, Ubuntu and Android lab machines). Still on branches: see [`TODO.md`](TODO.md). The phased build plan, with timeline, working rules and each phase's exit tests, is in [`PLAN.md`](PLAN.md) "Build plan".
 
 ## Documents
 

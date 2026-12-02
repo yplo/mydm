@@ -1,9 +1,12 @@
 package net.yplo.mydm.agent.backend;
 
+import android.app.AppOpsManager;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.admin.DevicePolicyManager;
+import android.app.usage.UsageEvents;
+import android.app.usage.UsageStatsManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -31,9 +34,11 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
@@ -131,6 +136,7 @@ public final class AppControlManager {
         PackageManager pm = ctx.getPackageManager();
         List<String> wouldBlock = new ArrayList<>();
         Set<String> hadHidden = set(s, "hidden"), hadSuspended = set(s, "suspended");
+        Map<String, PackageInfo> recordable = new HashMap<>();
         if (!values.isEmpty() || override) {
             for (PackageInfo p : installed()) {
                 ApplicationInfo ai = p.applicationInfo;
@@ -152,9 +158,15 @@ public final class AppControlManager {
                         wouldBlock.add(p.packageName);
                     }
                 }
-                if (record && !system && !ours) observe(s, today, p, certs, v.block && AppControl.rank(mode) >= 2);
+                if (record && !system && !ours) {
+                    observe(s, today, p, certs, v.block && AppControl.rank(mode) >= 2);
+                    recordable.put(p.packageName, p);
+                }
             }
         }
+        boolean usage = false;
+        if (record) usage = recordLaunches(s, recordable, now);
+        else s.remove("usage_since");
         if (!deviceOwner && !(wantSuspended.isEmpty() && wantHidden.isEmpty() && wantGone.isEmpty())) {
             return new PolicyBackend.Result("not_allowed", "blocking apps needs device owner (work profiles: phase 3)");
         }
@@ -219,6 +231,7 @@ public final class AppControlManager {
         s.put("durations", new JSONArray(e.durations));
         if (values.isEmpty() && !override) return PolicyBackend.Result.of("compliant");
         String detail = mode + (e.allowList ? ", allow list" : ", block list")
+                + (record ? (usage ? ", launches recorded" : ", installed apps only (usage access not given)") : "")
                 + (wantSuspended.size() + wantHidden.size() > 0 ? ", " + (wantSuspended.size() + wantHidden.size()) + " apps blocked" : "");
         return new PolicyBackend.Result("compliant", detail);
     }
@@ -251,6 +264,88 @@ public final class AppControlManager {
         } catch (Exception e) {
             return pkg;
         }
+    }
+
+    /** Usage access (the user's "Usage access" switch, or granted when the device was set up). */
+    boolean usageAccess() {
+        try {
+            AppOpsManager ops = (AppOpsManager) ctx.getSystemService(Context.APP_OPS_SERVICE);
+            int uid = ctx.getApplicationInfo().uid;
+            int m = Build.VERSION.SDK_INT >= 29
+                    ? ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, uid, ctx.getPackageName())
+                    : ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, uid, ctx.getPackageName());
+            if (m == AppOpsManager.MODE_DEFAULT) {
+                return ctx.checkSelfPermission(android.Manifest.permission.PACKAGE_USAGE_STATS) == PackageManager.PERMISSION_GRANTED;
+            }
+            return m == AppOpsManager.MODE_ALLOWED;
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+
+    /**
+     * Training from launches (PLAN.md, "Application allow and block lists (app control)"): with
+     * usage access, every time an app came to the foreground since the last round counts as a run,
+     * so training sees which apps are used, not only which are installed. Without it training keeps
+     * to installed apps. Returns whether launches could be read.
+     */
+    boolean recordLaunches(JSONObject s, Map<String, PackageInfo> apps, long now) {
+        if (!usageAccess()) {
+            s.put("usage_access", false);
+            return false;
+        }
+        s.put("usage_access", true);
+        long since = s.optLong("usage_since", 0);
+        // The first round looks back a day; never more than a week (the system keeps about that).
+        if (since <= 0 || since > now) since = now - 86_400_000L;
+        since = Math.max(since, now - 7 * 86_400_000L);
+        UsageStatsManager usm = (UsageStatsManager) ctx.getSystemService(Context.USAGE_STATS_SERVICE);
+        Map<String, long[]> runs = new HashMap<>();
+        try {
+            UsageEvents ev = usm.queryEvents(since, now);
+            UsageEvents.Event e = new UsageEvents.Event();
+            while (ev != null && ev.hasNextEvent()) {
+                ev.getNextEvent(e);
+                // 1 = ACTIVITY_RESUMED (MOVE_TO_FOREGROUND before API 29).
+                if (e.getEventType() != 1 || !apps.containsKey(e.getPackageName())) continue;
+                String day = Instant.ofEpochMilli(e.getTimeStamp()).atZone(ZoneOffset.UTC).toLocalDate().toString();
+                long[] r = runs.computeIfAbsent(day + "|" + e.getPackageName(), k -> new long[]{0, Long.MAX_VALUE, 0});
+                r[0]++;
+                r[1] = Math.min(r[1], e.getTimeStamp());
+                r[2] = Math.max(r[2], e.getTimeStamp());
+            }
+        } catch (RuntimeException ex) {
+            Log.w(TAG, "usage events not read", ex);
+            return false;
+        }
+        s.put("usage_since", now);
+        JSONObject obs = s.optJSONObject("obs");
+        if (obs == null) {
+            obs = new JSONObject();
+            s.put("obs", obs);
+        }
+        for (Map.Entry<String, long[]> r : runs.entrySet()) {
+            String day = r.getKey().substring(0, r.getKey().indexOf('|'));
+            String pkg = r.getKey().substring(r.getKey().indexOf('|') + 1);
+            // Run counts add up on the server, so they have keys of their own.
+            String key = r.getKey() + "|runs";
+            JSONObject o = obs.optJSONObject(key);
+            if (o == null) {
+                if (obs.length() >= MAX_OBS) continue;
+                PackageInfo p = apps.get(pkg);
+                o = new JSONObject();
+                o.put("day", day);
+                o.put("program", program(p, certsOf(p)));
+                o.put("runs", 0);
+                o.put("blocked", 0);
+                o.put("first_seen", Instant.ofEpochMilli(r.getValue()[1]).toString());
+                obs.put(key, o);
+            }
+            o.put("runs", o.optLong("runs", 0) + r.getValue()[0]);
+            o.put("last_seen", Instant.ofEpochMilli(r.getValue()[2]).toString());
+        }
+        if (!runs.isEmpty()) Log.i(TAG, "launches recorded: " + runs.size() + " app-days");
+        return true;
     }
 
     static JSONObject program(PackageInfo p, Set<String> certs) {

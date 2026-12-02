@@ -1,5 +1,5 @@
 //! Ready-made feeds (`schema/feeds/presets.json`): Chocolatey, winget, Debian and Ubuntu
-//! releases with their updates and security suites, Rocky, Alma and EPEL, vendor repositories
+//! releases with their updates and security suites, Rocky, Alma, EPEL and Fedora, Alpine, vendor repositories
 //! (Microsoft, Docker, Google) and F-Droid, each with its publisher's signing keys
 //! (`schema/feeds/keys/`, PLAN.md, "Upstream updates", feed presets). Embedded in the binary;
 //! the console fills the add-feed form from one, and the admin still adds it as a normal feed.
@@ -12,7 +12,8 @@ use serde_json::Value;
 
 const PRESETS: &str = include_str!("../../../../schema/feeds/presets.json");
 
-/// (file name, armored key, primary key fingerprints) for every key file the presets use.
+/// (file name, armored key, primary key fingerprints) for every key file the presets use. Alpine
+/// keys (`*.rsa.pub`) are PEM RSA keys pinned by the SHA-256 of their SubjectPublicKeyInfo.
 pub const KEYS: &[(&str, &str, &[&str])] = &[
     (
         "debian-11.asc",
@@ -65,6 +66,26 @@ pub const KEYS: &[(&str, &str, &[&str])] = &[
         &["BF18AC2876178908D6E71267D36CB86CB86B3716"],
     ),
     (
+        "epel-9.asc",
+        include_str!("../../../../schema/feeds/keys/epel-9.asc"),
+        &["FF8AD1344597106ECE813B918A3872BF3228467C"],
+    ),
+    (
+        "epel-10.asc",
+        include_str!("../../../../schema/feeds/keys/epel-10.asc"),
+        &["7D8D15CBFC4E62688591FB2633D98517E37ED158"],
+    ),
+    (
+        "fedora-44.asc",
+        include_str!("../../../../schema/feeds/keys/fedora-44.asc"),
+        &["36F612DCF27F7D1A48A835E4DBFCF71C6D9F90A6"],
+    ),
+    (
+        "fedora-45.asc",
+        include_str!("../../../../schema/feeds/keys/fedora-45.asc"),
+        &["4F50A6114CD5C6976A7F1179655A4B02F577861E"],
+    ),
+    (
         "microsoft.asc",
         include_str!("../../../../schema/feeds/keys/microsoft.asc"),
         &["BC528686B50D79E339D3721CEB3E94ADBE1229CF"],
@@ -78,6 +99,41 @@ pub const KEYS: &[(&str, &str, &[&str])] = &[
         "google-linux.asc",
         include_str!("../../../../schema/feeds/keys/google-linux.asc"),
         &["EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796"],
+    ),
+    (
+        "alpine-4a6a0840.rsa.pub",
+        include_str!("../../../../schema/feeds/keys/alpine-4a6a0840.rsa.pub"),
+        &["4E0C26751A474DB486B0A8F37E37FF02E12465E8CEA8EF08614AC173CB870F28"],
+    ),
+    (
+        "alpine-5243ef4b.rsa.pub",
+        include_str!("../../../../schema/feeds/keys/alpine-5243ef4b.rsa.pub"),
+        &["40E738CCE781C04CAC98ADF11A1574EFDF84209661F6C93098013A0B4809CA00"],
+    ),
+    (
+        "alpine-5261cecb.rsa.pub",
+        include_str!("../../../../schema/feeds/keys/alpine-5261cecb.rsa.pub"),
+        &["BB1F0937C138E81A838E0958C4C756547DAC85794E38BF1A5536A0808DCF95F2"],
+    ),
+    (
+        "alpine-58199dcc.rsa.pub",
+        include_str!("../../../../schema/feeds/keys/alpine-58199dcc.rsa.pub"),
+        &["635A0325AC8C11EC329698586CD2A8E54C18BA376D5D4BC215A489E1A774FB88"],
+    ),
+    (
+        "alpine-6165ee59.rsa.pub",
+        include_str!("../../../../schema/feeds/keys/alpine-6165ee59.rsa.pub"),
+        &["8A70FC55F1A6FB2A392AD5A3E71AFF82A637B2B33659C046F6B6A909BB5D1AB7"],
+    ),
+    (
+        "alpine-61666e3f.rsa.pub",
+        include_str!("../../../../schema/feeds/keys/alpine-61666e3f.rsa.pub"),
+        &["06216DB06044F26845FF610F2C253863B9E01FBD4C5557871B8BFA2F5AC96E95"],
+    ),
+    (
+        "alpine-616ae350.rsa.pub",
+        include_str!("../../../../schema/feeds/keys/alpine-616ae350.rsa.pub"),
+        &["479F16F4170A9EA0C65E1DE854860949B1A549CFA1F43552F7A2E821C9E2F409"],
     ),
 ];
 
@@ -147,6 +203,12 @@ mod tests {
     #[test]
     fn every_key_has_its_pinned_fingerprint() {
         for (name, text, want) in KEYS {
+            if name.ends_with(".rsa.pub") {
+                let keys = crate::alpine::keys(text).unwrap_or_else(|e| panic!("{name}: {e}"));
+                let got: Vec<String> = keys.iter().map(crate::alpine::fingerprint).collect();
+                assert_eq!(&got, want, "{name}");
+                continue;
+            }
             let keys = crate::apt::keys(text).unwrap_or_else(|e| panic!("{name}: {e}"));
             let got: Vec<String> = keys
                 .iter()
@@ -185,7 +247,15 @@ mod tests {
                     assert!(!o.trusted, "{}", p.id);
                 }
                 FeedKind::Rpm => {
-                    crate::rpm::options(&p.options).unwrap_or_else(|e| panic!("{}: {e}", p.id));
+                    let o =
+                        crate::rpm::options(&p.options).unwrap_or_else(|e| panic!("{}: {e}", p.id));
+                    // Every rpm preset is checked: repomd.xml's signature or each package's.
+                    assert!(!o.trusted, "{}", p.id);
+                }
+                FeedKind::Alpine => {
+                    let o = crate::alpine::options(&p.options)
+                        .unwrap_or_else(|e| panic!("{}: {e}", p.id));
+                    assert!(!o.trusted, "{}", p.id);
                 }
                 FeedKind::Fdroid => {
                     crate::fdroid::options(&p.options).unwrap_or_else(|e| panic!("{}: {e}", p.id));
@@ -201,7 +271,7 @@ mod tests {
         }
     }
 
-    /// Read every apt and rpm preset's signed index (network, about 200 MB of metadata):
+    /// Read every apt, rpm and Alpine preset's signed index (network, about 200 MB of metadata):
     /// `cargo test -p mdm-feeds presets -- --ignored`.
     #[tokio::test]
     #[ignore]
@@ -210,7 +280,7 @@ mod tests {
         let mut failed = Vec::new();
         for p in all() {
             let kind = FeedKind::parse(&p.kind);
-            if !matches!(kind, FeedKind::Apt | FeedKind::Rpm) {
+            if !matches!(kind, FeedKind::Apt | FeedKind::Rpm | FeedKind::Alpine) {
                 continue;
             }
             let c = crate::FeedClient::new(
@@ -225,6 +295,10 @@ mod tests {
             let n = match kind {
                 FeedKind::Apt => c
                     .apt_index(chrono::Duration::zero())
+                    .await
+                    .map(|i| (i.newest().len(), i.signed)),
+                FeedKind::Alpine => c
+                    .alpine_index(chrono::Duration::zero())
                     .await
                     .map(|i| (i.newest().len(), i.signed)),
                 _ => c

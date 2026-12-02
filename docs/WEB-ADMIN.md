@@ -482,7 +482,7 @@ with the quarantine, approval and blocklist rules of **App updates**.
   device's own repositories, as with any `.deb` in the content store.
 - **Presets**: under App updates → Feeds, **Start from a preset** fills in a ready-made feed: Debian
   11, 12 and 13 and Ubuntu 22.04 and 24.04 (each with its updates and security suites), Rocky,
-  Alma and EPEL, Microsoft's, Visual Studio Code's, Docker's and Google Chrome's repositories,
+  Alma, EPEL 9 and 10, Fedora 44 and 45 with their updates, Microsoft's, Visual Studio Code's, Docker's and Google Chrome's repositories,
   Chocolatey, winget and F-Droid, with the publisher's signing key and its fingerprint. Check the
   fields, change the architecture or components if needed, then **Add feed**.
 - **rpm repositories** (Rocky, Alma, RHEL, Fedora, EPEL, vendor repositories): add them as *RPM
@@ -490,9 +490,13 @@ with the quarantine, approval and blocklist rules of **App updates**.
   file), the architecture (`x86_64`) and its **signing key** (the `gpgkey` file). Staging reads the
   package list only when `repodata/repomd.xml` carries a valid signature from that key
   (`repomd.xml.asc`) and checks each package against the SHA-256 the list gives. Repositories that
-  sign only their packages, not `repomd.xml` (Fedora and EPEL; Rocky, Alma and Microsoft do sign it), can be read
-  with **Unsigned repository** ticked; every version then needs review. A tracked `.rpm` reaches
-  devices as a `desktop.applications@1` setting (format `rpm`).
+  sign only their packages, not `repomd.xml` (Fedora and EPEL; Rocky, Alma and Microsoft do sign
+  it), need **Check each package's signature instead**: staging then accepts a downloaded package
+  only when its own OpenPGP header signature is from the key and its contents match the signed
+  digest. An internal repository without any key can be read with **Unsigned repository** ticked;
+  every version then needs review. A tracked `.rpm` reaches devices as a `desktop.applications@1`
+  setting (format `rpm`), installed with `dnf`, `yum` or `zypper`. Details:
+  [App store management](APP-STORE.md#searching-a-yum-or-dnf-repository).
 - **Windows Update products** (when a Windows update catalog has been imported): the products and
   their classifications with update counts; tick products to list their updates.
 - **Import a list of packages**: paste one package ID per line for one feed (`choco list`,

@@ -5,10 +5,12 @@
 //! hash-checked local copy. Detection decides whether anything runs:
 //! - MSI: the product code's Uninstall key (64- and 32-bit views) and its DisplayVersion;
 //! - EXE: an Uninstall entry whose DisplayName matches, and its DisplayVersion;
-//! - .deb / .rpm: `dpkg-query` / `rpm -q` for the package name and its version.
+//! - .deb / .rpm: `dpkg-query` / `rpm -q` for the package name and its version;
+//! - Alpine (`linux.apk_package@1`, [`ApkPackages`]): `apk info -e -v` for the package name.
 //!
-//! Installs are silent (`msiexec /i … /qn`, the EXE's own switches, `apt-get install` / `dnf
-//! install` of the local file, falling back to `dpkg -i` / `rpm -U`). The record notes whether the
+//! Installs are silent (`msiexec /i … /qn`, the EXE's own switches, `apt-get install` or `dnf`,
+//! `yum`, `zypper install` of the local file, so dependencies come from the device's
+//! repositories, falling back to `dpkg -i` / `rpm -U`). The record notes whether the
 //! agent installed it, so `uninstall_on_removal` only ever removes what the agent put there.
 
 use super::{Applied, Plugin};
@@ -27,6 +29,15 @@ pub struct StoreApps;
 /// the application is already installed (PLAN.md, "Installed apps linked to feed packages").
 /// Never installs it fresh, never downgrades, never uninstalls.
 pub struct AppUpgrade;
+
+/// `linux.apk_package@1`: one Alpine package, installed with `apk add` (PLAN.md, "Upstream
+/// updates", Alpine sources). A setting type of its own rather than a new `format` of
+/// `desktop.applications@1`, so older agents report it unsupported instead of failing on an
+/// unknown format (AGENTS.md rule 5). Handled as an application of the internal format `apk`.
+pub struct ApkPackages;
+
+/// The setting type name of [`ApkPackages`].
+pub const APK_TYPE: &str = "linux.apk_package";
 
 const UNINSTALL: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 const UNINSTALL32: &str = r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
@@ -110,10 +121,10 @@ fn parse(v: &Value) -> Result<App, String> {
         "exe" if a.display_name.is_none() => {
             Err("EXE needs the installed name (display_name) to detect it".into())
         }
-        "deb" | "rpm" if !a.package_name.as_deref().is_some_and(pkg) => {
+        "deb" | "rpm" | "apk" if !a.package_name.as_deref().is_some_and(pkg) => {
             Err(format!("{} needs the package name", a.format))
         }
-        "msi" | "exe" | "deb" | "rpm" => Ok(a),
+        "msi" | "exe" | "deb" | "rpm" | "apk" => Ok(a),
         f => Err(format!("unknown format {f:?}")),
     }
 }
@@ -211,6 +222,17 @@ fn detect(sys: &dyn Sys, a: &App) -> Option<String> {
                 .ok()?;
             o.ok().then(|| o.stdout.trim().to_string())
         }
+        "apk" => {
+            // `apk info -e -v htop` prints `htop-3.4.1-r2` when installed (apk-tools 2 and 3).
+            let p = a.package_name.as_deref()?;
+            let o = sys.run("apk", &["info", "-e", "-v", p]).ok()?;
+            let line = o.stdout.lines().next()?.trim().to_string();
+            (o.ok() && !line.is_empty()).then(|| {
+                line.strip_prefix(&format!("{p}-"))
+                    .unwrap_or("")
+                    .to_string()
+            })
+        }
         _ => None,
     }
 }
@@ -274,10 +296,41 @@ fn run_installer(sys: &dyn Sys, a: &App, file: &str) -> Result<Option<String>, S
             }
         }
         "rpm" => {
+            // The package manager installs a local file with its dependencies from the
+            // device's own repositories; bare rpm only where there is none.
             if has(sys, "dnf") {
                 out_text(sys.run("dnf", &["install", "-y", "-q", file]))
+            } else if has(sys, "yum") {
+                // RHEL/CentOS 7, Amazon Linux 2.
+                out_text(sys.run("yum", &["install", "-y", "-q", file]))
+            } else if has(sys, "zypper") {
+                // openSUSE, SLES. Package signatures stay checked: a package signed by a key
+                // the system doesn't know is refused, an unsigned one (internal builds) is
+                // allowed, since its SHA-256 came in the signed policy.
+                out_text(sys.run(
+                    "zypper",
+                    &[
+                        "--non-interactive",
+                        "--quiet",
+                        "install",
+                        "--allow-unsigned-rpm",
+                        file,
+                    ],
+                ))
             } else {
                 out_text(sys.run("rpm", &["-U", "--replacepkgs", file]))
+            }
+        }
+        "apk" => {
+            // Dependencies come from the device's own repositories. A package signed by a key
+            // the device doesn't hold (a company repository) is installed without apk's
+            // signature check, like zypper's unsigned rpms: its SHA-256 came in the signed
+            // policy and the content cache checked it.
+            let r = out_text(sys.run("apk", &["add", "--quiet", file]));
+            if !r.0 && r.2.to_ascii_uppercase().contains("UNTRUSTED") {
+                out_text(sys.run("apk", &["add", "--quiet", "--allow-untrusted", file]))
+            } else {
+                r
             }
         }
         _ => unreachable!("checked in parse"),
@@ -323,9 +376,17 @@ fn uninstall(sys: &dyn Sys, a: &App) -> Result<(), String> {
             let p = a.package_name.as_deref().unwrap_or_default();
             if has(sys, "dnf") {
                 out_text(sys.run("dnf", &["remove", "-y", "-q", p]))
+            } else if has(sys, "yum") {
+                out_text(sys.run("yum", &["remove", "-y", "-q", p]))
+            } else if has(sys, "zypper") {
+                out_text(sys.run("zypper", &["--non-interactive", "--quiet", "remove", p]))
             } else {
                 out_text(sys.run("rpm", &["-e", p]))
             }
+        }
+        "apk" => {
+            let p = a.package_name.as_deref().unwrap_or_default();
+            out_text(sys.run("apk", &["del", "--quiet", p]))
         }
         _ => unreachable!("checked in parse"),
     };
@@ -340,6 +401,7 @@ fn fits(sys: &dyn Sys, format: &str) -> Result<(), String> {
         (Platform::Windows, "msi" | "exe") => Ok(()),
         (Platform::Linux, "deb") if has(sys, "dpkg") => Ok(()),
         (Platform::Linux, "rpm") if has(sys, "rpm") => Ok(()),
+        (Platform::Linux, "apk") if has(sys, "apk") => Ok(()),
         (p, f) => Err(format!(
             "a .{f} package doesn't fit this {} device",
             p.as_str()
@@ -503,11 +565,38 @@ impl Plugin for Applications {
             local_path: None,
             sha256: None,
         };
-        if !matches!(a.format.as_str(), "msi" | "exe" | "deb" | "rpm") || detect(sys, &a).is_none()
+        if !matches!(a.format.as_str(), "msi" | "exe" | "deb" | "rpm" | "apk")
+            || detect(sys, &a).is_none()
         {
             return Ok(());
         }
         uninstall(sys, &a)
+    }
+}
+
+impl Plugin for ApkPackages {
+    fn name(&self) -> &'static str {
+        APK_TYPE
+    }
+    fn majors(&self) -> &'static [u32] {
+        &[1]
+    }
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Linux]
+    }
+    fn apply(&self, sys: &dyn Sys, id: &str, value: &Value, prev: Option<&Value>) -> Applied {
+        // `install` and `remove` only: an Alpine package is never offered in the app store.
+        if let Some(a) = value["action"].as_str() {
+            if a != "install" && a != "remove" {
+                return Applied::failed(format!("unknown action {a:?}"), prev.cloned());
+            }
+        }
+        let mut v = value.clone();
+        v["format"] = json!("apk");
+        Applications.apply(sys, id, &v, prev)
+    }
+    fn remove(&self, sys: &dyn Sys, record: &Value) -> Result<(), String> {
+        Applications.remove(sys, record)
     }
 }
 
@@ -813,6 +902,118 @@ mod tests {
             sys.ran().iter().any(|c| c.contains("apt-get install")),
             "{:?}",
             sys.ran()
+        );
+    }
+
+    #[test]
+    fn rpm_installs_through_dnf_yum_or_zypper() {
+        let v = json!({"name": "htop", "format": "rpm", "package_name": "htop",
+            "uninstall_on_removal": true,
+            "mdm": {"sha256": "a".repeat(64), "local_path": "/tmp/htop.rpm"}});
+        // (package manager missing, the command used to install, and to remove)
+        for (missing, install, remove) in [
+            (
+                vec![],
+                "dnf install -y -q /tmp/htop.rpm",
+                "dnf remove -y -q htop",
+            ),
+            (
+                vec!["dnf"],
+                "yum install -y -q /tmp/htop.rpm",
+                "yum remove -y -q htop",
+            ),
+            (
+                vec!["dnf", "yum"],
+                "zypper --non-interactive --quiet install --allow-unsigned-rpm /tmp/htop.rpm",
+                "zypper --non-interactive --quiet remove htop",
+            ),
+            (
+                vec!["dnf", "yum", "zypper"],
+                "rpm -U --replacepkgs /tmp/htop.rpm",
+                "rpm -e htop",
+            ),
+        ] {
+            let sys = FakeSys::new(Platform::Linux);
+            sys.answer("rpm -q", 1, "package htop is not installed");
+            for m in &missing {
+                sys.answer(&format!("{m} --version"), 127, "");
+            }
+            let r = Applications.apply(&sys, "htop", &v, None);
+            assert!(
+                sys.ran().iter().any(|c| c == install),
+                "{install}: {:?}",
+                sys.ran()
+            );
+            sys.answer("rpm -q", 0, "3.3.0-4.el9\n");
+            let r = Applications.apply(&sys, "htop", &v, r.record.as_ref());
+            assert_eq!(r.state, SettingState::Compliant);
+            Applications.remove(&sys, &r.record.unwrap()).unwrap();
+            assert!(
+                sys.ran().iter().any(|c| c == remove),
+                "{remove}: {:?}",
+                sys.ran()
+            );
+        }
+    }
+
+    #[test]
+    fn alpine_packages_install_with_apk_and_come_off_again() {
+        let v = json!({"name": "htop", "package_name": "htop", "version": "3.4.1-r2",
+            "uninstall_on_removal": true,
+            "mdm": {"sha256": "a".repeat(64), "local_path": "/var/lib/mdm/content/a.apk"}});
+        let sys = FakeSys::new(Platform::Linux);
+        sys.answer("apk info", 1, "");
+        // Signed by a key the device doesn't hold: tried again without apk's own check.
+        sys.answer(
+            "apk add --quiet /var",
+            1,
+            "ERROR: a.apk: UNTRUSTED signature",
+        );
+        let r = ApkPackages.apply(&sys, "htop", &v, None);
+        assert!(
+            sys.ran()
+                .iter()
+                .any(|c| c == "apk add --quiet --allow-untrusted /var/lib/mdm/content/a.apk"),
+            "{:?}",
+            sys.ran()
+        );
+        assert_eq!(
+            r.state,
+            SettingState::Failed,
+            "not detected after the fake install"
+        );
+        sys.answer("apk info", 0, "htop-3.4.1-r2\n");
+        let r = ApkPackages.apply(&sys, "htop", &v, r.record.as_ref());
+        assert_eq!(r.state, SettingState::Compliant, "{:?}", r.detail);
+        let rec = r.record.unwrap();
+        assert_eq!(rec["format"], "apk");
+        assert_eq!(rec["installed_version"], "3.4.1-r2");
+        // An older version installed: updated.
+        sys.answer("apk info", 0, "htop-3.4.0-r0\n");
+        sys.answer("apk add --quiet /var", 0, "");
+        let r = ApkPackages.apply(&sys, "htop", &v, Some(&rec));
+        assert!(sys
+            .ran()
+            .iter()
+            .any(|c| c == "apk add --quiet /var/lib/mdm/content/a.apk"));
+        assert_eq!(r.state, SettingState::Failed, "still the old version");
+        // Dropped from the policy: removed, since the agent installed it.
+        sys.answer("apk info", 0, "htop-3.4.1-r2\n");
+        let mut rec = rec;
+        rec["installed_by_agent"] = json!(true);
+        ApkPackages.remove(&sys, &rec).unwrap();
+        assert!(sys.ran().iter().any(|c| c == "apk del --quiet htop"));
+        // Not Alpine: unsupported, never failed.
+        let deb = FakeSys::new(Platform::Linux);
+        deb.answer("apk --version", 127, "");
+        let r = ApkPackages.apply(&deb, "htop", &v, None);
+        assert_eq!(r.state, SettingState::Unsupported);
+        // The app store's action is not for Alpine packages.
+        let mut store = v.clone();
+        store["action"] = json!("available");
+        assert_eq!(
+            ApkPackages.apply(&sys, "htop", &store, None).state,
+            SettingState::Failed
         );
     }
 

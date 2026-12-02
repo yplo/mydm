@@ -641,6 +641,7 @@ pub fn resolve(
                     signers: apk.signers.clone(),
                     min_sdk: apk.min_sdk,
                 }),
+                alpine: None,
             })
         }
     };

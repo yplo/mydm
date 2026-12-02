@@ -2,9 +2,9 @@
 
 MyDM gives every managed device a company app store: you choose which apps are offered, and the
 people using the device install them when they need them, without admin rights. This guide shows
-where apps come from (Chocolatey, NuGet and winget for Windows, apt repositories for Linux, F-Droid
-and Google Play for Android), how to search for them and add them, and what users see on each
-platform while an app installs.
+where apps come from (Chocolatey, NuGet and winget for Windows, apt, yum/dnf (rpm) and Alpine
+(apk) repositories for Linux, F-Droid and Google Play for Android), how to search for them and add them,
+and what users see on each platform while an app installs.
 
 ## Contents
 
@@ -15,6 +15,8 @@ platform while an app installs.
   - [Searching a Chocolatey or NuGet feed](#searching-a-chocolatey-or-nuget-feed)
   - [Searching winget](#searching-winget)
   - [Searching an apt repository](#searching-an-apt-repository)
+  - [Searching a yum or dnf repository](#searching-a-yum-or-dnf-repository)
+  - [Searching an Alpine repository](#searching-an-alpine-repository)
   - [Searching F-Droid](#searching-f-droid)
   - [Adding Google Play apps](#adding-google-play-apps)
   - [Pasting a list](#pasting-a-list)
@@ -59,16 +61,30 @@ address.
 | winget community repository | Windows | Nothing |
 | winget REST source | Windows | The source's address |
 | apt repository | Linux (Debian, Ubuntu, vendor repositories) | Address, suite, components and architecture as a `sources.list` line names them (`deb https://deb.debian.org/debian bookworm main`), and the repository's signing key (its `.asc` file, for Debian 12 `debian-archive-bookworm-automatic.asc` from `/etc/apt/trusted.gpg.d/` on any Debian 12 system) |
+| RPM repository (yum/dnf) | Linux (Rocky, Alma, RHEL, Fedora, EPEL, vendor repositories) | The repository's `baseurl` as its `.repo` file names it (the folder that holds `repodata/`), the architecture (`x86_64`, `aarch64`) and the repository's signing key (its `gpgkey` file, as in `/etc/pki/rpm-gpg/`); for Fedora and EPEL also tick **Check each package's signature instead** (see [Searching a yum or dnf repository](#searching-a-yum-or-dnf-repository)) |
+| Alpine repository (apk) | Linux (Alpine) | The repository as a line of `/etc/apk/repositories` names it (`https://dl-cdn.alpinelinux.org/alpine/v3.23/main`), the architecture (`x86_64`, `aarch64`, `x86`), the index format (`APKINDEX.tar.gz`, which every Alpine release has, or apk-tools 3's `packages.adb`; an address ending in `.adb` is the index itself) and the repository's public keys (the `.rsa.pub` files of `/etc/apk/keys`). **Start from a preset** fills in Alpine 3.22, 3.23 or edge, `main` or `community`, with Alpine's keys |
 | F-Droid repository | Android | Nothing for f-droid.org (its key fingerprint is filled in); for another repository its address and the SHA-256 fingerprint of its signing key as the repository publishes it |
 
 ![Adding the Chocolatey community feed](images/web-store-1-feed-chocolatey.png)
 
 ![Adding Debian 12 as an apt repository](images/web-store-2-feed-apt.png)
 
-Staging is the only part of MyDM that reaches the internet. For an apt or F-Droid repository it
-reads the whole signed index (Debian 12 main: 63,436 packages; f-droid.org: about 5,000 apps) and
-checks its signature before it lists anything; the tab then shows how many packages it holds and
-when the index was read. Feeds can go through a proxy (per feed, or staging's default).
+**Start from a preset** fills the form for a ready-made feed with the publisher's signing key, whose
+fingerprint is shown so you can compare it with the one the publisher documents: Chocolatey and
+winget; Debian 11 to 13 and Ubuntu 22.04 and 24.04 with their updates and security suites; Rocky
+8 and 9, AlmaLinux 9, EPEL 9 and 10, and Fedora 44 and 45 with their updates; Microsoft's, Visual
+Studio Code's, Docker's and Google Chrome's repositories; and F-Droid. Change the architecture if
+your devices need another one, then **Add feed**.
+
+![Starting from the EPEL 9 preset](images/appstore-feed-rpm-preset.png)
+
+Staging is the only part of MyDM that reaches the internet. For an apt, rpm or F-Droid repository
+it reads the whole signed index (Debian 12 main: 63,436 packages; f-droid.org: about 5,000 apps)
+and checks its signature before it lists anything; the tab then shows how many packages it holds and
+when the index was read. For the Chocolatey community feed and the winget
+community repository it copies the catalog once a day (names, versions, summaries and tags, a few
+MB), so those can be searched offline too. Feeds can go through a proxy (per feed, or staging's
+default).
 
 Google Play needs no feed: Play apps are added by package name (see
 [Adding Google Play apps](#adding-google-play-apps)).
@@ -84,10 +100,14 @@ imported) **Windows Update products**.
 Type two or more letters into **Type an app name or package ID**: the box suggests apps as you type,
 from what the server already knows:
 
-- packages in the apt and F-Droid indexes it has read (names and package IDs that **start with** what
-  you typed),
+- packages in the apt, rpm and F-Droid indexes and the Chocolatey and winget catalogs staging has
+  copied,
 - packages a feed search found in the last day, apps you already track, and app names devices report
-  as installed (names and IDs that **contain** what you typed, so `zip` finds NanaZip and 7-Zip).
+  as installed.
+
+A suggestion matches when every word you typed is part of its name, package ID, tags or summary
+(`zip` finds NanaZip and 7-Zip, `archiver` finds them by tag), or when the name is a near miss
+(`nanzip` still finds NanaZip).
 
 Typing `zip` first lists the repository indexes: `zip`, `zipcmp` and `ziproxy` from Debian 12, and
 Arcanum (`zip.arcanum`) and Zipline from F-Droid:
@@ -109,15 +129,17 @@ A suggestion that comes only from devices (an installed app with no known packag
 feed for it**: picking it searches the current feed tab for that name. A suggestion the blocklist
 covers is shown greyed out with the rule that blocks it.
 
-The box never asks a feed itself. Chocolatey, NuGet and winget packages appear in it only after a
-search of that feed (below) or once devices report them installed; apt and F-Droid packages are
-there as soon as staging has read the index.
+The box never asks a feed itself. Packages of apt, rpm and F-Droid repositories and of the
+Chocolatey and winget community catalogs are there as soon as staging has read or copied them;
+packages of other NuGet feeds and private winget sources appear after a search of that feed (below)
+or once devices report them installed.
 
 ### Searching a Chocolatey or NuGet feed
 
 On the feed's tab, type a word and press **Search** (or leave it empty to list everything, 40 at a
-time). Staging asks the feed, so the answer takes a few seconds, and the feed's own search decides what
-matches: `zip` on the Chocolatey community feed lists Info-ZIP, NanaZip, PeaZip,
+time). Once staging has copied the Chocolatey community catalog the tab searches that copy at once,
+offline, matching any part of a name or tag. Until then, and for other NuGet feeds, staging asks the
+feed, so the answer takes a few seconds and the feed's own search decides what matches: `zip` on the Chocolatey community feed lists Info-ZIP, NanaZip, PeaZip,
 7-Zip, 7-Zip (Install), Bandizip and more. Tick the packages you allow; each tick joins the allow
 list.
 
@@ -130,9 +152,10 @@ a zip, changing PATH, running scripts) stay in review.
 
 ### Searching winget
 
-The winget community repository can't be listed or searched by part of a name: search by the full
-package ID (`Publisher.App`, as `winget search` shows it), for example `M2Team.NanaZip` or
-`7zip.7zip`:
+Staging copies the winget community repository's index once a day (about 16,600 packages), so its
+tab lists and searches every package by any part of its name or ID, offline. Before the first
+copy, and for a private winget REST source, search by the full package ID (`Publisher.App`, as
+`winget search` shows it), for example `M2Team.NanaZip` or `7zip.7zip`:
 
 ![Searching winget for M2Team.NanaZip](images/appstore-search-winget.png)
 
@@ -147,6 +170,66 @@ its signature was checked; **Read the index now** rereads it.
 
 A tracked `.deb` reaches devices as an application setting; its dependencies come from the device's
 own repositories.
+
+### Searching a yum or dnf repository
+
+An rpm repository (Rocky, Alma, RHEL, Fedora, EPEL, or a vendor's, such as Microsoft's or Google
+Chrome's) works like an apt repository: staging reads its whole package list, so the tab lists and
+searches it at once, with the packages for the feed's architecture plus `noarch` ones. `top` on
+EPEL 9 lists `pg_top`, `gkrellm-top` and every other package with `top` in its name or summary; the
+line above the list says how many packages EPEL holds (26,825 for x86_64) and that each package's
+signature is checked on download:
+
+![Searching EPEL 9 for top](images/appstore-search-rpm.png)
+
+How staging trusts what it reads depends on the repository:
+
+- **Signed package list** (Rocky, Alma, RHEL, Microsoft, Google): `repodata/repomd.xml` must carry
+  a valid signature from the feed's key (`repomd.xml.asc`). The list gives the SHA-256 of every
+  package, and each download is checked against it. The tab says **signature checked**.
+- **Signed packages** (Fedora and EPEL sign each package, not the list): tick **Check each
+  package's signature instead**. Staging then reads the list unsigned but accepts a downloaded
+  package only when it carries an OpenPGP signature from the feed's key and its contents match the
+  digest in that signed header, as `dnf` does with `gpgcheck=1`. A package that fails stays in
+  review with the reason. The tab says **each package's signature checked on download**. The EPEL
+  and Fedora presets set this.
+- **Unsigned** (an internal repository without keys): tick **Unsigned repository**. Every version
+  then needs review before it can be approved.
+
+A tracked `.rpm` reaches devices as an application setting (format `rpm`). The agent installs it
+with the device's own package manager, so dependencies come from the device's repositories: `dnf`
+(Rocky, Alma, RHEL 8 and later, Fedora), `yum` (RHEL and CentOS 7, Amazon Linux 2) or `zypper`
+(openSUSE, SLES), and bare `rpm` only where none of them is installed. Each feed holds one
+architecture: for a fleet with `x86_64` and `aarch64` PCs, add the repository twice. The MDM reads
+the architecture from each package, and a device never installs a package built for another
+processor.
+
+On a Rocky Linux 9 lab VM without EPEL configured (2 Dec 2026), `htop` from the EPEL 9 feed went
+through this path: staging checked its signature (EPEL's key `8A3872BF3228467C`), the version was
+approved and put in a policy, and the agent installed it with `dnf`, which fetched its dependency
+`hwloc-libs` from the VM's own Rocky repositories. Removed by hand, it came back at the next round;
+dropped from the policy, it was removed again.
+
+<p>
+<img src="images/appstore-rpm-tracked.png" alt="htop from EPEL 9: version approved, rolled out to the group" width="49%">
+<img src="images/appstore-rpm-device.png" alt="The Rocky device with the application setting applied" width="49%">
+</p>
+
+### Searching an Alpine repository
+
+Like apt, the whole signed index is on the server (Alpine 3.23 `main`: about 5,900 packages; edge
+`community`: about 22,500), searched by name and description, with the maintainer, licence and
+latest version. Staging reads the index only when its signature comes from one of the feed's keys
+(`APKINDEX.tar.gz`: the `.SIGN.RSA` file abuild adds; `packages.adb`: the index's own signature
+block), and keeps only the feed's architecture and `noarch` packages.
+
+A tracked package is downloaded and checked against the index before it is kept: the part of the
+`.apk` the index names must have the digest the index gives, the files must have the SHA-256 the
+package itself lists, and the package must be signed by one of the feed's keys (otherwise the version
+waits for review). It reaches devices as an **Alpine package** setting (`linux.apk_package@1`), only
+to install or remove (not offered in the app store). The agent installs it with `apk add`, its
+dependencies coming from the device's own repositories or mirror; Linux devices without `apk`, and
+agents older than this setting, report it as not supported rather than failed. `apk` pins a package installed this way to that exact file, so `apk upgrade` on the device leaves it where it is: new versions arrive through the feed, after approval.
 
 ### Searching F-Droid
 
@@ -175,8 +258,8 @@ required app can't install silently; the phone asks the user to install it.
 ### Pasting a list
 
 **Import a list of packages** takes one package ID per line for one feed. The output of
-`choco list`, `winget export` and `apt list` works as it is, so you can copy the apps of a reference
-PC.
+`choco list`, `winget export`, `apt list` and `dnf list installed` works as it is, so you can copy
+the apps of a reference PC.
 
 ## Tracking, approving and offering
 

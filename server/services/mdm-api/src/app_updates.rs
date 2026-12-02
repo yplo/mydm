@@ -48,6 +48,8 @@ pub const ROLLOUT_TYPES: &[&str] = &[
     // Android apps from F-Droid feeds (PLAN.md, "App catalog import from Google Play and
     // F-Droid"): the APK fields under `mdm` move; agents of every release already read them.
     "android.applications@1",
+    // Alpine packages from Alpine feeds (PLAN.md, "Upstream updates", Alpine sources).
+    "linux.apk_package@1",
 ];
 
 /// Length check with a minimum (trimmed text must not be empty when `min` is 1).
@@ -112,6 +114,8 @@ fn check_feed_options(kind: FeedKind, options: &Value) -> ApiResult<()> {
     // apt feeds carry the repository's public keys (`signed_by`): a keyring needs more room.
     let max = if kind == FeedKind::Apt || kind == FeedKind::Rpm {
         mdm_feeds::apt::MAX_KEYRING + 4096
+    } else if kind == FeedKind::Alpine {
+        mdm_feeds::alpine::MAX_KEYS + 4096
     } else {
         4096
     };
@@ -126,6 +130,9 @@ fn check_feed_options(kind: FeedKind, options: &Value) -> ApiResult<()> {
     }
     if kind == FeedKind::Rpm {
         mdm_feeds::rpm::options(options).map_err(ApiError::BadRequest)?;
+    }
+    if kind == FeedKind::Alpine {
+        mdm_feeds::alpine::options(options).map_err(ApiError::BadRequest)?;
     }
     if kind == FeedKind::Fdroid {
         mdm_feeds::fdroid::options(options).map_err(ApiError::BadRequest)?;

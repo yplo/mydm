@@ -486,7 +486,7 @@
           "x-enum-descriptions": {
             "auto": "Best available (App Control for Business)",
             "wdac": "App Control for Business (WDAC)",
-            "applocker": "AppLocker (Enterprise, Education, Server)"
+            "applocker": "AppLocker (Windows 11 every edition; Windows 10 Enterprise, Education)"
           }
         },
         "linux": {

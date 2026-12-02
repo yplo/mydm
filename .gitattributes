@@ -15,3 +15,5 @@ server/crates/mdm-feeds/tests/fixtures/winget/** -text
 server/crates/mdm-feeds/tests/fixtures/authenticode/*.cab -text
 server/crates/mdm-feeds/tests/fixtures/authenticode/*.cer -text
 schema/drivers/roots/*.cer -text
+# signed Alpine repository fixtures (apk v2 and v3): signatures cover the exact bytes
+server/crates/mdm-feeds/tests/fixtures/alpine/** -text

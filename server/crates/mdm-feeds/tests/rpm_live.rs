@@ -36,3 +36,57 @@ async fn rocky_appstream() {
         r.installer.and_then(|p| p.url)
     );
 }
+
+/// EPEL 9 and Fedora 45 updates sign their packages, not repomd.xml: read each list with the
+/// preset's key and `package_signatures`, download a small package, and check its own signature
+/// (and that another distribution's key refuses it).
+/// `cargo test -p mdm-feeds --test rpm_live -- --ignored package_signatures`.
+#[tokio::test]
+#[ignore]
+async fn package_signatures_on_epel_and_fedora() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let presets = mdm_feeds::presets::all();
+    for id in ["epel-9", "fedora-45-updates"] {
+        let p = presets.iter().find(|p| p.id == id).unwrap();
+        let c = FeedClient::new(
+            FeedKind::Rpm,
+            FeedConfig {
+                kind: Some(FeedKind::Rpm),
+                url: p.url.clone(),
+                options: p.options.clone(),
+                ..Default::default()
+            },
+        );
+        let i = c.rpm_index(chrono::Duration::zero()).await.unwrap();
+        assert!(!i.signed && i.package_signatures, "{id}");
+        // A small package every release has.
+        let pkg = ["htop", "tmux", "nano"]
+            .iter()
+            .find_map(|n| i.newest().into_iter().find(|p| p.name == *n).cloned())
+            .unwrap();
+        let r = c.resolve_rpm(&pkg.name, &pkg.version).await.unwrap();
+        assert!(r.review.is_empty(), "{id}: {:?}", r.review);
+        let plan = r.installer.unwrap();
+        let dir = std::env::temp_dir().join(format!("mdm-rpm-live-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = mdm_feeds::fetch::download_to(
+            &c,
+            plan.url.as_deref().unwrap(),
+            64 << 20,
+            dir.join("pkg.rpm"),
+        )
+        .await
+        .unwrap();
+        d.verify(plan.checksum.as_ref().unwrap()).unwrap();
+        assert_eq!(c.check_rpm_package(d.path()).await.unwrap(), None, "{id}");
+        let rocky = presets.iter().find(|p| p.id == "rocky-9-baseos").unwrap();
+        let other = mdm_feeds::apt::keys(rocky.options["signed_by"].as_str().unwrap()).unwrap();
+        assert!(
+            mdm_feeds::rpm::verify_package(d.path(), &other).is_err(),
+            "{id}"
+        );
+        eprintln!("{id}: {} {} signature checked", pkg.name, pkg.version);
+        drop(d);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

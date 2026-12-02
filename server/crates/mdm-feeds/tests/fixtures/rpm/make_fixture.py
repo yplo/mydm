@@ -1,7 +1,8 @@
 """Write the unsigned part of the rpm test repository (make_fixture.sh signs it).
 
-One package, hello-1.0-1.el9.x86_64.rpm: a lead and headers only (like
-mdm_pkginfo::build::rpm), so the package reader finds its name and version. Plus an aarch64
+One package, hello-1.0-1.el9.x86_64.rpm: a lead, a signature header with an OpenPGP
+signature over the main header (made by make_fixture.sh with key.asc), the main header with
+name, version and a payload digest (as rpm 4.14+ writes it), and a small stand-in payload. Plus an aarch64
 build the x86_64 feed must ignore, and a noarch package. primary.xml is gzip-compressed and
 named by its SHA-256, as createrepo_c does.
 """
@@ -10,29 +11,63 @@ import gzip
 import hashlib
 import os
 import struct
+import sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 
 
 def header(entries):
+    """An rpm header structure; entries are (tag, type, value): 6 string, 8 string array,
+    4 int32, 7 binary. Values are aligned as rpm aligns them (int32 to 4 bytes)."""
     index = b""
     store = b""
-    for tag, value in entries:
-        index += struct.pack(">IIII", tag, 6, len(store), 1)
-        store += value.encode() + b"\0"
+    for tag, ty, value in entries:
+        if ty == 4:
+            store += b"\0" * (-len(store) % 4)
+            data, count = struct.pack(">I", value), 1
+        elif ty == 7:
+            data, count = value, len(value)
+        elif ty == 8:
+            data, count = b"".join(v.encode() + b"\0" for v in value), len(value)
+        else:
+            data, count = value.encode() + b"\0", 1
+        index += struct.pack(">IIII", tag, ty, len(store), count)
+        store += data
     return bytes([0x8E, 0xAD, 0xE8, 1, 0, 0, 0, 0]) + struct.pack(">II", len(entries), len(store)) + index + store
 
 
-def rpm(name, version, release, arch):
+PAYLOAD = b"MyDM test payload (stands in for the compressed cpio archive)\n" * 4
+
+
+def main_header(name, version, release, arch):
+    return header([
+        (1000, 6, name), (1001, 6, version), (1002, 6, release), (1011, 6, "MyDM tests"),
+        (1022, 6, arch),
+        # PAYLOADDIGEST (SHA-256 of the payload) and PAYLOADDIGESTALGO (8 = SHA-256), as rpm 4.14+.
+        (5092, 8, [hashlib.sha256(PAYLOAD).hexdigest()]), (5093, 4, 8),
+    ])
+
+
+def rpm(name, version, release, arch, sig=None):
     lead = bytes([0xED, 0xAB, 0xEE, 0xDB, 3, 0, 0, 0, 0, 1]) + name.encode().ljust(66, b"\0") + bytes([0, 1, 0, 5])
     lead = lead.ljust(96, b"\0")
-    out = lead + header([])
+    # Tag 267 (DSAHEADER): rpm's tag for header signatures by DSA, ECDSA and EdDSA keys (the
+    # test key is Ed25519); RSA keys use 268.
+    out = lead + header([(267, 7, sig)] if sig else [])
     out += b"\0" * (-len(out) % 8)
-    out += header([(1000, name), (1001, version), (1002, release), (1011, "MyDM tests"), (1022, arch)])
-    return out
+    out += main_header(name, version, release, arch)
+    return out + PAYLOAD
 
 
-hello = rpm("hello", "1.0", "1.el9", "x86_64")
+# Phase 1 (make_fixture.sh): write the main header for gpg to sign, then stop.
+if len(sys.argv) > 2 and sys.argv[1] == "header":
+    with open(sys.argv[2], "wb") as f:
+        f.write(main_header("hello", "1.0", "1.el9", "x86_64"))
+    sys.exit(0)
+
+# Phase 2: the package, signed over its main header by key.asc when the signature is given.
+sig = open(sys.argv[1], "rb").read() if len(sys.argv) > 1 else None
+hello = rpm("hello", "1.0", "1.el9", "x86_64", sig)
 os.makedirs(os.path.join(here, "Packages/h"), exist_ok=True)
 with open(os.path.join(here, "Packages/h/hello-1.0-1.el9.x86_64.rpm"), "wb") as f:
     f.write(hello)

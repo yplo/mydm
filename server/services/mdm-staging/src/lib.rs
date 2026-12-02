@@ -45,6 +45,9 @@ static FDROID_INDEXES: LazyLock<Mutex<FdroidIndexes>> = LazyLock::new(Default::d
 /// The same for rpm indexes (only the signed `repomd.xml` is fetched while unchanged).
 type RpmIndexes = HashMap<(Uuid, Uuid), Arc<mdm_feeds::rpm::Index>>;
 static RPM_INDEXES: LazyLock<Mutex<RpmIndexes>> = LazyLock::new(Default::default);
+/// The same for Alpine indexes (only the index file is fetched; parsed again when it changed).
+type AlpineIndexes = HashMap<(Uuid, Uuid), Arc<mdm_feeds::alpine::Index>>;
+static ALPINE_INDEXES: LazyLock<Mutex<AlpineIndexes>> = LazyLock::new(Default::default);
 
 /// How long a held apt index is used without asking the repository whether it changed.
 fn apt_max_age() -> chrono::Duration {
@@ -336,6 +339,15 @@ impl Staging {
                     .cloned()
             })
             .flatten();
+        let held_alpine = (kind == FeedKind::Alpine)
+            .then(|| {
+                ALPINE_INDEXES
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&(self.tenant_id, feed.id))
+                    .cloned()
+            })
+            .flatten();
         Ok(FeedClient::new(
             kind,
             FeedConfig {
@@ -349,7 +361,8 @@ impl Staging {
         )
         .with_apt_index(held)
         .with_fdroid_index(held_fdroid)
-        .with_rpm_index(held_rpm))
+        .with_rpm_index(held_rpm)
+        .with_alpine_index(held_alpine))
     }
 
     /// After a credential change the previous credential stays usable as a fallback; once the
@@ -413,6 +426,14 @@ impl Staging {
                         .insert((self.tenant_id, feed.id), i);
                 }
             }
+            FeedKind::Alpine => {
+                if let Ok(i) = c.alpine_index(apt_max_age()).await {
+                    ALPINE_INDEXES
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert((self.tenant_id, feed.id), i);
+                }
+            }
             _ => {}
         }
     }
@@ -457,6 +478,10 @@ impl Staging {
                     FeedKind::Rpm => {
                         let i = c.rpm_index(chrono::Duration::zero()).await?;
                         IndexRows::from_rpm(&i)
+                    }
+                    FeedKind::Alpine => {
+                        let i = c.alpine_index(chrono::Duration::zero()).await?;
+                        IndexRows::from_alpine(&i)
                     }
                     _ => {
                         let i = c.apt_index(chrono::Duration::zero()).await?;
@@ -959,7 +984,7 @@ impl Staging {
         } else if client.kind == FeedKind::Apt || client.kind == FeedKind::Rpm {
             // The .deb or .rpm from the repository, checked against the SHA-256 its signed index
             // gives.
-            let r = if client.kind == FeedKind::Rpm {
+            let mut r = if client.kind == FeedKind::Rpm {
                 client.resolve_rpm(&src.package_id, version).await?
             } else {
                 client.resolve_apt(&src.package_id, version).await?
@@ -973,6 +998,41 @@ impl Staging {
                     )
                     .await?,
                 ),
+                None => None,
+            };
+            // Repositories that sign their packages rather than repomd.xml (Fedora, EPEL): the
+            // .rpm's own signature. A failure puts the version in review with the reason.
+            if let Some(f) = &bytes {
+                if let Some(note) = client.check_rpm_package(f.path()).await? {
+                    r.review.push(note);
+                }
+            }
+            (r, bytes)
+        } else if client.kind == FeedKind::Alpine {
+            // The .apk from the repository, checked against what its signed index says (the
+            // control member's or ADB's digest, then the data) and the feed's keys.
+            let mut r = client.resolve_alpine(&src.package_id, version).await?;
+            let bytes = match r.installer.clone() {
+                Some(p) => {
+                    let f = self
+                        .download_checked(client, p.url.as_deref().context("no URL")?, None)
+                        .await?;
+                    let plan = p.alpine.clone().context("no package plan")?;
+                    let o = mdm_feeds::alpine::options(&client.cfg.options)
+                        .map_err(|e| anyhow::anyhow!(e))?;
+                    let ks = if o.signed_by.is_empty() {
+                        vec![]
+                    } else {
+                        mdm_feeds::alpine::keys(&o.signed_by).map_err(|e| anyhow::anyhow!(e))?
+                    };
+                    let path = f.path().to_path_buf();
+                    let checked = tokio::task::spawn_blocking(move || {
+                        mdm_feeds::alpine::verify_package(&path, &plan, &ks)
+                    })
+                    .await??;
+                    r.review.extend(checked.review);
+                    Some(f)
+                }
                 None => None,
             };
             (r, bytes)
@@ -1070,6 +1130,9 @@ impl Staging {
             self.sync_details(client, src, &v.version, &r, None).await
         } else if client.kind == FeedKind::Rpm {
             let r = client.resolve_rpm(&src.package_id, &v.version).await?;
+            self.sync_details(client, src, &v.version, &r, None).await
+        } else if client.kind == FeedKind::Alpine {
+            let r = client.resolve_alpine(&src.package_id, &v.version).await?;
             self.sync_details(client, src, &v.version, &r, None).await
         } else if client.kind == FeedKind::Fdroid {
             let abis = mdm_feeds::fdroid::abis(&src.prefs).map_err(|e| anyhow::anyhow!(e))?;
@@ -1281,8 +1344,11 @@ impl Staging {
                     Format::Deb | Format::Apk => "deb",
                     Format::Unknown => "unknown",
                     Format::Rpm => "rpm",
+                    // Checked against the index when downloaded (convert).
+                    Format::Alpine => "alpine",
                 };
-                if info.as_ref().map(|i| i.format) != Some(expect) {
+                if plan.format != Format::Alpine && info.as_ref().map(|i| i.format) != Some(expect)
+                {
                     resolved.review.push(format!(
                         "downloaded file is not an {}",
                         expect.to_uppercase()
@@ -1422,6 +1488,30 @@ impl IndexRows {
                         p.version.clone(),
                         p.packager.clone(),
                         p.summary.clone(),
+                        p.license.clone(),
+                        p.url.clone(),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// Alpine: the section is the licence, the publisher the maintainer.
+    fn from_alpine(i: &mdm_feeds::alpine::Index) -> IndexRows {
+        IndexRows {
+            release_sha256: i.release_sha256.clone(),
+            date: i.date,
+            signed: i.signed,
+            rows: i
+                .newest()
+                .into_iter()
+                .map(|p| {
+                    (
+                        p.name.clone(),
+                        None,
+                        p.version.clone(),
+                        p.maintainer.clone(),
+                        p.description.clone(),
                         p.license.clone(),
                         p.url.clone(),
                     )
@@ -1660,6 +1750,15 @@ pub fn build_setting(
                 .filter(|x| valid_version(x))
                 .or_else(|| Some(r.version.clone()).filter(|x| valid_version(x)));
             match ver {
+                Some(x) => v["version"] = json!(x),
+                None => notes.push("no version usable for detection".into()),
+            }
+        }
+        Format::Alpine => {
+            // `linux.apk_package@1`: apk detects it by package name and version. No `format`
+            // field: the setting type says it.
+            v["package_name"] = json!(r.id);
+            match Some(r.version.clone()).filter(|x| valid_version(x)) {
                 Some(x) => v["version"] = json!(x),
                 None => notes.push("no version usable for detection".into()),
             }

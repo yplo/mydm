@@ -86,6 +86,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(firewall::Firewall),
         Box::new(ca_certificates::CaCertificates),
         Box::new(applications::Applications),
+        Box::new(applications::ApkPackages),
         Box::new(applications::StoreApps),
         Box::new(applications::AppUpgrade),
         Box::new(time::Time),

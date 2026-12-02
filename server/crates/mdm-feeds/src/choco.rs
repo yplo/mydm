@@ -800,7 +800,12 @@ fn split_args(
                     review.push(format!("MSI switch {w} isn't a property"));
                 }
             }
-            Format::Exe | Format::Deb | Format::Apk | Format::Rpm | Format::Unknown => args.push(w),
+            Format::Exe
+            | Format::Deb
+            | Format::Apk
+            | Format::Rpm
+            | Format::Alpine
+            | Format::Unknown => args.push(w),
         }
     }
     (args, props)
@@ -900,6 +905,7 @@ pub fn convert<R>(pkg: &Package<R>, arch64: bool) -> Resolved {
         display_name: display_name.or_else(|| n.title.clone()),
         display_version: None,
         android: None,
+        alpine: None,
     };
     if call.download {
         let (url, sum, sum_type, arch) = match get("url64bit") {

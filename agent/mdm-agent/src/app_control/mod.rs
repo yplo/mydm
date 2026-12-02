@@ -38,6 +38,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use uuid::Uuid;
 
+pub mod applocker;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(windows)]
@@ -119,9 +120,21 @@ pub struct Book {
     /// Windows App Control policy ids this agent deployed, to undo.
     #[serde(default)]
     pub wdac_policies: Vec<String>,
+    /// The local AppLocker policy is ours: how to put things back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applocker: Option<AppLockerUndo>,
     /// The server doesn't have the endpoints (older server): stop trying until the next start.
     #[serde(default)]
     pub server_lacks_endpoints: bool,
+}
+
+/// What the agent changed to turn AppLocker on (the policy that was there before is kept in a
+/// file next to the book).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AppLockerUndo {
+    /// The Application Identity service's start type before (`sc.exe` number: 2 auto, 3 demand,
+    /// 4 disabled).
+    pub appidsvc_start: u32,
 }
 
 static BOOK_LOCK: Mutex<()> = Mutex::new(());

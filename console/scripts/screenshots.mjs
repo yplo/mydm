@@ -88,6 +88,17 @@ for (const arg of process.argv.slice(2)) {
       }
     }
   }
+  if (process.env.SELECT) {
+    // Optional: pick an option in the first <select> that has it, by its value, after any clicks
+    // (e.g. "appstore-feed-rpm-preset:epel-9" picks the EPEL 9 preset), and scroll it to the top.
+    const [rname, value] = process.env.SELECT.split(/:(.*)/s);
+    if (rname === name) {
+      await cdp("Runtime.evaluate", {
+        expression: `(() => { const s = [...document.querySelectorAll("select")].find(x => [...x.options].some(o => o.value === ${JSON.stringify(value)})); if (!s) return false; const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set; set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event("change", { bubbles: true })); s.scrollIntoView({ block: "start" }); return true; })()`,
+      });
+      await sleep(1500);
+    }
+  }
   if (process.env.TYPE) {
     // Optional: type into the input whose aria-label contains the given text, after any clicks
     // (e.g. "web-package-suggest:App name or package ID|zip"), so a suggestion popup shows.
@@ -98,6 +109,16 @@ for (const arg of process.argv.slice(2)) {
         expression: `(() => { const i = [...document.querySelectorAll("input")].find(x => (x.getAttribute("aria-label") ?? "").includes(${JSON.stringify(label)})); if (!i) return false; i.focus(); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(i, ${JSON.stringify(text)}); i.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`,
       });
       await sleep(2000);
+      if (process.env.SUBMIT === name) {
+        // Optional: submit the typed text (the input's form, as Enter does) and close any popup.
+        await cdp("Runtime.evaluate", {
+          expression: `(() => { document.activeElement?.form?.requestSubmit(); return true; })()`,
+        });
+        await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+        await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+        await cdp("Runtime.evaluate", { expression: `document.activeElement?.blur(); true` });
+        await sleep(2500);
+      }
     }
   }
   if (process.env.SCROLL) {

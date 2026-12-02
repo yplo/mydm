@@ -9,10 +9,14 @@
 //! checksum of the `primary` metadata, and `primary` names the SHA-256 of each `.rpm`, so a
 //! downloaded package is tied to the signature, as with apt. Many distributions sign the
 //! packages rather than `repomd.xml` (`repo_gpgcheck=0`): such a repository is read only when
-//! the admin marks it `trusted`, and every version it offers then needs review.
+//! the admin marks it `trusted`, and every version it offers then needs review, or sets
+//! `package_signatures`: then `repomd.xml` may be unsigned, but every downloaded `.rpm` must
+//! carry an OpenPGP header signature from a configured key, and the payload digest in that
+//! signed header must match the file (what `dnf` checks with `gpgcheck=1`; [`verify_package`]).
+//! Fedora and EPEL work this way.
 //!
 //! Options (`app_feeds.options`): `{"architecture": "x86_64", "signed_by": "-----BEGIN PGP
-//! PUBLIC KEY BLOCK-----…", "trusted": false}`.
+//! PUBLIC KEY BLOCK-----…", "trusted": false, "package_signatures": false}`.
 
 use crate::{
     join, read_capped, Checksum, FeedClient, FeedError, FeedPackage, Format, InstallerPlan,
@@ -39,6 +43,8 @@ pub struct RpmOptions {
     /// Armored public keys; empty only when `trusted`.
     pub signed_by: String,
     pub trusted: bool,
+    /// Check each `.rpm`'s own signature; `repomd.xml` may then be unsigned.
+    pub package_signatures: bool,
 }
 
 fn arch_ok(s: &str) -> bool {
@@ -63,6 +69,10 @@ pub fn options(v: &Value) -> std::result::Result<RpmOptions, String> {
     if signed_by.is_empty() && !trusted {
         return Err("options.signed_by: the repository's armored public key (its gpgkey file, as in /etc/pki/rpm-gpg); or set trusted for a repository whose repomd.xml is not signed".into());
     }
+    let package_signatures = v["package_signatures"].as_bool().unwrap_or(false);
+    if package_signatures && signed_by.is_empty() {
+        return Err("options.signed_by: package_signatures needs the key the packages are signed with (the repository's gpgkey)".into());
+    }
     if !signed_by.is_empty() {
         crate::apt::keys(&signed_by)?;
     }
@@ -70,6 +80,7 @@ pub fn options(v: &Value) -> std::result::Result<RpmOptions, String> {
         architecture,
         signed_by,
         trusted,
+        package_signatures,
     })
 }
 
@@ -306,7 +317,10 @@ pub struct Index {
     pub date: Option<DateTime<Utc>>,
     pub packages: Vec<RpmPackage>,
     pub fetched_at: DateTime<Utc>,
+    /// `repomd.xml`'s signature was checked.
     pub signed: bool,
+    /// Every package's own signature is checked after download (`package_signatures`).
+    pub package_signatures: bool,
 }
 
 /// Compare `[epoch:]version-release` strings: epoch first, then the rest.
@@ -398,29 +412,39 @@ pub async fn fetch_index(c: &FeedClient, prev: Option<&Index>) -> Result<Index> 
         crate::net::MAX_METADATA,
     )
     .await?;
+    let mut signed = false;
     if !keys.is_empty() {
         let sig = match c.get(&join(&base, "repodata/repomd.xml.asc"), "*/*").await {
-            Ok(r) => read_capped(r, 1 << 20).await?,
+            Ok(r) => Some(read_capped(r, 1 << 20).await?),
+            // Fedora, EPEL: only the packages are signed, and each one is checked instead.
+            Err(FeedError::NotFound(_)) if o.package_signatures => None,
             Err(FeedError::NotFound(_)) => {
                 return Err(FeedError::Refused(
-                    "repomd.xml is not signed (no repomd.xml.asc): mark the feed trusted to read it unsigned".into(),
+                    "repomd.xml is not signed (no repomd.xml.asc): turn on package signature checks (package_signatures) if the repository signs its packages, or mark the feed trusted to read it unsigned".into(),
                 ))
             }
             Err(e) => return Err(e),
         };
-        crate::apt::verify_detached(&repomd, &sig, &keys).map_err(|e| match e {
-            FeedError::Refused(_) => {
-                FeedError::Refused("repomd.xml is not signed by a configured key".into())
-            }
-            FeedError::Parse(m) => FeedError::Parse(m.replace("Release.gpg", "repomd.xml.asc")),
-            e => e,
-        })?;
+        if let Some(sig) = sig {
+            crate::apt::verify_detached(&repomd, &sig, &keys).map_err(|e| match e {
+                FeedError::Refused(_) => {
+                    FeedError::Refused("repomd.xml is not signed by a configured key".into())
+                }
+                FeedError::Parse(m) => FeedError::Parse(m.replace("Release.gpg", "repomd.xml.asc")),
+                e => e,
+            })?;
+            signed = true;
+        }
     } else if !o.trusted {
         return Err(FeedError::Refused("no signing key configured".into()));
     }
     let release_sha256 = crate::fetch::digest("sha256", &repomd).unwrap_or_default();
     let now = Utc::now();
-    if let Some(p) = prev.filter(|p| p.release_sha256 == release_sha256) {
+    if let Some(p) = prev.filter(|p| {
+        p.release_sha256 == release_sha256
+            && p.signed == signed
+            && p.package_signatures == o.package_signatures
+    }) {
         return Ok(Index {
             fetched_at: now,
             ..p.clone()
@@ -465,7 +489,8 @@ pub async fn fetch_index(c: &FeedClient, prev: Option<&Index>) -> Result<Index> 
         date,
         packages,
         fetched_at: now,
-        signed: !keys.is_empty(),
+        signed,
+        package_signatures: o.package_signatures,
     })
 }
 
@@ -545,7 +570,7 @@ pub fn resolve(base: &str, index: &Index, id: &str, version: &str) -> Result<Res
         .find(|p| p.version == version)
         .ok_or_else(|| FeedError::NotFound(format!("{id} {version}")))?;
     let mut review = Vec::new();
-    if !index.signed {
+    if !index.signed && !index.package_signatures {
         review.push(UNSIGNED.to_string());
     }
     if p.sha256.is_none() {
@@ -581,6 +606,7 @@ pub fn resolve(base: &str, index: &Index, id: &str, version: &str) -> Result<Res
             display_name: Some(p.name.clone()),
             display_version: Some(p.version.clone()),
             android: None,
+            alpine: None,
         }),
         review,
         script: None,
@@ -591,6 +617,181 @@ pub fn resolve(base: &str, index: &Index, id: &str, version: &str) -> Result<Res
         anti_features: vec![],
         license: p.license.clone(),
     })
+}
+
+/// Largest rpm header (signature or main) read to check a package's signature.
+const MAX_HEADER: usize = 64 << 20;
+
+/// Signature header tags holding an OpenPGP signature over the main header: `DSA` (267, also
+/// used for ECDSA and EdDSA keys), `RSA` (268), and rpm 6's `OPENPGP` (278, base64 strings).
+const SIG_DSA: u32 = 267;
+const SIG_RSA: u32 = 268;
+const SIG_OPENPGP: u32 = 278;
+/// Main header: `PAYLOADDIGEST` (hex digest of the compressed payload) and its algorithm.
+const TAG_PAYLOADDIGEST: u32 = 5092;
+const TAG_PAYLOADDIGESTALGO: u32 = 5093;
+
+/// One rpm header structure as stored in the file: its tags, and the exact bytes from the magic
+/// to the end of its data store (what a header signature covers).
+struct RawHeader {
+    bytes: Vec<u8>,
+    count: usize,
+}
+
+impl RawHeader {
+    fn read(r: &mut impl Read) -> std::result::Result<RawHeader, String> {
+        let mut intro = [0u8; 16];
+        r.read_exact(&mut intro)
+            .map_err(|_| "not an rpm package (truncated header)".to_string())?;
+        if intro[..3] != [0x8E, 0xAD, 0xE8] {
+            return Err("not an rpm package (no header magic)".into());
+        }
+        let count = u32::from_be_bytes(intro[8..12].try_into().unwrap()) as usize;
+        let size = u32::from_be_bytes(intro[12..16].try_into().unwrap()) as usize;
+        let len = count
+            .checked_mul(16)
+            .and_then(|n| n.checked_add(size))
+            .filter(|n| *n <= MAX_HEADER)
+            .ok_or("rpm header too large")?;
+        let mut bytes = intro.to_vec();
+        bytes.resize(16 + len, 0);
+        r.read_exact(&mut bytes[16..])
+            .map_err(|_| "rpm header truncated".to_string())?;
+        Ok(RawHeader { bytes, count })
+    }
+
+    /// `(type, data from its offset, item count)` of each tag.
+    fn entries(&self) -> impl Iterator<Item = (u32, u32, &[u8], usize)> {
+        let store = 16 + self.count * 16;
+        (0..self.count).filter_map(move |i| {
+            let e = &self.bytes[16 + i * 16..32 + i * 16];
+            let n = |a: usize| u32::from_be_bytes(e[a..a + 4].try_into().unwrap());
+            let data = self.bytes.get(store + n(8) as usize..)?;
+            Some((n(0), n(4), data, n(12) as usize))
+        })
+    }
+
+    fn strings(&self, tag: u32) -> Vec<String> {
+        let mut out = Vec::new();
+        for (t, ty, data, count) in self.entries() {
+            // STRING (6), STRING_ARRAY (8), I18NSTRING (9): NUL-terminated strings.
+            if t != tag || !matches!(ty, 6 | 8 | 9) {
+                continue;
+            }
+            let mut rest = data;
+            for _ in 0..count.max(1) {
+                let Some(end) = rest.iter().position(|b| *b == 0) else {
+                    break;
+                };
+                out.push(String::from_utf8_lossy(&rest[..end]).into_owned());
+                rest = &rest[end + 1..];
+            }
+        }
+        out
+    }
+
+    fn binary(&self, tag: u32) -> Option<&[u8]> {
+        self.entries()
+            .find(|(t, ty, _, _)| *t == tag && *ty == 7)
+            .and_then(|(_, _, data, count)| data.get(..count))
+    }
+
+    fn int32(&self, tag: u32) -> Option<u32> {
+        self.entries()
+            .find(|(t, ty, _, _)| *t == tag && *ty == 4)
+            .and_then(|(_, _, data, _)| data.get(..4))
+            .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
+    }
+}
+
+/// Check a downloaded `.rpm`'s own signature, as `dnf` does with `gpgcheck=1`: an OpenPGP
+/// signature in its signature header, made over the main header by one of `keys` (or a
+/// subkey), and the payload digest that signed header names equal to the rest of the file. So
+/// header and payload are both covered. Packages from rpm older than 4.14 (no payload digest)
+/// are refused. Reads the file in a stream; the payload is never held in memory.
+pub fn verify_package(
+    path: &std::path::Path,
+    keys: &[pgp::composed::SignedPublicKey],
+) -> std::result::Result<(), String> {
+    use sha2::Digest;
+    let mut f = std::io::BufReader::new(
+        std::fs::File::open(path).map_err(|e| format!("can't read the package: {e}"))?,
+    );
+    let mut lead = [0u8; 96];
+    f.read_exact(&mut lead)
+        .map_err(|_| "not an rpm package (no lead)".to_string())?;
+    if lead[..4] != [0xED, 0xAB, 0xEE, 0xDB] {
+        return Err("not an rpm package (no lead magic)".into());
+    }
+    let sig = RawHeader::read(&mut f)?;
+    // The signature header is padded to a multiple of 8 bytes.
+    let pad = (8 - sig.bytes.len() % 8) % 8;
+    std::io::copy(&mut (&mut f).take(pad as u64), &mut std::io::sink())
+        .map_err(|e| e.to_string())?;
+    let main = RawHeader::read(&mut f)?;
+
+    let mut sigs: Vec<Vec<u8>> = [SIG_RSA, SIG_DSA]
+        .iter()
+        .filter_map(|t| sig.binary(*t).map(<[u8]>::to_vec))
+        .collect();
+    for s in sig.strings(SIG_OPENPGP) {
+        use base64::Engine;
+        if let Ok(b) = base64::engine::general_purpose::STANDARD.decode(s.trim()) {
+            sigs.push(b);
+        } else {
+            sigs.push(s.into_bytes()); // armored
+        }
+    }
+    if sigs.is_empty() {
+        return Err("the package is not signed".into());
+    }
+    use pgp::composed::Deserializable;
+    let good = sigs.iter().any(|s| {
+        let Ok((s, _)) =
+            pgp::composed::DetachedSignature::from_reader_single(std::io::Cursor::new(s))
+        else {
+            return false;
+        };
+        keys.iter().any(|k| {
+            s.verify(k, &main.bytes).is_ok()
+                || k.public_subkeys
+                    .iter()
+                    .any(|sk| s.verify(sk, &main.bytes).is_ok())
+        })
+    });
+    if !good {
+        return Err("the package is not signed by a configured key".into());
+    }
+
+    let expected = main
+        .strings(TAG_PAYLOADDIGEST)
+        .into_iter()
+        .next()
+        .ok_or(
+            "the package's signed header has no payload digest (built with rpm older than 4.14)",
+        )?
+        .to_ascii_lowercase();
+    let actual = match main.int32(TAG_PAYLOADDIGESTALGO).unwrap_or(8) {
+        8 => {
+            let mut h = sha2::Sha256::new();
+            std::io::copy(&mut f, &mut h).map_err(|e| e.to_string())?;
+            hex::encode(h.finalize())
+        }
+        10 => {
+            let mut h = sha2::Sha512::new();
+            std::io::copy(&mut f, &mut h).map_err(|e| e.to_string())?;
+            hex::encode(h.finalize())
+        }
+        a => {
+            return Err(format!(
+                "payload digest algorithm {a} is not accepted (SHA-256, SHA-512)"
+            ))
+        }
+    };
+    if actual != expected {
+        return Err("the package's payload doesn't match its signed header".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -685,6 +886,7 @@ mod tests {
             packages: parse_primary(PRIMARY.as_bytes(), "x86_64").unwrap(),
             fetched_at: Utc::now(),
             signed: true,
+            package_signatures: false,
         }
     }
 
@@ -737,5 +939,91 @@ mod tests {
         assert!(!href_ok("../etc/passwd"));
         assert!(!href_ok("/abs.rpm"));
         assert!(!href_ok("https://evil/x.rpm"));
+    }
+
+    const FIX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/rpm");
+
+    fn fixture_keys(name: &str) -> Vec<pgp::composed::SignedPublicKey> {
+        crate::apt::keys(&std::fs::read_to_string(format!("{FIX}/{name}")).unwrap()).unwrap()
+    }
+
+    /// Check `bytes` as a package file.
+    fn check(bytes: &[u8], key: &str) -> std::result::Result<(), String> {
+        let dir = std::env::temp_dir().join(format!(
+            "mdm-rpm-verify-{}-{}",
+            std::process::id(),
+            hex::encode(<sha2::Sha256 as sha2::Digest>::digest(bytes))
+        ));
+        std::fs::write(&dir, bytes).unwrap();
+        let r = verify_package(&dir, &fixture_keys(key));
+        let _ = std::fs::remove_file(&dir);
+        r
+    }
+
+    fn signed_package() -> Vec<u8> {
+        std::fs::read(format!("{FIX}/Packages/h/hello-1.0-1.el9.x86_64.rpm")).unwrap()
+    }
+
+    #[test]
+    fn package_signature_and_payload_digest_check_out() {
+        assert_eq!(check(&signed_package(), "key.asc"), Ok(()));
+    }
+
+    #[test]
+    fn package_signed_by_another_key_is_refused() {
+        let e = check(&signed_package(), "other.asc").unwrap_err();
+        assert!(e.contains("not signed by a configured key"), "{e}");
+    }
+
+    #[test]
+    fn changed_payload_is_refused() {
+        let mut b = signed_package();
+        let n = b.len();
+        b[n - 2] ^= 1;
+        let e = check(&b, "key.asc").unwrap_err();
+        assert!(e.contains("payload doesn't match"), "{e}");
+    }
+
+    #[test]
+    fn changed_header_is_refused() {
+        let mut b = signed_package();
+        // The version string "1.0" in the main header becomes "1.1".
+        let at = b.windows(4).rposition(|w| w == b"1.0\0").unwrap();
+        b[at + 2] = b'1';
+        let e = check(&b, "key.asc").unwrap_err();
+        assert!(e.contains("not signed by a configured key"), "{e}");
+    }
+
+    #[test]
+    fn unsigned_package_and_non_packages_are_refused() {
+        // Lead, an empty signature header (16 bytes, already 8-aligned), an empty main header.
+        let hdr = [0x8E, 0xAD, 0xE8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let mut b = vec![0xED, 0xAB, 0xEE, 0xDB];
+        b.resize(96, 0);
+        b.extend_from_slice(&hdr);
+        b.extend_from_slice(&hdr);
+        let e = check(&b, "key.asc").unwrap_err();
+        assert_eq!(e, "the package is not signed");
+        assert!(check(b"PK\x03\x04 not an rpm", "key.asc").is_err());
+        assert!(check(&signed_package()[..300], "key.asc").is_err());
+    }
+
+    #[test]
+    fn package_signatures_need_a_key() {
+        assert!(options(&json!({"trusted": true, "package_signatures": true})).is_err());
+        let key = std::fs::read_to_string(format!("{FIX}/key.asc")).unwrap();
+        let o = options(&json!({"signed_by": key, "package_signatures": true})).unwrap();
+        assert!(o.package_signatures && !o.trusted);
+    }
+
+    #[test]
+    fn package_checked_repository_needs_no_unsigned_note() {
+        let i = Index {
+            signed: false,
+            package_signatures: true,
+            ..index()
+        };
+        let r = resolve("https://x/", &i, "htop", "3.3.0-1.el9").unwrap();
+        assert!(r.review.is_empty(), "{:?}", r.review);
     }
 }

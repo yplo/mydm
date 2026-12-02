@@ -1,0 +1,110 @@
+# MyDM: offline-first device management
+
+MyDM (My Device Management) is a self-hosted MDM for **Windows, Linux and Android** that keeps working without the internet. This image is the whole server: a supervisor running the admin API and web console, the device API, the MQTT push broker and app staging. Add PostgreSQL 17 and you are done. Devices verify everything they receive (Ed25519-signed policies, commands and updates under your own offline trust root) and keep enforcing their policy when the server is out of reach.
+
+- **Source, guides and releases:** https://github.com/yplo/mydm (agent packages and the signed agent index are on the [releases page](https://github.com/yplo/mydm/releases))
+- **Also published as** `ghcr.io/yplo/mydm`
+- **Upgrading:** https://github.com/yplo/mydm/blob/main/docs/UPGRADING.md
+
+## Tags
+
+| Tag | What it is |
+| --- | --- |
+| `latest` | The newest release |
+| `26.12.2` and later (`yy.m.d`) | A release, named by its date |
+| `<version>-agents`, `latest-agents` | The same server with every agent package (Windows and Linux, x86_64, aarch64, i686) bundled, for sites without internet access |
+| `main`, `sha-<commit>` | Builds of the development branch; not for production |
+
+## Features
+
+Policies with signed versions and rollback, Windows, Linux and Android settings, CIS hardening templates, compliance profiles, app catalogue with upstream updates (Chocolatey, winget, NuGet, apt, yum/dnf, Alpine, F-Droid, Google Play), app allow and block lists, Windows updates and drivers through a built-in WSUS endpoint, credential vault with rotating local admin passwords, BitLocker and LUKS recovery keys, temporary admin rights, network boot installs, branding, kiosks, inventory and an audit log, all in an English, Chinese, Japanese, Korean, Malay, Indonesian and German web console.
+
+## Ports
+
+| Port | Protocol | Who connects | What it carries |
+| --- | --- | --- | --- |
+| 8080 | TCP (HTTP) | Admins' browsers, `mdmctl`, scripts | Web console and the admin API `/api/v1`; the status page while the server starts. Put a TLS reverse proxy in front outside a lab, and list it in `MDM_TRUSTED_PROXIES` |
+| 8081 | TCP (HTTP) | Devices, PXE clients, Windows Update | Enrollment scripts `/mdm/install.sh` and `install.ps1` (hash-checked), `/device/discovery`, agent and app downloads by SHA-256, network boot files `/boot/v1`, the built-in WSUS endpoint |
+| 8443 | TCP (HTTPS, client certificates) | Devices | The device API `/device/v1` over TLS pinned to your root CA: enrollment, sync, reports, recovery |
+| 8883 | TCP (MQTT over TLS) | Devices | Push nudges, so commands arrive in seconds; devices also poll, so this port is optional |
+| 69 | UDP (TFTP) | PXE clients | Network boot loaders and menus, only when `MDM_NETBOOT_TFTP_LISTEN` is set |
+| 5432 | TCP | The `mdm` container only | PostgreSQL; never expose it |
+
+MyDM doesn't run DHCP: for network boot, point your DHCP server's PXE options (next-server and boot file) at the MyDM host ([guide](https://github.com/yplo/mydm/blob/main/docs/NETBOOT.md)). The server never calls the internet, except `mdm-staging` (with `MDM_STAGING=connected`) reaching app feeds, the Microsoft Update Catalog and the agent index over HTTPS (443), directly or through a proxy.
+
+## Docker Compose
+
+Save as `compose.yml` next to an `mdm.env` file that you never commit:
+
+```yaml
+services:
+  db:
+    image: docker.io/library/postgres:17
+    environment:
+      POSTGRES_USER: mdm
+      POSTGRES_PASSWORD: ${MDM_DB_PASSWORD:?set MDM_DB_PASSWORD}
+      POSTGRES_DB: mdm
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "mdm"]
+      interval: 10s
+    restart: unless-stopped
+  mdm:
+    image: ghcr.io/yplo/mydm:${MDM_VERSION:-latest}
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MDM_DATABASE_URL: postgres://mdm:${MDM_DB_PASSWORD}@db:5432/mdm
+      MDM_KEK: ${MDM_KEK:?set MDM_KEK}
+      MDM_ADMIN_TOKENS: ${MDM_ADMIN_TOKENS:?set MDM_ADMIN_TOKENS}
+      MDM_PUBLIC_URL: ${MDM_PUBLIC_URL:-}          # e.g. https://mdm.example:8443
+      MDM_CONSOLE_URL: ${MDM_CONSOLE_URL:-}        # e.g. https://mdm.example
+      MDM_TLS_NAMES: ${MDM_TLS_NAMES:-}            # e.g. mdm.example
+      MDM_DEVICE_TLS_LISTEN: 0.0.0.0:8443
+      # Optional: app feeds, driver lookups and agent downloads from GitHub releases
+      MDM_STAGING: ${MDM_STAGING:-off}             # connected
+      MDM_STAGING_DB_PASSWORD: ${MDM_STAGING_DB_PASSWORD:-}
+      MDM_AGENT_INDEX_URL: https://github.com/yplo/mydm/releases/latest/download/agent-index.json
+    ports:
+      - "8080:8080"
+      - "8081:8081"
+      - "8443:8443"
+      - "8883:8883"
+    volumes:
+      - mdmdata:/var/lib/mdm
+    restart: unless-stopped
+volumes:
+  pgdata:
+  mdmdata:
+```
+
+```sh
+# mdm.env (example values; make your own)
+MDM_DB_PASSWORD=<random>
+MDM_KEK=kek-1:<base64url of 32 random bytes>        # e.g. kek-1:$(openssl rand 32 | basenc --base64url | tr -d =)
+MDM_ADMIN_TOKENS=<random, 32+ characters>
+MDM_PUBLIC_URL=https://mdm.example:8443
+
+docker compose --env-file mdm.env up -d               # or: podman compose --env-file mdm.env up -d
+```
+
+Then open `http://<host>:8080`, sign in with the admin token ([web admin guide](https://github.com/yplo/mydm/blob/main/docs/WEB-ADMIN.md)), then set up the offline trust root, signing keys and certificates ([server README, "Keys and secrets"](https://github.com/yplo/mydm/blob/main/server/README.md#keys-and-secrets)). The published image already carries the publisher's agent-index key, so the Updates page can fetch agent packages from GitHub releases when staging is connected; offline sites use the `-agents` image or upload a bundle from the release page.
+
+## docker run
+
+```sh
+docker network create mydm
+docker run -d --name mydm-db --network mydm --restart unless-stopped \
+  -e POSTGRES_USER=mdm -e POSTGRES_PASSWORD="$MDM_DB_PASSWORD" -e POSTGRES_DB=mdm \
+  -v mydm-pgdata:/var/lib/postgresql/data docker.io/library/postgres:17
+docker run -d --name mydm --network mydm --restart unless-stopped \
+  -e MDM_DATABASE_URL="postgres://mdm:$MDM_DB_PASSWORD@mydm-db:5432/mdm" \
+  -e MDM_KEK -e MDM_ADMIN_TOKENS -e MDM_PUBLIC_URL -e MDM_DEVICE_TLS_LISTEN=0.0.0.0:8443 \
+  -p 8080:8080 -p 8081:8081 -p 8443:8443 -p 8883:8883 \
+  -v mydm-data:/var/lib/mdm ghcr.io/yplo/mydm:latest
+```
+
+For network boot add `-e MDM_NETBOOT_URL=http://<host>:8081 -e MDM_NETBOOT_TFTP_LISTEN=0.0.0.0:69 -p 69:69/udp`, or run the container with `--network host` (simplest for TFTP). Every variable is listed in [`server/README.md`](https://github.com/yplo/mydm/blob/main/server/README.md).
+
