@@ -761,6 +761,20 @@ async fn no_answer_at_all_unless_the_404_is_chosen(pool: PgPool) {
     .await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
     assert_eq!(r.headers["mdm-quiet"], "drop");
+    // ...and answers the supervisor: dropping the internal connection would make the supervisor
+    // think the API is down (it logged "admin API unreachable" and answered 503).
+    let addr = listen(behind).await;
+    let r = raw(
+        addr,
+        "GET /api/v1/me HTTP/1.1\r\nHost: mdm\r\nMdm-Internal-Key: k\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    let text = String::from_utf8_lossy(&r);
+    assert!(text.starts_with("HTTP/1.1 404"), "{text}");
+    assert!(
+        text.to_ascii_lowercase().contains("mdm-quiet: drop"),
+        "{text}"
+    );
 
     // Choose the bare 404 instead.
     let (k, v) = bearer(ADMIN);

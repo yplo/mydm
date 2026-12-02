@@ -93,12 +93,15 @@ pub const QUIET_HEADER: &str = "mdm-quiet";
 #[derive(Debug, Clone, Copy)]
 pub struct Silence;
 
-/// Mark `r` to be dropped instead of sent; behind the supervisor also tell it so.
+/// Mark `r` to be dropped instead of sent. Behind the supervisor the API must answer the
+/// supervisor (a dropped internal connection would look like the API being down): it sends the
+/// 404 with [`QUIET_HEADER`] and the supervisor drops its client's connection instead.
 fn silence(mut r: Response, behind_supervisor: bool) -> Response {
-    r.extensions_mut().insert(Silence);
     if behind_supervisor {
         r.headers_mut()
             .insert(QUIET_HEADER, HeaderValue::from_static("drop"));
+    } else {
+        r.extensions_mut().insert(Silence);
     }
     r
 }

@@ -310,7 +310,7 @@ Designed in [`PLAN.md`](PLAN.md), not built yet: Google Android Management API (
 
 ## Running it
 
-MyDM is one container image plus PostgreSQL 17. CI publishes the image to the GitHub Container Registry as `ghcr.io/yplo/mydm` (`latest`, each version such as `0.4.0`, and `<version>-agents` with every agent package bundled for sites without internet access). Agent packages and the signed agent index are on the [GitHub releases page](https://github.com/yplo/mydm/releases).
+MyDM is one container image plus PostgreSQL 17. CI publishes the image to the GitHub Container Registry as `ghcr.io/yplo/mydm` and to Docker Hub as `docker.io/yplo/mydm` (the same tags: `latest`, each version such as `0.4.0`, and `<version>-agents` with every agent package bundled for sites without internet access). The examples below use GHCR; `yplo/mydm` from Docker Hub works the same way. Agent packages and the signed agent index are on the [GitHub releases page](https://github.com/yplo/mydm/releases).
 
 ### Ports
 

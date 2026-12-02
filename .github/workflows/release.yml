@@ -8,6 +8,8 @@ name: release
 # `mdmctl keytool index-key-new --kid index-1 --out index-1.json` (the whole JSON). Its public half
 # goes in the repository variable MDM_AGENT_INDEX_KEYS (`index-1:<key>`), which the image job
 # bakes into the image as the default publisher key.
+# Optional Docker Hub copy of the -agents image: repository variable DOCKERHUB_USERNAME and secret
+# DOCKERHUB_TOKEN (a Docker Hub access token with read/write), image <DOCKERHUB_USERNAME>/mydm.
 on:
   workflow_run:
     workflows: [ci]
@@ -99,7 +101,14 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      - uses: docker/login-action@v3
+        if: vars.DOCKERHUB_USERNAME != ''
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: "-agents image (server image + bundled agent packages)"
+        env:
+          DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_USERNAME != '' && format('docker.io/{0}/mydm', vars.DOCKERHUB_USERNAME) || '' }}
         run: |
           set -eu
           mkdir bundle
@@ -109,3 +118,11 @@ jobs:
             -t "$IMAGE:$v-agents" -t "$IMAGE:latest-agents" bundle
           docker push "$IMAGE:$v-agents"
           docker push "$IMAGE:latest-agents"
+          # The same image on Docker Hub when it is configured (the server image itself is pushed
+          # there by the ci workflow).
+          if [ -n "$DOCKERHUB_IMAGE" ]; then
+            for t in "$v-agents" latest-agents; do
+              docker tag "$IMAGE:$t" "$DOCKERHUB_IMAGE:$t"
+              docker push "$DOCKERHUB_IMAGE:$t"
+            done
+          fi
