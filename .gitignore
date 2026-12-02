@@ -1,0 +1,21 @@
+target/
+*.log
+.env
+.idea/
+.vscode/
+android/.gradle/
+android/**/build/
+android/local.properties
+*.iml
+.lab/
+.lab-netboot/
+deploy/*.env
+
+# Built agent packages
+agent/dist/
+android/.gradle-home/
+.lab-pb/
+.lab-drivers/
+/.lab-admin/
+# Secrets and scratch of branch test servers (lab only)
+.lab-*/

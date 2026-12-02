@@ -1,0 +1,60 @@
+{
+  "cases": [
+    {
+      "canonical": "{\"a\":{\"c\":\"x\",\"d\":[3,2,1]},\"b\":2}",
+      "input": {
+        "a": {
+          "c": "x",
+          "d": [
+            3,
+            2,
+            1
+          ]
+        },
+        "b": 2
+      }
+    },
+    {
+      "canonical": "{\"a\":3,\"😀\":2,\"\":1}",
+      "input": {
+        "a": 3,
+        "": 1,
+        "😀": 2
+      }
+    },
+    {
+      "canonical": "[\"tab\\tquote\\\"back\\\\slash\",\"ctl\\u0001\",\"é€😀\",\"/\"]",
+      "input": [
+        "tab\tquote\"back\\slash",
+        "ctl\u0001",
+        "é€😀",
+        "/"
+      ]
+    },
+    {
+      "canonical": "[0,-1,1.5,1e+30,1e-7,0.002,9007199254740991,100,333333333.3333333]",
+      "input": [
+        0,
+        -1,
+        1.5,
+        1e+30,
+        1e-7,
+        0.002,
+        9007199254740991,
+        100,
+        333333333.3333333
+      ]
+    },
+    {
+      "canonical": "{\"empty\":{},\"f\":false,\"list\":[],\"n\":null,\"t\":true}",
+      "input": {
+        "empty": {},
+        "f": false,
+        "list": [],
+        "n": null,
+        "t": true
+      }
+    }
+  ],
+  "description": "RFC 8785 canonical form (docs/contracts/v1.md §2)"
+}

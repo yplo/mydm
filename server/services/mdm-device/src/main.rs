@@ -1,0 +1,135 @@
+use anyhow::Context;
+use mdm_device::{router, AppState};
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    mdm_http::init_tracing();
+
+    let db_url = std::env::var("MDM_DATABASE_URL").context("MDM_DATABASE_URL is not set")?;
+    let listen = std::env::var("MDM_DEVICE_LISTEN").unwrap_or_else(|_| "127.0.0.1:8081".into());
+
+    let pool = mdm_db::connect(&db_url, 20)
+        .await
+        .context("connecting to PostgreSQL")?;
+    // Safe to run from several services: sqlx serialises migrations with a lock.
+    mdm_db::migrate(&pool).await.context("running migrations")?;
+
+    let listener = tokio::net::TcpListener::bind(&listen)
+        .await
+        .with_context(|| format!("binding {listen}"))?;
+    tracing::info!(%listen, "mdm-device listening");
+    let mut state = AppState::new(pool.clone());
+    // Quiet answers, rate limits and bans: MDM_TRUSTED_PROXIES and admins' MDM_DIAGNOSTIC_KEYS.
+    state = state.with_shield(mdm_http::guard::Shield::from_env(
+        pool,
+        mdm_core::DEFAULT_TENANT_ID,
+    ));
+    // Same MDM_KEK as mdm-api (see there); seals per-device offline secrets.
+    match std::env::var("MDM_KEK") {
+        Ok(spec) => state = state.with_kek(mdm_signer::Kek::parse(&spec)?),
+        Err(_) => tracing::warn!("MDM_KEK is not set; devices enroll without offline unlock"),
+    }
+    let num = |k: &str, d: i64| -> anyhow::Result<i64> {
+        match std::env::var(k).ok().filter(|v| !v.trim().is_empty()) {
+            Some(v) => v
+                .trim()
+                .parse()
+                .with_context(|| format!("{k} must be a number")),
+            None => Ok(d),
+        }
+    };
+    // MDM_VAULT_RETENTION_DAYS / MDM_VAULT_KEEP_MIN lock the `vault.retention_days` and
+    // `vault.keep_min` settings; checked here so a typo stops the start.
+    num("MDM_VAULT_RETENTION_DAYS", 365)?;
+    num("MDM_VAULT_KEEP_MIN", 10)?;
+    let content_dir = std::env::var("MDM_CONTENT_DIR").unwrap_or_else(|_| "content".into());
+    state = state.with_content(mdm_content::ContentStore::new(content_dir));
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    if let Some(url) = env("MDM_WSUS_URL") {
+        state = state.with_wsus_url(url);
+    }
+    // Network boot installs (PLAN.md, Network boot installs and recovery): `/boot/v1` and, interim
+    // until mdm-netboot is its own service, the TFTP listener.
+    if let Some(base) = env("MDM_NETBOOT_URL") {
+        let base = mdm_core::install::validate_url(&base).map_err(anyhow::Error::msg)?;
+        let tenant_id = match env("MDM_NETBOOT_TENANT") {
+            Some(t) => t.parse().context("MDM_NETBOOT_TENANT must be a UUID")?,
+            None => mdm_core::DEFAULT_TENANT_ID,
+        };
+        let loader_dir = env("MDM_NETBOOT_DIR").map(std::path::PathBuf::from);
+        let base6 = match env("MDM_NETBOOT_URL6") {
+            Some(u) => Some(mdm_core::install::validate_url(&u).map_err(anyhow::Error::msg)?),
+            None => None,
+        };
+        let cfg = mdm_device::boot::BootConfig {
+            bootstrap_url: env("MDM_BOOTSTRAP_URL").unwrap_or_else(|| base.clone()),
+            server_url: env("MDM_PUBLIC_URL").context(
+                "MDM_NETBOOT_URL needs MDM_PUBLIC_URL (the HTTPS address agents enroll with)",
+            )?,
+            ca_sha256: env("MDM_CA_SHA256"),
+            upstream: env("MDM_NETBOOT_UPSTREAM").is_some_and(|v| v == "1" || v == "true"),
+            loader_dir: loader_dir.clone(),
+            tenant_id,
+            base_url: base.clone(),
+            base_url6: base6.clone(),
+        };
+        if let Some(listen) = env("MDM_NETBOOT_TFTP_LISTEN") {
+            mdm_device::boot::spawn_tftp(
+                &listen,
+                mdm_device::boot::TftpFiles {
+                    base_url: base.clone(),
+                    base_url6: base6.clone(),
+                    loader_dir,
+                },
+            )
+            .await?;
+        }
+        tracing::info!(%base, "network boot enabled");
+        state = state.with_boot(cfg);
+    }
+    // HTTPS with optional device client certificates (interim until mdm-gateway; see tls.rs).
+    if let Some(tls_listen) = env("MDM_DEVICE_TLS_LISTEN") {
+        let (chain, key) = match (env("MDM_TLS_CERT"), env("MDM_TLS_KEY")) {
+            (Some(c), Some(k)) => {
+                let chain = std::fs::read_to_string(&c)
+                    .with_context(|| format!("reading {c}"))?
+                    .split("-----END CERTIFICATE-----")
+                    .filter(|b| b.contains("BEGIN CERTIFICATE"))
+                    .map(|b| mdm_pki::pem_to_der(&format!("{b}-----END CERTIFICATE-----")))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let key_text =
+                    std::fs::read_to_string(&k).with_context(|| format!("reading {k}"))?;
+                let body: String = key_text
+                    .lines()
+                    .filter(|l| !l.starts_with("-----"))
+                    .collect();
+                let key = mdm_core::envelope::unb64(&body.replace('+', "-").replace('/', "_"))
+                    .context("MDM_TLS_KEY must be a PKCS#8 PEM key")?;
+                (chain, key)
+            }
+            _ => {
+                let names: Vec<String> = env("MDM_TLS_NAMES")
+                    .context("set MDM_TLS_CERT and MDM_TLS_KEY, or MDM_TLS_NAMES to issue from the server TLS CA")?
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                mdm_device::tls::issue_from_ca(&state, &names).await?
+            }
+        };
+        let cfg = mdm_device::tls::server_config(chain, key)?;
+        let tls_listener = tokio::net::TcpListener::bind(&tls_listen)
+            .await
+            .with_context(|| format!("binding {tls_listen}"))?;
+        tracing::info!(listen = %tls_listen, "mdm-device listening (TLS, client certificates optional)");
+        let app = router(state.clone());
+        tokio::spawn(async move {
+            if let Err(e) = mdm_device::tls::serve(tls_listener, cfg, app).await {
+                tracing::error!(error = %e, "TLS listener stopped");
+            }
+        });
+    }
+    // Not axum::serve: silenced answers must close the connection (protection.answer = drop).
+    mdm_http::serve::serve(listener, router(state), mdm_http::shutdown_signal()).await?;
+    Ok(())
+}

@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/android.play_app@1",
+  "title": "App from Google Play (Android)",
+  "description": "One app from Google Play per setting id (use the package name). The device gets it from the Play Store, never from the MDM: in offline mode the agent opens the app's Play Store page for the user (the device needs the Play Store and a Google account); in AMAPI mode managed Google Play installs it. Agents without this setting type report it unsupported.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "Offers, requires or blocks one Google Play app. Required apps can't be installed silently in offline mode: the user is asked to install them from the Play Store until they are. Blocked apps are removed.",
+  "x-amapi": {
+    "field": "applications[]",
+    "type": "ApplicationPolicy",
+    "checked_against": "androidmanagement v1, 2026-11"
+  },
+  "type": "object",
+  "required": [
+    "packageName",
+    "installType"
+  ],
+  "properties": {
+    "packageName": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$",
+      "maxLength": 255,
+      "title": "Package name",
+      "description": "As in the app's Google Play address (play.google.com/store/apps/details?id=com.example.app)."
+    },
+    "installType": {
+      "type": "string",
+      "enum": [
+        "AVAILABLE",
+        "FORCE_INSTALLED",
+        "BLOCKED"
+      ],
+      "title": "Install",
+      "x-enum-descriptions": {
+        "AVAILABLE": "Offer in the on-device app store (opens Google Play)",
+        "FORCE_INSTALLED": "Required: ask the user to install it from Google Play until it is",
+        "BLOCKED": "Remove and block"
+      }
+    },
+    "minimumVersionCode": {
+      "type": "integer",
+      "minimum": 0,
+      "title": "Minimum version code",
+      "description": "Older installed versions count as not up to date, and the user is asked to update from Google Play."
+    },
+    "defaultPermissionPolicy": {
+      "type": "string",
+      "enum": [
+        "PERMISSION_POLICY_UNSPECIFIED",
+        "PROMPT",
+        "GRANT",
+        "DENY"
+      ],
+      "title": "Permissions",
+      "description": "What happens when the app asks for a runtime permission (AMAPI mode).",
+      "x-enum-descriptions": {
+        "PERMISSION_POLICY_UNSPECIFIED": "Not managed",
+        "PROMPT": "Ask the user",
+        "GRANT": "Grant automatically",
+        "DENY": "Deny automatically"
+      }
+    },
+    "managedConfiguration": {
+      "type": "object",
+      "title": "App configuration",
+      "description": "Settings the app reads (managed configuration), as JSON."
+    },
+    "mdm": {
+      "type": "object",
+      "title": "Catalog details",
+      "description": "MDM-only: how the app shows on the device and in the catalog.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "Name",
+          "description": "Shown in the on-device app store and the request to install."
+        },
+        "signingCertSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Signer SHA-256",
+          "description": "When set, an installed copy signed by another certificate is reported as failed."
+        },
+        "uninstallBlocked": {
+          "type": "boolean",
+          "title": "Block uninstalling"
+        },
+        "app_id": {
+          "type": "string",
+          "maxLength": 64,
+          "title": "Catalog app",
+          "description": "Filled in from the app catalog."
+        }
+      }
+    }
+  }
+}

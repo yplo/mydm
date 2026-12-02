@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.agent_ui@1",
+  "title": "Agent app on the device",
+  "description": "Settings view and app store entry points (PLAN.md, Optional settings view and app store button).",
+  "x-category": "Agent",
+  "x-platforms": [
+    "android",
+    "windows",
+    "linux"
+  ],
+  "x-impact": "What the user sees in the MDM agent app (Android) and the tray icon (Windows, Linux): the settings list, Sync now and the support contact.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "delivered to the extension app"
+  },
+  "type": "object",
+  "properties": {
+    "show_settings": {
+      "type": "string",
+      "enum": [
+        "off",
+        "basic",
+        "full"
+      ],
+      "default": "basic",
+      "title": "Device settings in the app",
+      "x-enum-descriptions": {
+        "off": "Hidden",
+        "basic": "Basic (Wi-Fi, display)",
+        "full": "All"
+      }
+    },
+    "show_app_store": {
+      "type": "boolean",
+      "default": true,
+      "title": "Show the app store",
+      "description": "Lists apps the policy makes available."
+    },
+    "show_sync_button": {
+      "type": "boolean",
+      "default": true,
+      "title": "Show a \"Sync now\" button"
+    },
+    "show_send_logs": {
+      "type": "boolean",
+      "default": false,
+      "title": "Show \"Send logs\""
+    },
+    "support_contact": {
+      "type": "string",
+      "maxLength": 200,
+      "title": "Support contact",
+      "description": "Shown in the app, e.g. a phone number or email."
+    }
+  }
+}

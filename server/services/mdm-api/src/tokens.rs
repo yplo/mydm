@@ -1,0 +1,225 @@
+//! `/api/v1/me`, API tokens and the audit view (PLAN.md, "Role-based access control for admins").
+
+use crate::rbac::{self, Role};
+use crate::AppState;
+use axum::{
+    extract::{Path, Query, State},
+    http::StatusCode,
+    Json,
+};
+use chrono::{Duration, Utc};
+use mdm_core::secrets;
+use mdm_db::{api_tokens, audit, groups, preferences};
+use mdm_http::{check_len, page_limit, ApiError, ApiResult};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+/// Who am I and what may I do (the console hides what the role can't do; the server still checks).
+/// `preferences` (added 30 Nov 2026) holds the person's console language; older consoles ignore it.
+pub async fn me(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+    let (actor, role, scope) = rbac::PRINCIPAL
+        .try_with(|p| (p.actor.clone(), p.role, p.device_groups.clone()))
+        .unwrap_or_else(|_| ("system".into(), Role::ReadOnly, None));
+    let prefs = preferences::get(&st.pool, st.tenant_id, &preference_key()).await?;
+    Ok(Json(
+        json!({"actor": actor, "role": role, "permissions": role.permissions(), "device_groups": scope, "preferences": prefs}),
+    ))
+}
+
+/// Whose preferences: the session subject (stable across sessions), else the audit actor (tokens).
+fn preference_key() -> String {
+    rbac::PRINCIPAL
+        .try_with(|p| p.subject.clone().unwrap_or_else(|| p.actor.clone()))
+        .unwrap_or_else(|_| "system".into())
+}
+
+#[derive(Deserialize)]
+pub struct PreferencesBody {
+    /// BCP 47 tag (`de`, `pt-BR`), `system`, or null to forget the choice. Any tag is stored, so a
+    /// console with more languages than this server knows still works.
+    #[serde(default)]
+    locale: Option<String>,
+}
+
+/// Valid console language value: `system` or a BCP 47-shaped tag.
+pub fn valid_locale(s: &str) -> bool {
+    if s == "system" {
+        return true;
+    }
+    let mut parts = s.split('-');
+    let lang = parts.next().unwrap_or("");
+    (2..=3).contains(&lang.len())
+        && lang.bytes().all(|b| b.is_ascii_alphabetic())
+        && s.len() <= 35
+        && parts.all(|p| (1..=8).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// Save the caller's console preferences (PLAN.md, "Languages and translations").
+pub async fn put_preferences(
+    State(st): State<AppState>,
+    Json(b): Json<PreferencesBody>,
+) -> ApiResult<Json<Value>> {
+    let locale = b.locale.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if let Some(l) = locale {
+        if !valid_locale(l) {
+            return Err(ApiError::BadRequest(
+                "`locale` must be a language tag such as `de` or `system`".into(),
+            ));
+        }
+    }
+    let who = preference_key();
+    let mut tx = st.pool.begin().await?;
+    preferences::set_locale(&mut tx, st.tenant_id, &who, locale).await?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &rbac::actor(),
+        "preferences.update",
+        &format!("admin:{who}"),
+        json!({"locale": locale}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"locale": locale})))
+}
+
+#[cfg(test)]
+mod locale_tests {
+    use super::valid_locale;
+
+    #[test]
+    fn locale_values() {
+        for ok in ["de", "en", "pt-BR", "zh-Hant-TW", "system", "gsw"] {
+            assert!(valid_locale(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "d",
+            "deutsch",
+            "de_DE",
+            "de-",
+            "<script>",
+            "de-toolongsubtag",
+        ] {
+            assert!(!valid_locale(bad), "{bad}");
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct NewToken {
+    name: String,
+    role: String,
+    #[serde(default)]
+    device_group_ids: Option<Vec<Uuid>>,
+    /// Default 365 days (PLAN.md: expiry required, default 1 year); at most 730.
+    #[serde(default)]
+    ttl_days: Option<i64>,
+}
+
+pub async fn create(
+    State(st): State<AppState>,
+    Json(b): Json<NewToken>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let name = b.name.trim();
+    if name.is_empty() {
+        return Err(ApiError::BadRequest("`name` is required".into()));
+    }
+    check_len("name", Some(name), 100)?;
+    let role = Role::parse(&b.role)
+        .ok_or_else(|| ApiError::BadRequest(format!("unknown role `{}`", b.role)))?;
+    if role == Role::Owner {
+        return Err(ApiError::BadRequest(
+            "API tokens can't be owners; use a narrower role".into(),
+        ));
+    }
+    let days = b.ttl_days.unwrap_or(365);
+    if !(1..=730).contains(&days) {
+        return Err(ApiError::BadRequest("`ttl_days` must be 1-730".into()));
+    }
+    let mut tx = st.pool.begin().await?;
+    if let Some(gs) = &b.device_group_ids {
+        if gs.is_empty() || gs.len() > 100 {
+            return Err(ApiError::BadRequest(
+                "`device_group_ids` must list 1-100 groups, or be left out".into(),
+            ));
+        }
+        for g in gs {
+            if !groups::exists(&mut tx, st.tenant_id, *g).await? {
+                return Err(ApiError::BadRequest(format!(
+                    "device group {g} does not exist"
+                )));
+            }
+        }
+    }
+    // Callers can't hand out more than they hold: a scoped caller can only make tokens inside its scope.
+    if let Some(mine) = rbac::scope() {
+        let theirs = b.device_group_ids.clone().unwrap_or_default();
+        if theirs.is_empty() || !theirs.iter().all(|g| mine.contains(g)) {
+            return Err(ApiError::Forbidden {
+                code: "scope",
+                message: "a token can't reach outside your own device groups",
+            });
+        }
+    }
+    let secret = secrets::generate_secret("mdmapi");
+    let row = api_tokens::create(
+        &mut tx,
+        st.tenant_id,
+        name,
+        &secrets::hash_secret(&secret),
+        role.as_str(),
+        b.device_group_ids.as_deref(),
+        Utc::now() + Duration::days(days),
+        &rbac::actor(),
+    )
+    .await?;
+    audit::append(&mut tx, st.tenant_id, &rbac::actor(), "api_token.create", &format!("api_token:{}", row.id),
+        json!({"name": name, "role": role, "device_group_ids": row.device_group_ids, "expires_at": row.expires_at})).await?;
+    tx.commit().await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"token": secret, "api_token": row})),
+    ))
+}
+
+pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<api_tokens::ApiToken>>> {
+    Ok(Json(api_tokens::list(&st.pool, st.tenant_id).await?))
+}
+
+pub async fn revoke(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<api_tokens::ApiToken>> {
+    let mut tx = st.pool.begin().await?;
+    let t = api_tokens::revoke(&mut tx, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &rbac::actor(),
+        "api_token.revoke",
+        &format!("api_token:{id}"),
+        json!({"name": t.name}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(t))
+}
+
+#[derive(Deserialize)]
+pub struct Limit {
+    #[serde(default)]
+    limit: Option<i64>,
+}
+
+/// Newest audit entries, plus whether the hash chain still verifies.
+pub async fn audit(State(st): State<AppState>, Query(q): Query<Limit>) -> ApiResult<Json<Value>> {
+    let entries = audit::recent(&st.pool, st.tenant_id, page_limit(q.limit)).await?;
+    let broken_at = audit::verify_chain(&st.pool, st.tenant_id).await?;
+    Ok(Json(
+        json!({"chain_ok": broken_at.is_none(), "first_bad_id": broken_at, "items": entries}),
+    ))
+}

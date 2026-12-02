@@ -1,0 +1,111 @@
+name: release
+# On a version tag (v1.2.3), once the ci workflow for it succeeded: publish a GitHub Release with
+# every agent package (all architectures), the signed agent master list (agent-index.json and its
+# .sig, also reachable as releases/latest/download/agent-index.json), and the "-agents" image
+# variant with the packages bundled (PLAN.md, "Agent and server updates from the console").
+#
+# Needs the repository secret MDM_INDEX_KEY: the index key file from
+# `mdmctl keytool index-key-new --kid index-1 --out index-1.json` (the whole JSON). Its public half
+# goes in the repository variable MDM_AGENT_INDEX_KEYS (`index-1:<key>`), which the image job
+# bakes into the image as the default publisher key.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions:
+  contents: write
+  packages: write
+  actions: read
+
+jobs:
+  release:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      startsWith(github.event.workflow_run.head_branch, 'v')
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ github.event.workflow_run.head_branch }}
+      IMAGE: ghcr.io/${{ github.repository_owner }}/mydm
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Agent packages from the ci run
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          pattern: agent-packages-*
+          merge-multiple: true
+          path: dist
+      - uses: dtolnay/rust-toolchain@stable
+      - name: mdmctl (for keytool)
+        run: cargo build --release -p mdmctl --locked
+        working-directory: server
+      - name: Agent index (master list of the newest agent packages)
+        env:
+          MDM_INDEX_KEY: ${{ secrets.MDM_INDEX_KEY }}
+        run: |
+          set -eu
+          [ -n "$MDM_INDEX_KEY" ] || { echo "::error::secret MDM_INDEX_KEY is not set"; exit 1; }
+          version="${TAG#v}"
+          ls -l dist
+          # The previous master list, so older versions stay listed (devices on an OS a new agent
+          # dropped still find theirs).
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern agent-index.json --dir prev 2>/dev/null || true
+          prev=""; [ -f prev/agent-index.json ] && prev="--prev prev/agent-index.json"
+          digest="$(docker buildx imagetools inspect "$IMAGE:$version" --format '{{json .Manifest}}' | jq -r .digest)"
+          case "$digest" in sha256:*) ;; *) echo "::error::no image $IMAGE:$version"; exit 1 ;; esac
+          echo "DIGEST=$digest" >>"$GITHUB_ENV"
+          server/target/release/mdmctl keytool index-make --version "$version" --dir dist \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
+            --serial "$(date +%s)" $prev --image "$IMAGE" --digest "$digest" \
+            --notes "MyDM $version" --out dist/agent-index.json
+          server/target/release/mdmctl keytool index-sign --key-env MDM_INDEX_KEY --in dist/agent-index.json
+          # Offline bundles for sites without internet access, uploaded on the console's Updates
+          # page: one per architecture (agent + desktop add-on for every OS) and one with all.
+          # Each carries its own signed index listing only what is inside.
+          serial="$(date +%s)"
+          mkdir -p bundles
+          for arch in x86_64 aarch64 i686; do
+            case "$arch" in x86_64) deb=amd64 ;; aarch64) deb=arm64 ;; i686) deb=i386 ;; esac
+            d="bundles/$arch"; mkdir -p "$d"
+            for f in dist/mdm-agent*; do
+              case "$(basename "$f")" in *"-$arch"|*"-$arch.msi"|*".$arch.rpm"|*"_$deb.deb") cp "$f" "$d/" ;; esac
+            done
+            server/target/release/mdmctl keytool index-make --version "$version" --dir "$d" \
+              --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
+              --serial "$serial" --notes "MyDM $version offline bundle ($arch)" --out "$d/agent-index.json"
+            server/target/release/mdmctl keytool index-sign --key-env MDM_INDEX_KEY --in "$d/agent-index.json"
+            tar -C "$d" -czf "dist/mydm-agents-$version-$arch.tar.gz" .
+          done
+          tar -C dist -czf "bundles/all.tar.gz" $(cd dist && ls mdm-agent* agent-index.json agent-index.json.sig)
+          mv bundles/all.tar.gz "dist/mydm-agents-$version-all.tar.gz"
+          (cd dist && sha256sum mdm-* mydm-agents-* agent-index.json > SHA256SUMS)
+      - name: GitHub Release
+        run: |
+          set -eu
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "MyDM ${TAG#v}" \
+              --notes "Server image: \`$IMAGE@$DIGEST\` (also \`$IMAGE:${TAG#v}\`, and \`$IMAGE:${TAG#v}-agents\` with every agent package bundled). Agent packages for Windows and Linux on x86_64, aarch64 and i686 below; \`agent-index.json\` is the signed list servers download them by."
+          fi
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: "-agents image (server image + bundled agent packages)"
+        run: |
+          set -eu
+          mkdir bundle
+          cp dist/mdm-agent* dist/agent-index.json dist/agent-index.json.sig bundle/
+          v="${TAG#v}"
+          docker build -f deploy/Containerfile.agents --build-arg BASE="$IMAGE@$DIGEST" \
+            -t "$IMAGE:$v-agents" -t "$IMAGE:latest-agents" bundle
+          docker push "$IMAGE:$v-agents"
+          docker push "$IMAGE:latest-agents"

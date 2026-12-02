@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.helpdesk@1",
+  "title": "Helpdesk details",
+  "description": "How users reach your IT helpdesk, shown in the MyDM app: the tray menu and device status on Windows and Linux. Every detail is off until you fill it in.",
+  "x-category": "Agent",
+  "x-platforms": [
+    "android",
+    "windows",
+    "linux"
+  ],
+  "x-impact": "Users see the details you fill in under \"IT support\" in the MyDM tray menu and in Device status; choosing the email address or website opens the mail app or browser. Empty fields are not shown. Agents older than 0.3.2 report this setting as unsupported and stay compliant (they still show mdm.agent_ui's support contact).",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "delivered to the extension app"
+  },
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "title": "Helpdesk name",
+      "description": "Shown as the heading, e.g. \"IT Service Desk\". Leave empty for \"IT support\"."
+    },
+    "phone": {
+      "type": "string",
+      "pattern": "^[0-9+()./ -]{3,40}( (ext\\.?|x) ?[0-9]{1,8})?$",
+      "title": "Phone number",
+      "description": "e.g. +65 6123 4567 or 4357. Leave empty to hide."
+    },
+    "email": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,180}\\.[A-Za-z]{2,24}$",
+      "title": "Email address",
+      "description": "Opens the user's mail app. Leave empty to hide."
+    },
+    "website": {
+      "type": "string",
+      "pattern": "^https://[^\\s\"<>]{3,300}$",
+      "title": "Website",
+      "description": "An https:// address, e.g. your service portal. Opens in the browser. Leave empty to hide."
+    },
+    "hours": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "title": "Opening hours",
+      "description": "e.g. Mon–Fri 8:00–18:00. Leave empty to hide."
+    }
+  }
+}

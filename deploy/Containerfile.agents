@@ -1,0 +1,14 @@
+# The "-agents" variant of the mdm image: the server image plus every agent package of the same
+# release and the publisher's signed agent index, for sites without internet access
+# (PLAN.md, "Agent and server updates from the console"). Only one layer is added, so a host that
+# already has the server image downloads just the packages.
+#
+# Built by the release pipeline (.github/workflows/release.yml) from a folder holding the
+# packages, agent-index.json and agent-index.json.sig:
+#   docker build -f deploy/Containerfile.agents --build-arg BASE=ghcr.io/<owner>/mydm@sha256:… <folder>
+# mdm-api checks the bundled index with the pinned publisher keys at start and copies a package
+# into the content store only when something first needs it.
+ARG BASE=mydm/mdm:dev
+FROM ${BASE}
+COPY --chown=root:root . /usr/share/mdm/agents/
+ENV MDM_AGENT_BUNDLE_DIR=/usr/share/mdm/agents

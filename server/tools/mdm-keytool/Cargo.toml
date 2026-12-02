@@ -1,0 +1,19 @@
+[package]
+name = "mdm-keytool"
+description = "Offline keys: trust roots, key manifests, release and index signing, X.509 root CA (mdmctl keytool)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ed25519-dalek.workspace = true
+mdm-core.workspace = true
+mdm-pki.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+uuid.workspace = true
+chrono.workspace = true

@@ -1,0 +1,216 @@
+package net.yplo.mydm.agent.sync;
+
+import android.app.ActivityManager;
+import android.app.KeyguardManager;
+import android.app.admin.DevicePolicyManager;
+import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Environment;
+import android.os.StatFs;
+import android.provider.Settings;
+
+import com.github.openjson.JSONArray;
+import com.github.openjson.JSONObject;
+
+import net.yplo.mydm.agent.AgentStore;
+import net.yplo.mydm.agent.BuildConfig;
+import net.yplo.mydm.core.B64;
+import net.yplo.mydm.core.Jcs;
+import net.yplo.mydm.core.SecurityTools;
+import net.yplo.mydm.core.SyncEngine;
+
+import java.net.NetworkInterface;
+import java.time.Instant;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.List;
+
+/**
+ * Inventory for Android (PLAN.md, "Device inventory and change history"): hardware, OS, apps,
+ * security posture, network and MDM facts. Only sections that changed since the last accepted
+ * report are sent; the server keeps the current copy and the change history.
+ * Privacy: on work-profile devices only work apps would be listed (phase 3); fully managed lists all.
+ */
+public final class Inventory {
+    private Inventory() {}
+
+    static JSONObject collect(Context ctx, JSONObject cfg) {
+        JSONObject s = new JSONObject();
+        s.put("hardware", hardware(ctx));
+        s.put("os", os());
+        JSONArray apps = apps(ctx);
+        s.put("apps", apps);
+        s.put(SecurityTools.SECTION, securityTools(apps));
+        s.put("security", security(ctx));
+        s.put("network", network());
+        JSONObject mdm = new JSONObject();
+        mdm.put("agent_version", BuildConfig.VERSION_NAME);
+        mdm.put("agent_flavor", BuildConfig.FLAVOR);
+        mdm.put("management_mode", cfg.optString("management_mode", "fully_managed"));
+        mdm.put("backend", "dpc");
+        mdm.put("capabilities", new JSONArray(java.util.Arrays.asList(
+                "app_control", "app_control_train", "app_control_allow", "app_control_suspend")));
+        s.put("mdm", mdm);
+        return s;
+    }
+
+    static JSONObject hardware(Context ctx) {
+        JSONObject h = new JSONObject();
+        h.put("manufacturer", Build.MANUFACTURER);
+        h.put("model", Build.MODEL);
+        h.put("brand", Build.BRAND);
+        h.put("device", Build.DEVICE);
+        h.put("cpu_abis", new JSONArray(java.util.Arrays.asList(Build.SUPPORTED_ABIS)));
+        ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+        ctx.getSystemService(ActivityManager.class).getMemoryInfo(mi);
+        h.put("memory_bytes", mi.totalMem);
+        StatFs fs = new StatFs(Environment.getDataDirectory().getPath());
+        h.put("storage_bytes", fs.getTotalBytes());
+        try {
+            // Device owners may read the serial number.
+            h.put("serial", Build.getSerial());
+        } catch (SecurityException ignored) {
+            // not device owner (work profile): no serial
+        }
+        // IMEIs of every SIM slot (device owners may read them; devices without a modem have none).
+        try {
+            android.telephony.TelephonyManager tm = ctx.getSystemService(android.telephony.TelephonyManager.class);
+            if (tm != null) {
+                JSONArray imeis = new JSONArray();
+                int slots = Build.VERSION.SDK_INT >= 30 ? tm.getActiveModemCount() : tm.getPhoneCount();
+                for (int slot = 0; slot < slots; slot++) {
+                    String imei = tm.getImei(slot);
+                    if (imei != null && !imei.isEmpty()) imeis.put(imei);
+                }
+                if (imeis.length() > 0) h.put("imeis", imeis);
+            }
+        } catch (SecurityException | UnsupportedOperationException ignored) {
+            // not allowed here or no telephony
+        }
+        return h;
+    }
+
+    static JSONObject os() {
+        JSONObject o = new JSONObject();
+        o.put("platform", "android");
+        o.put("hostname", Build.MODEL);
+        o.put("version", "Android " + Build.VERSION.RELEASE);
+        o.put("sdk", Build.VERSION.SDK_INT);
+        o.put("security_patch", Build.VERSION.SECURITY_PATCH);
+        o.put("build_id", Build.ID);
+        o.put("fingerprint", Build.FINGERPRINT);
+        return o;
+    }
+
+    @SuppressWarnings("deprecation")
+    static JSONArray apps(Context ctx) {
+        PackageManager pm = ctx.getPackageManager();
+        List<PackageInfo> list = pm.getInstalledPackages(0);
+        Collections.sort(list, (a, b) -> a.packageName.compareTo(b.packageName));
+        JSONArray out = new JSONArray();
+        for (PackageInfo p : list) {
+            ApplicationInfo ai = p.applicationInfo;
+            boolean system = ai != null && (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+            boolean updated = ai != null && (ai.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
+            if (system && !updated && pm.getLaunchIntentForPackage(p.packageName) == null) continue; // plumbing
+            JSONObject a = new JSONObject();
+            a.put("app_key", p.packageName);
+            a.put("name", ai == null ? p.packageName : String.valueOf(pm.getApplicationLabel(ai)));
+            if (p.versionName != null) a.put("version", p.versionName);
+            a.put("version_code", Build.VERSION.SDK_INT >= 28 ? p.getLongVersionCode() : p.versionCode);
+            a.put("source", system ? "os" : "user");
+            out.put(a);
+        }
+        return out;
+    }
+
+    /** Security apps from the shared catalog, matched against the installed packages. */
+    static JSONArray securityTools(JSONArray apps) {
+        java.util.Map<String, String> pkgs = new java.util.HashMap<>();
+        for (int i = 0; i < apps.length(); i++) {
+            JSONObject a = apps.getJSONObject(i);
+            pkgs.put(a.getString("app_key"), a.has("version") ? a.getString("version") : null);
+        }
+        return SecurityTools.fromPackages(pkgs);
+    }
+
+    static JSONObject security(Context ctx) {
+        DevicePolicyManager dpm = ctx.getSystemService(DevicePolicyManager.class);
+        JSONObject s = new JSONObject();
+        s.put("device_owner", dpm.isDeviceOwnerApp(ctx.getPackageName()));
+        s.put("profile_owner", dpm.isProfileOwnerApp(ctx.getPackageName()));
+        int enc = dpm.getStorageEncryptionStatus();
+        s.put("encryption", enc == DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_PER_USER ? "file_based"
+                : enc == DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE ? "active"
+                : enc == DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_DEFAULT_KEY ? "default_key" : "inactive");
+        s.put("keyguard_secure", ctx.getSystemService(KeyguardManager.class).isDeviceSecure());
+        s.put("adb_enabled", Settings.Global.getInt(ctx.getContentResolver(), Settings.Global.ADB_ENABLED, 0) == 1);
+        s.put("developer_options", Settings.Global.getInt(ctx.getContentResolver(), Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1);
+        s.put("security_patch", Build.VERSION.SECURITY_PATCH);
+        return s;
+    }
+
+    static JSONObject network() {
+        JSONObject n = new JSONObject();
+        JSONArray ifs = new JSONArray();
+        try {
+            for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (ni.isLoopback() || !ni.isUp()) continue;
+                JSONObject i = new JSONObject();
+                i.put("name", ni.getName());
+                JSONArray addrs = new JSONArray();
+                for (java.net.InetAddress a : Collections.list(ni.getInetAddresses())) {
+                    String h = a.getHostAddress();
+                    if (h != null) addrs.put(h.replaceAll("%.*$", ""));
+                }
+                i.put("addresses", addrs);
+                ifs.put(i);
+            }
+        } catch (Exception ignored) {
+            // no interfaces visible
+        }
+        n.put("interfaces", ifs);
+        return n;
+    }
+
+    /**
+     * Send the sections whose content changed since the last accepted report (plus everything once
+     * a day, so a server that lost data recovers).
+     */
+    static void sendIfChanged(Context ctx, AgentStore store, SyncEngine.Http http, Instant now) throws Exception {
+        JSONObject cfg = store.config();
+        JSONObject sections = collect(ctx, cfg);
+        JSONObject bs = store.backendState();
+        JSONObject sent = bs.optJSONObject("inventory_hashes");
+        if (sent == null) sent = new JSONObject();
+        boolean full = now.getEpochSecond() - bs.optLong("inventory_full_at", 0) > 24 * 3600;
+        JSONObject changed = new JSONObject();
+        JSONObject hashes = new JSONObject();
+        for (Iterator<String> it = sections.keys(); it.hasNext(); ) {
+            String k = it.next();
+            String h = B64.sha256Hex(Jcs.canonicalize(sections.get(k)));
+            hashes.put(k, h);
+            if (full || !h.equals(sent.optString(k))) changed.put(k, sections.get(k));
+        }
+        if (changed.length() == 0) return;
+        JSONObject body = new JSONObject();
+        body.put("observed_at", now.toString());
+        body.put("sections", changed);
+        SyncEngine.Response r = http.post("/device/v1/inventory", body);
+        if (r.status == 400 && changed.has(SecurityTools.SECTION) && changed.length() > 1) {
+            // A server older than the security tools inventory refuses the unknown section:
+            // send the rest without it (newer servers ignore unknown sections).
+            changed.remove(SecurityTools.SECTION);
+            hashes.remove(SecurityTools.SECTION);
+            r = http.post("/device/v1/inventory", body);
+        }
+        if (r.status != 200) throw new java.io.IOException("inventory: HTTP " + r.status + " " + r.body);
+        bs = store.backendState(); // re-read: apply() may have saved meanwhile
+        bs.put("inventory_hashes", hashes);
+        if (full) bs.put("inventory_full_at", now.getEpochSecond());
+        store.saveBackendState(bs);
+    }
+}

@@ -1,0 +1,118 @@
+{
+  "template_format": 1,
+  "id": "windows-kiosk-hardened",
+  "name": "Hardened kiosk with sign-in (Windows)",
+  "description": "People sign in (with their MyDM account when user sign-in is on) and get only the kiosk app: Edge full screen on one website as a starting point, changed to your own app or apps (one or several) before you assign it. Every restriction is on: no Task Manager, Run box, command prompt, PowerShell, registry editor, Control Panel or Settings, Ctrl+Alt+Del options, fast user switching, USB storage, Windows key shortcuts, notifications, Ease of Access escapes, other browsers, drive browsing in file dialogs or right-click menu; AutoPlay, consumer features, lock screen camera, edge swipes, Windows Ink, Cortana and Copilot off. Sessions sign out after 10 idle minutes. Administrators keep the normal desktop.",
+  "category": "Kiosk",
+  "platforms": [
+    "windows"
+  ],
+  "settings": [
+    {
+      "type": "windows.kiosk@1",
+      "id": "kiosk",
+      "value": {
+        "mode": "single_app",
+        "apps": [
+          {
+            "name": "Website",
+            "kind": "edge",
+            "url": "https://www.example.com",
+            "edge_mode": "fullscreen"
+          }
+        ],
+        "applies_to": "signed_in_users",
+        "autologon": false,
+        "idle_reset_minutes": 10,
+        "restart_app": true,
+        "restrictions": {
+          "task_manager": true,
+          "run_dialog": true,
+          "command_prompt": true,
+          "powershell": true,
+          "registry_editor": true,
+          "control_panel": true,
+          "ctrl_alt_del_options": true,
+          "fast_user_switching": true,
+          "removable_storage": true,
+          "windows_key_shortcuts": true,
+          "notifications": true,
+          "ease_of_access": true,
+          "other_browsers": true,
+          "file_dialogs": true,
+          "right_click": true,
+          "lock_screen_camera": true
+        }
+      }
+    },
+    {
+      "type": "windows.group_policy@1",
+      "id": "kiosk-hardening",
+      "value": {
+        "scope": "machine",
+        "values": [
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\Explorer",
+            "name": "NoAutoplayfornonVolume",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer",
+            "name": "NoDriveTypeAutoRun",
+            "type": "dword",
+            "data": 255
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+            "name": "DisableWindowsConsumerFeatures",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\System",
+            "name": "DisableLockScreenAppNotifications",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\Personalization",
+            "name": "NoLockScreenCamera",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\WindowsInkWorkspace",
+            "name": "AllowWindowsInkWorkspace",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\EdgeUI",
+            "name": "AllowEdgeSwipe",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+            "name": "HideFastUserSwitching",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\Windows Search",
+            "name": "AllowCortana",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\WindowsCopilot",
+            "name": "TurnOffWindowsCopilot",
+            "type": "dword",
+            "data": 1
+          }
+        ]
+      }
+    }
+  ]
+}

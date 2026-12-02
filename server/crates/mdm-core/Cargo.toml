@@ -1,0 +1,28 @@
+[package]
+name = "mdm-core"
+description = "Shared types and wire contract for the MDM server and agents"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+chacha20poly1305.workspace = true
+chrono.workspace = true
+ed25519-dalek.workspace = true
+hkdf.workspace = true
+hmac.workspace = true
+hex.workspace = true
+roxmltree = { workspace = true, optional = true }
+rand.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+x25519-dalek.workspace = true
+
+[features]
+# XCCDF/OVAL rule import (server side only; agents don't need it).
+scap = ["dep:roxmltree"]

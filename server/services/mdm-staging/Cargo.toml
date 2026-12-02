@@ -1,0 +1,37 @@
+[package]
+name = "mdm-staging"
+description = "Staging role: polls app feeds (Chocolatey/NuGet, winget), downloads and converts new versions into the content store"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+mdm-content.workspace = true
+mdm-core.workspace = true
+mdm-db.workspace = true
+mdm-feeds.workspace = true
+mdm-http.workspace = true
+mdm-pkginfo.workspace = true
+mdm-apk.workspace = true
+rand.workspace = true
+rustls.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+base64.workspace = true
+ed25519-dalek.workspace = true
+hex.workspace = true
+http-body-util.workspace = true
+mdm-api.workspace = true
+mdm-signer.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+tower.workspace = true
+zip = { workspace = true, features = ["deflate"] }

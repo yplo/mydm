@@ -1,0 +1,15 @@
+{"repo": {"name": {"en-US": "MyDM test repo"}, "address": "https://example.invalid/repo", "timestamp": 1796000000000},
+ "packages": {
+  "org.example.hello": {
+   "metadata": {"name": {"en-US": "Hello", "de": "Hallo"}, "summary": {"en-US": "A test app"},
+                "authorName": "MyDM tests", "license": "Apache-2.0", "webSite": "https://example.invalid/hello",
+                "categories": ["Development"], "preferredSigner": "723c01a7fb284a420b4260f61d5fafb6ea58d3b5ea26ec0cbd319deb0008818d"},
+   "versions": {
+    "10305259cf340a0605949217240d60f0582de2f3585ede84caac12e00d5234b9": {"added": 1795000000000,
+     "file": {"name": "/org.example.hello_3.apk", "sha256": "10305259cf340a0605949217240d60f0582de2f3585ede84caac12e00d5234b9", "size": 8528},
+     "manifest": {"versionName": "1.2", "versionCode": 3, "usesSdk": {"minSdkVersion": 24, "targetSdkVersion": 35},
+                  "signer": {"sha256": ["723c01a7fb284a420b4260f61d5fafb6ea58d3b5ea26ec0cbd319deb0008818d"]}}}
+   }
+  }
+ }
+}

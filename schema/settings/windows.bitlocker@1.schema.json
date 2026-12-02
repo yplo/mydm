@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/windows.bitlocker@1",
+  "title": "BitLocker recovery keys (Windows)",
+  "description": "The agent stores the recovery key of every BitLocker-encrypted drive encrypted in the MDM's credential vault, so the helpdesk can read it out when a PC asks for it at start-up. Admins find the key by the key ID the recovery screen shows, and read it in the console with a reason and a fresh second factor; every view is audit-logged. A new key is made on the PC and stored in the vault before Windows uses it, after it has been viewed (so each key works once), on request and after a rollback. This setting does not turn BitLocker on.",
+  "x-category": "Security",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-impact": "Encrypted drives get a recovery key the MDM holds. Unless 'Keep keys the MDM doesn't hold' is on, other recovery keys on the drive are removed, including one printed or saved to a Microsoft account when BitLocker was turned on. Keys that TPM, PIN or startup-key unlock use are never touched.",
+  "type": "object",
+  "properties": {
+    "escrow_recovery_keys": {
+      "type": "boolean",
+      "title": "Store recovery keys in the vault",
+      "default": true
+    },
+    "volumes": {
+      "type": "string",
+      "title": "Drives",
+      "enum": [
+        "os",
+        "fixed"
+      ],
+      "x-enum-descriptions": {
+        "os": "Only the Windows drive",
+        "fixed": "The Windows drive and fixed data drives (not removable drives)"
+      },
+      "default": "fixed"
+    },
+    "add_recovery_key_if_missing": {
+      "type": "boolean",
+      "title": "Add a recovery key where there is none",
+      "description": "An encrypted drive with no recovery password (for example TPM only) gets one, stored in the vault first.",
+      "default": true
+    },
+    "replace_existing_key": {
+      "type": "boolean",
+      "title": "Replace the existing key the first time",
+      "description": "Off: a drive's one existing recovery key is stored as it is. On: it is replaced with a new key that only the vault knows, so copies printed or saved when BitLocker was turned on stop working.",
+      "default": false
+    },
+    "remove_unescrowed_keys": {
+      "type": "boolean",
+      "title": "Remove recovery keys the MDM doesn't hold",
+      "description": "Recovery passwords added on the PC outside the MDM are removed, so every working recovery key is in the vault. Off: they are left on the drive.",
+      "default": true
+    },
+    "rotate_every_days": {
+      "type": "integer",
+      "title": "Replace the key every",
+      "x-unit": "days",
+      "description": "0: no schedule; the key is replaced after a view, on request and after a rollback.",
+      "minimum": 0,
+      "maximum": 365,
+      "default": 0
+    },
+    "after_view_grace_hours": {
+      "type": "integer",
+      "title": "Replace after a view",
+      "x-unit": "hours",
+      "description": "Once someone has viewed the current key, it is replaced after this many hours (the PC must be online).",
+      "minimum": 0,
+      "maximum": 720,
+      "default": 1
+    }
+  },
+  "additionalProperties": false
+}

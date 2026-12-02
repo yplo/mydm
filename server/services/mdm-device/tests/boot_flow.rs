@@ -1,0 +1,873 @@
+//! Network boot installs and recovery end to end against PostgreSQL (PLAN.md, Network boot
+//! installs and recovery (PXE)): an unknown machine pairs and installs, its first boot enrolls
+//! with the session's hardware-bound token, a known device boots its disk until a reinstall is
+//! armed, the reinstall replaces the old record in the same group, enrolment codes and
+//! registered hardware start installs, and session URLs only work from the machine that booted.
+
+use axum::{
+    body::Body,
+    extract::ConnectInfo,
+    http::{header, Method, Request, StatusCode},
+    Router,
+};
+use http_body_util::BodyExt;
+use mdm_core::DEFAULT_TENANT_ID;
+use serde_json::{json, Value};
+use sqlx::PgPool;
+use std::net::SocketAddr;
+use tower::ServiceExt;
+
+const ADMIN: &str = "test-admin-token-0123456789abcdef0123456789";
+const BASE: &str = "http://mdm.lan:8081";
+const PC: &str = "192.168.50.10";
+
+struct Lab {
+    admin: Router,
+    device: Router,
+    _dir: std::path::PathBuf,
+    image_id: String,
+    group_id: String,
+    profile_id: String,
+}
+
+async fn send(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    ip: &str,
+    bearer: Option<&str>,
+    body: Option<(&str, String)>,
+) -> (StatusCode, String) {
+    let mut req = Request::builder().method(method).uri(uri);
+    if let Some(b) = bearer {
+        req = req.header(header::AUTHORIZATION, format!("Bearer {b}"));
+    }
+    let mut req = match body {
+        Some((ct, b)) => req
+            .header(header::CONTENT_TYPE, ct)
+            .body(Body::from(b))
+            .unwrap(),
+        None => req.body(Body::empty()).unwrap(),
+    };
+    let addr: SocketAddr = format!("{ip}:40000").parse().unwrap();
+    req.extensions_mut().insert(ConnectInfo(addr));
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+async fn admin(lab: &Lab, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let (s, t) = send(
+        &lab.admin,
+        method,
+        uri,
+        "127.0.0.1",
+        Some(ADMIN),
+        body.map(|b| ("application/json", b.to_string())),
+    )
+    .await;
+    (s, serde_json::from_str(&t).unwrap_or(Value::Null))
+}
+
+async fn get(lab: &Lab, uri: &str, ip: &str) -> String {
+    let (s, t) = send(&lab.device, Method::GET, uri, ip, None, None).await;
+    assert_eq!(s, StatusCode::OK, "{uri}: {t}");
+    t
+}
+
+/// The text between `prefix` and the next character in `stop`.
+fn between(s: &str, prefix: &str, stop: &[char]) -> String {
+    let i = s
+        .find(prefix)
+        .unwrap_or_else(|| panic!("`{prefix}` not in:\n{s}"))
+        + prefix.len();
+    s[i..]
+        .split(|c| stop.contains(&c))
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+fn menu_uri(mac: &str, serial: &str) -> String {
+    format!("/boot/v1/menu.ipxe?mac={mac}&uuid=&serial={serial}&manufacturer=VMware%2C%20Inc.&product=VMware7%2C1&platform=efi&arch=x86_64&ip=192.168.50.10&mask=255.255.255.0&gw=192.168.50.1&dhcp=192.168.50.10&ip6=fd00%3A%3A10&len6=64&slaac=fd00%3A%3A10&gw6=&dns=192.168.50.1&dns6=fd00%3A%3A53&domain=lab.example")
+}
+
+async fn lab(pool: &PgPool) -> Lab {
+    let dir = std::env::temp_dir().join(format!("mdm-boot-{}", uuid::Uuid::now_v7()));
+    let store = mdm_content::ContentStore::new(&dir);
+    let iso = mdm_netboot::iso::testing::build_iso(
+        "casper",
+        &[
+            ("vmlinuz", b"KERNEL".as_slice()),
+            ("initrd", b"INITRD".as_slice()),
+        ],
+    );
+    let stored = store.put_bytes(&iso, 1 << 30).await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    mdm_db::apps::register_blob(
+        &mut conn,
+        DEFAULT_TENANT_ID,
+        &stored.sha256,
+        stored.size as i64,
+        "application/x-iso9660-image",
+        Some("ubuntu.iso"),
+        "test",
+    )
+    .await
+    .unwrap();
+    let admin = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_content(store.clone()),
+    );
+    let device = mdm_device::router(
+        mdm_device::AppState::new(pool.clone())
+            .with_content(store)
+            .with_boot(mdm_device::boot::BootConfig {
+                base_url: BASE.into(),
+                base_url6: None,
+                tenant_id: DEFAULT_TENANT_ID,
+                upstream: false,
+                bootstrap_url: BASE.into(),
+                server_url: "https://mdm.lan:8443".into(),
+                ca_sha256: Some("ab".repeat(32)),
+                loader_dir: None,
+            }),
+    );
+    let mut lab = Lab {
+        admin,
+        device,
+        _dir: dir,
+        image_id: String::new(),
+        group_id: String::new(),
+        profile_id: String::new(),
+    };
+    let (s, img) = admin_call(&lab, "/api/v1/boot/images", json!({"name": "Ubuntu 24.04", "os_family": "ubuntu", "version": "24.04", "sha256": stored.sha256})).await;
+    assert_eq!(s, StatusCode::CREATED, "{img}");
+    lab.image_id = img["id"].as_str().unwrap().into();
+    let (s, g) = admin_call(&lab, "/api/v1/device-groups", json!({"name": "Lab PCs"})).await;
+    assert_eq!(s, StatusCode::CREATED, "{g}");
+    lab.group_id = g["id"].as_str().unwrap().into();
+    let (s, p) = admin_call(
+        &lab,
+        "/api/v1/boot/profiles",
+        json!({"name": "Ubuntu desktop", "image_id": lab.image_id, "device_group_id": lab.group_id,
+               "settings": {"hostname": "pc-{serial}", "accounts": [{"name": "labadmin", "admin": true}, {"name": "alice", "full_name": "Alice"}]}}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{p}");
+    lab.profile_id = p["id"].as_str().unwrap().into();
+    lab
+}
+
+async fn admin_call(lab: &Lab, uri: &str, body: Value) -> (StatusCode, Value) {
+    admin(lab, Method::POST, uri, Some(body)).await
+}
+
+/// Run an install script's answer-file step and the first boot's enrollment.
+async fn install_and_enroll(lab: &Lab, script: &str, ip: &str, serial: &str) -> (String, Value) {
+    assert!(
+        script.contains(&format!(
+            "kernel {BASE}/boot/v1/images/{}/casper/vmlinuz",
+            lab.image_id
+        )),
+        "{script}"
+    );
+    let key = between(script, "/boot/v1/s/", &['/']);
+    // The installer fetches kernel and initrd straight out of the ISO.
+    assert_eq!(
+        get(
+            lab,
+            &format!("/boot/v1/images/{}/casper/vmlinuz", lab.image_id),
+            ip
+        )
+        .await,
+        "KERNEL"
+    );
+    let ud = get(lab, &format!("/boot/v1/s/{key}/user-data"), ip).await;
+    assert!(ud.starts_with("#cloud-config"));
+    assert!(ud.contains("- name: labadmin") && ud.contains("passwd -d alice"));
+    assert!(!ud.contains("password:"));
+    // The installer may come up with a new lease: the first other address to fetch claims the
+    // session; any further address can't read the answer file.
+    for _ in 0..2 {
+        let (s, _) = send(
+            &lab.device,
+            Method::GET,
+            &format!("/boot/v1/s/{key}/meta-data"),
+            "192.168.50.98",
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+    }
+    let (s, _) = send(
+        &lab.device,
+        Method::GET,
+        &format!("/boot/v1/s/{key}/user-data"),
+        "192.168.50.99",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // Installer progress.
+    let (s, _) = send(&lab.device, Method::POST, &format!("/boot/v1/s/{key}/events"), ip, None,
+        Some(("application/json", json!({"event_type": "finish", "name": "subiquity/Install", "result": "SUCCESS", "description": "installing system"}).to_string()))).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let token = format!(
+        "mdmenr_{}",
+        between(&ud, "--token mdmenr_", &[';', ' ', '\\', '"'])
+    );
+    // The installed system reports the name the installer gave it.
+    let hostname = match ud.find("    hostname: ") {
+        Some(_) => between(&ud, "    hostname: ", &['\n']),
+        None => "ubuntu".to_string(),
+    };
+    // The token only works for the hardware that booted.
+    let (s, _) = send(
+        &lab.device,
+        Method::POST,
+        "/device/v1/enroll",
+        ip,
+        None,
+        Some((
+            "application/json",
+            json!({"token": token, "platform": "linux", "serial": "OTHER-SERIAL-1"}).to_string(),
+        )),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, t) = send(
+        &lab.device,
+        Method::POST,
+        "/device/v1/enroll",
+        ip,
+        None,
+        Some((
+            "application/json",
+            json!({"token": token, "platform": "linux", "serial": serial, "hostname": hostname})
+                .to_string(),
+        )),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{t}");
+    let enrolled: Value = serde_json::from_str(&t).unwrap();
+    // Single use.
+    let (s, _) = send(
+        &lab.device,
+        Method::POST,
+        "/device/v1/enroll",
+        ip,
+        None,
+        Some((
+            "application/json",
+            json!({"token": token, "platform": "linux", "serial": serial}).to_string(),
+        )),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    (key, enrolled)
+}
+
+#[sqlx::test(migrations = "../../crates/mdm-db/migrations")]
+async fn unknown_machine_pairs_installs_and_recovers(pool: PgPool) {
+    let lab = lab(&pool).await;
+    let serial = "VMware-56%204d%2012%20ab";
+    let serial_plain = "VMware-56 4d 12 ab";
+
+    // 1. Unknown machine: menu with local disk as default, pairing and code entries.
+    let menu = get(&lab, &menu_uri("00-0c-29-aa-bb-01", serial), PC).await;
+    assert!(menu.contains("choose --default disk"), "{menu}");
+    assert!(menu.contains("item --key 2 pair   2.  Install") && menu.contains("item --key 3 code"));
+    let host = between(&menu, "/boot/v1/pair?host=", &['&']);
+    // The IP configuration the loader reported is kept for the console (IPv4 and IPv6).
+    let (_, hosts) = admin(&lab, Method::GET, "/api/v1/boot/hosts", None).await;
+    let net = &hosts.as_array().unwrap()[0]["network"];
+    assert_eq!(net["ipv4"]["address"], "192.168.50.10", "{hosts}");
+    assert_eq!(net["ipv4"]["source"], "dhcp");
+    assert_eq!(net["ipv6"]["address"], "fd00::10");
+    assert_eq!(net["ipv6"]["prefix"], 64);
+    assert_eq!(net["ipv6"]["source"], "slaac");
+    assert_eq!(net["dns"]["ipv4"][0], "192.168.50.1");
+    assert_eq!(net["dns"]["ipv6"][0], "fd00::53");
+    assert_eq!(net["domain"], "lab.example");
+
+    // 2. Pairing: only from the machine that showed the menu.
+    let other = get(
+        &lab,
+        &format!("/boot/v1/pair?host={host}&kind=new"),
+        "192.168.50.99",
+    )
+    .await;
+    assert!(other.contains("own boot menu"));
+    let wait = get(&lab, &format!("/boot/v1/pair?host={host}&kind=new"), PC).await;
+    // Shown spaced out in a colour: "3 4 2 7 6 1".
+    let number =
+        between(&wait, "Pairing number${esc:string}[3;22H${warn}", &['$']).replace(' ', "");
+    let pkey = between(&wait, "/boot/v1/pair/", &[' ', '\n']);
+    assert_eq!(number.len(), 6);
+    assert!(get(&lab, &format!("/boot/v1/pair/{pkey}"), PC)
+        .await
+        .contains("Waiting for approval"));
+    assert!(get(&lab, &format!("/boot/v1/pair/{pkey}"), "192.168.50.99")
+        .await
+        .contains("another machine"));
+
+    // 3. The admin sees it and approves with the number on screen.
+    let (s, list) = admin(&lab, Method::GET, "/api/v1/boot/pairings", None).await;
+    assert_eq!(s, StatusCode::OK);
+    let pid = list[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(list[0]["host"]["product"], "VMware7,1");
+    let (s, _) = admin_call(
+        &lab,
+        &format!("/api/v1/boot/pairings/{pid}/approve"),
+        json!({"profile_id": lab.profile_id, "number": "000000x"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, v) = admin_call(
+        &lab,
+        &format!("/api/v1/boot/pairings/{pid}/approve"),
+        json!({"profile_id": lab.profile_id, "number": number, "hostname": "lab-pc-1"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    // 4. The machine continues with the install; the approval is single use.
+    let script = get(&lab, &format!("/boot/v1/pair/{pkey}"), PC).await;
+    assert!(script.contains("prompt --timeout 10000"), "{script}");
+    assert!(!get(&lab, &format!("/boot/v1/pair/{pkey}"), PC)
+        .await
+        .contains("kernel"));
+    let (_, enrolled) = install_and_enroll(&lab, &script, PC, serial_plain).await;
+    let dev1 = enrolled["device_id"].as_str().unwrap().to_string();
+    let (_, d) = admin(&lab, Method::GET, &format!("/api/v1/devices/{dev1}"), None).await;
+    assert_eq!(d["device_group_id"].as_str(), Some(lab.group_id.as_str()));
+    let (_, sessions) = admin(&lab, Method::GET, "/api/v1/boot/sessions", None).await;
+    assert_eq!(sessions[0]["status"], "enrolled");
+    assert_eq!(sessions[0]["hostname"], "lab-pc-1");
+    assert_eq!(sessions[0]["device_id"].as_str(), Some(dev1.as_str()));
+
+    // 5. Known device, nothing armed: local disk by default, reinstall only by request.
+    let menu = get(&lab, &menu_uri("00-0c-29-aa-bb-01", serial), PC).await;
+    assert!(
+        menu.contains("choose --default disk") && menu.contains("Request a reinstall of"),
+        "{menu}"
+    );
+    assert!(!menu.contains("item --key 3 code"));
+
+    // 6. An admin arms a reinstall: the next boot installs and the device comes back in its group.
+    let (s, v) = admin_call(
+        &lab,
+        &format!("/api/v1/devices/{dev1}/reinstall"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let script = get(&lab, &menu_uri("00-0c-29-aa-bb-01", serial), PC).await;
+    assert!(script.contains("kernel "), "{script}");
+    // Single use: the boot after that is back to the menu.
+    let (_, enrolled) = install_and_enroll(&lab, &script, PC, serial_plain).await;
+    let dev2 = enrolled["device_id"].as_str().unwrap().to_string();
+    assert_ne!(dev1, dev2);
+    let (_, old) = admin(&lab, Method::GET, &format!("/api/v1/devices/{dev1}"), None).await;
+    assert_eq!(old["status"], "retired");
+    let (_, new) = admin(&lab, Method::GET, &format!("/api/v1/devices/{dev2}"), None).await;
+    assert_eq!(new["device_group_id"].as_str(), Some(lab.group_id.as_str()));
+    let (_, sessions) = admin(&lab, Method::GET, "/api/v1/boot/sessions", None).await;
+    assert_eq!(sessions[0]["kind"], "recover");
+    assert_eq!(sessions[0]["hostname"], "lab-pc-1");
+    let menu = get(&lab, &menu_uri("00-0c-29-aa-bb-01", serial), PC).await;
+    assert!(menu.contains("choose --default disk"), "{menu}");
+
+    // 7. Audit trail.
+    let (_, audit) = admin(&lab, Method::GET, "/api/v1/audit?limit=200", None).await;
+    let actions: Vec<&str> = audit["items"]
+        .as_array()
+        .or(audit.as_array())
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["action"].as_str())
+        .collect();
+    for a in [
+        "boot.pairing.approved",
+        "boot.session.started",
+        "boot.session.enrolled",
+        "boot.reinstall.armed",
+        "device.retire",
+    ] {
+        assert!(actions.contains(&a), "missing {a} in {actions:?}");
+    }
+}
+
+#[sqlx::test(migrations = "../../crates/mdm-db/migrations")]
+async fn codes_and_registered_hardware_start_installs(pool: PgPool) {
+    let lab = lab(&pool).await;
+
+    // Enrolment code typed at the menu, sent as a POST form.
+    let (s, c) = admin_call(
+        &lab,
+        "/api/v1/boot/codes",
+        json!({"profile_id": lab.profile_id, "max_uses": 1}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{c}");
+    let code = c["code"].as_str().unwrap().to_string();
+    let menu = get(
+        &lab,
+        &menu_uri("00-0c-29-aa-bb-02", "SER-CODE-0002"),
+        "192.168.50.11",
+    )
+    .await;
+    let host = between(&menu, "/boot/v1/pair?host=", &['&']);
+    let form = |code: &str| {
+        Some((
+            "application/x-www-form-urlencoded",
+            format!("host={host}&code={code}"),
+        ))
+    };
+    // Wrong address, then a wrong code, then the right one typed in lower case without dashes.
+    let (_, t) = send(
+        &lab.device,
+        Method::POST,
+        "/boot/v1/code",
+        "192.168.50.99",
+        None,
+        form(&code),
+    )
+    .await;
+    assert!(t.contains("own boot menu"));
+    let (_, t) = send(
+        &lab.device,
+        Method::POST,
+        "/boot/v1/code",
+        "192.168.50.11",
+        None,
+        form("AAAA-BBBB-CC"),
+    )
+    .await;
+    assert!(t.contains("not valid"));
+    let typed = code.replace('-', "").to_lowercase();
+    let (s, script) = send(
+        &lab.device,
+        Method::POST,
+        "/boot/v1/code",
+        "192.168.50.11",
+        None,
+        form(&typed),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    install_and_enroll(&lab, &script, "192.168.50.11", "SER-CODE-0002").await;
+    // Used up.
+    let (_, t) = send(
+        &lab.device,
+        Method::POST,
+        "/boot/v1/code",
+        "192.168.50.11",
+        None,
+        form(&code),
+    )
+    .await;
+    assert!(t.contains("not valid"));
+    // Five wrong codes lock the address out for a while.
+    for _ in 0..5 {
+        send(
+            &lab.device,
+            Method::POST,
+            "/boot/v1/code",
+            "192.168.50.11",
+            None,
+            form("ZZZZ-ZZZZ-ZZ"),
+        )
+        .await;
+    }
+    let (_, t) = send(
+        &lab.device,
+        Method::POST,
+        "/boot/v1/code",
+        "192.168.50.11",
+        None,
+        form("ZZZZ-ZZZZ-ZZ"),
+    )
+    .await;
+    assert!(t.contains("too many wrong codes"), "{t}");
+
+    // Registered hardware installs with nobody at the keyboard.
+    let (s, h) = admin_call(
+        &lab,
+        "/api/v1/boot/hosts",
+        json!({"macs": ["00:0C:29:AA:BB:03"], "profile_id": lab.profile_id}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{h}");
+    let script = get(
+        &lab,
+        &menu_uri("00-0c-29-aa-bb-03", "SER-REG-0003"),
+        "192.168.50.12",
+    )
+    .await;
+    assert!(script.contains("kernel "), "{script}");
+    let (_, enrolled) = install_and_enroll(&lab, &script, "192.168.50.12", "SER-REG-0003").await;
+    let (_, sessions) = admin(&lab, Method::GET, "/api/v1/boot/sessions", None).await;
+    assert_eq!(sessions[0]["started_via"], "registered");
+    // The host name rule used the serial.
+    assert_eq!(sessions[0]["hostname"], "pc-serreg0003");
+    // Once enrolled, the same hardware boots its disk.
+    let menu = get(
+        &lab,
+        &menu_uri("00-0c-29-aa-bb-03", "SER-REG-0003"),
+        "192.168.50.12",
+    )
+    .await;
+    assert!(menu.contains("choose --default disk"), "{menu}");
+    assert!(enrolled["device_id"].is_string());
+
+    // Profiles reject unsafe values; read-only callers can't approve.
+    let (s, _) = admin_call(
+        &lab,
+        "/api/v1/boot/profiles",
+        json!({"name": "bad", "image_id": lab.image_id, "settings": {"timezone": "UTC; reboot"}}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = admin_call(
+        &lab,
+        "/api/v1/boot/images",
+        json!({"name": "bad", "os_family": "ubuntu", "sha256": "00".repeat(32)}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[test]
+fn rbac_covers_boot_routes() {
+    use axum::http::Method;
+    use mdm_api::rbac::{required, Role};
+    assert_eq!(
+        required(&Method::POST, "/api/v1/boot/pairings/{id}/approve"),
+        Some("boot.approve")
+    );
+    assert_eq!(
+        required(&Method::POST, "/api/v1/devices/{id}/reinstall"),
+        Some("boot.approve")
+    );
+    assert_eq!(
+        required(&Method::POST, "/api/v1/boot/profiles"),
+        Some("boot.manage")
+    );
+    assert!(!Role::ReadOnly.grants("boot.approve"));
+}
+
+#[sqlx::test(migrations = "../../crates/mdm-db/migrations")]
+async fn windows_install_from_registered_hardware(pool: PgPool) {
+    let lab = lab(&pool).await;
+    // A Windows medium: wimboot needs boot/bcd and sources/boot.wim, pe-install sources/install.wim.
+    let store = mdm_content::ContentStore::new(&lab._dir);
+    let iso = mdm_netboot::iso::testing::build_iso_dirs(&[
+        (
+            "boot",
+            &[("bcd", b"BCD".as_slice()), ("boot.sdi", b"SDI".as_slice())],
+        ),
+        (
+            "sources",
+            &[
+                ("boot.wim", b"MSWIM-boot".as_slice()),
+                ("install.wim", b"MSWIM-install".as_slice()),
+            ],
+        ),
+    ]);
+    let stored = store.put_bytes(&iso, 1 << 30).await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    mdm_db::apps::register_blob(
+        &mut conn,
+        DEFAULT_TENANT_ID,
+        &stored.sha256,
+        stored.size as i64,
+        "application/x-iso9660-image",
+        Some("win11.iso"),
+        "test",
+    )
+    .await
+    .unwrap();
+    let (s, img) = admin_call(
+        &lab,
+        "/api/v1/boot/images",
+        json!({"name": "Windows 11", "os_family": "windows", "sha256": stored.sha256}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{img}");
+    let image_id = img["id"].as_str().unwrap().to_string();
+    let (s, p) = admin_call(
+        &lab,
+        "/api/v1/boot/profiles",
+        json!({"name": "Windows desktop", "image_id": image_id, "device_group_id": lab.group_id,
+               "settings": {"windows_edition": "Windows 11 Pro", "windows_timezone": "GMT Standard Time", "accounts": [{"name": "itadmin", "full_name": "IT Admin", "admin": true}]}}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{p}");
+    let (s, _) = admin_call(
+        &lab,
+        "/api/v1/boot/hosts",
+        json!({"serial": "WIN-SER-0001", "profile_id": p["id"], "hostname": "win-pc-1"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+
+    let ip = "192.168.50.20";
+    let script = get(&lab, &menu_uri("00-0c-29-aa-bb-20", "WIN-SER-0001"), ip).await;
+    assert!(
+        script.contains(&format!("kernel {BASE}/boot/v1/loader/wimboot")),
+        "{script}"
+    );
+    assert!(script.contains(&format!(
+        "{BASE}/boot/v1/images/{image_id}/sources/boot.wim boot.wim"
+    )));
+    assert_eq!(
+        get(
+            &lab,
+            &format!("/boot/v1/images/{image_id}/sources/boot.wim"),
+            ip
+        )
+        .await,
+        "MSWIM-boot"
+    );
+    let key = between(&script, "/boot/v1/s/", &['/']);
+    assert!(get(&lab, &format!("/boot/v1/s/{key}/winpeshl.ini"), ip)
+        .await
+        .contains("mdmpe.cmd"));
+    assert!(get(&lab, &format!("/boot/v1/s/{key}/mdmpe.cmd"), ip)
+        .await
+        .contains(&format!("pe-install --session-url {BASE}/boot/v1/s/{key}")));
+    let pe: Value =
+        serde_json::from_str(&get(&lab, &format!("/boot/v1/s/{key}/pe.json"), ip).await).unwrap();
+    assert_eq!(pe["install_image"], "sources/install.wim");
+    assert_eq!(pe["edition"], "Windows 11 Pro");
+    let unattend = get(&lab, &format!("/boot/v1/s/{key}/unattend.xml"), ip).await;
+    assert!(
+        unattend.contains("<ComputerName>win-pc-1</ComputerName>")
+            && unattend.contains("<Name>itadmin</Name>")
+    );
+    assert!(unattend.contains("<TimeZone>GMT Standard Time</TimeZone>"));
+    let fb = get(&lab, &format!("/boot/v1/s/{key}/firstboot.ps1"), ip).await;
+    let token = format!(
+        "mdmenr_{}",
+        between(&fb, "-Token mdmenr_", &[' ', '}', '\r', '\n'])
+    );
+    // Windows token: not for Linux, only for this serial.
+    let (s, _) = send(
+        &lab.device,
+        Method::POST,
+        "/device/v1/enroll",
+        ip,
+        None,
+        Some((
+            "application/json",
+            json!({"token": token, "platform": "linux", "serial": "WIN-SER-0001"}).to_string(),
+        )),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, t) = send(&lab.device, Method::POST, "/device/v1/enroll", ip, None,
+        Some(("application/json", json!({"token": token, "platform": "windows", "serial": "WIN-SER-0001", "hostname": "win-pc-1"}).to_string()))).await;
+    assert_eq!(s, StatusCode::CREATED, "{t}");
+    let (_, sessions) = admin(&lab, Method::GET, "/api/v1/boot/sessions", None).await;
+    assert_eq!(sessions[0]["status"], "enrolled");
+    // No loader directory configured, and no Windows agent MSI yet.
+    let (s, _) = send(
+        &lab.device,
+        Method::GET,
+        "/boot/v1/loader/wimboot",
+        ip,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = send(
+        &lab.device,
+        Method::GET,
+        "/boot/v1/agent/mdm-agent.exe",
+        ip,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+/// Images and machines carry a processor architecture; a profile whose image is for another one
+/// is refused when an admin approves or registers the machine, and at the boot menu.
+#[sqlx::test(migrations = "../../crates/mdm-db/migrations")]
+async fn images_install_only_on_machines_of_their_architecture(pool: PgPool) {
+    let lab = lab(&pool).await;
+    // The lab ISO has no EFI folder: not recorded, so every machine may boot it (as before).
+    let (_, images) = admin(&lab, Method::GET, "/api/v1/boot/images", None).await;
+    assert!(images[0]["arch"].is_null(), "{images}");
+    // An Arm64 image, by the admin's word (aliases accepted), and its profile.
+    let (_, img) = admin(&lab, Method::GET, "/api/v1/boot/images", None).await;
+    let sha = img[0]["sha256"].as_str().unwrap().to_string();
+    let (s, arm) = admin_call(
+        &lab,
+        "/api/v1/boot/images",
+        json!({"name": "Ubuntu Arm", "os_family": "ubuntu", "sha256": sha, "arch": "arm64"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{arm}");
+    assert_eq!(arm["arch"], "aarch64");
+    let (s, _) = admin_call(
+        &lab,
+        "/api/v1/boot/images",
+        json!({"name": "Bad", "os_family": "ubuntu", "sha256": sha, "arch": "sparc"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, p) = admin_call(
+        &lab,
+        "/api/v1/boot/profiles",
+        json!({"name": "Ubuntu Arm", "image_id": arm["id"], "device_group_id": lab.group_id}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{p}");
+    let arm_profile = p["id"].as_str().unwrap().to_string();
+
+    // An x64 UEFI machine at the menu: its architecture is kept (iPXE names normalised).
+    let menu = get(&lab, &menu_uri("00-0c-29-aa-bb-40", "ARCH-0001"), PC).await;
+    let host = between(&menu, "/boot/v1/pair?host=", &['&']);
+    let (_, hosts) = admin(&lab, Method::GET, "/api/v1/boot/hosts", None).await;
+    let h = hosts
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["id"] == host.as_str())
+        .unwrap();
+    assert_eq!(
+        (h["arch"].as_str(), h["platform"].as_str()),
+        (Some("x86_64"), Some("efi"))
+    );
+
+    // Approving it with the Arm64 profile is refused; the x64-or-unknown one is fine.
+    let wait = get(&lab, &format!("/boot/v1/pair?host={host}&kind=new"), PC).await;
+    let number =
+        between(&wait, "Pairing number${esc:string}[3;22H${warn}", &['$']).replace(' ', "");
+    let (_, list) = admin(&lab, Method::GET, "/api/v1/boot/pairings", None).await;
+    let pid = list[0]["id"].as_str().unwrap().to_string();
+    let (s, v) = admin_call(
+        &lab,
+        &format!("/api/v1/boot/pairings/{pid}/approve"),
+        json!({"profile_id": arm_profile, "number": number}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(v.to_string().contains("this machine is x64"), "{v}");
+    // Giving the known machine the Arm64 profile by hand is refused too.
+    let (s, _) = admin(
+        &lab,
+        Method::PUT,
+        &format!("/api/v1/boot/hosts/{host}"),
+        Some(json!({"profile_id": arm_profile, "registered": true})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Hardware registered in advance (architecture unknown) with the Arm64 profile: the machine
+    // turns out to be x64, so the boot menu explains instead of installing.
+    let (s, _) = admin_call(
+        &lab,
+        "/api/v1/boot/hosts",
+        json!({"serial": "ARCH-0002", "profile_id": arm_profile}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let script = get(
+        &lab,
+        &menu_uri("00-0c-29-aa-bb-41", "ARCH-0002"),
+        "192.168.50.41",
+    )
+    .await;
+    assert!(!script.contains("kernel"), "{script}");
+    assert!(
+        script.contains("the boot image is for Arm64 but this machine is x64"),
+        "{script}"
+    );
+    // An enrolment code for the Arm64 profile, typed at the x64 machine: explained, and not used
+    // up (it still works once the profile fits).
+    let (s, code) = admin_call(
+        &lab,
+        "/api/v1/boot/codes",
+        json!({"profile_id": arm_profile}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{code}");
+    let typed = code["code"].as_str().unwrap().to_string();
+    let form = |host: &str| format!("host={host}&code={typed}");
+    let (_, body) = send(
+        &lab.device,
+        Method::POST,
+        "/boot/v1/code",
+        PC,
+        None,
+        Some(("application/x-www-form-urlencoded", form(&host))),
+    )
+    .await;
+    assert!(
+        body.contains("this machine is x64") && !body.contains("kernel"),
+        "{body}"
+    );
+    let (_, codes) = admin(&lab, Method::GET, "/api/v1/boot/codes", None).await;
+    assert_eq!(codes[0]["use_count"], 0, "{codes}");
+
+    // The admin corrects the image (it was an x64 ISO after all): the next boot installs.
+    let (s, fixed) = admin(
+        &lab,
+        Method::PATCH,
+        &format!("/api/v1/boot/images/{}", arm["id"].as_str().unwrap()),
+        Some(json!({"arch": "x86_64"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{fixed}");
+    assert_eq!(fixed["arch"], "x86_64");
+    let script = get(
+        &lab,
+        &menu_uri("00-0c-29-aa-bb-41", "ARCH-0002"),
+        "192.168.50.41",
+    )
+    .await;
+    assert!(script.contains("kernel"), "{script}");
+}
+
+#[sqlx::test(migrations = "../../crates/mdm-db/migrations")]
+async fn registered_machine_rebooting_mid_install_boots_its_disk(pool: PgPool) {
+    let lab = lab(&pool).await;
+    let (s, _) = admin_call(
+        &lab,
+        "/api/v1/boot/hosts",
+        json!({"macs": ["00:0c:29:aa:bb:30"], "profile_id": lab.profile_id}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let ip = "192.168.50.30";
+    let script = get(&lab, &menu_uri("00-0c-29-aa-bb-30", "SER-MID-0030"), ip).await;
+    assert!(script.contains("kernel "), "{script}");
+    let key = between(&script, "/boot/v1/s/", &['/']);
+    let (s, _) = send(
+        &lab.device,
+        Method::POST,
+        &format!("/boot/v1/s/{key}/events"),
+        ip,
+        None,
+        Some((
+            "application/json",
+            json!({"kind": "installed", "message": "OS installed"}).to_string(),
+        )),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let again = get(&lab, &menu_uri("00-0c-29-aa-bb-30", "SER-MID-0030"), ip).await;
+    assert!(
+        again.contains("install is finishing") && !again.contains("kernel "),
+        "{again}"
+    );
+}

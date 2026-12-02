@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.temporary_admin@1",
+  "title": "Temporary admin rights (Windows and Linux)",
+  "description": "Signed-in users can ask for local administrator rights for a limited time, from the MyDM tray app or with `mdm-agent admin request`. An admin approves or denies the request in the console (Admin rights page), or the accounts and groups listed here get the rights at once. The agent adds the account to the local Administrators group (Linux: a sudo rule for the account) and takes it out again when the time runs out, also when the device is offline. Every request, decision, grant and removal is in the audit log.",
+  "x-category": "Security",
+  "x-platforms": [
+    "windows",
+    "linux"
+  ],
+  "x-impact": "Users see a Request admin rights item in the tray app. While a grant lasts the user can install software and change system settings; on Windows they confirm with their own password in the administrator prompt (or sign out and in again); on Linux sudo works at once. Programs started as administrator during the grant keep running after it ends. Removing this setting ends every grant on the device.",
+  "type": "object",
+  "properties": {
+    "allow_requests": {
+      "type": "boolean",
+      "title": "Users can ask for admin rights",
+      "description": "Off: nobody can ask from the device; admins can still grant rights from the console.",
+      "default": true
+    },
+    "default_minutes": {
+      "type": "integer",
+      "title": "Default length",
+      "x-unit": "minutes",
+      "description": "Offered first in the tray app.",
+      "minimum": 5,
+      "maximum": 1440,
+      "default": 60
+    },
+    "max_minutes": {
+      "type": "integer",
+      "title": "Longest grant",
+      "x-unit": "minutes",
+      "description": "Users can't ask for longer. At most 24 hours.",
+      "minimum": 5,
+      "maximum": 1440,
+      "default": 240
+    },
+    "request_expiry_minutes": {
+      "type": "integer",
+      "title": "Request expires after",
+      "x-unit": "minutes",
+      "description": "A request nobody approved or denied in this time is closed, and the user can ask again. 5 minutes to 7 days; default 1 day.",
+      "minimum": 5,
+      "maximum": 10080,
+      "default": 1440
+    },
+    "queued_commands": {
+      "type": "boolean",
+      "title": "Linux: run a queued command when approved",
+      "description": "With `mdm-agent admin sudo -- <command>`, a user whose request isn't approved within a minute can leave the command with the request. Approvers see it; once approved it runs as root, once, without a shell. Only programs owned by root that the user can't change.",
+      "default": true
+    },
+    "sudo_wrapper": {
+      "type": "boolean",
+      "title": "Linux: plain sudo asks for rights",
+      "description": "Adds a sudo in /usr/local/bin (before /usr/bin on the default path): for a user without rights, `sudo <command>` asks for them like `mdm-agent admin sudo`, otherwise it hands over to the real /usr/bin/sudo unchanged. Options such as `sudo -i`, scripts that call /usr/bin/sudo directly and other paths are not affected. Refused if another program already sits at /usr/local/bin/sudo.",
+      "default": false
+    },
+    "uac_tile": {
+      "type": "boolean",
+      "title": "Windows: Ask IT in the administrator prompt",
+      "description": "Adds an Ask IT for admin rights tile to the Windows administrator prompt, first in the list. The user gives a reason and a length; once an admin approves (or the user is on the automatic list) MyDM starts the program the prompt was for, as the user, with administrator rights. Nobody types a password. Approvers see the program's path, arguments and SHA-256, and the approval only covers that program. While a grant lasts, later prompts start their program at once. Older agents ignore it.",
+      "default": false
+    },
+    "require_reason": {
+      "type": "boolean",
+      "title": "Ask for a reason",
+      "description": "The user must say why; the reason is shown to approvers and kept in the audit log.",
+      "default": true
+    },
+    "auto_approve_accounts": {
+      "type": "array",
+      "title": "Grant at once to these accounts",
+      "description": "No admin needs to approve. Account names (`DOMAIN\\user`, `AzureAD\\FirstLast`, or `user` for a local account only) or SIDs; on Linux user names.",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "maxItems": 200,
+      "default": []
+    },
+    "auto_approve_groups": {
+      "type": "array",
+      "title": "Grant at once to members of these groups",
+      "description": "Local or domain group names (`DOMAIN\\Developers`) or SIDs; on Linux group names.",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "maxItems": 200,
+      "default": []
+    },
+    "auto_approve_max_minutes": {
+      "type": "integer",
+      "title": "Longest automatic grant",
+      "x-unit": "minutes",
+      "description": "Longer requests from these accounts wait for an admin.",
+      "minimum": 5,
+      "maximum": 1440,
+      "default": 60
+    }
+  },
+  "additionalProperties": false
+}

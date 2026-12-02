@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/windows.remove_apps@1",
+  "title": "Remove apps (Windows)",
+  "description": "Removes preinstalled or unwanted apps: Store (Appx/MSIX) apps for every user and from the Windows image, so new users don't get them either, and desktop programs through their own silent uninstaller. Checked at every sync, so an app that a feature update or a user puts back is removed again. Windows system apps, frameworks and the Store itself are never removed.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-impact": "Uninstalls apps for every user of the PC, including their app data. Removing the setting does not reinstall them: users can get Store apps back from the Microsoft Store, desktop programs need a new install. Programs installed for one user are removed while that user is signed in.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "properties": {
+    "store_apps": {
+      "type": "array",
+      "maxItems": 200,
+      "uniqueItems": true,
+      "title": "Store apps",
+      "description": "Package names as Get-AppxPackage shows them, e.g. Microsoft.GamingApp. A * matches any text, e.g. Microsoft.Xbox*. The first three characters must be written out.",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{3}[A-Za-z0-9._*-]{0,125}$"
+      }
+    },
+    "programs": {
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": true,
+      "title": "Desktop programs",
+      "description": "Names as Settings > Apps > Installed apps shows them, e.g. Microsoft OneDrive. A * matches any text, e.g. Microsoft 365 - *. Each is removed with its silent uninstaller (Windows Installer, Office Click-to-Run, OneDrive, or the program's own quiet uninstall command); one without a silent uninstaller is reported as failed.",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9()_+,&-]{3}[A-Za-z0-9 ().,_+&*-]{0,197}$"
+      }
+    },
+    "onedrive_for_new_users": {
+      "type": "boolean",
+      "default": true,
+      "title": "Set up OneDrive for new users",
+      "description": "Off: Windows no longer installs OneDrive when someone signs in for the first time (the OneDriveSetup entry in the default user profile is removed). It comes back when the setting is removed."
+    }
+  }
+}

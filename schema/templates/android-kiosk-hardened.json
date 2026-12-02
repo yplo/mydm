@@ -1,0 +1,72 @@
+{
+  "template_format": 1,
+  "id": "android-kiosk-hardened",
+  "name": "Hardened kiosk (Android)",
+  "description": "Locks a fully managed device to the kiosk app (Chrome as a starting point: change it to your own app or apps, one or several, and add them under Apps so they are installed) with no navigation buttons, status bar, notifications, Settings, power menu, lock screen or app error dialogs. Factory reset, safe boot, new users, USB file transfer, SD cards, account changes, installing and removing apps, network reset, Wi-Fi tethering, VPN and Bluetooth changes, screenshots, developer options and USB debugging are off. The screen stays on while charging; updates install at night. An admin leaves the kiosk with an offline unlock code. Android kiosks always run without a sign-in, so there is no separate automatic sign-in variant.",
+  "category": "Kiosk",
+  "platforms": [
+    "android"
+  ],
+  "settings": [
+    {
+      "type": "android.kiosk@1",
+      "id": "kiosk",
+      "value": {
+        "mode": "single_app",
+        "apps": [
+          "com.android.chrome"
+        ],
+        "kioskCustomization": {
+          "powerButtonActions": "POWER_BUTTON_BLOCKED",
+          "systemErrorWarnings": "ERROR_AND_WARNINGS_MUTED",
+          "systemNavigation": "NAVIGATION_DISABLED",
+          "statusBar": "NOTIFICATIONS_AND_SYSTEM_INFO_DISABLED",
+          "deviceSettings": "SETTINGS_ACCESS_BLOCKED"
+        },
+        "mdm": {
+          "title": "Kiosk",
+          "keepScreenOnWhileCharging": true,
+          "exitMinutes": 30
+        }
+      }
+    },
+    {
+      "type": "android.restrictions@1",
+      "id": "kiosk-restrictions",
+      "value": {
+        "factoryResetDisabled": true,
+        "safeBootDisabled": true,
+        "addUserDisabled": true,
+        "usbFileTransferDisabled": true,
+        "mountPhysicalMediaDisabled": true,
+        "modifyAccountsDisabled": true,
+        "installAppsDisabled": true,
+        "uninstallAppsDisabled": true,
+        "networkResetDisabled": true,
+        "funDisabled": true,
+        "statusBarDisabled": true,
+        "keyguardDisabled": true,
+        "setWallpaperDisabled": true,
+        "setUserIconDisabled": true,
+        "createWindowsDisabled": true,
+        "credentialsConfigDisabled": true,
+        "tetheringConfigDisabled": true,
+        "vpnConfigDisabled": true,
+        "bluetoothConfigDisabled": true,
+        "screenCaptureDisabled": true,
+        "outgoingBeamDisabled": true,
+        "shareLocationDisabled": true,
+        "debuggingFeaturesAllowed": false
+      }
+    },
+    {
+      "type": "android.system_update@1",
+      "id": "kiosk-updates",
+      "value": {
+        "type": "WINDOWED",
+        "startMinutes": 120,
+        "endMinutes": 300
+      }
+    }
+  ]
+}

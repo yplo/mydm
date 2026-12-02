@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/linux.sysctl@1",
+  "title": "Kernel parameters (Linux)",
+  "description": "Kernel parameters written to /etc/sysctl.d/90-mydm-<id>.conf and loaded at once; the live values are checked at every sync.",
+  "x-category": "Device",
+  "x-platforms": [
+    "linux"
+  ],
+  "x-impact": "Sets kernel parameters at once and at every boot; values changed by hand are put back. A wrong value can break networking: test on a few devices first.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "required": [
+    "values"
+  ],
+  "properties": {
+    "values": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 200,
+      "propertyNames": {
+        "pattern": "^[a-z0-9_][a-z0-9_.-]{0,127}$"
+      },
+      "additionalProperties": {
+        "type": [
+          "string",
+          "integer"
+        ],
+        "pattern": "^[^\\n\\r]{0,256}$"
+      },
+      "title": "Parameters",
+      "description": "Name and value, e.g. net.ipv4.ip_forward = 0, kernel.kptr_restrict = 2."
+    }
+  }
+}

@@ -1,0 +1,12 @@
+import { describe, expect, it } from "vitest";
+import { isServerDown } from "./systemStatus";
+
+describe("server status", () => {
+  it("treats only the supervisor's 503 codes as the server being down", () => {
+    expect(isServerDown(503, "starting")).toBe(true);
+    expect(isServerDown(503, "unavailable")).toBe(true);
+    expect(isServerDown(503, "stopping")).toBe(true);
+    expect(isServerDown(503, "vault_locked")).toBe(false);
+    expect(isServerDown(500, "starting")).toBe(false);
+  });
+});

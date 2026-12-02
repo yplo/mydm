@@ -1,0 +1,62 @@
+{
+  "template_format": 1,
+  "id": "linux-kiosk-autologon",
+  "name": "Unattended kiosk with automatic sign-in (Linux)",
+  "description": "The PC signs in to a dedicated kiosk account at every start and shows only the kiosk app: Firefox in kiosk mode on one website as a starting point, changed to your own app or apps (one or several) before you assign it. Every restriction is on, as in the hardened kiosk, and the session starts fresh after 15 idle minutes.",
+  "category": "Kiosk",
+  "platforms": [
+    "linux"
+  ],
+  "settings": [
+    {
+      "type": "linux.kiosk@1",
+      "id": "kiosk",
+      "value": {
+        "mode": "single_app",
+        "apps": [
+          {
+            "name": "Website",
+            "path": "/usr/bin/firefox",
+            "args": [
+              "--kiosk",
+              "--private-window",
+              "https://www.example.com"
+            ]
+          }
+        ],
+        "applies_to": "kiosk_account",
+        "autologon": true,
+        "idle_reset_minutes": 15,
+        "restart_app": true,
+        "restrictions": {
+          "vt_switching": true,
+          "other_sessions": true,
+          "removable_media": true,
+          "sudo": true,
+          "terminal": true,
+          "other_browsers": true,
+          "notifications": true,
+          "magic_sysrq": true
+        },
+        "account": {
+          "name": "kiosk",
+          "display_name": "Kiosk"
+        }
+      }
+    },
+    {
+      "type": "linux.sysctl@1",
+      "id": "kiosk-hardening",
+      "value": {
+        "values": {
+          "kernel.sysrq": "0",
+          "kernel.dmesg_restrict": "1",
+          "kernel.kptr_restrict": "2",
+          "fs.protected_symlinks": "1",
+          "fs.protected_hardlinks": "1",
+          "kernel.yama.ptrace_scope": "2"
+        }
+      }
+    }
+  ]
+}

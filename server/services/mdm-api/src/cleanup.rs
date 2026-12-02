@@ -1,0 +1,316 @@
+//! Nightly cleanup (PLAN.md, "One place for apps and updates": retention). Once a day at
+//! `cleanup.hour_utc`, and on request:
+//!
+//! 1. **Replaced Windows updates:** an approval of an update that a newer update replaces is
+//!    revoked once the newer one has been approved for install, for the same groups, for
+//!    `cleanup.revoke_superseded_days` (0 = never).
+//! 2. **Old app versions:** each app keeps its newest approved version plus
+//!    `keep_previous_approved` earlier ones (the app's own value, else
+//!    `updates.keep_previous_approved`; 0 = the current version only); older approved versions
+//!    are retired and their app-version approvals revoked. Versions pinned for a group stay.
+//! 3. **Driver files no group needs:** a driver kept for devices (PLAN.md, "Driver updates from
+//!    Windows Update") that has no `install` or `optional` approval left, and was downloaded more
+//!    than `cleanup.content_grace_days` ago, gives up its file (its catalog details stay, and
+//!    approving it again downloads it again); the file is then an unused file below.
+//! 4. **Unused files:** content-store files that nothing uses any more (no policy version that is
+//!    current, assigned or recent, no active approval, no app version still in play, no catalog,
+//!    agent release or other table naming them) and older than `cleanup.content_grace_days` are
+//!    listed, and deleted only when `cleanup.delete_files` is on (Owner-only setting).
+//!
+//! Revocations and retirements are reversible (approve again) and audited with the actor
+//! `system` for the nightly run, or the admin who asked. Deletions are not reversible.
+
+use crate::AppState;
+use axum::{extract::State, Json};
+use chrono::{DateTime, Duration, Utc};
+use mdm_db::{audit, cleanup as db, update_approvals};
+use mdm_http::{ApiError, ApiResult};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+
+/// Most items listed per kind in a run's summary (the counts are always complete).
+const LIST_MAX: usize = 500;
+
+#[derive(Debug, Serialize)]
+pub struct Plan {
+    pub revoke: Vec<Revoke>,
+    pub retire: Vec<db::OldVersion>,
+    pub drivers: Vec<mdm_db::drivers::Unneeded>,
+    pub files: Vec<db::Blob>,
+    pub file_bytes: i64,
+    pub delete_files: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Revoke {
+    pub approval_id: uuid::Uuid,
+    pub update_id: String,
+    pub group_id: Option<uuid::Uuid>,
+    pub replaced_by: String,
+}
+
+/// Every 64-hex string in a JSON value: content references inside policy settings.
+fn hashes_in(v: &Value, out: &mut BTreeSet<String>) {
+    match v {
+        Value::String(s) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            out.insert(s.to_lowercase());
+        }
+        Value::Array(a) => a.iter().for_each(|x| hashes_in(x, out)),
+        Value::Object(o) => o.values().for_each(|x| hashes_in(x, out)),
+        _ => {}
+    }
+}
+
+/// What a run would do now (nothing is changed).
+pub async fn plan(st: &AppState, now: DateTime<Utc>) -> ApiResult<Plan> {
+    let s = st.settings.get(&st.pool, st.tenant_id).await?;
+    let revoke_days = s.int("cleanup.revoke_superseded_days");
+    let revoke = if revoke_days > 0 {
+        db::replaced_update_approvals(&st.pool, st.tenant_id, now - Duration::days(revoke_days))
+            .await?
+            .into_iter()
+            .filter_map(|(a, by)| {
+                Some(Revoke {
+                    approval_id: a.id,
+                    update_id: a.item_id,
+                    group_id: a.group_id,
+                    replaced_by: by?,
+                })
+            })
+            .collect()
+    } else {
+        vec![]
+    };
+    let retire = db::old_app_versions(
+        &st.pool,
+        st.tenant_id,
+        s.int("updates.keep_previous_approved"),
+    )
+    .await?;
+    let grace = now - Duration::days(s.int("cleanup.content_grace_days").max(1));
+    let mut used = db::referenced_blobs(&st.pool, st.tenant_id).await?;
+    for env in db::live_policy_envelopes(&st.pool, st.tenant_id, grace).await? {
+        let payload = serde_json::from_value::<mdm_core::envelope::Envelope>(env)
+            .ok()
+            .and_then(|e| e.payload_bytes().ok())
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+        match payload {
+            Some(p) => hashes_in(&p, &mut used),
+            // A policy we can't read: keep everything rather than guess.
+            None => {
+                return Err(ApiError::Internal(anyhow::anyhow!(
+                    "a policy version could not be read; no files are listed"
+                )))
+            }
+        }
+    }
+    let drivers = mdm_db::drivers::unneeded_files(&st.pool, st.tenant_id, grace).await?;
+    // Versions about to be retired no longer keep their installer, nor unneeded drivers their file.
+    let retiring: BTreeSet<&str> = retire
+        .iter()
+        .filter_map(|v| v.sha256.as_deref())
+        .chain(drivers.iter().map(|d| d.file_sha256.as_str()))
+        .collect();
+    let still_used: BTreeSet<String> = used
+        .iter()
+        .filter(|h| !retiring.contains(h.as_str()))
+        .cloned()
+        .collect();
+    let files: Vec<db::Blob> = db::blobs_older_than(&st.pool, st.tenant_id, grace)
+        .await?
+        .into_iter()
+        .filter(|b| !still_used.contains(&b.sha256))
+        .collect();
+    Ok(Plan {
+        file_bytes: files.iter().map(|b| b.size).sum(),
+        revoke,
+        retire,
+        drivers,
+        files,
+        delete_files: s.bool("cleanup.delete_files"),
+    })
+}
+
+/// Carry out a run. `actor` is `system` for the nightly run.
+pub async fn run(st: &AppState, actor: &str, now: DateTime<Utc>) -> ApiResult<Value> {
+    let p = plan(st, now).await?;
+    let run_id = db::start_run(&st.pool, st.tenant_id, actor, p.delete_files).await?;
+    let mut revoked = 0usize;
+    for r in &p.revoke {
+        let mut tx = st.pool.begin().await?;
+        if update_approvals::revoke(&mut tx, st.tenant_id, r.approval_id, actor)
+            .await?
+            .is_some()
+        {
+            audit::append(
+                &mut tx,
+                st.tenant_id,
+                actor,
+                "update_approval.revoke",
+                &format!("os_update:{}", r.update_id),
+                json!({"id": r.approval_id, "group_id": r.group_id, "reason": "replaced", "replaced_by": r.replaced_by, "cleanup_run": run_id}),
+            )
+            .await?;
+            revoked += 1;
+        }
+        tx.commit().await?;
+    }
+    let mut retired = 0usize;
+    for v in &p.retire {
+        let mut tx = st.pool.begin().await?;
+        if db::retire_version(&mut tx, st.tenant_id, v.source_id, &v.version).await? {
+            let item = format!("{}/{}", v.source_id, v.version);
+            for g in update_approvals::list(
+                &st.pool,
+                st.tenant_id,
+                Some("app_version"),
+                Some(&item),
+                None,
+                false,
+                100,
+            )
+            .await?
+            {
+                update_approvals::revoke(&mut tx, st.tenant_id, g.id, actor).await?;
+            }
+            audit::append(
+                &mut tx,
+                st.tenant_id,
+                actor,
+                "app_update.retired",
+                &format!("app_source:{}", v.source_id),
+                json!({"version": v.version, "reason": "replaced by newer approved versions", "cleanup_run": run_id}),
+            )
+            .await?;
+            retired += 1;
+        }
+        tx.commit().await?;
+    }
+    let mut released = 0usize;
+    for d in &p.drivers {
+        let mut tx = st.pool.begin().await?;
+        if mdm_db::drivers::release_file(&mut tx, st.tenant_id, &d.update_id).await? {
+            audit::append(
+                &mut tx,
+                st.tenant_id,
+                actor,
+                "driver.file_released",
+                &format!("driver:{}", d.update_id),
+                json!({"title": d.title, "sha256": d.file_sha256, "size": d.file_size, "reason": "no longer approved for any group", "cleanup_run": run_id}),
+            )
+            .await?;
+            released += 1;
+        }
+        tx.commit().await?;
+    }
+    // Files: listed always, deleted only when the Owner turned deletion on.
+    let mut deleted = 0usize;
+    let mut kept_in_use = 0usize;
+    let mut deleted_bytes = 0i64;
+    if p.delete_files {
+        let store = st
+            .content
+            .as_ref()
+            .ok_or_else(|| ApiError::Unavailable("no content store".into()))?;
+        for b in &p.files {
+            let mut tx = st.pool.begin().await?;
+            // Something we didn't know about still points at it: leave it.
+            if db::forget_blob(&mut tx, st.tenant_id, &b.sha256)
+                .await
+                .is_err()
+            {
+                kept_in_use += 1;
+                continue;
+            }
+            audit::append(
+                &mut tx,
+                st.tenant_id,
+                actor,
+                "content.deleted",
+                &format!("content:{}", b.sha256),
+                json!({"size": b.size, "filename": b.filename, "created_at": b.created_at, "cleanup_run": run_id}),
+            )
+            .await?;
+            tx.commit().await?;
+            if let Err(e) = store.remove(&b.sha256).await {
+                tracing::warn!(sha256 = %b.sha256, error = %e, "cleanup: file not removed");
+            }
+            deleted += 1;
+            deleted_bytes += b.size;
+        }
+    }
+    let summary = json!({
+        "revoked": revoked,
+        "retired": retired,
+        "driver_files_released": released,
+        "unused_files": p.files.len(),
+        "unused_bytes": p.file_bytes,
+        "deleted_files": deleted,
+        "deleted_bytes": deleted_bytes,
+        "kept_in_use": kept_in_use,
+        "delete_files": p.delete_files,
+        "revocations": p.revoke.iter().take(LIST_MAX).collect::<Vec<_>>(),
+        "retirements": p.retire.iter().take(LIST_MAX).collect::<Vec<_>>(),
+        "files": p.files.iter().take(LIST_MAX).collect::<Vec<_>>(),
+    });
+    db::finish_run(&st.pool, run_id, &summary).await?;
+    Ok(json!({"id": run_id, "summary": summary}))
+}
+
+/// `GET /api/v1/cleanup`: recent runs.
+pub async fn runs(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+    Ok(Json(
+        json!({"items": db::runs(&st.pool, st.tenant_id, 30).await?}),
+    ))
+}
+
+/// `GET /api/v1/cleanup/preview`: what a run would do now.
+pub async fn preview(State(st): State<AppState>) -> ApiResult<Json<Plan>> {
+    Ok(Json(plan(&st, Utc::now()).await?))
+}
+
+/// `POST /api/v1/cleanup/run`: run now, as the caller.
+pub async fn run_now(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+    let actor = crate::rbac::actor();
+    Ok(Json(run(&st, &actor, Utc::now()).await?))
+}
+
+/// Background loop in `mdm-api`: once a day at `cleanup.hour_utc`, as `system`.
+pub fn spawn(st: AppState) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(600));
+        loop {
+            interval.tick().await;
+            if let Err(e) = tick(&st, Utc::now()).await {
+                tracing::warn!(error = ?e, "nightly cleanup failed");
+            }
+        }
+    });
+}
+
+async fn tick(st: &AppState, now: DateTime<Utc>) -> ApiResult<()> {
+    let s = st.settings.get(&st.pool, st.tenant_id).await?;
+    use chrono::Timelike;
+    if i64::from(now.hour()) != s.int("cleanup.hour_utc")
+        || db::ran_on(&st.pool, st.tenant_id, now.date_naive()).await?
+    {
+        return Ok(());
+    }
+    let r = run(st, "system", now).await?;
+    tracing::info!(summary = %r["summary"], "nightly cleanup");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn finds_content_hashes_in_settings() {
+        let h = "a".repeat(64);
+        let v = serde_json::json!({"settings": [{"value": {"mdm": {"sha256": h}, "files": [{"sha256": "B".repeat(64)}], "name": "x"}}]});
+        let mut out = std::collections::BTreeSet::new();
+        super::hashes_in(&v, &mut out);
+        assert_eq!(out.len(), 2);
+        assert!(out.contains(&"b".repeat(64)));
+    }
+}

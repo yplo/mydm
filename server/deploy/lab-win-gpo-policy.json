@@ -1,0 +1,12 @@
+{"settings": [
+ {"type": "windows.admin_templates@1", "id": "default", "value": {"policies": [
+   {"id": "Microsoft.Policies.ControlPanelDisplay:CPL_Personalization_NoLockScreenCamera", "class": "machine", "state": "enabled"},
+   {"id": "Microsoft.Policies.ControlPanelDisplay:CPL_Personalization_NoChangingLockScreen", "class": "machine", "state": "disabled"},
+   {"id": "Microsoft.Policies.ControlPanelDisplay:CPL_Personalization_ScreenSaverTimeOut", "class": "user", "state": "enabled",
+    "elements": {"ScreenSaverTimeOutFreqSpin": 600}}]}},
+ {"type": "windows.security_policy@1", "id": "default", "value": {
+   "account": {"NewGuestName": "LabGuest"},
+   "user_rights": [{"right": "SeTimeZonePrivilege", "principals": ["*S-1-5-32-544", "*S-1-5-19"]}],
+   "audit": [{"subcategory": "0cce9216-69ae-11d9-bed3-505054503030", "audit": "success_and_failure"}],
+   "security_options": [{"key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "name": "InactivityTimeoutSecs", "type": "dword", "data": 900}]}}
+]}

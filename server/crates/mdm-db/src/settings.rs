@@ -1,0 +1,1292 @@
+//! Global server settings: the registry, validation, storage and a short per-process cache
+//! (PLAN.md, Configurable settings -> Global server settings page).
+//!
+//! Precedence: environment variable (locks the setting) -> value stored for the tenant ->
+//! registry default. Every number keeps the value the code used before it became a setting.
+//! Keys are never renamed or re-typed (AGENTS.md rule 1): a changed meaning is a new key. Stored
+//! keys this release doesn't know are kept and ignored, so a rollback never loses them.
+//!
+//! Secret settings are sealed by the caller under the KEK (`mdm_signer::Kek::seal`, associated
+//! data from [`secret_aad`]) before they reach this module; this module never sees plaintext
+//! secrets, never returns them and never writes them to the history.
+
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use serde_json::{json, Value};
+use sqlx::{FromRow, PgConnection, PgPool};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+/// Type of a setting's value, with its limits.
+#[derive(Debug, Clone, Copy)]
+pub enum Kind {
+    Integer {
+        min: i64,
+        max: i64,
+        unit: &'static str,
+    },
+    Boolean,
+    /// One of these values, each with a plain-language label.
+    Choice(&'static [(&'static str, &'static str)]),
+    Text {
+        max: usize,
+    },
+    MultiLine {
+        max: usize,
+    },
+    /// `http://` or `https://`, no credentials in it; empty = unset.
+    Url,
+    Email,
+    /// `#rrggbb`; empty = the theme's own colour.
+    Color,
+    /// BCP 47 language tag such as `en` or `pt-BR`.
+    Language,
+    /// Write-only; sealed under the KEK.
+    Secret,
+    /// Comma-separated IP addresses and CIDR ranges (`crate::bans::AddressRanges`); shown as text.
+    AddressList,
+}
+
+/// Permission needed to change a setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edit {
+    /// `setting.edit`: Owner and Admin.
+    Admin,
+    /// `setting.edit_security`: Owner only (sign-in, vault, signing, outbound proxy).
+    Owner,
+}
+
+impl Edit {
+    pub fn permission(self) -> &'static str {
+        match self {
+            Edit::Admin => "setting.edit",
+            Edit::Owner => "setting.edit_security",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Default {
+    Int(i64),
+    Bool(bool),
+    Str(&'static str),
+    /// Secrets: unset.
+    None,
+}
+
+/// Whether something reads the setting yet.
+#[derive(Debug, Clone, Copy)]
+pub enum Status {
+    /// Takes effect within [`CACHE_TTL`], no restart.
+    Live,
+    /// Stored and shown, but the work that reads it has not merged yet (what reads it).
+    Planned(&'static str),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Def {
+    pub key: &'static str,
+    pub category: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    pub kind: Kind,
+    pub default: Default,
+    pub edit: Edit,
+    /// Shown before sign-in (`GET /api/v1/auth/branding`).
+    pub public: bool,
+    /// Environment variable that, when set, wins and locks the setting.
+    pub env: Option<&'static str>,
+    pub status: Status,
+    /// Device-side setting: the field of `mdm.agent_config@1` it fills. Delivered to devices in
+    /// the per-group managed policy and can be overridden per device group.
+    pub device: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Category {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    /// lucide icon name for the console.
+    pub icon: &'static str,
+}
+
+pub const CATEGORIES: &[Category] = &[
+    Category { id: "sign_in", title: "Sign-in and sessions", description: "How console sign-in works for local accounts and single sign-on. The bootstrap token always works, whatever these say.", icon: "log-in" },
+    Category { id: "user_signin", title: "Device user sign-in", description: "Device users signing in on enrolled devices with their MyDM username and password (setting types desktop.user_signin@1 and android.user_signin@1).", icon: "log-in" },
+    Category { id: "vault", title: "Credential vault", description: "Viewing escrowed admin passwords and BitLocker recovery keys, and how long their history is kept.", icon: "vault" },
+    Category { id: "signing", title: "Signing and certificates", description: "Default lifetimes for new online signing keys and device certificates. Existing keys and certificates keep theirs.", icon: "key-round" },
+    Category { id: "enrollment", title: "Enrollment and devices", description: "Defaults for new enrollment tokens and commands, how often devices check in, and upload limits.", icon: "smartphone" },
+    Category { id: "branding", title: "Branding", description: "Name, colour and sign-in message of the console.", icon: "palette" },
+    Category { id: "helpdesk", title: "Helpdesk", description: "Who users contact for help. Shown on the console sign-in page, and offered to the tray and Android status screens.", icon: "life-buoy" },
+    Category { id: "language", title: "Language", description: "Default language for the console and device screens.", icon: "languages" },
+    Category { id: "network", title: "Internet access", description: "Outbound proxy for the parts of the server that may reach the internet (staging feeds, optional AMAPI). Devices never use it.", icon: "globe" },
+    Category { id: "agent_timing", title: "Devices: agent timing", description: "How often agents check in, retry and put changed settings back, and the offline unlock limits. Set here for every device; a device group can have its own values below. Delivered to devices in a signed policy (Settings: <group>).", icon: "timer" },
+    Category { id: "approvals", title: "Changes and approvals", description: "How changes to these settings are made.", icon: "shield-check" },
+    Category { id: "updates", title: "App updates", description: "Defaults for new app sources that follow Chocolatey, NuGet or winget feeds.", icon: "refresh-cw" },
+    Category { id: "drivers", title: "Driver updates", description: "Driver updates for Windows devices: staging looks up the hardware devices report in the Microsoft Update Catalog, and keeps a copy of approved drivers for devices to install. Devices never contact Microsoft for drivers.", icon: "cpu" },
+    Category { id: "agent_source", title: "Agent packages", description: "Where the server gets Windows and Linux agent packages it doesn't have yet. Packages are downloaded only when first needed (a device, an install script or a signed release asks for one), and only when their hash matches the publisher's signed index.", icon: "package" },
+    Category { id: "agent_updates", title: "Agent updates", description: "How devices take new signed agent releases. Each device group can have its own mode, delay and pinned version on the Updates page.", icon: "download" },
+    Category { id: "app_rollout", title: "App deployment", description: "How an approved app version reaches device groups: a trial group first, an A/B test on a share of the groups, Promote by hand, then gradual stages. Without these, every group whose rules allow it gets the version at once, as before. Rolling out from the App updates page by hand skips them.", icon: "package-check" },
+    Category { id: "os_update_rollout", title: "Windows update deployment", description: "How an approved Windows update reaches devices through the built-in WSUS endpoint: a trial group first, an A/B test on a share of the devices, Promote by hand, then gradual stages. Without these, every approved device gets it at once, as before.", icon: "shield-check" },
+    Category { id: "server_updates", title: "Server updates", description: "Updating the server means running a newer container image. A small updater on the container host carries it out: it backs up the database, pulls the image by digest, restarts and goes back to the old image if the new one doesn't start.", icon: "server" },
+    Category { id: "app_control", title: "App control", description: "Application allow and block lists: how long training data and events are kept, when switching to enforce warns, and how long users' approval requests wait.", icon: "shield-ban" },
+    Category { id: "cleanup", title: "Cleanup", description: "The nightly cleanup of replaced Windows updates, old app versions and files nothing uses any more.", icon: "trash-2" },
+    Category { id: "protection", title: "Unrecognised traffic and bans", description: "Callers without a credential get no answer (or a bare 404, see below) on everything but sign-in, discovery, enrollment and the other public paths. These limits count per client address; going over a sign-in or enrollment limit, or probing, bans the address (each repeat bans twice as long). Banned clients are listed below.", icon: "shield-check" },
+    Category { id: "sizing", title: "Server sizing", description: "What this server has to work with. The sizing panel below compares it with the memory, disk and network each feature needs and recommends which to turn on or off. Leave a speed at 0 to use what the server measures.", icon: "gauge" },
+];
+
+const APPROVAL: &[(&str, &str)] = &[
+    ("manual", "An admin approves every new version"),
+    ("automatic", "Approved automatically after the quarantine"),
+    (
+        "after_history",
+        "Approved automatically once enough earlier versions were approved by a person",
+    ),
+];
+
+const QUIET_ANSWERS: &[(&str, &str)] = &[
+    ("drop", "No answer: close the connection"),
+    ("not_found", "A bare 404 with no body"),
+];
+
+const ROLLOUT_MODES: &[(&str, &str)] = &[
+    (
+        "automatic",
+        "Every new release, after the delay, spread over the rollout days",
+    ),
+    ("manual", "Only versions sent with Update now"),
+    ("paused", "No new versions, not even Update now"),
+];
+
+const SERVER_UPDATE_MODES: &[(&str, &str)] = &[
+    ("manual", "An Owner starts each update with Update now"),
+    (
+        "automatic",
+        "Approved automatically at the hour below once a new image is listed",
+    ),
+];
+
+const fn def(
+    key: &'static str,
+    category: &'static str,
+    title: &'static str,
+    description: &'static str,
+    kind: Kind,
+    default: Default,
+    edit: Edit,
+) -> Def {
+    Def {
+        key,
+        category,
+        title,
+        description,
+        kind,
+        default,
+        edit,
+        public: false,
+        env: None,
+        status: Status::Live,
+        device: None,
+    }
+}
+
+const fn device(mut d: Def, field: &'static str) -> Def {
+    d.device = Some(field);
+    d
+}
+
+const fn int(min: i64, max: i64, unit: &'static str) -> Kind {
+    Kind::Integer { min, max, unit }
+}
+
+const fn public(mut d: Def) -> Def {
+    d.public = true;
+    d
+}
+
+const fn env(mut d: Def, var: &'static str) -> Def {
+    d.env = Some(var);
+    d
+}
+
+const fn planned(mut d: Def, by: &'static str) -> Def {
+    d.status = Status::Planned(by);
+    d
+}
+
+const TRAY_WORK: &str =
+    "Tray and Android status screens (agent UI work); the console sign-in page already shows it";
+
+/// Every server setting. Order is the order on the console page.
+pub const REGISTRY: &[Def] = &[
+    // Sign-in and sessions
+    def("auth.session_hours", "sign_in", "Session length", "How long a console sign-in lasts before the admin must sign in again.", int(1, 168, "hours"), Default::Int(12), Edit::Owner),
+    def("auth.idle_minutes", "sign_in", "Idle timeout", "Sign an admin out after this long without any request from the console. 0 turns it off.", int(0, 1440, "minutes"), Default::Int(0), Edit::Owner),
+    def("auth.password_min_length", "sign_in", "Minimum password length", "For local console accounts, checked when a password is set or reset.", int(8, 128, "characters"), Default::Int(10), Edit::Owner),
+    def("auth.lockout_failures", "sign_in", "Failed sign-ins before lockout", "Wrong passwords or codes in a row before a local account is locked.", int(3, 100, "attempts"), Default::Int(10), Edit::Owner),
+    def("auth.lockout_minutes", "sign_in", "Lockout duration", "How long a locked local account stays locked.", int(1, 1440, "minutes"), Default::Int(15), Edit::Owner),
+    def("auth.step_up_minutes", "sign_in", "Second-factor confirmation window", "How long a fresh second-factor check counts for viewing a password or recovery key (used once).", int(1, 15, "minutes"), Default::Int(5), Edit::Owner),
+    def("auth.require_second_factor", "sign_in", "Require two-step sign-in", "Local console accounts must set up a second step (authenticator app, hardware token or security key) at their first sign-in. Off: they may skip it and set it up later under Your account; every skip is in the audit log. Accounts that have a second step always use it, and accounts that must use a security key can never skip.", Kind::Boolean, Default::Bool(true), Edit::Owner),
+    // Device user sign-in (PLAN.md, User sign-in on enrolled devices and kiosk hardening)
+    def("user_signin.password_min_length", "user_signin", "Minimum device user password length", "Checked when an admin sets a device user's password and when a person picks a new one on a device.", int(8, 128, "characters"), Default::Int(12), Edit::Owner),
+    def("user_signin.lockout_failures", "user_signin", "Wrong passwords before lockout", "Wrong passwords in a row, on any device, before a device user is locked.", int(3, 100, "attempts"), Default::Int(10), Edit::Owner),
+    def("user_signin.lockout_minutes", "user_signin", "Lockout duration", "How long a locked device user stays locked.", int(1, 1440, "minutes"), Default::Int(15), Edit::Owner),
+    def("user_signin.device_failures_per_hour", "user_signin", "Wrong sign-ins per device per hour", "After this many failed sign-ins from one device in an hour (any username), the device must wait, so it can't try many accounts.", int(5, 1000, "attempts"), Default::Int(20), Edit::Owner),
+    // Devices: agent timing (mdm.agent_config@1, delivered in the per-group managed policy)
+    device(def("agent.poll_interval_secs", "agent_timing", "Check-in interval", "How often agents sync when push isn't connected. Push delivers changes in seconds anyway.", int(60, 3600, "seconds"), Default::Int(300), Edit::Admin), "poll_interval_secs"),
+    device(def("agent.backoff_start_secs", "agent_timing", "First retry after", "After a failed sync; doubles with every further failure.", int(30, 600, "seconds"), Default::Int(60), Edit::Admin), "backoff_start_secs"),
+    device(def("agent.backoff_cap_secs", "agent_timing", "Longest retry wait", "Phones on battery wait up to this long; desktops retry at least every 15 minutes.", int(3600, 1_209_600, "seconds"), Default::Int(259_200), Edit::Admin), "backoff_cap_secs"),
+    device(def("agent.drift_check_secs", "agent_timing", "Re-check settings every", "How often settings changed on the device are put back, even offline.", int(300, 86400, "seconds"), Default::Int(900), Edit::Admin), "drift_check_secs"),
+    device(def("agent.unlock_challenge_minutes", "agent_timing", "Unlock challenge valid for", "How long an offline unlock challenge shown on a device stays valid.", int(5, 60, "minutes"), Default::Int(15), Edit::Admin), "unlock_challenge_minutes"),
+    device(def("agent.unlock_failures_before_lockout", "agent_timing", "Wrong unlock codes before a delay", "Wrong offline unlock codes in a row before the device makes the user wait.", int(3, 10, "attempts"), Default::Int(5), Edit::Admin), "unlock_failures_before_lockout"),
+    // Changes and approvals
+    def("settings.two_admin", "approvals", "Two-admin approval for security settings", "A change to an Owner-only setting (sign-in, vault, signing, proxy) waits until a different Owner approves it. Turning this off needs that approval too. Needs at least two Owners, or an Owner and the bootstrap token.", Kind::Boolean, Default::Bool(false), Edit::Owner),
+    def("settings.request_hours", "approvals", "Change requests expire after", "An unapproved settings change request is closed after this long.", int(1, 168, "hours"), Default::Int(24), Edit::Owner),
+    // Credential vault
+    env(def("vault.approval_required", "vault", "Four-eyes approval for viewing", "Every password or recovery key view needs a request approved by a different admin.", Kind::Boolean, Default::Bool(false), Edit::Owner), "MDM_VAULT_APPROVAL"),
+    def("vault.request_hours", "vault", "View requests expire after", "An unanswered view request is closed after this long.", int(1, 168, "hours"), Default::Int(24), Edit::Owner),
+    def("vault.approval_minutes", "vault", "Approved view must be used within", "An approved request can be used once within this time.", int(5, 1440, "minutes"), Default::Int(60), Edit::Owner),
+    env(def("vault.retention_days", "vault", "Keep password history for", "Older versions are pruned at the next escrow, except the current one, the one a restored device holds and the newest few. At least the longest VM snapshot or backup retention.", int(1, 36500, "days"), Default::Int(365), Edit::Owner), "MDM_VAULT_RETENTION_DAYS"),
+    env(def("vault.keep_min", "vault", "Always keep at least", "Newest versions per account that are never pruned.", int(1, 1000, "versions"), Default::Int(10), Edit::Owner), "MDM_VAULT_KEEP_MIN"),
+    // Signing and certificates
+    def("signing.policy_key_days", "signing", "Policy key lifetime", "Default lifetime of a new online policy signing key.", int(30, 3650, "days"), Default::Int(730), Edit::Owner),
+    def("signing.command_key_days", "signing", "Command key lifetime", "Default lifetime of a new online command signing key.", int(30, 3650, "days"), Default::Int(365), Edit::Owner),
+    def("devices.cert_days", "signing", "Device certificate lifetime", "Lifetime of device certificates issued at enrollment and renewal. Agents renew at 70 %.", int(30, 1095, "days"), Default::Int(365), Edit::Owner),
+    // Enrollment and devices
+    def("enrollment.token_hours", "enrollment", "Enrollment token lifetime", "Default lifetime of a new enrollment token or QR code. One-line commands show the token, so they last an hour unless the admin picks longer.", int(1, 720, "hours"), Default::Int(24), Edit::Admin),
+    def("enrollment.token_max_uses", "enrollment", "Enrollment token uses", "Default number of devices one token may enroll.", int(1, 10000, "devices"), Default::Int(1), Edit::Admin),
+    def("commands.expiry_days", "enrollment", "Command expiry", "Default time a command (lock, reboot, sync, message) waits for an offline device. Wipe and unenroll wait 90 days.", int(1, 90, "days"), Default::Int(7), Edit::Admin),
+    def("devices.poll_secs", "enrollment", "Check-in interval", "How often devices check in when push (MQTT) is not available.", int(60, 3600, "seconds"), Default::Int(300), Edit::Admin),
+    env(def("content.max_upload_mb", "enrollment", "Largest upload", "Largest app, package or file accepted into the content store.", int(1, 65536, "MB"), Default::Int(4096), Edit::Admin), "MDM_CONTENT_MAX_MB"),
+    // Branding
+    public(def("branding.product_name", "branding", "Product name", "Shown in the console header, the browser tab and on the sign-in page.", Kind::Text { max: 40 }, Default::Str("MyDM"), Edit::Admin)),
+    public(def("branding.organization", "branding", "Organization", "Your organization's name, shown under the product name.", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin)),
+    public(def("branding.accent_color", "branding", "Accent colour", "Colour of buttons and highlights. Empty uses the theme's colour.", Kind::Color, Default::Str(""), Edit::Admin)),
+    public(def("branding.sign_in_message", "branding", "Sign-in message", "Text shown on the sign-in page, for example an acceptable-use notice.", Kind::MultiLine { max: 2000 }, Default::Str(""), Edit::Admin)),
+    // Helpdesk
+    public(planned(def("helpdesk.name", "helpdesk", "Helpdesk name", "For example \"IT Service Desk\".", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin), TRAY_WORK)),
+    public(planned(def("helpdesk.email", "helpdesk", "E-mail", "", Kind::Email, Default::Str(""), Edit::Admin), TRAY_WORK)),
+    public(planned(def("helpdesk.phone", "helpdesk", "Phone", "", Kind::Text { max: 40 }, Default::Str(""), Edit::Admin), TRAY_WORK)),
+    public(planned(def("helpdesk.url", "helpdesk", "Web page", "Support portal or ticket page.", Kind::Url, Default::Str(""), Edit::Admin), TRAY_WORK)),
+    public(planned(def("helpdesk.hours", "helpdesk", "Opening hours", "For example \"Mon-Fri 8:00-18:00\".", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin), TRAY_WORK)),
+    // Language
+    public(def("locale.default", "language", "Default language", "Language the console uses for admins who haven't picked one and whose browser language it doesn't have, as a language tag (en, en-GB, zh-CN, ja, de...).", Kind::Language, Default::Str("en"), Edit::Admin)),
+    // Internet access
+    env(def("network.proxy_url", "network", "Proxy", "http:// or https:// address of the outbound proxy, without user name or password. Empty connects directly.", Kind::Url, Default::Str(""), Edit::Owner), "MDM_PROXY"),
+    env(def("network.no_proxy", "network", "Bypass the proxy for", "Comma-separated host names or domains reached directly (e.g. .corp.lan, feeds.internal).", Kind::Text { max: 1000 }, Default::Str(""), Edit::Owner), "MDM_NO_PROXY"),
+    env(def("network.proxy_username", "network", "Proxy user name", "Leave empty if the proxy needs no sign-in.", Kind::Text { max: 200 }, Default::Str(""), Edit::Owner), "MDM_PROXY_USER"),
+    def("network.proxy_password", "network", "Proxy password", "Stored encrypted; it is never shown again.", Kind::Secret, Default::None, Edit::Owner),
+    // App updates
+    def("updates.approval", "updates", "Approval", "How new versions of a newly added app source are approved.", Kind::Choice(APPROVAL), Default::Str("manual"), Edit::Admin),
+    def("updates.quarantine_days", "updates", "Quarantine", "Days a new upstream version waits before it can be approved automatically.", int(0, 90, "days"), Default::Int(7), Edit::Admin),
+    def("updates.min_watch_hours", "updates", "Watch at least", "Hours a version must stay published upstream (not withdrawn) before it is used.", int(0, 720, "hours"), Default::Int(24), Edit::Admin),
+    def("updates.keep_previous_approved", "updates", "Approved versions kept besides the current one", "For each app, how many earlier approved versions stay approved (so groups can roll back to them); older ones are retired by the nightly cleanup. 0 keeps only the current version. Each app can override it. Versions pinned for a group are always kept.", int(0, 50, "versions"), Default::Int(1), Edit::Admin),
+    // Driver updates (PLAN.md, "Driver updates from Windows Update")
+    def("drivers.discovery", "drivers", "Look up driver updates", "Staging searches the Microsoft Update Catalog for the hardware IDs Windows devices report (only the IDs are sent, never device names or users). Off: no lookups; approved drivers already kept are still delivered.", Kind::Boolean, Default::Bool(true), Edit::Admin),
+    def("drivers.recheck_days", "drivers", "Look again after", "Days before a hardware ID is searched again. New hardware is searched at the next staging round.", int(1, 90, "days"), Default::Int(7), Edit::Admin),
+    def("drivers.cache_max_gb", "drivers", "Space for driver files", "Most space the approved drivers kept for devices may take. An approval that would go over it is refused. 0 turns driver delivery off.", int(0, 10_000, "GB"), Default::Int(20), Edit::Admin),
+    def("drivers.cache_max_file_mb", "drivers", "Largest driver file", "Drivers larger than this are not kept (some graphics drivers are over 1 GB).", int(1, 16_384, "MB"), Default::Int(2048), Edit::Admin),
+    // Agent packages and updates (PLAN.md, "Agent and server updates from the console")
+    def("agent_source.url", "agent_source", "Agent index", "Address of the publisher's signed agent index (agent-index.json, next to it agent-index.json.sig), for example https://github.com/yplo/mydm/releases/latest/download/agent-index.json. Read by staging (MDM_STAGING=connected). Empty: only packages bundled in the server image or uploaded by hand.", Kind::Url, Default::Str(""), Edit::Owner),
+    def("agent_source.keys", "agent_source", "Publisher keys", "Public keys the index must be signed with, as kid:key, comma-separated (two while the publisher rolls its key). Also checks the index bundled in the image.", Kind::Text { max: 2000 }, Default::Str(""), Edit::Owner),
+    def("agent_source.check_hours", "agent_source", "Check the index every", "How often staging reads the index for new versions.", int(1, 168, "hours"), Default::Int(6), Edit::Admin),
+    def("agent_source.prefetch", "agent_source", "Download new versions at once", "Off: a package is downloaded the first time something needs it. On: every package of a new version is downloaded as soon as the index lists it.", Kind::Boolean, Default::Bool(false), Edit::Admin),
+    def("agent_updates.mode", "agent_updates", "Rollout", "What devices do when a new signed agent release is published.", Kind::Choice(ROLLOUT_MODES), Default::Str("automatic"), Edit::Admin),
+    def("agent_updates.delay_hours", "agent_updates", "Wait before the first devices update", "Hours after a release is published before automatic rollout starts (time to halt it).", int(0, 720, "hours"), Default::Int(0), Edit::Admin),
+    def("agent_updates.spread_days", "agent_updates", "Spread the rollout over", "Days in which automatic rollout reaches every device, a growing share each hour, the same devices first every time. 0: all at once.", int(0, 60, "days"), Default::Int(0), Edit::Admin),
+    def("agent_updates.trial_group", "agent_updates", "Trial group", "Device group (name) that gets every new release first. Everyone else waits until the trial has run its time on enough of these devices without failures. Empty: no trial.", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin),
+    def("agent_updates.trial_hours", "agent_updates", "Trial lasts", "How long the trial group runs a new release before it can go further.", int(0, 720, "hours"), Default::Int(24), Edit::Admin),
+    def("agent_updates.trial_min_devices", "agent_updates", "Trial devices needed", "Trial group devices that must run the new release before the trial can pass.", int(0, 1000, "devices"), Default::Int(1), Edit::Admin),
+    def("agent_updates.ab_percent", "agent_updates", "A/B test share", "After the trial, this share of the fleet (B) gets the new release while the rest (A) stays on its version, so the two can be compared (updates that failed, compliance). 0: no A/B test.", int(0, 50, "%"), Default::Int(0), Edit::Admin),
+    def("agent_updates.ab_hours", "agent_updates", "A/B test lasts", "How long the A/B test runs before the gradual rollout.", int(0, 720, "hours"), Default::Int(48), Edit::Admin),
+    def("agent_updates.require_promotion", "agent_updates", "Promote by hand", "After the trial and the A/B test, wait until an admin presses Promote on the Updates page before rolling out to everyone.", Kind::Boolean, Default::Bool(false), Edit::Admin),
+    def("agent_updates.stages", "agent_updates", "Gradual stages", "Shares of the fleet in steps, e.g. 5,25,50,100, each step taking the same part of the rollout days. Empty: a share that grows every hour.", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin),
+    def("agent_updates.max_failure_percent", "agent_updates", "Halt when failures exceed", "Stop a release automatically when more than this share of the devices that tried it rolled back (at least two).", int(0, 100, "%"), Default::Int(10), Edit::Admin),
+    def("app_rollout.trial_group", "app_rollout", "Trial group", "Device group (name) that gets every newly approved app version first. Empty: no trial.", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin),
+    def("app_rollout.trial_hours", "app_rollout", "Trial lasts", "How long the trial group runs it before it can go further.", int(0, 720, "hours"), Default::Int(24), Edit::Admin),
+    def("app_rollout.trial_min_devices", "app_rollout", "Trial devices needed", "Trial group devices that must have it before the trial can pass.", int(0, 1000, "devices"), Default::Int(1), Edit::Admin),
+    def("app_rollout.ab_percent", "app_rollout", "A/B test share", "Share of the device groups (B) that gets it during the A/B test while the rest (A) waits, so the two can be compared. 0: no A/B test.", int(0, 50, "%"), Default::Int(0), Edit::Admin),
+    def("app_rollout.ab_hours", "app_rollout", "A/B test lasts", "How long the A/B test runs.", int(0, 720, "hours"), Default::Int(48), Edit::Admin),
+    def("app_rollout.require_promotion", "app_rollout", "Promote by hand", "After the trial and the A/B test, wait until an admin presses Promote on the Updates page.", Kind::Boolean, Default::Bool(false), Edit::Admin),
+    def("app_rollout.stages", "app_rollout", "Gradual stages", "Shares of the device groups in steps, e.g. 5,25,50,100, over the rollout days. Empty: a share that grows every hour.", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin),
+    def("app_rollout.spread_days", "app_rollout", "Spread the rollout over", "Days in which the gradual rollout reaches everyone. 0: at once.", int(0, 60, "days"), Default::Int(0), Edit::Admin),
+    def("app_rollout.max_failure_percent", "app_rollout", "Halt when worse by", "Stop automatically when the compliant share of B falls this many points below A, or (Windows updates) when more than this share of installs fail.", int(0, 100, "%"), Default::Int(10), Edit::Admin),
+    def("os_update_rollout.trial_group", "os_update_rollout", "Trial group", "Device group (name) that gets every newly approved Windows update first. Empty: no trial.", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin),
+    def("os_update_rollout.trial_hours", "os_update_rollout", "Trial lasts", "How long the trial group runs it before it can go further.", int(0, 720, "hours"), Default::Int(24), Edit::Admin),
+    def("os_update_rollout.trial_min_devices", "os_update_rollout", "Trial devices needed", "Trial group devices that must have it before the trial can pass.", int(0, 1000, "devices"), Default::Int(1), Edit::Admin),
+    def("os_update_rollout.ab_percent", "os_update_rollout", "A/B test share", "Share of the devices (B) that gets it during the A/B test while the rest (A) waits, so the two can be compared. 0: no A/B test.", int(0, 50, "%"), Default::Int(0), Edit::Admin),
+    def("os_update_rollout.ab_hours", "os_update_rollout", "A/B test lasts", "How long the A/B test runs.", int(0, 720, "hours"), Default::Int(48), Edit::Admin),
+    def("os_update_rollout.require_promotion", "os_update_rollout", "Promote by hand", "After the trial and the A/B test, wait until an admin presses Promote on the Updates page.", Kind::Boolean, Default::Bool(false), Edit::Admin),
+    def("os_update_rollout.stages", "os_update_rollout", "Gradual stages", "Shares of the devices in steps, e.g. 5,25,50,100, over the rollout days. Empty: a share that grows every hour.", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin),
+    def("os_update_rollout.spread_days", "os_update_rollout", "Spread the rollout over", "Days in which the gradual rollout reaches everyone. 0: at once.", int(0, 60, "days"), Default::Int(0), Edit::Admin),
+    def("os_update_rollout.max_failure_percent", "os_update_rollout", "Halt when worse by", "Stop automatically when the compliant share of B falls this many points below A, or (Windows updates) when more than this share of installs fail.", int(0, 100, "%"), Default::Int(10), Edit::Admin),
+    def("server_updates.mode", "server_updates", "Server updates", "Whether a new server image listed in the agent index is installed only when an Owner says so, or automatically.", Kind::Choice(SERVER_UPDATE_MODES), Default::Str("manual"), Edit::Owner),
+    def("server_updates.hour_utc", "server_updates", "Automatic updates at", "Hour of the day (UTC) automatic server updates are approved.", int(0, 23, "hour (UTC)"), Default::Int(3), Edit::Owner),
+    def("updates.catalog_cache", "updates", "Keep feed catalogs for offline search", "On: staging copies the package list (names, versions, summaries and tags; no packages) of Chocolatey and winget community feeds, so the package browser and the allow-list box find packages by any part of their name, or a near miss, without asking the feed. apt and F-Droid indexes are always kept.", Kind::Boolean, Default::Bool(true), Edit::Admin),
+    def("updates.catalog_refresh_hours", "updates", "Read feed catalogs every", "How often staging reads a Chocolatey or winget catalog again. Reading Chocolatey's takes several minutes of slow paging, so keep it at a day or more for the community repository.", int(1, 720, "hours"), Default::Int(24), Edit::Admin),
+    // App control (PLAN.md, "Application allow and block lists (app control)")
+    def("app_control.observation_days", "app_control", "Keep training data for", "What devices reported running (per program and day) is kept this long for suggestions and the replay check.", int(7, 730, "days"), Default::Int(90), Edit::Admin),
+    def("app_control.event_days", "app_control", "Keep block events for", "Blocked, would-block and watched-use events are kept this long.", int(7, 3650, "days"), Default::Int(180), Edit::Admin),
+    def("app_control.enforce_warn_percent", "app_control", "Warn before enforcing above", "Switching a list to enforce warns when the replay of recent training data shows blocks on more than this share of devices.", int(0, 100, "%"), Default::Int(5), Edit::Admin),
+    def("app_control.request_expiry_hours", "app_control", "Approval requests wait for", "A user's request to allow a blocked app expires when nobody decides it within this time; the user is told.", int(1, 720, "hours"), Default::Int(24), Edit::Admin),
+    // Cleanup
+    def("cleanup.revoke_superseded_days", "cleanup", "Revoke replaced update approvals after", "An approved Windows update that a newer approved update replaces (for the same groups) has its approval revoked this many days after the newer one was approved. 0 never revokes.", int(0, 365, "days"), Default::Int(30), Edit::Admin),
+    def("cleanup.content_grace_days", "cleanup", "Keep unused files for", "Files in the content store that no policy, approval, catalog or app version uses any more are listed (or deleted) only once they are this old.", int(1, 3650, "days"), Default::Int(30), Edit::Admin),
+    def("cleanup.delete_files", "cleanup", "Delete unused files", "Off: the nightly cleanup only lists the files it would delete (see the cleanup report). On: it deletes them from the content store. Deleted files can't be brought back.", Kind::Boolean, Default::Bool(false), Edit::Owner),
+    def("cleanup.hour_utc", "cleanup", "Run at", "Hour of the day (UTC) the cleanup runs.", int(0, 23, "hour (UTC)"), Default::Int(3), Edit::Admin),
+    // Unrecognised traffic and bans (PLAN.md, "Quiet answers to unrecognised traffic")
+    def("protection.answer", "protection", "Answer to unrecognised traffic", "What a caller without a credential (on any route but the public ones) and a banned address get. No answer closes the connection without sending a byte. Behind your own reverse proxy that shows as 502 Bad Gateway, which tells a scanner something is there: pick the bare 404 then. A wrong credential always gets 401.", Kind::Choice(QUIET_ANSWERS), Default::Str("drop"), Edit::Owner),
+    def("protection.login_failures_per_minute", "protection", "Failed sign-ins per address", "Failed console sign-ins (wrong password, code or single sign-on answer) one address may make in a minute. Successful sign-ins don't count. 0 turns the limit off.", int(0, 10_000, "per minute"), Default::Int(20), Edit::Owner),
+    def("protection.enroll_failures_per_minute", "protection", "Failed enrollments per address", "Refused enrollments and certificate recoveries one address may make in a minute. Successful ones don't count, so a rollout behind one NAT is never slowed. 0 turns the limit off.", int(0, 10_000, "per minute"), Default::Int(30), Edit::Owner),
+    def("protection.public_requests_per_minute", "protection", "Public requests per address", "Requests to discovery, install scripts, branding and the single sign-on start one address may make in a minute. Going over only delays it (429); it never bans. 0 turns the limit off.", int(0, 100_000, "per minute"), Default::Int(300), Edit::Owner),
+    def("protection.probes_per_minute", "protection", "Unrecognised requests per address", "Requests without a valid credential to routes that need one, or to paths that don't exist, one address may send in a minute before it is banned. 0 never bans for probing.", int(0, 10_000, "per minute"), Default::Int(30), Edit::Owner),
+    def("protection.ban", "protection", "Ban repeat offenders", "On: an address that goes over a sign-in or enrollment limit, or probes, gets no answer at all for a while, on every route. Off: limits only delay.", Kind::Boolean, Default::Bool(true), Edit::Owner),
+    def("protection.ban_minutes", "protection", "First ban", "How long the first ban lasts; every further ban within the forget time lasts twice as long as the one before.", int(1, 1440, "minutes"), Default::Int(15), Edit::Owner),
+    def("protection.ban_max_hours", "protection", "Longest ban", "Bans never last longer than this.", int(1, 8760, "hours"), Default::Int(24), Edit::Owner),
+    def("protection.forget_hours", "protection", "Forget strikes after", "An address with no new strike for this long starts again at the first ban.", int(1, 8760, "hours"), Default::Int(24), Edit::Owner),
+    def("protection.allowlist", "protection", "Never ban", "Comma-separated addresses or ranges (e.g. 10.0.0.0/8, 2001:db8::/32) that are never banned, such as the admins' network or a NAT many devices share. Loopback is never banned. Diagnostics keys work only from these addresses and loopback.", Kind::AddressList, Default::Str(""), Edit::Owner),
+    // Server sizing (PLAN.md, "Server sizing and feature recommendations"); read by the console's sizing panel
+    def("sizing.memory_target_mb", "sizing", "Memory target", "How much memory the server (the mdm container and, when it runs beside it, PostgreSQL) should stay within. 4096 MB is the recommended default and 2048 MB the minimum for the default features. 0 uses the container's memory limit, or the host's memory when there is none. A container limit lower than this always wins.", int(0, 1_048_576, "MB"), Default::Int(4096), Edit::Admin),
+    def("sizing.devices", "sizing", "Devices to plan for", "How many devices the server should be sized for. Memory and disk for the database, push connections and reports grow with it.", int(1, 1_000_000, "devices"), Default::Int(500), Edit::Admin),
+    def("sizing.internet_mbps", "sizing", "Internet download speed", "The server's internet download speed, for features that download updates and apps (staging). 0 = unknown; the server can't measure it without downloading, and an offline-only site has none.", int(0, 100_000, "Mbit/s"), Default::Int(0), Edit::Admin),
+    def("sizing.lan_mbps", "sizing", "Local network speed", "Speed of the network devices reach the server over, for network boot and large downloads. 0 uses the link speed the server reads from its network card, when it can.", int(0, 400_000, "Mbit/s"), Default::Int(0), Edit::Admin),
+    def("sizing.disk_mbps", "sizing", "Disk write speed", "Write speed of the volume that holds the content store and database. 0 uses the speed the server measured shortly after it started.", int(0, 100_000, "MB/s"), Default::Int(0), Edit::Admin),
+];
+
+pub fn find(key: &str) -> Option<&'static Def> {
+    REGISTRY.iter().find(|d| d.key == key)
+}
+
+/// Associated data that binds a sealed secret to its tenant and key.
+pub fn secret_aad(tenant_id: Uuid, key: &str) -> String {
+    format!("server_setting:{tenant_id}:{key}")
+}
+
+impl Def {
+    pub fn default_value(&self) -> Value {
+        match self.default {
+            Default::Int(i) => json!(i),
+            Default::Bool(b) => json!(b),
+            Default::Str(s) => json!(s),
+            Default::None => Value::Null,
+        }
+    }
+
+    pub fn is_secret(&self) -> bool {
+        matches!(self.kind, Kind::Secret)
+    }
+
+    /// The value the environment variable sets, if it is set (and parses).
+    pub fn env_value(&self) -> Option<Value> {
+        let raw = std::env::var(self.env?).ok()?;
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        match self.kind {
+            Kind::Boolean => match raw.to_ascii_lowercase().as_str() {
+                "required" | "on" | "true" | "1" | "yes" => Some(json!(true)),
+                "off" | "false" | "0" | "no" => Some(json!(false)),
+                _ => None,
+            },
+            Kind::Integer { min, max, .. } => {
+                raw.parse::<i64>().ok().map(|n| json!(n.clamp(min, max)))
+            }
+            Kind::Secret => None,
+            _ => Some(json!(raw)),
+        }
+    }
+
+    /// Check and normalise a new value. Secrets come back as the plaintext string, for the
+    /// caller to seal.
+    pub fn validate(&self, v: &Value) -> Result<Value, String> {
+        let bad = |why: &str| Err(format!("`{}` {why}", self.key));
+        let text = |max: usize, multiline: bool| -> Result<Value, String> {
+            let Some(s) = v.as_str() else {
+                return bad("must be text");
+            };
+            let s = s.trim();
+            if s.chars().count() > max {
+                return bad(&format!("must be at most {max} characters"));
+            }
+            if s.chars()
+                .any(|c| c.is_control() && !(multiline && (c == '\n' || c == '\t' || c == '\r')))
+            {
+                return bad("must not contain control characters");
+            }
+            Ok(json!(s))
+        };
+        match self.kind {
+            Kind::Integer { min, max, unit } => match v.as_i64() {
+                Some(n) if (min..=max).contains(&n) => Ok(json!(n)),
+                _ => bad(&format!(
+                    "must be a whole number from {min} to {max} {unit}"
+                )),
+            },
+            Kind::Boolean => match v.as_bool() {
+                Some(b) => Ok(json!(b)),
+                None => bad("must be true or false"),
+            },
+            Kind::Choice(opts) => match v.as_str() {
+                Some(s) if opts.iter().any(|(o, _)| *o == s) => Ok(json!(s)),
+                _ => bad(&format!(
+                    "must be one of {}",
+                    opts.iter().map(|(o, _)| *o).collect::<Vec<_>>().join(", ")
+                )),
+            },
+            Kind::Text { max } => text(max, false),
+            Kind::MultiLine { max } => text(max, true),
+            Kind::Url => {
+                let s = text(2048, false)?;
+                let u = s.as_str().unwrap_or_default();
+                if u.is_empty() {
+                    return Ok(s);
+                }
+                let rest = u
+                    .strip_prefix("https://")
+                    .or_else(|| u.strip_prefix("http://"));
+                let Some(rest) = rest else {
+                    return bad("must start with http:// or https://");
+                };
+                let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+                if authority.is_empty() || u.contains(char::is_whitespace) {
+                    return bad("must be an address with a host name");
+                }
+                if authority.contains('@') {
+                    return bad("must not contain a user name or password");
+                }
+                Ok(s)
+            }
+            Kind::Email => {
+                let s = text(254, false)?;
+                let e = s.as_str().unwrap_or_default();
+                if e.is_empty() {
+                    return Ok(s);
+                }
+                match e.split_once('@') {
+                    Some((l, d))
+                        if !l.is_empty()
+                            && d.contains('.')
+                            && !d.contains('@')
+                            && !e.contains(char::is_whitespace) =>
+                    {
+                        Ok(s)
+                    }
+                    _ => bad("must be an e-mail address"),
+                }
+            }
+            Kind::Color => {
+                let s = text(7, false)?;
+                let c = s.as_str().unwrap_or_default();
+                if c.is_empty()
+                    || (c.len() == 7
+                        && c.starts_with('#')
+                        && c[1..].chars().all(|h| h.is_ascii_hexdigit()))
+                {
+                    Ok(json!(c.to_ascii_lowercase()))
+                } else {
+                    bad("must be a colour like #1f6feb")
+                }
+            }
+            Kind::Language => {
+                let s = text(35, false)?;
+                let l = s.as_str().unwrap_or_default();
+                let mut parts = l.split('-');
+                let first_ok = parts.next().is_some_and(|p| {
+                    (2..=3).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphabetic())
+                });
+                let rest_ok = parts.all(|p| {
+                    (1..=8).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphanumeric())
+                });
+                if first_ok && rest_ok {
+                    Ok(s)
+                } else {
+                    bad("must be a language tag such as en, de or pt-BR")
+                }
+            }
+            Kind::AddressList => {
+                let s = text(2000, false)?;
+                crate::bans::AddressRanges::parse(s.as_str().unwrap_or_default())
+                    .map(|_| s)
+                    .or_else(|e| bad(&format!("must be addresses or ranges: {e}")))
+            }
+            Kind::Secret => match v.as_str() {
+                Some(s) if !s.is_empty() && s.len() <= 1024 && !s.chars().any(char::is_control) => {
+                    Ok(json!(s))
+                }
+                _ => bad("must be 1-1024 characters without control characters"),
+            },
+        }
+    }
+
+    /// Registry entry for the console (no values).
+    pub fn describe(&self) -> Value {
+        let kind = match self.kind {
+            Kind::Integer { min, max, unit } => {
+                json!({"type": "integer", "min": min, "max": max, "unit": unit})
+            }
+            Kind::Boolean => json!({"type": "boolean"}),
+            Kind::Choice(o) => {
+                json!({"type": "choice", "options": o.iter().map(|(v, l)| json!({"value": v, "label": l})).collect::<Vec<_>>()})
+            }
+            Kind::Text { max } => json!({"type": "text", "max": max}),
+            Kind::MultiLine { max } => json!({"type": "multiline", "max": max}),
+            Kind::Url => json!({"type": "url"}),
+            Kind::Email => json!({"type": "email"}),
+            Kind::Color => json!({"type": "color"}),
+            Kind::Language => json!({"type": "language"}),
+            Kind::Secret => json!({"type": "secret"}),
+            Kind::AddressList => json!({"type": "text", "max": 2000}),
+        };
+        let (status, used_by) = match self.status {
+            Status::Live => ("live", None),
+            Status::Planned(by) => ("planned", Some(by)),
+        };
+        json!({
+            "key": self.key,
+            "category": self.category,
+            "title": self.title,
+            "description": self.description,
+            "kind": kind,
+            "default": self.default_value(),
+            "edit_permission": self.edit.permission(),
+            "public": self.public,
+            "secret": self.is_secret(),
+            "env": self.env,
+            "status": status,
+            "used_by": used_by,
+            "device": self.device.is_some(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Stored {
+    pub key: String,
+    pub value: Option<Value>,
+    #[serde(skip)]
+    pub secret_sealed: Option<String>,
+    pub version: i32,
+    pub updated_by: String,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    Default,
+    Database,
+    Environment,
+}
+
+/// One tenant's stored settings, read through the registry.
+#[derive(Debug, Clone, std::default::Default)]
+pub struct Values {
+    stored: HashMap<String, Stored>,
+}
+
+impl Values {
+    pub fn from_rows(rows: Vec<Stored>) -> Self {
+        Self {
+            stored: rows.into_iter().map(|r| (r.key.clone(), r)).collect(),
+        }
+    }
+
+    pub fn stored(&self, key: &str) -> Option<&Stored> {
+        self.stored.get(key)
+    }
+
+    /// Current version counter for `key` (0 = never stored).
+    pub fn version(&self, key: &str) -> i32 {
+        self.stored.get(key).map_or(0, |s| s.version)
+    }
+
+    /// Effective value and where it came from. Secrets: `null` (use [`Values::sealed`]).
+    pub fn effective(&self, def: &Def) -> (Value, Source) {
+        if let Some(v) = def.env_value() {
+            return (v, Source::Environment);
+        }
+        if def.is_secret() {
+            return match self.sealed(def.key) {
+                Some(_) => (Value::Null, Source::Database),
+                None => (Value::Null, Source::Default),
+            };
+        }
+        match self.stored.get(def.key).and_then(|s| s.value.as_ref()) {
+            // A stored value that no longer validates (e.g. a range narrowed later) falls back.
+            Some(v) if def.validate(v).is_ok() => (v.clone(), Source::Database),
+            _ => (def.default_value(), Source::Default),
+        }
+    }
+
+    fn get(&self, key: &str) -> Value {
+        match find(key) {
+            Some(d) => self.effective(d).0,
+            None => Value::Null,
+        }
+    }
+
+    /// Integer setting (the registry default if unset); panics only on a key missing from the registry in tests.
+    pub fn int(&self, key: &str) -> i64 {
+        let v = self.get(key).as_i64();
+        debug_assert!(v.is_some(), "{key} is not an integer setting");
+        v.unwrap_or(0)
+    }
+
+    pub fn bool(&self, key: &str) -> bool {
+        self.get(key).as_bool().unwrap_or(false)
+    }
+
+    pub fn str(&self, key: &str) -> String {
+        self.get(key).as_str().unwrap_or_default().to_string()
+    }
+
+    /// Sealed secret (`<kek kid>$…`), for the caller to open with the KEK.
+    pub fn sealed(&self, key: &str) -> Option<&str> {
+        self.stored
+            .get(key)
+            .and_then(|s| s.secret_sealed.as_deref())
+    }
+
+    /// Public settings for the sign-in page.
+    pub fn public(&self) -> serde_json::Map<String, Value> {
+        REGISTRY
+            .iter()
+            .filter(|d| d.public && !d.is_secret())
+            .map(|d| (d.key.to_string(), self.effective(d).0))
+            .collect()
+    }
+}
+
+/// How long a process trusts its copy of the settings; changes made by another process show
+/// up within this time, changes made by this process at once.
+pub const CACHE_TTL: Duration = Duration::from_secs(10);
+
+/// Per-process settings cache, shared by clones.
+#[derive(Clone, std::default::Default)]
+pub struct Cache(Arc<Mutex<CacheEntries>>);
+
+type CacheEntries = HashMap<Uuid, (Instant, Arc<Values>)>;
+
+impl Cache {
+    pub async fn get(&self, pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Arc<Values>> {
+        if let Some((at, v)) = self.0.lock().expect("settings cache").get(&tenant_id) {
+            if at.elapsed() < CACHE_TTL {
+                return Ok(v.clone());
+            }
+        }
+        let v = Arc::new(load(pool, tenant_id).await?);
+        self.0
+            .lock()
+            .expect("settings cache")
+            .insert(tenant_id, (Instant::now(), v.clone()));
+        Ok(v)
+    }
+
+    pub fn invalidate(&self, tenant_id: Uuid) {
+        self.0.lock().expect("settings cache").remove(&tenant_id);
+    }
+}
+
+const COLS: &str = "key, value, secret_sealed, version, updated_by, updated_at";
+
+pub async fn load(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Values> {
+    let rows: Vec<Stored> = sqlx::query_as(&format!(
+        "SELECT {COLS} FROM server_settings WHERE tenant_id = $1"
+    ))
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(Values::from_rows(rows))
+}
+
+/// The same, inside a transaction, locking the rows so concurrent edits serialise.
+pub async fn load_for_update(conn: &mut PgConnection, tenant_id: Uuid) -> sqlx::Result<Values> {
+    let rows: Vec<Stored> = sqlx::query_as(&format!(
+        "SELECT {COLS} FROM server_settings WHERE tenant_id = $1 FOR UPDATE"
+    ))
+    .bind(tenant_id)
+    .fetch_all(conn)
+    .await?;
+    Ok(Values::from_rows(rows))
+}
+
+/// What to store for one key.
+pub enum Change {
+    Value(Value),
+    /// Already sealed under the KEK.
+    Secret(String),
+    Reset,
+}
+
+/// Store a change and its history row; returns the new version. Run inside the caller's
+/// transaction together with the audit entry.
+pub async fn store(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    key: &str,
+    change: Change,
+    actor: &str,
+) -> sqlx::Result<i32> {
+    let (value, sealed, secret, reset) = match change {
+        Change::Value(v) => (Some(v), None, false, false),
+        Change::Secret(s) => (None, Some(s), true, false),
+        Change::Reset => (None, None, false, true),
+    };
+    // Lock the tenant's settings for the version counter (a key may have no row yet).
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('server_settings:' || $1::text, 0))",
+    )
+    .bind(tenant_id)
+    .execute(&mut *conn)
+    .await?;
+    let version: i32 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(version), 0) + 1 FROM server_setting_versions WHERE tenant_id = $1 AND key = $2",
+    )
+    .bind(tenant_id)
+    .bind(key)
+    .fetch_one(&mut *conn)
+    .await?;
+    sqlx::query(
+        "INSERT INTO server_settings (tenant_id, key, value, secret_sealed, version, updated_by, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now())
+         ON CONFLICT (tenant_id, key) DO UPDATE SET value = $3, secret_sealed = $4, version = $5,
+             updated_by = $6, updated_at = now()",
+    )
+    .bind(tenant_id)
+    .bind(key)
+    .bind(&value)
+    .bind(&sealed)
+    .bind(version)
+    .bind(actor)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "INSERT INTO server_setting_versions (tenant_id, key, version, value, secret, reset, changed_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(tenant_id)
+    .bind(key)
+    .bind(version)
+    .bind(&value)
+    .bind(secret)
+    .bind(reset)
+    .bind(actor)
+    .execute(&mut *conn)
+    .await?;
+    Ok(version)
+}
+
+impl Change {
+    /// How a change is kept in a change request (secrets stay sealed).
+    pub fn to_json(&self) -> Value {
+        match self {
+            Change::Value(v) => serde_json::json!({ "value": v }),
+            Change::Secret(s) => serde_json::json!({ "sealed": s }),
+            Change::Reset => serde_json::json!({ "reset": true }),
+        }
+    }
+    pub fn from_json(v: &Value) -> Option<Change> {
+        if let Some(s) = v.get("sealed").and_then(Value::as_str) {
+            Some(Change::Secret(s.to_string()))
+        } else if v.get("reset").and_then(Value::as_bool) == Some(true) {
+            Some(Change::Reset)
+        } else {
+            v.get("value").map(|x| Change::Value(x.clone()))
+        }
+    }
+}
+
+// ---- two-admin change requests ----
+
+/// A settings change waiting for a second Owner (`settings.two_admin`).
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ChangeRequest {
+    pub id: Uuid,
+    #[serde(skip)]
+    pub changes: Value,
+    #[serde(skip)]
+    pub versions: Value,
+    pub summary: Value,
+    pub reason: Option<String>,
+    pub requested_by: String,
+    pub requested_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub status: String,
+    pub decided_by: Option<String>,
+    pub decided_at: Option<DateTime<Utc>>,
+}
+
+const REQ_COLS: &str =
+    "id, changes, versions, summary, reason, requested_by, requested_at, expires_at,
+    CASE WHEN status = 'pending' AND expires_at <= now() THEN 'expired' ELSE status END AS status,
+    decided_by, decided_at";
+
+#[allow(clippy::too_many_arguments)]
+pub async fn create_request(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    changes: &Value,
+    versions: &Value,
+    summary: &Value,
+    reason: Option<&str>,
+    actor: &str,
+    expires_at: DateTime<Utc>,
+) -> sqlx::Result<ChangeRequest> {
+    sqlx::query_as(&format!(
+        "INSERT INTO setting_change_requests (tenant_id, changes, versions, summary, reason, requested_by, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING {REQ_COLS}"
+    ))
+    .bind(tenant_id)
+    .bind(changes)
+    .bind(versions)
+    .bind(summary)
+    .bind(reason)
+    .bind(actor)
+    .bind(expires_at)
+    .fetch_one(conn)
+    .await
+}
+
+pub async fn list_requests(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    open_only: bool,
+    limit: i64,
+) -> sqlx::Result<Vec<ChangeRequest>> {
+    sqlx::query_as(&format!(
+        "SELECT {REQ_COLS} FROM setting_change_requests
+          WHERE tenant_id = $1 AND (NOT $2 OR (status = 'pending' AND expires_at > now()))
+          ORDER BY requested_at DESC LIMIT $3"
+    ))
+    .bind(tenant_id)
+    .bind(open_only)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+/// The request, locked for a decision.
+pub async fn request_for_update(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+) -> sqlx::Result<Option<ChangeRequest>> {
+    sqlx::query_as(&format!(
+        "SELECT {REQ_COLS} FROM setting_change_requests WHERE tenant_id = $1 AND id = $2 FOR UPDATE"
+    ))
+    .bind(tenant_id)
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+}
+
+pub async fn decide_request(
+    conn: &mut PgConnection,
+    id: Uuid,
+    status: &str,
+    actor: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE setting_change_requests SET status = $2, decided_by = $3, decided_at = now()
+          WHERE id = $1 AND status = 'pending'",
+    )
+    .bind(id)
+    .bind(status)
+    .bind(actor)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+// ---- device-side settings: group overrides and the managed per-group policy ----
+
+/// The setting type the device-side settings travel in.
+pub const AGENT_CONFIG_TYPE: &str = "mdm.agent_config@1";
+
+/// Device-side settings, in registry order.
+pub fn device_settings() -> impl Iterator<Item = &'static Def> {
+    REGISTRY.iter().filter(|d| d.device.is_some())
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Override {
+    pub device_group_id: Uuid,
+    pub key: String,
+    pub value: Value,
+    pub version: i32,
+    pub updated_by: String,
+    pub updated_at: DateTime<Utc>,
+}
+
+pub async fn overrides(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    group_id: Option<Uuid>,
+) -> sqlx::Result<Vec<Override>> {
+    sqlx::query_as(
+        "SELECT device_group_id, key, value, version, updated_by, updated_at FROM server_setting_overrides
+          WHERE tenant_id = $1 AND ($2::uuid IS NULL OR device_group_id = $2) ORDER BY device_group_id, key",
+    )
+    .bind(tenant_id)
+    .bind(group_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// Set (`Some`) or remove (`None`) a group's override, with a history row; returns the version.
+pub async fn store_override(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    group_id: Uuid,
+    key: &str,
+    value: Option<&Value>,
+    actor: &str,
+) -> sqlx::Result<i32> {
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('server_setting_overrides:' || $1::text, 0))",
+    )
+    .bind(group_id)
+    .execute(&mut *conn)
+    .await?;
+    let version: i32 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(version), 0) + 1 FROM server_setting_override_versions
+          WHERE tenant_id = $1 AND device_group_id = $2 AND key = $3",
+    )
+    .bind(tenant_id)
+    .bind(group_id)
+    .bind(key)
+    .fetch_one(&mut *conn)
+    .await?;
+    match value {
+        Some(v) => {
+            sqlx::query(
+                "INSERT INTO server_setting_overrides (tenant_id, device_group_id, key, value, version, updated_by, updated_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, now())
+                 ON CONFLICT (tenant_id, device_group_id, key) DO UPDATE
+                   SET value = $4, version = $5, updated_by = $6, updated_at = now()",
+            )
+            .bind(tenant_id)
+            .bind(group_id)
+            .bind(key)
+            .bind(v)
+            .bind(version)
+            .bind(actor)
+            .execute(&mut *conn)
+            .await?;
+        }
+        None => {
+            sqlx::query(
+                "DELETE FROM server_setting_overrides WHERE tenant_id = $1 AND device_group_id = $2 AND key = $3",
+            )
+            .bind(tenant_id)
+            .bind(group_id)
+            .bind(key)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+    sqlx::query(
+        "INSERT INTO server_setting_override_versions (tenant_id, device_group_id, key, version, value, changed_by)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(tenant_id)
+    .bind(group_id)
+    .bind(key)
+    .bind(version)
+    .bind(value)
+    .bind(actor)
+    .execute(&mut *conn)
+    .await?;
+    Ok(version)
+}
+
+/// Where a device-side value comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    Default,
+    Tenant,
+    Environment,
+    Group,
+}
+
+/// Resolve every device-side setting for a group: group override, then the tenant value, then
+/// the default. Returns `(key, value, level)` in registry order.
+pub fn resolve_device(values: &Values, group: &[Override]) -> Vec<(&'static Def, Value, Level)> {
+    device_settings()
+        .map(|d| {
+            if let Some(o) = group.iter().find(|o| o.key == d.key) {
+                if d.validate(&o.value).is_ok() {
+                    return (d, o.value.clone(), Level::Group);
+                }
+            }
+            let (v, source) = values.effective(d);
+            let level = match source {
+                Source::Default => Level::Default,
+                Source::Database => Level::Tenant,
+                Source::Environment => Level::Environment,
+            };
+            (d, v, level)
+        })
+        .collect()
+}
+
+/// The `mdm.agent_config@1` value for a group, fully resolved (so a group override never drops
+/// the tenant's other values), and whether anything differs from the defaults.
+pub fn agent_config(values: &Values, group: &[Override]) -> (Value, bool) {
+    let mut out = serde_json::Map::new();
+    let mut changed = false;
+    for (d, v, level) in resolve_device(values, group) {
+        changed |= level != Level::Default;
+        out.insert(d.device.unwrap_or(d.key).to_string(), v);
+    }
+    (Value::Object(out), changed)
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ManagedPolicy {
+    pub device_group_id: Uuid,
+    pub policy_id: Uuid,
+    pub value: Value,
+}
+
+pub async fn managed_policy(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    group_id: Uuid,
+) -> sqlx::Result<Option<ManagedPolicy>> {
+    sqlx::query_as(
+        "SELECT device_group_id, policy_id, value FROM settings_managed_policies
+          WHERE tenant_id = $1 AND device_group_id = $2",
+    )
+    .bind(tenant_id)
+    .bind(group_id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Whether a policy is one the Settings page keeps (read-only elsewhere).
+pub async fn is_managed_policy(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    policy_id: Uuid,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM settings_managed_policies WHERE tenant_id = $1 AND policy_id = $2)",
+    )
+    .bind(tenant_id)
+    .bind(policy_id)
+    .fetch_one(conn)
+    .await
+}
+
+pub async fn store_managed_policy(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    group_id: Uuid,
+    policy_id: Uuid,
+    value: &Value,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO settings_managed_policies (tenant_id, device_group_id, policy_id, value)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (tenant_id, device_group_id) DO UPDATE SET policy_id = $3, value = $4",
+    )
+    .bind(tenant_id)
+    .bind(group_id)
+    .bind(policy_id)
+    .bind(value)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct History {
+    pub key: String,
+    pub version: i32,
+    pub value: Option<Value>,
+    pub secret: bool,
+    pub reset: bool,
+    pub changed_by: String,
+    pub changed_at: DateTime<Utc>,
+}
+
+pub async fn history(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    key: Option<&str>,
+    limit: i64,
+) -> sqlx::Result<Vec<History>> {
+    sqlx::query_as(
+        "SELECT key, version, value, secret, reset, changed_by, changed_at FROM server_setting_versions
+          WHERE tenant_id = $1 AND ($2::text IS NULL OR key = $2) ORDER BY id DESC LIMIT $3",
+    )
+    .bind(tenant_id)
+    .bind(key)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+/// Every sealed secret, for re-wrapping under a new KEK.
+pub async fn sealed_secrets(pool: &PgPool) -> sqlx::Result<Vec<(Uuid, String, String)>> {
+    sqlx::query_as(
+        "SELECT tenant_id, key, secret_sealed FROM server_settings WHERE secret_sealed IS NOT NULL",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Replace a sealed secret with the same secret under another KEK, only if it is unchanged.
+/// The version stays: the value is the same.
+pub async fn rewrap(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    key: &str,
+    old: &str,
+    new: &str,
+) -> sqlx::Result<bool> {
+    let r = sqlx::query(
+        "UPDATE server_settings SET secret_sealed = $4 WHERE tenant_id = $1 AND key = $2 AND secret_sealed = $3",
+    )
+    .bind(tenant_id)
+    .bind(key)
+    .bind(old)
+    .bind(new)
+    .execute(conn)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_is_consistent() {
+        let mut seen = std::collections::HashSet::new();
+        for d in REGISTRY {
+            assert!(seen.insert(d.key), "duplicate key {}", d.key);
+            assert!(
+                CATEGORIES.iter().any(|c| c.id == d.category),
+                "{} has an unknown category",
+                d.key
+            );
+            assert!(d.key.len() <= 100 && d.key.contains('.'));
+            if !d.is_secret() {
+                assert!(
+                    d.validate(&d.default_value()).is_ok(),
+                    "default of {} doesn't validate",
+                    d.key
+                );
+            }
+            assert!(!(d.public && d.is_secret()), "{} is a public secret", d.key);
+        }
+        for c in CATEGORIES {
+            assert!(
+                REGISTRY.iter().any(|d| d.category == c.id),
+                "category {} is empty",
+                c.id
+            );
+        }
+    }
+
+    #[test]
+    fn defaults_keep_the_old_constants() {
+        let v = Values::default();
+        assert_eq!(v.int("auth.session_hours"), 12);
+        assert_eq!(v.int("auth.password_min_length"), 10);
+        assert_eq!(v.int("auth.lockout_failures"), 10);
+        assert_eq!(v.int("auth.lockout_minutes"), 15);
+        assert_eq!(v.int("auth.step_up_minutes"), 5);
+        assert!(v.bool("auth.require_second_factor"));
+        assert_eq!(v.int("vault.request_hours"), 24);
+        assert_eq!(v.int("vault.approval_minutes"), 60);
+        assert_eq!(v.int("enrollment.token_hours"), 24);
+        assert_eq!(v.int("enrollment.token_max_uses"), 1);
+        assert_eq!(v.int("commands.expiry_days"), 7);
+        assert_eq!(v.int("signing.policy_key_days"), 730);
+        assert_eq!(v.int("signing.command_key_days"), 365);
+        assert_eq!(v.int("devices.poll_secs"), 300);
+        assert_eq!(v.int("devices.cert_days"), 365);
+        assert_eq!(v.str("branding.product_name"), "MyDM");
+    }
+
+    #[test]
+    fn validation() {
+        let d = |k| find(k).unwrap();
+        assert!(d("auth.session_hours").validate(&json!(0)).is_err());
+        assert!(d("auth.session_hours").validate(&json!(8)).is_ok());
+        assert!(d("auth.session_hours").validate(&json!("8")).is_err());
+        assert!(d("auth.step_up_minutes").validate(&json!(16)).is_err());
+        assert_eq!(
+            d("branding.product_name")
+                .validate(&json!("  Acme MDM "))
+                .unwrap(),
+            json!("Acme MDM")
+        );
+        assert!(d("branding.product_name")
+            .validate(&json!("a\u{7}b"))
+            .is_err());
+        assert!(d("branding.sign_in_message")
+            .validate(&json!("line 1\nline 2"))
+            .is_ok());
+        assert!(
+            d("branding.accent_color")
+                .validate(&json!("#1F6FEB"))
+                .unwrap()
+                == json!("#1f6feb")
+        );
+        assert!(d("branding.accent_color").validate(&json!("blue")).is_err());
+        assert!(d("network.proxy_url")
+            .validate(&json!("http://proxy.corp:3128"))
+            .is_ok());
+        assert!(d("network.proxy_url").validate(&json!("")).is_ok());
+        assert!(d("network.proxy_url")
+            .validate(&json!("http://user:pw@proxy:3128"))
+            .is_err());
+        assert!(d("network.proxy_url")
+            .validate(&json!("ftp://proxy"))
+            .is_err());
+        assert!(d("helpdesk.email")
+            .validate(&json!("help@corp.example"))
+            .is_ok());
+        assert!(d("helpdesk.email").validate(&json!("help")).is_err());
+        assert!(d("locale.default").validate(&json!("pt-BR")).is_ok());
+        assert!(d("locale.default").validate(&json!("english")).is_err());
+        assert!(d("updates.approval").validate(&json!("automatic")).is_ok());
+        assert!(d("updates.approval").validate(&json!("sometimes")).is_err());
+        assert!(d("network.proxy_password").validate(&json!("")).is_err());
+        assert!(d("network.proxy_password")
+            .validate(&json!("s3cret"))
+            .is_ok());
+    }
+
+    #[test]
+    fn stored_values_win_over_defaults_and_invalid_ones_fall_back() {
+        let row = |k: &str, v: Value| Stored {
+            key: k.into(),
+            value: Some(v),
+            secret_sealed: None,
+            version: 1,
+            updated_by: "t".into(),
+            updated_at: Utc::now(),
+        };
+        let v = Values::from_rows(vec![
+            row("auth.session_hours", json!(8)),
+            row("auth.lockout_minutes", json!(99999)),
+            row("some.future_key", json!("kept")),
+        ]);
+        assert_eq!(
+            v.effective(find("auth.session_hours").unwrap()),
+            (json!(8), Source::Database)
+        );
+        assert_eq!(v.int("auth.lockout_minutes"), 15);
+        assert_eq!(v.version("some.future_key"), 1);
+    }
+}

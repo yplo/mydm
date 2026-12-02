@@ -1,0 +1,128 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/mdm-core",
+    "crates/mdm-http",
+    "crates/mdm-db",
+    "crates/mdm-signer",
+    "crates/mdm-apk",
+    "crates/mdm-pkginfo",
+    "crates/mdm-wsus",
+    "crates/mdm-admx",
+    "crates/mdm-content",
+    "crates/mdm-netboot",
+    "crates/mdm-pki",
+    "crates/mdm-feeds",
+    "services/mdm-api",
+    "services/mdm-device",
+    "services/mdm-supervisor",
+    "services/mdm-broker",
+    "services/mdm-staging",
+    "tools/mdm-keytool",
+    "tools/mdmctl",
+    # The Windows and Linux agent lives outside server/ but shares this lockfile and versions.
+    "../agent/mdm-agent",
+    "../agent/pam-mydm",
+    # User-session apps (PLAN.md, desktop UIs): shared client core and the tray.
+    "../ui/mdm-ui-core",
+    "../ui/mdm-tray",
+    # The Ask IT tile in the Windows administrator prompt (a credential provider DLL).
+    "../ui/mdm-credprov",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license-file = "../LICENSE"
+publish = false
+
+[workspace.dependencies]
+mdm-core = { path = "crates/mdm-core" }
+mdm-http = { path = "crates/mdm-http" }
+mdm-db = { path = "crates/mdm-db" }
+mdm-signer = { path = "crates/mdm-signer" }
+mdm-keytool = { path = "tools/mdm-keytool" }
+mdm-apk = { path = "crates/mdm-apk" }
+mdm-content = { path = "crates/mdm-content" }
+mdm-netboot = { path = "crates/mdm-netboot" }
+mdm-pkginfo = { path = "crates/mdm-pkginfo" }
+mdm-wsus = { path = "crates/mdm-wsus" }
+mdm-admx = { path = "crates/mdm-admx" }
+mdm-pki = { path = "crates/mdm-pki" }
+mdm-ui-core = { path = "../ui/mdm-ui-core" }
+mdm-feeds = { path = "crates/mdm-feeds" }
+mdm-api = { path = "services/mdm-api" }
+mdm-device = { path = "services/mdm-device" }
+
+anyhow = "1"
+base64 = "0.22"
+chacha20poly1305 = "0.10"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+hkdf = "0.12"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+hmac = "0.12"
+sha1 = "0.10"
+ciborium = "0.2"
+p256 = { version = "0.13", features = ["ecdsa"] }
+rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
+argon2 = { version = "0.5", features = ["std"] }
+jsonschema = { version = "0.30", default-features = false }
+axum = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+hex = "0.4"
+roxmltree = "0.21"
+regex = "1"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+md-5 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "uuid", "chrono", "json"] }
+thiserror = "2"
+rcgen = { version = "0.14", features = ["x509-parser"] }
+x509-parser = "0.18"
+time = "0.3"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+msi = "0.11"
+tar = "0.4"
+flate2 = "1"
+pgp = { version = "0.21", default-features = false }
+lzma-rs = "0.3"
+ruzstd = "0.9"
+cab = "0.6"
+winresource = "0.1"
+lzxd = "0.2"
+quick-xml = "0.38"
+yaml-rust2 = "0.8"
+url = "2"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "net", "fs", "io-util", "process", "time", "sync"] }
+socket2 = "0.6"
+tokio-util = { version = "0.7", features = ["io"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+hyper = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "form", "stream"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto", "use_pem"] }
+rumqttc = { version = "0.25", default-features = false }
+hyper-util = { version = "0.1", features = ["server-auto", "tokio", "service"] }
+bytes = "1"
+futures-util = "0.3"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs"] }
+http-body-util = "0.1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+sysinfo = "0.37"
+winreg = "0.55"
+windows-service = "0.8"
+# COM objects (the Ask IT credential provider) need the `windows` crate's implement macro; the tray
+# uses its WinRT toasts with a progress bar.
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_UI_WindowsAndMessaging", "Win32_System_StationsAndDesktops", "Win32_UI_Input_KeyboardAndMouse", "Data_Xml_Dom", "Foundation_Collections", "Storage", "Storage_Streams", "System_UserProfile", "UI_Notifications", "Win32_System_Registry", "Win32_Security_Authentication_Identity", "Win32_System_SystemInformation", "Win32_Security"] }
+windows-core = "0.61"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_Globalization", "Win32_Security_Authentication_Identity", "Win32_System_Diagnostics_Debug", "Win32_System_Environment", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Kernel", "Wdk_System_Threading", "Wdk_Foundation"] }
+ksni = "0.3"
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+clap = { version = "4", features = ["derive"] }
+rpassword = "7"

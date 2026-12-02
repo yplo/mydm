@@ -1,0 +1,17 @@
+# meta-mydm: the agent on systemd images (same as `mdm-agent install-service` writes, but with
+# the state directory from /etc/mydm/agent.conf, which may be on a persistent data partition).
+[Unit]
+Description=MyDM agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/mydm/agent.conf
+ExecStart=/usr/bin/mdm-agent run
+Restart=on-failure
+RestartSec=30
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

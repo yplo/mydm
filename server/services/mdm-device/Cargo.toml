@@ -1,0 +1,55 @@
+[package]
+name = "mdm-device"
+description = "Device API (/device/v1): enrollment, check-in and inventory reports"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+chrono.workspace = true
+mdm-core.workspace = true
+mdm-db.workspace = true
+mdm-http.workspace = true
+mdm-signer.workspace = true
+mdm-content.workspace = true
+mdm-feeds.workspace = true
+mdm-netboot.workspace = true
+mdm-pkginfo.workspace = true
+mdm-wsus.workspace = true
+base64.workspace = true
+mdm-pki.workspace = true
+tokio-rustls.workspace = true
+rustls.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+tower.workspace = true
+tokio-util.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+sha2.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+mdm-pkginfo.workspace = true
+rcgen.workspace = true
+mdm-pki.workspace = true
+tokio-rustls.workspace = true
+rustls.workspace = true
+mdm-content.workspace = true
+mdm-feeds.workspace = true
+uuid.workspace = true
+mdm-signer.workspace = true
+ed25519-dalek.workspace = true
+http-body-util.workspace = true
+mdm-api.workspace = true
+tower.workspace = true
+jsonwebtoken.workspace = true
+base64.workspace = true

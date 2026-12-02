@@ -1,0 +1,2071 @@
+//! End-to-end: a Chocolatey-style NuGet v2 feed (served locally) → staging polls and converts →
+//! quarantine → automatic approval → rollout to an automatic group, manual rollout to a manual
+//! group → withdrawal during quarantine → halt when an approved version is pulled →
+//! a script that needs review (PLAN.md, "Upstream updates: quarantine, then automatic or manual
+//! approval"). Needs `DATABASE_URL`; each test gets a fresh database.
+
+mod common;
+use axum::{
+    body::Body,
+    extract::{Path, Query, State},
+    http::{header, Method, Request, StatusCode},
+    response::IntoResponse,
+    routing::get,
+    Router,
+};
+use chrono::{DateTime, Duration, Utc};
+use ed25519_dalek::SigningKey;
+use http_body_util::BodyExt;
+use mdm_core::{
+    envelope::{Envelope, KeyManifest},
+    keys::PayloadType,
+    policy::PolicyVersion,
+    DEFAULT_TENANT_ID,
+};
+use mdm_signer::Kek;
+use serde_json::{json, Value};
+use sha2::Digest;
+use sqlx::PgPool;
+use std::collections::HashMap;
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+use tower::ServiceExt;
+
+const ADMIN: &str = "test-admin-token-0123456789abcdef0123456789";
+const INSTALLER: &[u8] = b"MZ\x90\x00 test installer";
+const ICON: &[u8] = b"\x89PNG\r\n\x1a\n test icon";
+
+// ---------- the mock feed ----------
+
+#[derive(Clone)]
+struct MockVersion {
+    published: DateTime<Utc>,
+    listed: bool,
+    script: String,
+}
+
+#[derive(Clone, Default)]
+struct Feed {
+    base: String,
+    /// The API key each listing request carried.
+    keys_seen: Arc<Mutex<Vec<Option<String>>>>,
+    versions: Arc<Mutex<Vec<(String, MockVersion)>>>,
+    /// Search terms received.
+    searches: Arc<Mutex<Vec<String>>>,
+}
+
+fn script_for(base: &str) -> String {
+    let sum = hex::encode(sha2::Sha256::digest(INSTALLER));
+    format!(
+        "$ErrorActionPreference = 'Stop'\n$packageArgs = @{{\n  packageName = $env:ChocolateyPackageName\n  fileType = 'exe'\n  url64bit = '{base}/files/app-setup.exe'\n  checksum64 = '{sum}'\n  checksumType64 = 'sha256'\n  silentArgs = '/S'\n  softwareName = 'Test App'\n}}\nInstall-ChocolateyPackage @packageArgs\n"
+    )
+}
+
+fn nupkg(version: &str, script: &str) -> Vec<u8> {
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        // A fixed timestamp, so the same version always has the same bytes (and PackageHash).
+        let o =
+            zip::write::SimpleFileOptions::default().last_modified_time(zip::DateTime::default());
+        z.start_file("testapp.nuspec", o).unwrap();
+        write!(z, r#"<?xml version="1.0"?><package><metadata><id>testapp</id><version>{version}</version><title>Test App</title><authors>Vendor</authors><summary>A test app</summary><icon>images\icon.png</icon></metadata></package>"#).unwrap();
+        z.start_file("images/icon.png", o).unwrap();
+        z.write_all(ICON).unwrap();
+        z.start_file("tools/chocolateyInstall.ps1", o).unwrap();
+        z.write_all(script.as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+    buf.into_inner()
+}
+
+async fn find_by_id(
+    State(f): State<Feed>,
+    headers: axum::http::HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    f.keys_seen.lock().unwrap().push(
+        headers
+            .get("x-nuget-apikey")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string),
+    );
+    assert_eq!(q.get("id").map(String::as_str), Some("'testapp'"));
+    let entries: String = f
+        .versions
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(v, m)| {
+            let published = if m.listed { m.published.format("%Y-%m-%dT%H:%M:%S").to_string() } else { "1900-01-01T00:00:00".into() };
+            let hash = {
+                use base64::Engine;
+                use sha2::Digest;
+                base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(nupkg(v, &m.script)))
+            };
+            format!(
+                r#"<entry><title type="text">testapp</title><content type="application/zip" src="{base}/api/v2/package/testapp/{v}"/><m:properties><d:Id>testapp</d:Id><d:Version>{v}</d:Version><d:Title>Test App</d:Title><d:IsPrerelease m:type="Edm.Boolean">false</d:IsPrerelease><d:Published m:type="Edm.DateTime">{published}</d:Published><d:PackageStatus>Approved</d:PackageStatus><d:PackageHash>{hash}</d:PackageHash><d:PackageHashAlgorithm>SHA512</d:PackageHashAlgorithm></m:properties></entry>"#,
+                base = f.base
+            )
+        })
+        .collect();
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:d="http://schemas.microsoft.com/ado/2007/08/dataservices" xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata">{entries}</feed>"#
+    );
+    ([(header::CONTENT_TYPE, "application/atom+xml")], xml)
+}
+
+/// NuGet v2 search: two packages for any term (an installer and a portable build).
+async fn search(
+    State(f): State<Feed>,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    f.searches
+        .lock()
+        .unwrap()
+        .push(q.get("searchTerm").cloned().unwrap_or_default());
+    let entry = |id: &str, title: &str| {
+        format!(
+            r#"<entry><title type="text">{id}</title><author><name>Test Vendor</name></author><content type="application/zip" src="{base}/api/v2/package/{id}/1.2.0"/><m:properties><d:Id>{id}</d:Id><d:Version>1.2.0</d:Version><d:Title>{title}</d:Title><d:IsPrerelease m:type="Edm.Boolean">false</d:IsPrerelease><d:Published m:type="Edm.DateTime">2026-11-01T00:00:00</d:Published></m:properties></entry>"#,
+            base = f.base
+        )
+    };
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:d="http://schemas.microsoft.com/ado/2007/08/dataservices" xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata">{}{}</feed>"#,
+        entry("testapp.portable", "Test App (Portable)"),
+        entry("testapp", "Test App")
+    );
+    ([(header::CONTENT_TYPE, "application/atom+xml")], xml)
+}
+
+async fn package(
+    State(f): State<Feed>,
+    Path((_id, v)): Path<(String, String)>,
+) -> impl IntoResponse {
+    let script = f
+        .versions
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(x, _)| *x == v)
+        .map(|(_, m)| m.script.clone());
+    match script {
+        Some(s) => (StatusCode::OK, nupkg(&v, &s)).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn start_feed() -> Feed {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let feed = Feed {
+        base,
+        ..Default::default()
+    };
+    let app = Router::new()
+        .route("/api/v2/FindPackagesById()", get(find_by_id))
+        .route("/api/v2/Search()", get(search))
+        .route("/api/v2/package/{id}/{version}", get(package))
+        .route("/files/app-setup.exe", get(|| async { INSTALLER.to_vec() }))
+        .with_state(feed.clone());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    feed
+}
+
+impl Feed {
+    fn add(&self, v: &str, published: DateTime<Utc>) {
+        let script = script_for(&self.base);
+        self.versions.lock().unwrap().push((
+            v.into(),
+            MockVersion {
+                published,
+                listed: true,
+                script,
+            },
+        ));
+    }
+    fn set_script(&self, v: &str, script: &str) {
+        for (x, m) in self.versions.lock().unwrap().iter_mut() {
+            if x == v {
+                m.script = script.into();
+            }
+        }
+    }
+    fn unlist(&self, v: &str) {
+        for (x, m) in self.versions.lock().unwrap().iter_mut() {
+            if x == v {
+                m.listed = false;
+            }
+        }
+    }
+}
+
+// ---------- the admin API ----------
+
+async fn admin(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {ADMIN}"));
+    let req = match body {
+        Some(b) => req
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(b.to_string()))
+            .unwrap(),
+        None => {
+            req = req.header(header::CONTENT_LENGTH, "0");
+            req.body(Body::empty()).unwrap()
+        }
+    };
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let s = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    (s, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+async fn signing_ready(app: &Router) {
+    let root = SigningKey::from_bytes(&[7; 32]);
+    let pk = mdm_core::envelope::b64(root.verifying_key().as_bytes());
+    let (s, v) = admin(
+        app,
+        Method::POST,
+        "/api/v1/key-manifests/trust-roots",
+        Some(json!({"public_key": pk})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let root_kid = v["kid"].as_str().unwrap().to_string();
+    let mut kids = vec![];
+    for role in ["policy", "command"] {
+        let (s, v) = admin(
+            app,
+            Method::POST,
+            "/api/v1/keys",
+            Some(json!({"role": role})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        kids.push(v["kid"].as_str().unwrap().to_string());
+    }
+    let (_, draft) = admin(app, Method::GET, "/api/v1/key-manifests/draft", None).await;
+    let m: KeyManifest = serde_json::from_value(draft).unwrap();
+    let env = Envelope::sign(PayloadType::KeyManifest, &root_kid, &root, &m).unwrap();
+    let (s, v) = admin(
+        app,
+        Method::POST,
+        "/api/v1/key-manifests",
+        Some(json!({"envelope": env})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    for kid in kids {
+        let (s, v) = admin(
+            app,
+            Method::POST,
+            &format!("/api/v1/keys/{kid}/activate"),
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+}
+
+/// The app setting in the policy version a group is assigned.
+async fn group_app(app: &Router, group: &str, policy: &str) -> (i64, Value) {
+    let (s, v) = admin(
+        app,
+        Method::GET,
+        &format!("/api/v1/device-groups/{group}/policies"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let a = v["assignments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["policy_id"] == policy)
+        .unwrap()
+        .clone();
+    let ver = a["version"].as_i64().unwrap();
+    let (_, pv) = admin(
+        app,
+        Method::GET,
+        &format!("/api/v1/policies/{policy}/versions/{ver}"),
+        None,
+    )
+    .await;
+    let p: PolicyVersion = serde_json::from_value(pv["policy"].clone()).unwrap();
+    let s = p
+        .settings
+        .iter()
+        .find(|s| s.setting_type == "desktop.applications@1")
+        .unwrap();
+    (ver, s.value.clone())
+}
+
+async fn version_status(app: &Router, source: &str, v: &str) -> Value {
+    let (_, d) = admin(
+        app,
+        Method::GET,
+        &format!("/api/v1/app-updates/sources/{source}"),
+        None,
+    )
+    .await;
+    d["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["version"] == v)
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn feed_quarantine_approval_and_rollout(pool: PgPool) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let kek = Kek::parse(&Kek::generate_spec("kek-1")).unwrap();
+    // Feed-credential keys: mdm-api seals to feed-1's public half; staging already holds a newer
+    // feed-2 in front and re-seals on its first poll (rotation).
+    let (k1, k2) = ([1u8; 32], [2u8; 32]);
+    let pub1 = mdm_core::envelope::b64(&mdm_core::vault::public_key_of(&k1));
+    let content = std::env::temp_dir().join(format!("mdm-staging-test-{}", uuid::Uuid::now_v7()));
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(kek.clone())
+        .with_content(mdm_content::ContentStore::new(&content))
+        .with_feed_seal_key(&format!("feed-1:{pub1}"))
+        .unwrap();
+    let app = mdm_api::router(state.clone());
+    signing_ready(&app).await;
+    let staging = mdm_staging::Staging {
+        // As the restricted role mdm-staging --db-grants sets up.
+        pool: common::staging_role_pool(&pool).await,
+        tenant_id: DEFAULT_TENANT_ID,
+        store: mdm_content::ContentStore::new(&content),
+        feed_keys: vec![("feed-2".into(), k2), ("feed-1".into(), k1)],
+        egress: Default::default(),
+        max_bytes: 10 << 20,
+    };
+    // The restricted role can't read keys or change devices, policies or the schema.
+    for sql in [
+        "SELECT count(*) FROM signing_keys",
+        "UPDATE devices SET hostname = hostname",
+        "DELETE FROM audit_log",
+        "CREATE TABLE staging_was_here (x int)",
+    ] {
+        let e = sqlx::query(sql).execute(&staging.pool).await.unwrap_err();
+        assert!(e.to_string().contains("permission denied"), "{sql}: {e}");
+    }
+    let feed = start_feed().await;
+    let t0 = Utc::now();
+    feed.add("0.9.0", t0 - Duration::days(60));
+    feed.add("1.0.0", t0 - Duration::days(30));
+
+    // Feed with a credential (sealed, never returned) and a tracked app, automatic approval.
+    let (s, f) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-feeds",
+        Some(json!({
+        "name": "Chocolatey mirror", "kind": "nuget_v2", "url": format!("{}/api/v2/", feed.base),
+        "credential": "feed-api-key-1"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{f}");
+    assert_eq!(f["has_credential"], true);
+    assert!(f.get("credential_enc").is_none());
+    let (s, bad) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-feeds",
+        Some(json!({"name": "x", "kind": "nuget_v2", "url": "http://example.com/"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}");
+    let (s, src) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-updates/sources",
+        Some(json!({
+        "feed_id": f["id"], "package_id": "testapp", "name": "Test App", "approval": "automatic",
+        "quarantine_days": 2, "min_watch_hours": 24})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{src}");
+    let sid = src["id"].as_str().unwrap().to_string();
+    let app_id = src["app_id"].as_str().unwrap().to_string();
+
+    // Baseline round: only the newest version, already past its quarantine.
+    let sum = staging.poll_due(t0).await.unwrap();
+    assert_eq!(
+        (sum.sources, sum.new_versions, sum.converted, sum.errors),
+        (1, 1, 1, 0)
+    );
+    let v1 = version_status(&app, &sid, "1.0.0").await;
+    assert_eq!(v1["status"], "quarantined");
+    assert_eq!(v1["baseline"], true);
+    assert_eq!(v1["review"], json!([]), "{v1}");
+    assert!(version_status(&app, &sid, "0.9.0").await.is_null());
+    // The credential reached the feed, and was re-sealed to the newest feed key.
+    assert_eq!(
+        feed.keys_seen
+            .lock()
+            .unwrap()
+            .last()
+            .cloned()
+            .flatten()
+            .as_deref(),
+        Some("feed-api-key-1")
+    );
+    let stored: String = sqlx::query_scalar("SELECT credential_enc FROM app_feeds")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(stored.contains("\"kid\":\"feed-2\""), "{stored}");
+    assert!(!stored.contains("feed-api-key-1"));
+    // A new credential keeps the old one as a fallback until the feed has accepted the new one;
+    // then the old one is forgotten (and audited).
+    let fid = f["id"].as_str().unwrap();
+    let (s, _) = admin(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/app-feeds/{fid}"),
+        Some(json!({"credential": "feed-api-key-2"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let prev = || async {
+        sqlx::query_scalar::<_, Option<String>>("SELECT credential_prev_enc FROM app_feeds")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    assert!(prev().await.is_some());
+    let src_row = mdm_db::app_updates::source(&pool, DEFAULT_TENANT_ID, sid.parse().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    staging.poll_source(&src_row, t0).await.unwrap();
+    assert_eq!(
+        feed.keys_seen
+            .lock()
+            .unwrap()
+            .last()
+            .cloned()
+            .flatten()
+            .as_deref(),
+        Some("feed-api-key-2")
+    );
+    assert!(prev().await.is_none(), "previous credential retired");
+    // Even the baseline is watched for a day before it is ready.
+    let e = mdm_api::app_updates::run_engine(&state, t0).await.unwrap();
+    assert_eq!((e.ready, e.approved, e.rolled_out), (0, 0, 0));
+    let e = mdm_api::app_updates::run_engine(&state, t0 + Duration::hours(25))
+        .await
+        .unwrap();
+    assert_eq!((e.ready, e.approved, e.rolled_out), (1, 1, 0));
+    let v1 = version_status(&app, &sid, "1.0.0").await;
+    assert_eq!(v1["status"], "approved");
+    assert_eq!(v1["approved_by"], "system:app-updates");
+    let setting1 = v1["setting"].clone();
+    assert_eq!(setting1["format"], "exe");
+    assert_eq!(setting1["display_name"], "Test App");
+    assert_eq!(setting1["install_args"], json!(["/S"]));
+    assert_eq!(setting1["version"], "1.0.0");
+    assert_eq!(setting1["mdm"]["app_id"], app_id.as_str());
+
+    // A policy with the app, on two groups: Pilot rolls out automatically, Office by hand.
+    let (_, pilot) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Pilot"})),
+    )
+    .await;
+    let (_, office) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Office"})),
+    )
+    .await;
+    let (pilot, office) = (
+        pilot["id"].as_str().unwrap().to_string(),
+        office["id"].as_str().unwrap().to_string(),
+    );
+    let (s, p) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Apps"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{p}");
+    let pid = p["id"].as_str().unwrap().to_string();
+    let mut value = setting1.clone();
+    value["name"] = json!("Test App (company)");
+    value["install_args"] = json!(["/S", "/NoDesktopIcon"]); // the admin's own switch
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({"settings": [
+            {"type": "desktop.applications@1", "id": "testapp", "value": value},
+            {"type": "desktop.screen_lock@1", "value": {"idle_lock_secs": 300}}
+        ]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    for g in [&pilot, &office] {
+        let (s, v) = admin(
+            &app,
+            Method::PUT,
+            &format!("/api/v1/device-groups/{g}/policies"),
+            Some(json!({"assignments": [{"policy_id": pid, "version": 1}]})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+    let (s, r) = admin(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/app-updates/sources/{sid}/rules/{office}"),
+        Some(json!({"rollout": "manual"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+
+    // 1.1.0 appears: quarantined for 2 days from its publish time.
+    let t1 = t0 + Duration::hours(7);
+    feed.add("1.1.0", t1 - Duration::hours(1));
+    let sum = staging.poll_due(t1).await.unwrap();
+    assert_eq!((sum.new_versions, sum.converted), (1, 1));
+    let e = mdm_api::app_updates::run_engine(&state, t1 + Duration::days(1))
+        .await
+        .unwrap();
+    assert_eq!((e.ready, e.approved, e.rolled_out), (0, 0, 0));
+    assert_eq!(
+        version_status(&app, &sid, "1.1.0").await["status"],
+        "quarantined"
+    );
+
+    // After the quarantine: approved and rolled out to Pilot only.
+    let t2 = t1 + Duration::days(2);
+    let e = mdm_api::app_updates::run_engine(&state, t2).await.unwrap();
+    assert_eq!((e.ready, e.approved, e.rolled_out), (1, 1, 1), "{e:?}");
+    let (pv, pilot_app) = group_app(&app, &pilot, &pid).await;
+    assert_eq!(pv, 2);
+    assert_eq!(pilot_app["version"], "1.1.0");
+    assert_eq!(pilot_app["name"], "Test App (company)");
+    assert_eq!(pilot_app["install_args"], json!(["/S", "/NoDesktopIcon"]));
+    assert_ne!(pilot_app["mdm"]["sha256"], Value::Null);
+    let (ov, office_app) = group_app(&app, &office, &pid).await;
+    assert_eq!((ov, office_app["version"].as_str()), (1, Some("1.0.0")));
+    let (_, d) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/app-updates/sources/{sid}"),
+        None,
+    )
+    .await;
+    let og = d["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["group_id"] == office.as_str())
+        .unwrap();
+    assert_eq!(og["update_available"], true, "{og}");
+    assert_eq!(og["current_version"], "1.0.0");
+    assert_eq!(og["target_version"], "1.1.0");
+    // Nothing more moves on its own.
+    let e = mdm_api::app_updates::run_engine(&state, t2).await.unwrap();
+    let (_, d) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/app-updates/sources/{sid}"),
+        None,
+    )
+    .await;
+    assert_eq!(e.rolled_out, 0, "{}", d["rollouts"]);
+
+    // Office by hand: same signed policy version as Pilot.
+    let (s, m) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/app-updates/sources/{sid}/rollout"),
+        Some(json!({"group_ids": [office]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{m}");
+    assert_eq!(m["moved"][0]["policy_version"], 2);
+    assert_eq!(group_app(&app, &office, &pid).await.0, 2);
+
+    // 1.2.0 is pulled while in quarantine: withdrawn, never approved.
+    let t3 = t2 + Duration::hours(7);
+    feed.add("1.2.0", t3);
+    staging.poll_due(t3).await.unwrap();
+    let t4 = t3 + Duration::hours(7);
+    feed.unlist("1.2.0");
+    staging.poll_due(t4).await.unwrap();
+    let e = mdm_api::app_updates::run_engine(&state, t4 + Duration::days(5))
+        .await
+        .unwrap();
+    assert_eq!((e.withdrawn, e.approved), (1, 0), "{e:?}");
+    assert_eq!(
+        version_status(&app, &sid, "1.2.0").await["status"],
+        "withdrawn"
+    );
+
+    // 1.3.0's script does something the converter doesn't: needs review, manual approval only.
+    let t5 = t4 + Duration::hours(7);
+    feed.add("1.3.0", t5 - Duration::days(10));
+    feed.set_script(
+        "1.3.0",
+        "Install-ChocolateyZipPackage 'testapp' 'https://x/a.zip' $toolsDir",
+    );
+    staging.poll_due(t5).await.unwrap();
+    let e = mdm_api::app_updates::run_engine(&state, t5 + Duration::days(3))
+        .await
+        .unwrap();
+    assert_eq!(e.needs_review, 1, "{e:?}");
+    let v13 = version_status(&app, &sid, "1.3.0").await;
+    assert_eq!(v13["status"], "needs_review");
+    let notes = v13["review"].to_string();
+    assert!(notes.contains("no Install-ChocolateyPackage"), "{notes}");
+    assert!(
+        notes.contains("install script changed since approved version 1.1.0"),
+        "{notes}"
+    );
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/app-updates/sources/{sid}/versions/1.3.0/approve"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/app-updates/sources/{sid}/versions/1.3.0/reject"),
+        Some(json!({"reason": "zip package"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    // The approved 1.1.0 is pulled upstream: rollout halts; groups stay where they are.
+    let t6 = t5 + Duration::hours(7);
+    feed.unlist("1.1.0");
+    staging.poll_due(t6).await.unwrap();
+    let e = mdm_api::app_updates::run_engine(&state, t6).await.unwrap();
+    assert_eq!(e.halted, 1, "{e:?}");
+    let (_, d) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/app-updates/sources/{sid}"),
+        None,
+    )
+    .await;
+    assert!(d["source"]["halted_reason"]
+        .as_str()
+        .unwrap()
+        .contains("1.1.0"));
+    // Roll back by hand to 1.0.0: switches the admin set are kept.
+    let (s, m) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/app-updates/sources/{sid}/rollout"),
+        Some(json!({"group_ids": [pilot, office], "version": "1.0.0"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{m}");
+    let (pv, back) = group_app(&app, &pilot, &pid).await;
+    assert_eq!((pv, back["version"].as_str()), (3, Some("1.0.0")));
+    assert_eq!(back["install_args"], json!(["/S", "/NoDesktopIcon"]));
+    assert_eq!(back["mdm"]["sha256"], setting1["mdm"]["sha256"]);
+
+    // An App manager can approve versions, but not change feeds or approval rules, nor move
+    // groups (that needs policy.publish and group.assign).
+    let (s, t) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/api-tokens",
+        Some(json!({"name": "apps", "role": "app_manager", "ttl_days": 1})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{t}");
+    let am = t["token"].as_str().unwrap().to_string();
+    let as_am = |method: Method, uri: String, body: Option<Value>| {
+        let app = app.clone();
+        let am = am.clone();
+        async move {
+            let req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(header::AUTHORIZATION, format!("Bearer {am}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.unwrap_or(json!({})).to_string()))
+                .unwrap();
+            app.oneshot(req).await.unwrap().status()
+        }
+    };
+    let fid = f["id"].as_str().unwrap();
+    assert_eq!(
+        as_am(
+            Method::PATCH,
+            format!("/api/v1/app-feeds/{fid}"),
+            Some(json!({"url": "https://evil.example/api/v2/"}))
+        )
+        .await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        as_am(
+            Method::PATCH,
+            format!("/api/v1/app-updates/sources/{sid}"),
+            Some(json!({"approval": "automatic", "quarantine_days": 0}))
+        )
+        .await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        as_am(
+            Method::POST,
+            format!("/api/v1/app-updates/sources/{sid}/rollout"),
+            Some(json!({"group_ids": [pilot]}))
+        )
+        .await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        as_am(
+            Method::PUT,
+            format!("/api/v1/app-updates/sources/{sid}/rules/{office}"),
+            Some(json!({"rollout": "automatic"}))
+        )
+        .await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        as_am(
+            Method::GET,
+            format!("/api/v1/app-updates/sources/{sid}"),
+            None
+        )
+        .await,
+        StatusCode::OK
+    );
+
+    // An Admin token scoped to Office can't set a rule (a pin moves the group too) or roll out
+    // for Pilot, nor approve versions for everyone.
+    let (s, t) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/api-tokens",
+        Some(json!({"name": "office admin", "role": "admin", "ttl_days": 1, "device_group_ids": [office]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{t}");
+    let scoped = t["token"].as_str().unwrap().to_string();
+    let as_scoped = |method: Method, uri: String, body: Value| {
+        let app = app.clone();
+        let tok = scoped.clone();
+        async move {
+            let req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(header::AUTHORIZATION, format!("Bearer {tok}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            app.oneshot(req).await.unwrap().status()
+        }
+    };
+    assert_eq!(
+        as_scoped(
+            Method::PUT,
+            format!("/api/v1/app-updates/sources/{sid}/rules/{pilot}"),
+            json!({"rollout": "automatic", "pinned_version": "1.0.0"})
+        )
+        .await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        as_scoped(
+            Method::POST,
+            format!("/api/v1/app-updates/sources/{sid}/rollout"),
+            json!({"group_ids": [pilot]})
+        )
+        .await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        as_scoped(
+            Method::POST,
+            format!("/api/v1/app-updates/sources/{sid}/versions/1.3.0/approve"),
+            json!({"reason": "x"})
+        )
+        .await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        as_scoped(
+            Method::PUT,
+            format!("/api/v1/app-updates/sources/{sid}/rules/{office}"),
+            json!({"rollout": "manual"})
+        )
+        .await,
+        StatusCode::OK
+    );
+
+    // Lookalike hosts aren't lab feeds; credentials in URLs are refused.
+    for url in [
+        "http://localhost.evil.example/api/v2/",
+        "http://127.0.0.1.nip.io/api/v2/",
+        "https://u:p@feed.example/api/v2/",
+    ] {
+        let (s, v) = admin(
+            &app,
+            Method::PATCH,
+            &format!("/api/v1/app-feeds/{fid}"),
+            Some(json!({"url": url})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{url}: {v}");
+    }
+
+    // The feed moves to another address: its credential is dropped, its apps halt and the
+    // versions still waiting are withdrawn.
+    let t7 = t6 + Duration::hours(7);
+    feed.add("1.4.0", t7 - Duration::days(9));
+    staging.poll_due(t7).await.unwrap();
+    assert_eq!(
+        version_status(&app, &sid, "1.4.0").await["status"],
+        "quarantined"
+    );
+    // Nor approve a version early (or one that needs review): that skips the quarantine.
+    assert_eq!(
+        as_am(
+            Method::POST,
+            format!("/api/v1/app-updates/sources/{sid}/versions/1.4.0/approve"),
+            Some(json!({"reason": "trust me"}))
+        )
+        .await,
+        StatusCode::FORBIDDEN
+    );
+    let (s, _) = admin(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/app-updates/sources/{sid}"),
+        Some(json!({"resume": true})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let other = feed.base.replace("127.0.0.1", "localhost");
+    let (s, moved) = admin(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/app-feeds/{fid}"),
+        Some(json!({"url": format!("{other}/api/v2/")})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{moved}");
+    assert_eq!(moved["has_credential"], false);
+    let v14 = version_status(&app, &sid, "1.4.0").await;
+    assert_eq!(v14["status"], "withdrawn", "{v14}");
+    let (_, d) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/app-updates/sources/{sid}"),
+        None,
+    )
+    .await;
+    assert!(d["source"]["halted_reason"]
+        .as_str()
+        .unwrap()
+        .contains("address changed"));
+    assert_eq!(d["source"]["baseline_done"], false);
+    // The next poll goes out without the old credential.
+    let before = feed.keys_seen.lock().unwrap().len();
+    staging.poll_due(t7 + Duration::hours(7)).await.unwrap();
+    let seen = feed.keys_seen.lock().unwrap().clone();
+    assert!(seen.len() > before);
+    assert!(seen[before..].iter().all(Option::is_none), "{seen:?}");
+
+    // The audit log has the automatic decisions with their rule.
+    let (_, audit) = admin(&app, Method::GET, "/api/v1/audit?limit=200", None).await;
+    let actions: Vec<String> = audit
+        .as_array()
+        .or(audit["items"].as_array())
+        .unwrap()
+        .iter()
+        .filter_map(|a| {
+            Some(format!(
+                "{} {}",
+                a["actor"].as_str()?,
+                a["action"].as_str()?
+            ))
+        })
+        .collect();
+    for want in [
+        "system:app-updates app_update.approve",
+        "system:app-updates app_update.rollout",
+        "system:app-updates app_update.withdrawn",
+        "system:app-updates app_update.halted",
+        "system:staging content.upload",
+        "system:staging app_update.seen",
+        "system:staging app_update.converted",
+        "system:staging app_update.listing_changed",
+        "system:staging app_feed.credential_resealed",
+    ] {
+        assert!(
+            actions.iter().any(|a| a == want),
+            "missing {want}: {actions:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(content);
+}
+
+/// The console's version list (filters, paging) and automatic approval based on past approvals
+/// (PLAN.md, "App and update management in the console").
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn version_list_and_approval_from_history(pool: PgPool) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let kek = Kek::parse(&Kek::generate_spec("kek-1")).unwrap();
+    let content = std::env::temp_dir().join(format!("mdm-staging-test-{}", uuid::Uuid::now_v7()));
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(kek)
+        .with_content(mdm_content::ContentStore::new(&content));
+    let app = mdm_api::router(state.clone());
+    signing_ready(&app).await;
+    let staging = mdm_staging::Staging {
+        pool: pool.clone(),
+        tenant_id: DEFAULT_TENANT_ID,
+        store: mdm_content::ContentStore::new(&content),
+        feed_keys: vec![],
+        max_bytes: 10 << 20,
+        egress: Default::default(),
+    };
+    let feed = start_feed().await;
+    let t0 = Utc::now();
+    feed.add("1.0.0", t0 - Duration::days(30));
+    let (_, f) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-feeds",
+        Some(json!({"name": "lab", "kind": "nuget_v2", "url": format!("{}/api/v2/", feed.base)})),
+    )
+    .await;
+    let (s, src) = admin(&app, Method::POST, "/api/v1/app-updates/sources", Some(json!({
+        "feed_id": f["id"], "package_id": "testapp", "name": "Test App", "approval": "after_history",
+        "history_min_approvals": 2, "quarantine_days": 0, "min_watch_hours": 0}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{src}");
+    assert_eq!(src["history_min_approvals"], 2);
+    let sid = src["id"].as_str().unwrap().to_string();
+    let engine = |t| {
+        let st = state.clone();
+        async move { mdm_api::app_updates::run_engine(&st, t).await.unwrap() }
+    };
+
+    // No history yet: ready, but waits for a person.
+    let mut t = t0;
+    staging.poll_due(t).await.unwrap();
+    assert_eq!(engine(t).await.approved, 0);
+    assert_eq!(version_status(&app, &sid, "1.0.0").await["status"], "ready");
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-updates/versions/decide",
+        Some(json!({
+        "decision": "approve", "items": [{"source_id": sid, "version": "1.0.0"}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    // One person approval of two: 1.1.0 still waits; approved by hand.
+    t += Duration::hours(7);
+    feed.add("1.1.0", t - Duration::hours(1));
+    staging.poll_due(t).await.unwrap();
+    assert_eq!(engine(t).await.approved, 0);
+    admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/app-updates/sources/{sid}/versions/1.1.0/approve"),
+        None,
+    )
+    .await;
+    // Two: 1.2.0 is approved by the rule, which says why.
+    t += Duration::hours(7);
+    feed.add("1.2.0", t - Duration::hours(1));
+    staging.poll_due(t).await.unwrap();
+    assert_eq!(engine(t).await.approved, 1);
+    let v12 = version_status(&app, &sid, "1.2.0").await;
+    assert_eq!(v12["status"], "approved");
+    assert!(
+        v12["approval_rule"]
+            .as_str()
+            .unwrap()
+            .contains("2 earlier versions approved by a person"),
+        "{v12}"
+    );
+    // A version pulled upstream breaks the streak: 1.4.0 waits again.
+    t += Duration::hours(7);
+    feed.add("1.3.0", t - Duration::hours(1));
+    staging.poll_due(t).await.unwrap();
+    feed.unlist("1.3.0");
+    t += Duration::hours(7);
+    staging.poll_due(t).await.unwrap();
+    let e = engine(t).await;
+    assert_eq!((e.withdrawn, e.approved), (1, 0), "{e:?}");
+    t += Duration::hours(7);
+    feed.add("1.4.0", t - Duration::hours(1));
+    staging.poll_due(t).await.unwrap();
+    assert_eq!(engine(t).await.approved, 0);
+    assert_eq!(version_status(&app, &sid, "1.4.0").await["status"], "ready");
+    // The list and its filters.
+    let (_, g) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Pilot"})),
+    )
+    .await;
+    let gid = g["id"].as_str().unwrap();
+    admin(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/app-updates/sources/{sid}/rules/{gid}"),
+        Some(json!({"pinned_version": "1.1.0"})),
+    )
+    .await;
+    let list = |qs: &str| {
+        let app = app.clone();
+        let qs = qs.to_string();
+        async move {
+            let (s, v) = admin(
+                &app,
+                Method::GET,
+                &format!("/api/v1/app-updates/versions?{qs}"),
+                None,
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK, "{qs}: {v}");
+            let versions: Vec<String> = v["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| i["version"].as_str().unwrap().to_string())
+                .collect();
+            (v["total"].as_i64().unwrap(), versions, v)
+        }
+    };
+    assert_eq!(list("status=unapproved").await.1, vec!["1.4.0"]);
+    assert_eq!(list("status=approved").await.0, 3);
+    assert_eq!(list("status=withdrawn").await.1, vec!["1.3.0"]);
+    let (s, v) = admin(&app, Method::POST, "/api/v1/app-updates/versions/decide", Some(json!({
+        "decision": "reject", "reason": "not needed", "items": [{"source_id": sid, "version": "1.4.0"}]}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(list("status=rejected").await.1, vec!["1.4.0"]);
+    assert_eq!(list("status=unapproved").await.0, 0);
+    // All or nothing: one refusal (approving a rejected version) leaves the others alone.
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-updates/versions/decide",
+        Some(json!({
+        "decision": "approve", "reason": "x", "items": [{"source_id": sid, "version": "1.4.0"}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(list("arch=x64").await.0, 5);
+    assert_eq!(list("arch=arm64").await.0, 0);
+    let (n, v, body) = list("pinned=true").await;
+    assert_eq!((n, v), (1, vec!["1.1.0".to_string()]));
+    assert_eq!(body["items"][0]["pinned_by"], json!(["Pilot"]));
+    assert_eq!(list("pinned=false").await.0, 4);
+    assert_eq!(list("q=1.2").await.1, vec!["1.2.0"]);
+    let (n, v, _) = list("sort=name&limit=2&offset=2").await;
+    assert_eq!((n, v.len()), (5, 2));
+    let (s, _) = admin(
+        &app,
+        Method::GET,
+        "/api/v1/app-updates/versions?status=bogus",
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Delivery approvals: optional for everyone through the agent, required for Pilot with a deadline.
+    let item = format!("{sid}/1.2.0");
+    let (s, all) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/update-approvals",
+        Some(json!({
+        "item_kind": "app_version", "item_id": item, "action": "optional", "route": "agent"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{all}");
+    let (s, pilot) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/update-approvals",
+        Some(json!({
+        "item_kind": "app_version", "item_id": item, "group_id": gid, "action": "install",
+        "deadline": "2026-12-15T00:00:00Z", "reason": "pilot first"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{pilot}");
+    let (s, os) = admin(&app, Method::POST, "/api/v1/update-approvals", Some(json!({
+        "item_kind": "os_update", "item_id": "8D1A3E92-6A55-4E1B-9B8C-2E6E1A5C3F01", "action": "install", "route": "wsus"}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{os}");
+    assert_eq!(os["item_id"], "8d1a3e92-6a55-4e1b-9b8c-2e6e1a5c3f01");
+    for bad in [
+        json!({"item_kind": "os_update", "item_id": "KB5001234", "action": "install"}),
+        json!({"item_kind": "app_version", "item_id": item, "action": "optional", "deadline": "2026-12-15T00:00:00Z"}),
+        json!({"item_kind": "app_version", "item_id": item, "action": "install", "route": "usb"}),
+    ] {
+        let (s, v) = admin(&app, Method::POST, "/api/v1/update-approvals", Some(bad)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    }
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/update-approvals",
+        Some(json!({
+        "item_kind": "app_version", "item_id": format!("{sid}/1.4.0"), "action": "install"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    // What a Pilot device gets: its group's row wins; another group sees the all-groups row.
+    let mut conn = pool.acquire().await.unwrap();
+    let pid: uuid::Uuid = gid.parse().unwrap();
+    let eff = mdm_db::update_approvals::active_for_groups(&mut conn, DEFAULT_TENANT_ID, &[pid])
+        .await
+        .unwrap();
+    let app_row = eff.iter().find(|a| a.item_kind == "app_version").unwrap();
+    assert_eq!(
+        (app_row.action.as_str(), app_row.group_id),
+        ("install", Some(pid))
+    );
+    let eff = mdm_db::update_approvals::active_for_groups(
+        &mut conn,
+        DEFAULT_TENANT_ID,
+        &[uuid::Uuid::now_v7()],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        eff.iter()
+            .find(|a| a.item_kind == "app_version")
+            .unwrap()
+            .action,
+        "optional"
+    );
+    // A change replaces the active row; the old one stays as history.
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/update-approvals",
+        Some(json!({
+        "item_kind": "app_version", "item_id": item, "action": "install", "route": "auto"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (_, active) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/update-approvals?item_id={item}"),
+        None,
+    )
+    .await;
+    assert_eq!(active.as_array().unwrap().len(), 2);
+    let (_, hist) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/update-approvals?item_id={item}&include_revoked=true"),
+        None,
+    )
+    .await;
+    assert_eq!(hist.as_array().unwrap().len(), 3);
+    let (s, _) = admin(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/update-approvals/{}", pilot["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert!(sqlx::query("DELETE FROM update_approvals")
+        .execute(&pool)
+        .await
+        .is_err());
+    let _ = std::fs::remove_dir_all(content);
+}
+
+/// Proxy and app-source defaults come from the global settings; the proxy password reaches
+/// staging as its own sealed copy (PLAN.md, "Internet access through a proxy").
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn proxy_and_defaults_from_settings(pool: PgPool) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let kek = Kek::parse(&Kek::generate_spec("kek-1")).unwrap();
+    let k1 = [5u8; 32];
+    let pub1 = mdm_core::envelope::b64(&mdm_core::vault::public_key_of(&k1));
+    let content = std::env::temp_dir().join(format!("mdm-staging-test-{}", uuid::Uuid::now_v7()));
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(kek)
+        .with_content(mdm_content::ContentStore::new(&content))
+        .with_feed_seal_key(&format!("feed-1:{pub1}"))
+        .unwrap();
+    let app = mdm_api::router(state.clone());
+    let staging = mdm_staging::Staging {
+        pool: pool.clone(),
+        tenant_id: DEFAULT_TENANT_ID,
+        store: mdm_content::ContentStore::new(&content),
+        feed_keys: vec![("feed-1".into(), k1)],
+        max_bytes: 10 << 20,
+        egress: Default::default(),
+    };
+    assert!(staging.current_egress().await.unwrap().proxy.is_none());
+    let (s, v) = admin(
+        &app,
+        Method::PATCH,
+        "/api/v1/settings",
+        Some(json!({"values": {
+        "network.proxy_url": "http://proxy.corp.example:3128",
+        "network.no_proxy": ".corp.example",
+        "network.proxy_username": "staging",
+        "network.proxy_password": "proxy-pass",
+        "updates.quarantine_days": 3,
+        "updates.approval": "after_history"}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let e = staging.current_egress().await.unwrap();
+    let p = e.proxy.unwrap();
+    assert_eq!(p.url, "http://proxy.corp.example:3128");
+    assert_eq!(p.no_proxy.as_deref(), Some(".corp.example"));
+    assert_eq!(
+        p.auth,
+        Some(("staging".to_string(), "proxy-pass".to_string()))
+    );
+    // The staging copy is sealed, not plain; resetting the password drops it.
+    let sealed: String = sqlx::query_scalar("SELECT sealed FROM staging_secrets")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!sealed.contains("proxy-pass"));
+    let (s, _) = admin(
+        &app,
+        Method::PATCH,
+        "/api/v1/settings",
+        Some(json!({"values": {"network.proxy_password": null}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM staging_secrets")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+    // New app sources take the defaults.
+    let (_, f) = admin(&app, Method::POST, "/api/v1/app-feeds", Some(json!({"name": "c", "kind": "nuget_v2", "url": "https://community.chocolatey.org/api/v2/"}))).await;
+    let (s, src) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-updates/sources",
+        Some(json!({"feed_id": f["id"], "package_id": "7zip.install"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{src}");
+    assert_eq!(
+        (
+            src["quarantine_days"].as_i64(),
+            src["approval"].as_str(),
+            src["min_watch_hours"].as_i64()
+        ),
+        (Some(3), Some("after_history"), Some(24))
+    );
+    let _ = std::fs::remove_dir_all(content);
+}
+
+/// Approval rules for Windows updates: by classification after a delay, superseding an approved
+/// update, per group; never over a person's decision.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn windows_update_approval_rules(pool: PgPool) {
+    use mdm_db::approval_rules::UpdateFacts;
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]);
+    let app = mdm_api::router(state.clone());
+    let (_, g) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Pilot"})),
+    )
+    .await;
+    let gid = g["id"].as_str().unwrap().to_string();
+    for r in [
+        json!({"name": "Security after 3 days", "priority": 10, "classifications": ["Security Updates", "Critical Updates"], "delay_days": 3, "deadline_days": 7}),
+        json!({"name": "Replacements of approved updates", "priority": 5, "superseding_only": true}),
+        json!({"name": "Pilot gets everything optional", "group_id": gid, "action": "optional"}),
+    ] {
+        let (s, v) = admin(&app, Method::POST, "/api/v1/approval-rules", Some(r)).await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+    }
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/approval-rules",
+        Some(json!({"name": "bad", "action": "optional", "deadline_days": 3})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let now = Utc::now();
+    let id = |n: u8| format!("00000000-0000-0000-0000-0000000000{n:02x}");
+    let updates = vec![
+        UpdateFacts {
+            update_id: id(1),
+            title: "Cumulative".into(),
+            classification: vec!["Security Updates".into()],
+            published_at: Some(now - Duration::days(5)),
+            ..Default::default()
+        },
+        UpdateFacts {
+            update_id: id(2),
+            title: "Fresh security".into(),
+            classification: vec!["Security Updates".into()],
+            published_at: Some(now - Duration::days(1)),
+            ..Default::default()
+        },
+        UpdateFacts {
+            update_id: id(3),
+            title: "Driver".into(),
+            classification: vec!["Drivers".into()],
+            published_at: Some(now - Duration::days(40)),
+            ..Default::default()
+        },
+        UpdateFacts {
+            update_id: id(4),
+            title: "Replaces 1".into(),
+            classification: vec!["Updates".into()],
+            supersedes: vec![id(1)],
+            published_at: Some(now),
+            ..Default::default()
+        },
+    ];
+    let n = mdm_api::update_approvals::apply_rules(&state, &updates, now)
+        .await
+        .unwrap();
+    // Every group: 1 (security, 5 days old) and 4 (replaces 1); not 2 (too new) or 3 (driver).
+    // Pilot: all four, optional.
+    assert_eq!(n, 6);
+    let (_, all) = admin(
+        &app,
+        Method::GET,
+        "/api/v1/update-approvals?item_kind=os_update",
+        None,
+    )
+    .await;
+    let rows = all.as_array().unwrap();
+    let every: Vec<&str> = rows
+        .iter()
+        .filter(|r| r["group_id"].is_null())
+        .map(|r| r["item_id"].as_str().unwrap())
+        .collect();
+    assert!(
+        every.contains(&id(1).as_str()) && every.contains(&id(4).as_str()) && every.len() == 2,
+        "{every:?}"
+    );
+    let one = rows
+        .iter()
+        .find(|r| r["item_id"] == id(1) && r["group_id"].is_null())
+        .unwrap();
+    assert_eq!(one["approved_by"], "system:app-updates");
+    assert!(one["rule"]
+        .as_str()
+        .unwrap()
+        .contains("Security after 3 days"));
+    assert!(one["deadline"].is_string());
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r["group_id"] == gid.as_str() && r["action"] == "optional")
+            .count(),
+        4
+    );
+    // Nothing twice; a person's revocation stands.
+    assert_eq!(
+        mdm_api::update_approvals::apply_rules(&state, &updates, now)
+            .await
+            .unwrap(),
+        0
+    );
+    let (s, _) = admin(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/update-approvals/{}", one["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(
+        mdm_api::update_approvals::apply_rules(&state, &updates, now)
+            .await
+            .unwrap(),
+        0
+    );
+    // Later, 2 is old enough.
+    assert_eq!(
+        mdm_api::update_approvals::apply_rules(&state, &updates, now + Duration::days(3))
+            .await
+            .unwrap(),
+        1
+    );
+    // App managers can't make standing rules.
+    let (_, t) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/api-tokens",
+        Some(json!({"name": "apps", "role": "app_manager", "ttl_days": 1})),
+    )
+    .await;
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/approval-rules")
+        .header(
+            header::AUTHORIZATION,
+            format!("Bearer {}", t["token"].as_str().unwrap()),
+        )
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"name": "all"}).to_string()))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+}
+
+/// Apps found on devices, linked to a feed package (PLAN.md, "Installed apps linked to feed
+/// packages"): staging searches the feeds for the installed name, an admin links the best match,
+/// which tracks the package, and the link counts devices behind the newest approved version.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn installed_app_linked_to_a_feed_package(pool: PgPool) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let content = std::env::temp_dir().join(format!("mdm-staging-test-{}", uuid::Uuid::now_v7()));
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(Kek::parse(&Kek::generate_spec("kek-1")).unwrap())
+        .with_content(mdm_content::ContentStore::new(&content));
+    let app = mdm_api::router(state.clone());
+    signing_ready(&app).await;
+    let staging = mdm_staging::Staging {
+        pool: pool.clone(),
+        tenant_id: DEFAULT_TENANT_ID,
+        store: mdm_content::ContentStore::new(&content),
+        feed_keys: vec![],
+        max_bytes: 10 << 20,
+        egress: Default::default(),
+    };
+    let feed = start_feed().await;
+    let t0 = Utc::now();
+    feed.add("1.0.0", t0 - Duration::days(30));
+    feed.add("1.2.0", t0 - Duration::days(20));
+    let (_, f) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-feeds",
+        Some(json!({"name": "lab", "kind": "nuget_v2", "url": format!("{}/api/v2/", feed.base)})),
+    )
+    .await;
+
+    // Three PCs report the app (two on 1.0, one on 1.2); one is retired.
+    for (host, ver, status) in [
+        ("pc1", "1.0.0", "active"),
+        ("pc2", "1.0.0", "active"),
+        ("pc3", "1.2.0", "active"),
+        ("old", "0.9", "retired"),
+    ] {
+        let id = uuid::Uuid::now_v7();
+        sqlx::query("INSERT INTO devices (id, tenant_id, platform, status, hostname) VALUES ($1, $2, 'windows', $3, $4)")
+            .bind(id).bind(DEFAULT_TENANT_ID).bind(status).bind(host).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO device_apps (device_id, app_key, name, version, publisher, source, first_seen, last_seen) VALUES ($1, '{TESTAPP-GUID}', 'Test App 1.0 (x64)', $2, 'Test Vendor', 'msi', now(), now())")
+            .bind(id).bind(ver).execute(&pool).await.unwrap();
+    }
+
+    // Search: queued, answered by staging, the installer build ranked above the portable one.
+    let (s, l) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/installed-apps/lookups",
+        Some(json!({"platform": "windows", "app_key": "{TESTAPP-GUID}"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{l}");
+    assert_eq!(
+        (l["status"].as_str(), l["query"].as_str()),
+        (Some("pending"), Some("Test App"))
+    );
+    assert_eq!(staging.run_lookups().await.unwrap(), 1);
+    // The publisher ("Test Vendor") starts like the name, so the name without it is searched too.
+    assert_eq!(
+        feed.searches.lock().unwrap().as_slice(),
+        ["'Test App'", "'App'"]
+    );
+    let (_, l) = admin(
+        &app,
+        Method::GET,
+        &format!(
+            "/api/v1/installed-apps/lookups/{}",
+            l["id"].as_str().unwrap()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(l["status"], "done", "{l}");
+    let pkgs = l["results"]["packages"].as_array().unwrap();
+    assert_eq!(pkgs[0]["id"], "testapp", "{l}");
+    assert!(pkgs[0]["score"].as_u64() > pkgs[1]["score"].as_u64());
+    assert_eq!(pkgs[0]["feed_name"], "lab");
+
+    // Unknown app, nothing to search, and the waiting-search limit.
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/installed-apps/lookups",
+        Some(json!({"platform": "windows", "app_key": "nope"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/installed-apps/lookups",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    for _ in 0..20 {
+        admin(
+            &app,
+            Method::POST,
+            "/api/v1/installed-apps/lookups",
+            Some(json!({"query": "x"})),
+        )
+        .await;
+    }
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/installed-apps/lookups",
+        Some(json!({"query": "x"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
+
+    // Link: tracks the package with the default quarantine, named after the installed app.
+    let (s, v) = admin(&app, Method::POST, "/api/v1/installed-apps/links", Some(json!({
+        "platform": "windows", "app_key": "{TESTAPP-GUID}", "feed_id": f["id"], "package_id": "testapp",
+        "track": {"approval": "automatic", "quarantine_days": 0, "min_watch_hours": 0}}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["tracked_now"], true);
+    assert_eq!(v["source"]["name"], "Test App");
+    let sid = v["source"]["id"].as_str().unwrap().to_string();
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/installed-apps/links",
+        Some(json!({"platform": "windows", "app_key": "{TESTAPP-GUID}", "source_id": sid})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    // Before any approval: no newest version, nothing behind.
+    let (_, links) = admin(&app, Method::GET, "/api/v1/installed-apps/links", None).await;
+    assert_eq!(
+        (links[0]["devices"].as_i64(), links[0]["behind"].clone()),
+        (Some(3), Value::Null),
+        "{links}"
+    );
+    // Staging records 1.2.0 as the baseline; the next version is approved automatically.
+    staging.poll_due(t0).await.unwrap();
+    feed.add("1.3.0", t0 - Duration::hours(2));
+    staging.poll_due(t0 + Duration::hours(7)).await.unwrap();
+    mdm_api::app_updates::run_engine(&state, t0 + Duration::hours(7))
+        .await
+        .unwrap();
+    let (_, links) = admin(&app, Method::GET, "/api/v1/installed-apps/links", None).await;
+    assert_eq!(links[0]["newest_approved"], "1.3.0", "{links}");
+    // Upgrade only where installed: added to a policy as desktop.app_upgrade@1, found on
+    // devices by the installed name, with the newest approved package.
+    let (s, pol) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Keep apps current"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{pol}");
+    let pid = pol["id"].as_str().unwrap().to_string();
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/app-updates/sources/{sid}/add-to-policy"),
+        Some(json!({"policy_id": pid, "mode": "upgrade"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(
+        (v["version"].as_i64(), v["package_version"].as_str()),
+        (Some(1), Some("1.3.0"))
+    );
+    let (_, pv) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/policies/{pid}/versions/1"),
+        None,
+    )
+    .await;
+    let p: PolicyVersion = serde_json::from_value(pv["policy"].clone()).unwrap();
+    let up = p
+        .settings
+        .iter()
+        .find(|s| s.setting_type == "desktop.app_upgrade@1")
+        .unwrap();
+    assert_eq!(
+        up.value["detect"]["display_names"],
+        json!(["Test App"]),
+        "{}",
+        up.value
+    );
+    assert_eq!(up.value["version"], "1.3.0");
+    assert!(up.value.get("action").is_none());
+    assert!(up.value["mdm"]["sha256"].is_string());
+    // Twice is refused; another mode in another policy is fine.
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/app-updates/sources/{sid}/add-to-policy"),
+        Some(json!({"policy_id": pid, "mode": "install"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (_, pol2) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Store"})),
+    )
+    .await;
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/app-updates/sources/{sid}/add-to-policy"),
+        Some(json!({"policy_id": pol2["id"], "mode": "store"})),
+    )
+    .await;
+    assert_eq!(
+        (s, v["type"].as_str()),
+        (StatusCode::CREATED, Some("desktop.store_app@1")),
+        "{v}"
+    );
+    // The package's icon and summary are now the catalog app's (PLAN.md, details).
+    let (_, src) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/app-updates/sources/{sid}"),
+        None,
+    )
+    .await;
+    assert_eq!(src["source"]["description"], "A test app", "{src}");
+    let app_id = src["source"]["app_id"].as_str().unwrap().to_string();
+    let req = Request::builder()
+        .uri(format!("/api/v1/apps/{app_id}/icon"))
+        .header(header::AUTHORIZATION, format!("Bearer {ADMIN}"))
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()[header::CONTENT_TYPE], "image/png");
+    assert_eq!(resp.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(
+        resp.into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .as_ref(),
+        ICON
+    );
+    // An admin's own text stays once syncing is off.
+    let (s, _) = admin(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/app-updates/sources/{sid}"),
+        Some(json!({"sync_details": false})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    sqlx::query("UPDATE apps SET description = 'Our build' WHERE id = $1")
+        .bind(app_id.parse::<uuid::Uuid>().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    feed.add("1.4.0", t0 + Duration::hours(6));
+    staging.poll_due(t0 + Duration::hours(14)).await.unwrap();
+    let (_, src) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/app-updates/sources/{sid}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (
+            src["source"]["description"].as_str(),
+            src["source"]["sync_details"].as_bool()
+        ),
+        (Some("Our build"), Some(false)),
+        "{src}"
+    );
+    assert_eq!(links[0]["behind"], 3);
+    assert_eq!(links[0]["tracked_name"], "Test App");
+
+    // A second entry (e.g. the x86 build) links to the same tracked app; unlinking keeps it.
+    let id = uuid::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO devices (id, tenant_id, platform, hostname) VALUES ($1, $2, 'windows', 'pc4')",
+    )
+    .bind(id)
+    .bind(DEFAULT_TENANT_ID)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO device_apps (device_id, app_key, name, version, first_seen, last_seen) VALUES ($1, 'testapp-x86', 'Test App (x86)', '1.3.0', now(), now())").bind(id).execute(&pool).await.unwrap();
+    let (s, v) = admin(&app, Method::POST, "/api/v1/installed-apps/links", Some(json!({"platform": "windows", "app_key": "testapp-x86", "feed_id": f["id"], "package_id": "TestApp"}))).await;
+    assert_eq!(
+        (s, v["tracked_now"].as_bool()),
+        (StatusCode::CREATED, Some(false)),
+        "{v}"
+    );
+    let (s, _) = admin(
+        &app,
+        Method::DELETE,
+        "/api/v1/installed-apps/links?platform=windows&app_key=testapp-x86",
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (_, links) = admin(&app, Method::GET, "/api/v1/installed-apps/links", None).await;
+    assert_eq!(links.as_array().unwrap().len(), 1);
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action IN ('installed_app.link', 'installed_app.unlink', 'feed_lookup.request')").fetch_one(&pool).await.unwrap();
+    assert!(n >= 4);
+    // Linux-only packages: Android apps can't be linked.
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/installed-apps/links",
+        Some(json!({"platform": "android", "app_key": "com.x", "source_id": sid})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let _ = std::fs::remove_dir_all(content);
+}
+
+/// Bulk import of a pasted package list, and the blocklist that import, tracking and linking all
+/// respect (PLAN.md, "Installed apps linked to feed packages").
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn bulk_import_and_blocklist(pool: PgPool) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]);
+    let app = mdm_api::router(state);
+    let feed = start_feed().await;
+    feed.add("1.0.0", Utc::now() - Duration::days(30));
+    let (_, f) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-feeds",
+        Some(json!({"name": "lab", "kind": "nuget_v2", "url": format!("{}/api/v2/", feed.base)})),
+    )
+    .await;
+    for (pattern, status) in [
+        ("*.portable", StatusCode::CREATED),
+        ("utorrent", StatusCode::CREATED),
+        ("*", StatusCode::BAD_REQUEST),
+        ("bad pattern", StatusCode::BAD_REQUEST),
+    ] {
+        let (s, v) = admin(
+            &app,
+            Method::POST,
+            "/api/v1/app-updates/blocklist",
+            Some(json!({"pattern": pattern, "reason": "not allowed here"})),
+        )
+        .await;
+        assert_eq!(s, status, "{pattern}: {v}");
+    }
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-updates/blocklist",
+        Some(json!({"pattern": "UTORRENT"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    let text = "# our standard apps\ntestapp\n7zip.portable\nuTorrent\ntestapp   # again\n\nnotepadplusplus.install 8.7.1\nbad/id\n";
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-updates/sources/import",
+        Some(json!({"feed_id": f["id"], "text": text, "track": {"approval": "manual"}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let r: Vec<(String, String)> = v["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| {
+            (
+                x["package_id"].as_str().unwrap().to_string(),
+                x["result"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        r,
+        [
+            ("testapp", "added"),
+            ("7zip.portable", "blocked"),
+            ("uTorrent", "blocked"),
+            ("testapp", "exists"),
+            ("notepadplusplus.install", "added"),
+            ("bad/id", "invalid")
+        ]
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+    );
+    assert_eq!(v["added"], 2);
+    assert_eq!(v["results"][1]["pattern"], "*.portable");
+
+    // Tracking one by hand is refused too, and the console sees which search results are blocked.
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-updates/sources",
+        Some(json!({"feed_id": f["id"], "package_id": "foo.portable"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert!(v.to_string().contains("blocklist"), "{v}");
+    let (_, list) = admin(&app, Method::GET, "/api/v1/app-updates/blocklist", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    // Blocking something already tracked says so; removing a block lets it through.
+    let (_, v) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-updates/blocklist",
+        Some(json!({"pattern": "notepad*"})),
+    )
+    .await;
+    assert_eq!(v["already_tracked"], json!(["notepadplusplus.install"]));
+    let id = list[0]["id"].as_str().unwrap();
+    let (s, _) = admin(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/app-updates/blocklist/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-updates/sources",
+        Some(json!({"feed_id": f["id"], "package_id": "foo.portable"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    // Too many lines.
+    let big: String = (0..201).map(|i| format!("pkg{i}\n")).collect();
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-updates/sources/import",
+        Some(json!({"feed_id": f["id"], "text": big})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+/// Pause, resume and roll back a rollout (owner, 30 Nov 2026): rolling back an approved version
+/// moves every group on it to the previous approved one, rejects it and pauses.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn pause_and_roll_back_a_rollout(pool: PgPool) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let content = std::env::temp_dir().join(format!("mdm-staging-test-{}", uuid::Uuid::now_v7()));
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(Kek::parse(&Kek::generate_spec("kek-1")).unwrap())
+        .with_content(mdm_content::ContentStore::new(&content));
+    let app = mdm_api::router(state.clone());
+    signing_ready(&app).await;
+    let staging = mdm_staging::Staging {
+        pool: pool.clone(),
+        tenant_id: DEFAULT_TENANT_ID,
+        store: mdm_content::ContentStore::new(&content),
+        feed_keys: vec![],
+        max_bytes: 10 << 20,
+        egress: Default::default(),
+    };
+    let feed = start_feed().await;
+    let t0 = Utc::now();
+    feed.add("1.0.0", t0 - Duration::days(30));
+    let (_, f) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-feeds",
+        Some(json!({"name": "lab", "kind": "nuget_v2", "url": format!("{}/api/v2/", feed.base)})),
+    )
+    .await;
+    let (_, src) = admin(&app, Method::POST, "/api/v1/app-updates/sources", Some(json!({"feed_id": f["id"], "package_id": "testapp", "approval": "automatic", "quarantine_days": 0, "min_watch_hours": 0}))).await;
+    let sid = src["id"].as_str().unwrap().to_string();
+    staging.poll_due(t0).await.unwrap();
+    mdm_api::app_updates::run_engine(&state, t0).await.unwrap();
+    let setting1 = version_status(&app, &sid, "1.0.0").await["setting"].clone();
+    let (_, g) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Pilot"})),
+    )
+    .await;
+    let gid = g["id"].as_str().unwrap().to_string();
+    let (_, p) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Apps"})),
+    )
+    .await;
+    let pid = p["id"].as_str().unwrap().to_string();
+    admin(&app, Method::POST, &format!("/api/v1/policies/{pid}/versions"), Some(json!({"settings": [{"type": "desktop.applications@1", "id": "testapp", "value": setting1}]}))).await;
+    admin(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 1}]})),
+    )
+    .await;
+
+    // 1.1.0 is approved and rolled out.
+    let t1 = t0 + Duration::hours(7);
+    feed.add("1.1.0", t1 - Duration::hours(1));
+    staging.poll_due(t1).await.unwrap();
+    let e = mdm_api::app_updates::run_engine(&state, t1).await.unwrap();
+    assert_eq!((e.approved, e.rolled_out), (1, 1), "{e:?}");
+    assert_eq!(group_app(&app, &gid, &pid).await.1["version"], "1.1.0");
+
+    // Pause: 1.2.0 waits (not approved, not rolled out) until resumed.
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/app-updates/sources/{sid}/pause"),
+        Some(json!({"reason": "helpdesk calls"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/app-updates/sources/{sid}/pause"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let t2 = t1 + Duration::hours(7);
+    feed.add("1.2.0", t2 - Duration::hours(1));
+    staging.poll_due(t2).await.unwrap();
+    // Paused: neither approved automatically nor rolled out.
+    let e = mdm_api::app_updates::run_engine(&state, t2).await.unwrap();
+    assert_eq!((e.approved, e.rolled_out), (0, 0), "{e:?}");
+    assert_eq!(group_app(&app, &gid, &pid).await.1["version"], "1.1.0");
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/app-updates/sources/{sid}/resume"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let e = mdm_api::app_updates::run_engine(&state, t2).await.unwrap();
+    assert_eq!((e.approved, e.rolled_out), (1, 1), "{e:?}");
+    assert_eq!(group_app(&app, &gid, &pid).await.1["version"], "1.2.0");
+
+    // Roll 1.2.0 back: the group returns to 1.1.0, 1.2.0 is rejected, rollout pauses.
+    let (s, r) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/app-updates/sources/{sid}/versions/1.2.0/rollback"),
+        Some(json!({"reason": "crashes on start"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(
+        (
+            r["to"].as_str(),
+            r["moved"].as_array().unwrap().len(),
+            r["paused"].as_bool()
+        ),
+        (Some("1.1.0"), 1, Some(true)),
+        "{r}"
+    );
+    assert_eq!(group_app(&app, &gid, &pid).await.1["version"], "1.1.0");
+    let v12 = version_status(&app, &sid, "1.2.0").await;
+    assert_eq!(v12["status"], "rejected");
+    assert!(v12["status_reason"]
+        .as_str()
+        .unwrap()
+        .contains("crashes on start"));
+    let (_, d) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/app-updates/sources/{sid}"),
+        None,
+    )
+    .await;
+    assert!(
+        d["source"]["halted_reason"]
+            .as_str()
+            .unwrap()
+            .contains("rolled back"),
+        "{}",
+        d["source"]
+    );
+    // Resumed, the engine stays on 1.1.0 (1.2.0 is rejected) and never moves up to it again.
+    admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/app-updates/sources/{sid}/resume"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        mdm_api::app_updates::run_engine(&state, t2)
+            .await
+            .unwrap()
+            .rolled_out,
+        0
+    );
+    // Only approved versions roll back; nothing older than 1.0.0 leaves groups where they are.
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/app-updates/sources/{sid}/versions/1.2.0/rollback"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action IN ('app_update.pause', 'app_update.resume', 'app_update.rollback')").fetch_one(&pool).await.unwrap();
+    assert_eq!(n, 4);
+    let _ = std::fs::remove_dir_all(content);
+}

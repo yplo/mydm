@@ -1,0 +1,68 @@
+//! Device side of compliance profiles: `POST /device/v1/compliance/results` (PLAN.md,
+//! Compliance configuration; docs/contracts/v1.md §20).
+//!
+//! The agent evaluates its profiles itself and sends the full result per compliance setting.
+//! The server keeps the latest per device and setting, and the per-rule history only when the
+//! results changed. Result rows are device data, not audit entries.
+
+use crate::{AppState, AuthedDevice};
+use axum::{extract::State, Json};
+use mdm_core::compliance::setting::{trim_report, ResultsRequest, ResultsResponse, MAX_RULES};
+use mdm_http::{ApiError, ApiResult};
+use sha2::{Digest, Sha256};
+
+fn bad(m: &str) -> ApiError {
+    ApiError::BadRequest(m.into())
+}
+
+/// Largest body for this endpoint (5000 rules with long values).
+pub const MAX_BODY: usize = 8 << 20;
+
+pub async fn results(
+    State(st): State<AppState>,
+    AuthedDevice(dev): AuthedDevice,
+    Json(mut r): Json<ResultsRequest>,
+) -> ApiResult<Json<ResultsResponse>> {
+    let ok_text = |s: &str, max: usize| {
+        !s.trim().is_empty() && s.chars().count() <= max && !s.chars().any(char::is_control)
+    };
+    if !ok_text(&r.setting_id, 128) {
+        return Err(bad("`setting_id` must be 1-128 characters"));
+    }
+    if !ok_text(&r.report.profile_id, 200) {
+        return Err(bad("`report.profile_id` must be 1-200 characters"));
+    }
+    if r.report.results.len() > MAX_RULES {
+        return Err(bad("at most 5000 rule results"));
+    }
+    if r.report.results.iter().any(|x| !ok_text(&x.rule_id, 300)) {
+        return Err(bad("every `rule_id` must be 1-300 characters"));
+    }
+    if i64::try_from(r.report.profile_version).is_err() {
+        return Err(bad("`report.profile_version` is out of range"));
+    }
+    trim_report(&mut r.report);
+    // The per-rule results without the time, so an unchanged daily run writes no history.
+    let mut h = Sha256::new();
+    h.update(
+        serde_json::to_vec(&(
+            &r.report.profile_id,
+            r.report.profile_version,
+            &r.report.results,
+        ))
+        .map_err(|e| ApiError::Internal(e.into()))?,
+    );
+    let digest = hex::encode(h.finalize());
+    let mut tx = st.pool.begin().await?;
+    mdm_db::compliance::store_report(
+        &mut tx,
+        dev.tenant_id,
+        dev.id,
+        &r.setting_id,
+        &r.report,
+        &digest,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(ResultsResponse { accepted: true }))
+}

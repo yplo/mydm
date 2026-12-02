@@ -1,0 +1,87 @@
+//! PostgreSQL access for the MDM server: migrations and one module per area.
+//!
+//! Queries take `&mut PgConnection` when they must run inside the caller's
+//! transaction, and `&PgPool` for plain reads.
+
+pub mod admin_access;
+pub mod admx;
+pub mod agent_updates;
+pub mod api_tokens;
+pub mod app_control;
+pub mod app_discovery;
+pub mod app_updates;
+pub mod approval_rules;
+pub mod apps;
+pub mod audit;
+pub mod bans;
+pub mod boot;
+pub mod cleanup;
+pub mod commands;
+pub mod compliance;
+pub mod deployments;
+pub mod devices;
+pub mod drivers;
+pub mod end_users;
+pub mod feed_packages;
+pub mod groups;
+pub mod inventory;
+pub mod keys;
+pub mod oidc;
+pub mod os_updates;
+pub mod passwords;
+pub mod pki;
+pub mod policies;
+pub mod preferences;
+pub mod releases;
+pub mod roles;
+pub mod security_tools;
+pub mod settings;
+pub mod tokens;
+pub mod update_approvals;
+pub mod user_signin;
+pub mod users;
+pub mod vault;
+pub mod wsus;
+
+use sqlx::{migrate::Migrator, postgres::PgPoolOptions, PgPool};
+
+/// Versioned migrations under `migrations/`, run when a service starts.
+pub static MIGRATOR: Migrator = sqlx::migrate!();
+
+/// One progress line on standard output for `mdm-supervisor`, which shows it on the status page
+/// (PLAN.md, "First-run setup, recovery and system status in the web admin"):
+/// `MDM-PROGRESS {"step":…,"done":…,"of":…}`. Outside the supervisor it is a harmless log line.
+pub fn report_progress(step: &str, done: u64, of: u64) {
+    println!(
+        "MDM-PROGRESS {}",
+        serde_json::json!({ "step": step, "done": done, "of": of })
+    );
+}
+
+/// Run the pending migrations, reporting how many there are and when they are done.
+pub async fn migrate(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
+    let applied: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success")
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+    let pending = MIGRATOR
+        .iter()
+        .filter(|m| !applied.contains(&m.version))
+        .count() as u64;
+    if pending > 0 {
+        report_progress("Updating the database", 0, pending);
+    }
+    MIGRATOR.run(pool).await?;
+    if pending > 0 {
+        report_progress("Updating the database", pending, pending);
+    }
+    Ok(())
+}
+
+pub async fn connect(url: &str, max_connections: u32) -> sqlx::Result<PgPool> {
+    PgPoolOptions::new()
+        .max_connections(max_connections)
+        .connect(url)
+        .await
+}

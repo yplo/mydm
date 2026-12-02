@@ -1,0 +1,35 @@
+[package]
+name = "mdmctl"
+description = "Admin command line for MyDM: manages the server through the public /api/v1 admin API"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mdmctl"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap = { workspace = true, features = ["env"] }
+reqwest = { workspace = true, features = ["stream"] }
+rustls.workspace = true
+rpassword.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+mdm-keytool.workspace = true
+tokio.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+mdm-api.workspace = true
+mdm-core.workspace = true
+ed25519-dalek.workspace = true
+mdm-db.workspace = true
+mdm-device.workspace = true
+mdm-signer.workspace = true
+sqlx.workspace = true
+uuid.workspace = true

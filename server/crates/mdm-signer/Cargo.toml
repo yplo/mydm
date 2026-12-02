@@ -1,0 +1,20 @@
+[package]
+name = "mdm-signer"
+description = "Online signing (policy and command keys) and the key-encryption key for secrets at rest"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+chacha20poly1305.workspace = true
+chrono.workspace = true
+ed25519-dalek.workspace = true
+mdm-core.workspace = true
+mdm-db.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uuid.workspace = true

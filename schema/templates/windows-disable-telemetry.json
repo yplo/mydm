@@ -1,0 +1,290 @@
+{
+  "template_format": 1,
+  "id": "windows-disable-telemetry",
+  "name": "Turn off telemetry (Windows)",
+  "description": "Sends Microsoft as little diagnostic data as the Windows edition allows (none on Enterprise and Education, required data only on Pro), turns off the telemetry services, the advertising ID and targeted ads, activity history, app-launch tracking, tailored experiences and the website language list, and takes Bing web results, Copilot, search highlights and Microsoft Store app suggestions out of Windows search (search finds only what is on the PC).",
+  "category": "Security",
+  "platforms": [
+    "windows"
+  ],
+  "settings": [
+    {
+      "type": "windows.group_policy@1",
+      "id": "telemetry",
+      "value": {
+        "scope": "machine",
+        "values": [
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\DataCollection",
+            "name": "AllowTelemetry",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\DataCollection",
+            "name": "MaxTelemetryAllowed",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\DataCollection",
+            "name": "DoNotShowFeedbackNotifications",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\DataCollection",
+            "name": "DisableOneSettingsDownloads",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\DataCollection",
+            "name": "LimitDiagnosticLogCollection",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\DataCollection",
+            "name": "LimitDumpCollection",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\DataCollection",
+            "name": "AllowDeviceNameInTelemetry",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\AdvertisingInfo",
+            "name": "DisabledByGroupPolicy",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\System",
+            "name": "EnableActivityFeed",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\System",
+            "name": "PublishUserActivities",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\System",
+            "name": "UploadUserActivities",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+            "name": "DisableCloudOptimizedContent",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+            "name": "DisableSoftLanding",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\AppCompat",
+            "name": "AITEnable",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\AppCompat",
+            "name": "DisableInventory",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\SQMClient\\Windows",
+            "name": "CEIPEnable",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\Windows Error Reporting",
+            "name": "Disabled",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\TabletPC",
+            "name": "PreventHandwritingDataSharing",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\HandwritingErrorReports",
+            "name": "PreventHandwritingErrorReports",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\InputPersonalization",
+            "name": "AllowInputPersonalization",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\Windows Search",
+            "name": "AllowCortana",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\Windows Search",
+            "name": "ConnectedSearchUseWeb",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\Windows Search",
+            "name": "DisableWebSearch",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Edge",
+            "name": "DiagnosticData",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Edge",
+            "name": "PersonalizationReportingEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\Windows Search",
+            "name": "EnableDynamicContentInWSB",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\Windows Search",
+            "name": "AllowCloudSearch",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\Windows Search",
+            "name": "AllowSearchToUseLocation",
+            "type": "dword",
+            "data": 0
+          }
+        ]
+      }
+    },
+    {
+      "type": "windows.group_policy@1",
+      "id": "telemetry-users",
+      "value": {
+        "scope": "users",
+        "values": [
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+            "name": "DisableTailoredExperiencesWithDiagnosticData",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+            "name": "DisableWindowsSpotlightFeatures",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\Explorer",
+            "name": "DisableSearchBoxSuggestions",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+            "name": "Start_TrackProgs",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo",
+            "name": "Enabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Privacy",
+            "name": "TailoredExperiencesWithDiagnosticDataEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Control Panel\\International\\User Profile",
+            "name": "HttpAcceptLanguageOptOut",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Search",
+            "name": "BingSearchEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Search",
+            "name": "CortanaConsent",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings",
+            "name": "IsDynamicSearchBoxEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings",
+            "name": "IsAADCloudSearchEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings",
+            "name": "IsMSACloudSearchEnabled",
+            "type": "dword",
+            "data": 0
+          }
+        ]
+      }
+    },
+    {
+      "type": "windows.registry@1",
+      "id": "telemetry-services",
+      "value": {
+        "values": [
+          {
+            "key": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\DiagTrack",
+            "name": "Start",
+            "type": "dword",
+            "data": 4
+          },
+          {
+            "key": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\dmwappushservice",
+            "name": "Start",
+            "type": "dword",
+            "data": 4
+          }
+        ]
+      }
+    }
+  ]
+}

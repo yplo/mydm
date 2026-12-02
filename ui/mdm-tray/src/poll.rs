@@ -1,0 +1,478 @@
+//! Keeps the status current: asks the agent every few seconds (every second while a round or an
+//! app install runs),
+//! carries out the menu's actions, and says when something worth a notification happened.
+
+use chrono::{DateTime, Utc};
+use mdm_core::app_control::{BlockedItem, BlockedList, UserStyle};
+use mdm_core::local::{AdminAccess, Compliance, Status, StoreState};
+use mdm_ui_core::i18n::{tr, trf};
+use mdm_ui_core::{text, Client};
+use std::collections::BTreeSet;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+pub enum Cmd {
+    SyncNow,
+    /// Ask for temporary admin rights for the signed-in user.
+    AdminRequest {
+        minutes: u32,
+        reason: Option<String>,
+    },
+    /// Withdraw the request or give the rights back.
+    AdminEnd,
+    /// Install an app from the app store (its id).
+    InstallApp(String),
+    /// Set the startup PIN and, on Linux, give the drive's passphrase once (sent to the agent
+    /// service, never kept).
+    SetStartupPin {
+        pin: Option<String>,
+        passphrase: Option<String>,
+    },
+    /// App control: ask for a blocked app to be allowed (its block id, minutes, reason).
+    RequestApproval {
+        block_id: String,
+        minutes: Option<u32>,
+        reason: Option<String>,
+    },
+    Quit,
+}
+
+pub enum Event {
+    /// New status (`None`: the agent isn't reachable).
+    Status(Option<Box<Status>>),
+    /// Windows: open this queued program with the administrator prompt (its request was approved).
+    /// Only the Windows tray reads the program; Linux commands run in the agent.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Launch(Vec<String>),
+    /// Temporary admin rights for this user (`None`: not offered by this agent).
+    Admin(Option<Box<AdminAccess>>),
+    Notify {
+        title: String,
+        body: String,
+        warning: bool,
+    },
+    /// App control: a program was just blocked and the policy wants a dialog box.
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+    BlockDialog(Box<BlockedItem>, Box<BlockedList>),
+}
+
+const EVERY: Duration = Duration::from_secs(5);
+const EVERY_BUSY: Duration = Duration::from_secs(1);
+/// How often the admin rights state is asked for (the agent runs a check each time).
+const ADMIN_EVERY: Duration = Duration::from_secs(30);
+
+/// A sync the user asked for, and what the status looked like then.
+struct Asked {
+    at: Instant,
+    last_sync: Option<DateTime<Utc>>,
+}
+
+pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
+    let mut client: Option<Client> = None;
+    let mut last: Option<Status> = None;
+    let mut first = true;
+    let mut asked: Option<Asked> = None;
+    let mut admin: Option<AdminAccess> = None;
+    let mut admin_at: Option<Instant> = None;
+    let mut installing_asked = false;
+    // App control blocks already shown (ids), so each is announced once.
+    let mut seen_blocks: BTreeSet<String> = BTreeSet::new();
+    loop {
+        let now = fetch(&mut client);
+        blocked_changes(last.as_ref(), now.as_ref(), &mut seen_blocks, first, &emit);
+        let admin_due = admin_at.is_none_or(|t| t.elapsed() >= ADMIN_EVERY)
+            || admin
+                .as_ref()
+                .and_then(|a| a.current.as_ref())
+                .is_some_and(|c| {
+                    c.state == mdm_core::admin_access::GrantState::Requested
+                        && admin_at.is_some_and(|t| t.elapsed() >= EVERY)
+                });
+        if admin_due && now.is_some() {
+            let a = client.as_mut().and_then(|c| c.admin_status().ok());
+            admin_at = Some(Instant::now());
+            if format!("{a:?}") != format!("{admin:?}") {
+                if let Some(n) = a.as_ref() {
+                    if let Some((title, body, warning)) = text::admin_change(admin.as_ref(), n) {
+                        emit(Event::Notify {
+                            title,
+                            body,
+                            warning,
+                        });
+                    }
+                }
+                admin = a;
+                emit(Event::Admin(admin.clone().map(Box::new)));
+            }
+            // A program queued with an approved request: open it once, then tell the service.
+            let queued = admin
+                .as_ref()
+                .and_then(|a| a.current.as_ref())
+                .filter(|c| c.state == mdm_core::admin_access::GrantState::Granted)
+                .and_then(|c| c.command.as_ref())
+                // Programs asked for from the administrator prompt are started by the agent itself.
+                .filter(|q| {
+                    q.launch
+                        && !q.from_prompt()
+                        && q.state == mdm_core::admin_access::CommandRunState::Queued
+                })
+                .map(|q| q.argv.clone());
+            if let (Some(argv), Some(c)) = (queued, client.as_mut()) {
+                if let Ok(a) = c.admin_launched() {
+                    emit(Event::Notify {
+                        title: trf(
+                            "Opening {program} as administrator",
+                            &[("program", &argv[0].rsplit(['\\', '/']).next().unwrap_or(&argv[0]))],
+                        ),
+                        body: tr(
+                            "Your request was approved. Confirm the Windows prompt with your own password.",
+                        ),
+                        warning: false,
+                    });
+                    emit(Event::Launch(argv));
+                    admin = Some(a);
+                    emit(Event::Admin(admin.clone().map(Box::new)));
+                }
+            }
+        }
+        if first || differs(&last, &now) {
+            notify_changes(last.as_ref(), now.as_ref(), &mut asked, &emit);
+            emit(Event::Status(now.clone().map(Box::new)));
+            first = false;
+        }
+        // Every second while a round or an install runs, so progress bars move smoothly.
+        let busy = now
+            .as_ref()
+            .is_some_and(|s| s.syncing || s.apps.iter().any(|a| a.state == StoreState::Installing))
+            || asked.is_some()
+            || std::mem::take(&mut installing_asked);
+        last = now;
+        match cmds.recv_timeout(if busy { EVERY_BUSY } else { EVERY }) {
+            Ok(Cmd::SyncNow) => {
+                let r = client
+                    .as_mut()
+                    .ok_or_else(|| anyhow::anyhow!("{}", tr("the MyDM agent isn't running")))
+                    .and_then(|c| c.sync_now());
+                match r {
+                    Ok(a) if a.started => {
+                        asked = Some(Asked {
+                            at: Instant::now(),
+                            last_sync: last.as_ref().and_then(|s| s.last_sync),
+                        })
+                    }
+                    Ok(a) => emit(Event::Notify {
+                        title: tr("Sync not started"),
+                        body: a.detail.unwrap_or_default(),
+                        warning: false,
+                    }),
+                    Err(e) => {
+                        client = None;
+                        emit(Event::Notify {
+                            title: tr("Sync not started"),
+                            body: format!("{e:#}"),
+                            warning: true,
+                        })
+                    }
+                }
+            }
+            Ok(Cmd::AdminRequest { minutes, reason }) => {
+                let r = client
+                    .as_mut()
+                    .ok_or_else(|| anyhow::anyhow!("{}", tr("the MyDM agent isn't running")))
+                    .and_then(|c| c.admin_request(Some(minutes), reason));
+                admin_at = None;
+                match r {
+                    Ok(a) => {
+                        if let Some((title, body, warning)) =
+                            text::admin_change(Some(&AdminAccess::default()), &a)
+                        {
+                            emit(Event::Notify {
+                                title,
+                                body,
+                                warning,
+                            });
+                        }
+                        admin = Some(a);
+                        emit(Event::Admin(admin.clone().map(Box::new)));
+                    }
+                    Err(e) => emit(Event::Notify {
+                        title: tr("Admin rights not requested"),
+                        body: format!("{e:#}").replace("the agent refused: ", ""),
+                        warning: true,
+                    }),
+                }
+            }
+            Ok(Cmd::RequestApproval {
+                block_id,
+                minutes,
+                reason,
+            }) => {
+                let r = client
+                    .as_mut()
+                    .ok_or_else(|| anyhow::anyhow!("{}", tr("the MyDM agent isn't running")))
+                    .and_then(|c| c.request_approval(&block_id, minutes, reason.as_deref()));
+                match r {
+                    Ok(_) => emit(Event::Notify {
+                        title: tr("Request sent"),
+                        body: tr("Your IT department has been asked. You'll get a notification when they answer."),
+                        warning: false,
+                    }),
+                    Err(e) => emit(Event::Notify {
+                        title: tr("Request not sent"),
+                        body: format!("{e:#}").replace("the agent refused: ", ""),
+                        warning: true,
+                    }),
+                }
+            }
+            Ok(Cmd::AdminEnd) => {
+                let r = client
+                    .as_mut()
+                    .ok_or_else(|| anyhow::anyhow!("{}", tr("the MyDM agent isn't running")))
+                    .and_then(|c| c.admin_end());
+                admin_at = None;
+                match r {
+                    Ok(a) => {
+                        if let Some((title, body, warning)) = text::admin_change(admin.as_ref(), &a)
+                        {
+                            emit(Event::Notify {
+                                title,
+                                body,
+                                warning,
+                            });
+                        }
+                        admin = Some(a);
+                        emit(Event::Admin(admin.clone().map(Box::new)));
+                    }
+                    Err(e) => emit(Event::Notify {
+                        title: "MyDM".into(), // product name
+                        body: format!("{e:#}").replace("the agent refused: ", ""),
+                        warning: true,
+                    }),
+                }
+            }
+            Ok(Cmd::InstallApp(id)) => {
+                let name = last
+                    .as_ref()
+                    .and_then(|s| s.apps.iter().find(|a| a.id == id))
+                    .map(|a| a.name.clone())
+                    .unwrap_or_else(|| id.clone());
+                let r = client
+                    .as_mut()
+                    .ok_or_else(|| anyhow::anyhow!("{}", tr("the MyDM agent isn't running")))
+                    .and_then(|c| c.install_app(&id));
+                match r {
+                    // The progress notification follows with the next status (asked for at once).
+                    Ok(_) => installing_asked = true,
+                    Err(e) => {
+                        client = None;
+                        emit(Event::Notify {
+                            title: trf("{name} can't be installed", &[("name", &name)]),
+                            body: format!("{e:#}"),
+                            warning: true,
+                        })
+                    }
+                }
+            }
+            Ok(Cmd::SetStartupPin { pin, passphrase }) => {
+                let with_pin = pin.is_some();
+                let r = client
+                    .as_mut()
+                    .ok_or_else(|| anyhow::anyhow!("{}", tr("the MyDM agent isn't running")))
+                    .and_then(|c| c.set_startup_pin(pin.as_deref(), passphrase.as_deref()));
+                drop((pin, passphrase));
+                match r {
+                    Ok(()) if with_pin => emit(Event::Notify {
+                        title: tr("Startup PIN set"),
+                        body: tr("Type this PIN every time the device starts. If you forget it, your IT support can give you a recovery key."),
+                        warning: false,
+                    }),
+                    Ok(()) => emit(Event::Notify {
+                        title: tr("Disk unlock set up"),
+                        body: tr("The device now unlocks with its security chip (TPM) at start-up."),
+                        warning: false,
+                    }),
+                    Err(e) => emit(Event::Notify {
+                        title: if with_pin {
+                            tr("Startup PIN not set")
+                        } else {
+                            tr("Disk unlock not set up")
+                        },
+                        body: format!("{e:#}").replace("the agent refused: ", ""),
+                        warning: true,
+                    }),
+                }
+            }
+            Ok(Cmd::Quit) | Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if asked
+            .as_ref()
+            .is_some_and(|a| a.at.elapsed() > Duration::from_secs(180))
+        {
+            asked = None;
+        }
+    }
+}
+
+fn fetch(client: &mut Option<Client>) -> Option<Status> {
+    for _ in 0..2 {
+        if client.is_none() {
+            *client = Client::connect().ok();
+        }
+        match client.as_mut().map(|c| c.status()) {
+            Some(Ok(s)) => return Some(s),
+            Some(Err(_)) => *client = None, // the service restarted: reconnect once
+            None => return None,
+        }
+    }
+    None
+}
+
+/// Status has no PartialEq (wire type); its debug form is a full comparison.
+fn differs(a: &Option<Status>, b: &Option<Status>) -> bool {
+    format!("{a:?}") != format!("{b:?}")
+}
+
+fn notify_changes(
+    before: Option<&Status>,
+    now: Option<&Status>,
+    asked: &mut Option<Asked>,
+    emit: &impl Fn(Event),
+) {
+    let Some(now) = now else { return };
+    // The policy now asks for a startup PIN.
+    if let Some(n) = now
+        .startup_pin
+        .as_ref()
+        .filter(|_| before.is_none_or(|b| b.startup_pin.is_none()))
+    {
+        let (title, body) = if n.pin {
+            (
+                tr("Choose a startup PIN"),
+                tr("Your IT department asks for a PIN when this device starts. Choose \"Set startup PIN\" in the MyDM menu."),
+            )
+        } else {
+            (
+                tr("Set up disk unlock"),
+                tr("Your IT department asks you to confirm the drive's passphrase once. Choose \"Set up disk unlock\" in the MyDM menu."),
+            )
+        };
+        emit(Event::Notify {
+            title,
+            body,
+            warning: true,
+        });
+    }
+    // App store installs that finished.
+    if let Some(b) = before {
+        for a in &now.apps {
+            let was = b.apps.iter().find(|x| x.id == a.id).map(|x| x.state);
+            if was != Some(StoreState::Installing) {
+                continue;
+            }
+            match a.state {
+                StoreState::Installed => emit(Event::Notify {
+                    title: trf("{name} is installed", &[("name", &a.name)]),
+                    body: if cfg!(windows) {
+                        tr("You can find it in the Start menu.")
+                    } else {
+                        tr("You can find it in the applications menu.")
+                    },
+                    warning: false,
+                }),
+                StoreState::Failed => emit(Event::Notify {
+                    title: trf("{name} didn't install", &[("name", &a.name)]),
+                    body: a
+                        .detail
+                        .clone()
+                        .unwrap_or_else(|| tr("Try again later, or contact your IT support.")),
+                    warning: true,
+                }),
+                _ => {}
+            }
+        }
+    }
+    // The round the user asked for finished.
+    if let Some(a) = asked {
+        let finished = !now.syncing && (now.last_sync != a.last_sync || now.last_error.is_some());
+        if finished {
+            *asked = None;
+            let (head, tone) = text::headline(Some(now));
+            let body = match &now.last_error {
+                Some(_) => tr("Can't reach the server right now. Your settings stay enforced and the agent keeps trying."),
+                None => head,
+            };
+            emit(Event::Notify {
+                title: tr("Sync finished"),
+                body,
+                warning: tone == text::Tone::Attention || now.last_error.is_some(),
+            });
+            return;
+        }
+    }
+    // Became non-compliant.
+    let was = before.map(|b| b.compliance);
+    if now.compliance == Compliance::NonCompliant
+        && was.is_some_and(|w| w != Compliance::NonCompliant)
+    {
+        let (head, _) = text::headline(Some(now));
+        emit(Event::Notify {
+            title: tr("Device settings need attention"),
+            body: trf(
+                "{status}. Open MyDM in the notification area for details.",
+                &[("status", &head)],
+            ),
+            warning: true,
+        });
+    }
+}
+
+/// App control: a notification (or dialog box) for each new block, as the policy asks, and one
+/// when a request for a blocked app was answered. Blocks already there when the tray starts are
+/// not announced again.
+fn blocked_changes(
+    before: Option<&Status>,
+    now: Option<&Status>,
+    seen: &mut BTreeSet<String>,
+    first: bool,
+    emit: &impl Fn(Event),
+) {
+    let Some(list) = now.and_then(|s| s.blocked.as_ref()) else {
+        return;
+    };
+    let old = before.and_then(|s| s.blocked.as_ref());
+    for b in &list.items {
+        if seen.insert(b.id.clone()) && !first {
+            if list.styles.contains(&UserStyle::Notification) {
+                let (title, body) = text::blocked_notification(list, b);
+                emit(Event::Notify {
+                    title,
+                    body,
+                    warning: true,
+                });
+            }
+            if list.styles.contains(&UserStyle::Dialog) {
+                emit(Event::BlockDialog(
+                    Box::new(b.clone()),
+                    Box::new(list.clone()),
+                ));
+            }
+        }
+        if let Some(r) = &b.request {
+            let was = old
+                .and_then(|o| o.items.iter().find(|x| x.id == b.id))
+                .and_then(|x| x.request.as_ref());
+            if was.is_some() || !first {
+                if let Some((title, body, warning)) = text::request_change(&b.name, was, r) {
+                    if was.is_some() {
+                        emit(Event::Notify {
+                            title,
+                            body,
+                            warning,
+                        });
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,699 @@
+//! `agent_local@1`: what the desktop agent service tells the user's apps (tray, company portal,
+//! `mdm-agent status`) over its local socket (PLAN.md, "Optional settings view and app store",
+//! "How it works"; ARCHITECTURE.md, privilege split).
+//!
+//! Transport: a Unix socket (`/run/mdm/agent.sock`) on Linux, the named pipe `\\.\pipe\MyDM.Agent`
+//! on Windows. One JSON object per line each way: the client sends a [`Request`], the service
+//! answers with one [`Response`] and keeps the connection for further requests.
+//!
+//! Versioning (PLAN.md, "Versioned APIs and backward compatibility": local agent socket): every
+//! request names the protocol major it speaks in `v`. The service answers in that major when it
+//! serves it, otherwise with the error code `version` and the list of majors it serves, and the
+//! client retries with the highest common one. Within a major, change is additive only, and
+//! readers ignore unknown fields and map unknown enum values to `Unknown`.
+//!
+//! Privilege split: the service answers only with this device's status, never with a secret (no
+//! credential, key, offline secret, password or recovery key). The actions are asking for a sync
+//! round sooner, which changes no setting; asking to install an app the policy offers in the
+//! app store (`desktop.store_app@1`): the service installs only what the signed policy offers,
+//! from the content store, with the same checks as required apps; and asking for temporary
+//! admin rights for the calling user (docs/contracts/v1.md §18): the service takes the caller's
+//! identity from the socket (Unix peer credentials, the named pipe client's token), never from
+//! the request, and grants only what the signed policy or an admin's signed command allows; and
+//! setting the startup PIN of the system drive when the held policy asks for one
+//! (`mdm.disk_encryption@1`, docs/contracts/v1.md §22): the PIN travels only over this local
+//! connection, the service hands it straight to the OS and never stores, logs or sends it.
+
+use crate::policy::SettingState;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+/// Protocol majors this build serves, newest first.
+pub const VERSIONS: &[u32] = &[1];
+
+/// Named pipe on Windows.
+pub const PIPE_NAME: &str = r"\\.\pipe\MyDM.Agent";
+/// Unix socket on Linux.
+pub const SOCKET_PATH: &str = "/run/mdm/agent.sock";
+/// Longest request line the service reads.
+pub const MAX_LINE: usize = 4096;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Request {
+    pub v: u32,
+    pub op: Op,
+    /// `install_app`: the setting id of the offered app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// `admin_request`: minutes asked for (default: the policy's `default_minutes`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<u32>,
+    /// `admin_request`: why (required when the policy says so).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// `admin_queue` (Linux): the command to run as root when the request is approved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<Vec<String>>,
+    /// `admin_queue`: the working directory for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// `set_startup_pin`: the PIN (digits). Never logged: its `Debug` shows nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<Pin>,
+    /// `set_startup_pin` on Linux: the drive's current passphrase, which authorises adding the
+    /// TPM unlock and the recovery key (`StartupPinNeeded::passphrase`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passphrase: Option<Pin>,
+    /// `request_approval`: the block (`BlockedItem::id`) the user asks to be allowed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_id: Option<String>,
+}
+
+impl Request {
+    pub fn new(v: u32, op: Op) -> Self {
+        Request {
+            v,
+            op,
+            id: None,
+            minutes: None,
+            reason: None,
+            command: None,
+            cwd: None,
+            pin: None,
+            passphrase: None,
+            block_id: None,
+        }
+    }
+}
+
+/// A startup PIN on its way from the user's app to the service.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Pin(pub String);
+
+impl std::fmt::Debug for Pin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Pin(***)")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Op {
+    /// Which majors the service serves and its version.
+    Hello,
+    /// The device's enrollment and compliance status.
+    Status,
+    /// Run a sync round now (the same as an MQTT nudge).
+    SyncNow,
+    /// Install (or update) an app the policy offers in the app store; `id` names it.
+    InstallApp,
+    /// Temporary admin rights: what the calling user may ask for and their current request.
+    AdminStatus,
+    /// Ask for temporary admin rights for the calling user (`minutes`, `reason`).
+    AdminRequest,
+    /// Withdraw the calling user's pending request, or end their grant now.
+    AdminEnd,
+    /// Linux: queue a command with the calling user's pending request, to run as root once it is
+    /// approved (`command`, `cwd`; docs/contracts/v1.md §18).
+    AdminQueue,
+    /// Windows: the tray opened the caller's queued program after the approval.
+    AdminLaunched,
+    /// Windows, only from the administrator prompt's Ask IT tile (`consent.exe` as SYSTEM): ask
+    /// for rights for the prompt's user and the program the prompt is for, which the agent
+    /// reads from Windows and starts as the user, elevated, once granted (`minutes`,
+    /// `reason`; docs/contracts/v1.md §18).
+    AdminPrompt,
+    /// Set the startup PIN of the system drive (`pin`), while `Status::startup_pin` says one is
+    /// needed.
+    SetStartupPin,
+    /// App control: ask for a blocked program to be allowed (`block_id`, `minutes`, `reason`).
+    /// The program comes from the agent's own record of that block, never from the request.
+    RequestApproval,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Response {
+    pub v: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hello: Option<Hello>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<Status>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync: Option<SyncAccepted>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<InstallAccepted>,
+    pub admin: Option<AdminAccess>,
+    /// `set_startup_pin`: the PIN is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_pin_set: Option<bool>,
+    /// `request_approval`: the request's state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<crate::app_control::RequestStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<LocalError>,
+}
+
+/// The user must choose a startup PIN for the system drive (`mdm.disk_encryption@1` with
+/// TPM + PIN), which they will type every time the device starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartupPinNeeded {
+    /// Shortest PIN the policy accepts (digits).
+    pub min_length: u32,
+    /// Longest PIN.
+    #[serde(default = "pin_max")]
+    pub max_length: u32,
+    /// A PIN is asked for (false: only the passphrase, for a TPM-only unlock on Linux).
+    #[serde(default = "yes")]
+    pub pin: bool,
+    /// The drive's current passphrase is needed too (Linux, once).
+    #[serde(default)]
+    pub passphrase: bool,
+}
+
+fn pin_max() -> u32 {
+    crate::disk_encryption::PIN_MAX
+}
+
+/// Temporary admin rights as the calling user sees them (`admin_status`, `admin_request`,
+/// `admin_end`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AdminAccess {
+    /// The policy lets this user ask now.
+    pub available: bool,
+    /// Why not, when `available` is false.
+    #[serde(default)]
+    pub unavailable_reason: Option<String>,
+    /// The calling account as the device names it.
+    #[serde(default)]
+    pub account: Option<String>,
+    /// The account is an administrator already (not through a temporary grant).
+    #[serde(default)]
+    pub already_admin: bool,
+    #[serde(default)]
+    pub default_minutes: u32,
+    #[serde(default)]
+    pub max_minutes: u32,
+    #[serde(default)]
+    pub require_reason: bool,
+    /// A request is granted at once, without an admin.
+    #[serde(default)]
+    pub auto_approve: bool,
+    /// Longest grant when `auto_approve`.
+    #[serde(default)]
+    pub auto_approve_max_minutes: u32,
+    /// The user's latest request, while it is open or for a day after it ended.
+    #[serde(default)]
+    pub current: Option<AdminRequestStatus>,
+    /// Windows: the policy turns on the Ask IT tile in the administrator prompt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uac_tile: bool,
+    /// Answers to the prompt's tile: the program the prompt is for, as the agent read it from
+    /// Windows (program, then arguments). Absent: not asked from a prompt, or Windows didn't
+    /// say (the tile then can't ask).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_program: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdminRequestStatus {
+    pub request_id: uuid::Uuid,
+    pub state: crate::admin_access::GrantState,
+    pub minutes: u32,
+    #[serde(default)]
+    pub reason: Option<String>,
+    pub requested_at: DateTime<Utc>,
+    #[serde(default)]
+    pub granted_at: Option<DateTime<Utc>>,
+    /// When the rights end (an estimate by the device's clock).
+    #[serde(default)]
+    pub expires_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub approval: Option<crate::admin_access::Approval>,
+    #[serde(default)]
+    pub removed_reason: Option<crate::admin_access::RemovedReason>,
+    /// The admin's note, or why it failed.
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// A request nobody decides by then expires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_expires_at: Option<DateTime<Utc>>,
+    /// The command queued with it (Linux) and how it ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<crate::admin_access::QueuedCommand>,
+    /// Programs started from the administrator prompt during the grant (Windows).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub launches: Vec<crate::admin_access::Launch>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Hello {
+    pub versions: Vec<u32>,
+    pub agent_version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalError {
+    /// `version` (answer lists `versions`), `bad_request`, `unsupported`, `not_offered`,
+    /// `internal`.
+    pub code: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncAccepted {
+    /// False when a round is already running or one was asked for moments ago.
+    pub started: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstallAccepted {
+    /// True when the request is queued for the next round (which starts now).
+    pub queued: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// One app of the app store: offered by the policy (`desktop.store_app@1`) for this device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoreApp {
+    /// The setting id; what `install_app` takes.
+    pub id: String,
+    pub name: String,
+    /// The version offered, when the policy names one.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// The version installed, `Some("")` when installed with no version known.
+    #[serde(default)]
+    pub installed_version: Option<String>,
+    pub state: StoreState,
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// While `installing`: how far the agent got (added 1 Dec 2026; older agents leave it out and
+    /// clients then show an indeterminate bar).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<InstallProgress>,
+    /// What is offered: absent for an app, `driver` for an optional driver update (added 2 Dec
+    /// 2026; older clients show it like an app, which installs the same way).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+}
+
+/// Progress of one store install (PLAN.md, "Progress and notifications on devices").
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstallProgress {
+    pub phase: InstallPhase,
+    /// Bytes of the package downloaded so far.
+    #[serde(default)]
+    pub done_bytes: u64,
+    /// The package's size, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_bytes: Option<u64>,
+}
+
+impl InstallProgress {
+    /// Percent done (0 to 100) while the size is known, for the progress bar.
+    pub fn percent(&self) -> Option<u8> {
+        match self.phase {
+            InstallPhase::Downloading => self
+                .total_bytes
+                .filter(|t| *t > 0)
+                .map(|t| ((self.done_bytes.min(t) * 100) / t) as u8),
+            InstallPhase::Verifying | InstallPhase::Installing => Some(100),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallPhase {
+    /// Asked for; waiting for the agent's next round.
+    #[default]
+    Queued,
+    Downloading,
+    /// Checking the package's SHA-256.
+    Verifying,
+    /// The installer is running.
+    Installing,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoreState {
+    /// Not installed; can be installed.
+    Available,
+    /// Installed at the offered version.
+    Installed,
+    /// Installed, and the policy offers another version.
+    UpdateAvailable,
+    /// Asked for; the agent is downloading or installing it.
+    Installing,
+    /// The last install failed (`detail` says why); it can be tried again.
+    Failed,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Status {
+    pub agent_version: String,
+    pub enrolled: bool,
+    #[serde(default)]
+    pub server: Option<String>,
+    #[serde(default)]
+    pub device_id: Option<String>,
+    #[serde(default)]
+    pub groups: u32,
+    /// First 12 hex digits of the merged policy hash, the revision users can quote to IT.
+    #[serde(default)]
+    pub policy_revision: Option<String>,
+    #[serde(default)]
+    pub last_sync: Option<DateTime<Utc>>,
+    /// The last round failed with this (the held policy is still enforced).
+    #[serde(default)]
+    pub last_error: Option<String>,
+    /// A round is running now.
+    #[serde(default)]
+    pub syncing: bool,
+    #[serde(default)]
+    pub compliance: Compliance,
+    /// When the settings below were last checked.
+    #[serde(default)]
+    pub checked_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub settings: Vec<SettingStatus>,
+    /// What the admin lets users see and do (`mdm.agent_ui@1`).
+    #[serde(default)]
+    pub ui: UiOptions,
+    /// The app store: apps the policy offers (empty when `ui.show_app_store` is off).
+    #[serde(default)]
+    pub apps: Vec<StoreApp>,
+    /// How to reach the helpdesk (`mdm.helpdesk@1`); only the details the admin filled in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helpdesk: Option<Helpdesk>,
+    /// The user must set a startup PIN (`set_startup_pin`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_pin: Option<StartupPinNeeded>,
+    /// App control: this user's recent blocks and how to tell them (absent when app control
+    /// isn't on; older agents never send it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<crate::app_control::BlockedList>,
+}
+
+/// Helpdesk details from `mdm.helpdesk@1`. Every field is off (absent) unless the admin set it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Helpdesk {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub website: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hours: Option<String>,
+}
+
+impl Helpdesk {
+    /// From a setting value, keeping only well-formed details (the schema checks them on
+    /// publish; checked again because the user's apps open the email address and website).
+    pub fn from_value(v: &serde_json::Value) -> Option<Helpdesk> {
+        let text = |k: &str, max: usize| {
+            v.get(k)
+                .and_then(|x| x.as_str())
+                .map(str::trim)
+                .filter(|s| {
+                    !s.is_empty() && s.chars().count() <= max && !s.chars().any(char::is_control)
+                })
+                .map(String::from)
+        };
+        let h = Helpdesk {
+            name: text("name", 80),
+            phone: text("phone", 60).filter(|p| {
+                p.chars()
+                    .all(|c| c.is_ascii_digit() || " +()./-extEXT".contains(c))
+            }),
+            email: text("email", 254).filter(|e| valid_email(e)),
+            website: text("website", 307).filter(|w| valid_website(w)),
+            hours: text("hours", 80),
+        };
+        (h.phone.is_some() || h.email.is_some() || h.website.is_some() || h.hours.is_some())
+            .then_some(h)
+    }
+}
+
+/// A plain address: local@domain.tld, no spaces, quotes or mailto parameters.
+pub fn valid_email(e: &str) -> bool {
+    let Some((local, domain)) = e.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && local.len() <= 64
+        && local
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._%+-".contains(c))
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && domain
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))
+}
+
+/// An https:// address without spaces or quotes (never another scheme).
+pub fn valid_website(w: &str) -> bool {
+    w.strip_prefix("https://").is_some_and(|rest| {
+        rest.len() >= 3
+            && !rest.starts_with('/')
+            && !rest
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || "\"<>\\^`{|}".contains(c))
+    })
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Compliance {
+    /// Every setting is applied or unsupported on this device.
+    Compliant,
+    /// At least one setting failed.
+    NonCompliant,
+    /// Enrolled, but nothing checked yet.
+    Pending,
+    /// Not enrolled.
+    #[default]
+    NotEnrolled,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SettingStatus {
+    #[serde(rename = "type")]
+    pub setting_type: String,
+    pub id: String,
+    pub state: SettingState,
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UiOptions {
+    #[serde(default = "yes")]
+    pub show_sync_button: bool,
+    /// `off` hides the settings list, `basic` and `full` show it.
+    #[serde(default = "basic")]
+    pub show_settings: String,
+    #[serde(default)]
+    pub support_contact: Option<String>,
+    #[serde(default = "yes")]
+    pub show_app_store: bool,
+}
+
+impl Default for UiOptions {
+    fn default() -> Self {
+        UiOptions {
+            show_sync_button: true,
+            show_settings: "basic".into(),
+            support_contact: None,
+            show_app_store: true,
+        }
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+fn basic() -> String {
+    "basic".into()
+}
+
+/// Overall state from the per-setting states.
+pub fn compliance_of(enrolled: bool, settings: &[SettingStatus], checked: bool) -> Compliance {
+    if !enrolled {
+        return Compliance::NotEnrolled;
+    }
+    if !checked {
+        return Compliance::Pending;
+    }
+    if settings
+        .iter()
+        .any(|s| matches!(s.state, SettingState::Failed | SettingState::NotAllowed))
+    {
+        Compliance::NonCompliant
+    } else if settings.iter().any(|s| s.state == SettingState::Pending) {
+        Compliance::Pending
+    } else {
+        Compliance::Compliant
+    }
+}
+
+impl Response {
+    pub fn error(v: u32, code: &str, message: impl Into<String>) -> Self {
+        Response {
+            v,
+            error: Some(LocalError {
+                code: code.into(),
+                message: message.into(),
+                versions: if code == "version" {
+                    VERSIONS.to_vec()
+                } else {
+                    vec![]
+                },
+            }),
+            ..Default::default()
+        }
+    }
+}
+
+/// Plain-language name of a setting type for the user's apps; the type itself when unknown.
+pub fn setting_title(setting_type: &str) -> String {
+    let base = setting_type.split('@').next().unwrap_or(setting_type);
+    let t = match base {
+        "mdm.agent_config" => "Agent schedule",
+        "mdm.agent_ui" => "Agent app",
+        "mdm.helpdesk" => "Helpdesk details",
+        "desktop.password" => "Password rules",
+        "desktop.screen_lock" => "Screen lock",
+        "desktop.firewall" => "Firewall",
+        "desktop.ca_certificates" => "Trusted certificates",
+        "desktop.network" => "Wi-Fi and network",
+        "desktop.time" => "Time and time zone",
+        "desktop.applications" => "Managed apps",
+        "desktop.store_app" => "App store",
+        "desktop.app_upgrade" => "App upgrades",
+        "desktop.credential_rotation" => "Local admin password",
+        "linux.sysctl" => "Kernel settings",
+        "windows.registry" => "Registry settings",
+        "windows.group_policy" => "Group policy",
+        "windows.updates" => "Windows updates",
+        "windows.bitlocker" => "BitLocker",
+        "mdm.disk_encryption" => "Disk encryption",
+        "desktop.temporary_admin" => "Temporary admin rights",
+        "desktop.branding" => "Branding images",
+        _ => return setting_type.to_string(),
+    };
+    t.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_op_and_fields_are_tolerated() {
+        let r: Request = serde_json::from_str(r#"{"v":1,"op":"open_portal","extra":1}"#).unwrap();
+        assert_eq!(r.op, Op::Unknown);
+        let r: Request = serde_json::from_str(r#"{"v":1,"op":"install_app","id":"7zip"}"#).unwrap();
+        // Progress is optional both ways; an unknown phase maps to `unknown`.
+        let a: StoreApp = serde_json::from_str(
+            r#"{"id":"a","name":"A","state":"installing","progress":{"phase":"unpacking","done_bytes":5}}"#,
+        )
+        .unwrap();
+        assert_eq!(a.progress.unwrap().phase, InstallPhase::Unknown);
+        let a: StoreApp =
+            serde_json::from_str(r#"{"id":"a","name":"A","state":"installing"}"#).unwrap();
+        assert!(a.progress.is_none());
+        let p = InstallProgress {
+            phase: InstallPhase::Downloading,
+            done_bytes: 45,
+            total_bytes: Some(120),
+        };
+        assert_eq!(p.percent(), Some(37));
+        assert_eq!((r.op, r.id.as_deref()), (Op::InstallApp, Some("7zip")));
+        let a: StoreApp = serde_json::from_str(r#"{"id":"a","name":"A","state":"later"}"#).unwrap();
+        assert_eq!(a.state, StoreState::Unknown);
+        let s: Status = serde_json::from_str(
+            r#"{"agent_version":"1","enrolled":true,"compliance":"later","new":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(s.compliance, Compliance::Unknown);
+        assert!(s.ui.show_sync_button);
+        assert!(s.ui.show_app_store);
+        assert!(s.apps.is_empty());
+    }
+
+    #[test]
+    fn helpdesk_keeps_only_well_formed_details() {
+        let v = serde_json::json!({"name": "IT Service Desk", "phone": "+65 6123 4567 ext. 12",
+            "email": "help@example.com", "website": "https://help.example.com/portal", "hours": ""});
+        let h = Helpdesk::from_value(&v).unwrap();
+        assert_eq!(h.email.as_deref(), Some("help@example.com"));
+        assert_eq!(h.hours, None, "empty means off");
+        let bad = serde_json::json!({"email": "a@b.com?subject=x", "website": "javascript:alert(1)",
+            "phone": "call me"});
+        assert_eq!(
+            Helpdesk::from_value(&bad),
+            None,
+            "nothing usable: no helpdesk section"
+        );
+        assert!(!valid_website("http://example.com"));
+        assert!(!valid_website("https:///etc/passwd"));
+        assert!(valid_website("https://help.example.com"));
+        assert_eq!(
+            Helpdesk::from_value(&serde_json::json!({})),
+            None,
+            "off by default"
+        );
+    }
+
+    #[test]
+    fn compliance_rolls_up() {
+        let s = |state| SettingStatus {
+            setting_type: "desktop.firewall@1".into(),
+            id: "default".into(),
+            state,
+            detail: None,
+        };
+        assert_eq!(compliance_of(false, &[], true), Compliance::NotEnrolled);
+        assert_eq!(compliance_of(true, &[], false), Compliance::Pending);
+        assert_eq!(
+            compliance_of(
+                true,
+                &[s(SettingState::Applied), s(SettingState::Unsupported)],
+                true
+            ),
+            Compliance::Compliant
+        );
+        assert_eq!(
+            compliance_of(
+                true,
+                &[s(SettingState::Compliant), s(SettingState::Failed)],
+                true
+            ),
+            Compliance::NonCompliant
+        );
+        assert_eq!(setting_title("desktop.firewall@1"), "Firewall");
+        assert_eq!(setting_title("x.y@1"), "x.y@1");
+    }
+}

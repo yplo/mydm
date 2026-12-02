@@ -1,0 +1,107 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "net.yplo.mydm.agent"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "net.yplo.mydm.agent"
+        // java.time, java.util.Base64 and JobScheduler persistence; device-owner QR provisioning.
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName "0.1.0"
+        // Device API majors this build speaks, newest first (Mdm-Agent-Version header).
+        buildConfigField "String", "DEVICE_API", "\"1\""
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // Two backends behind PolicyBackend (AGENTS.md, Android conventions):
+    //  offline - no Google libraries at all; the app is its own device/profile owner (DpcBackend). Default.
+    //  gms     - adds the AMAPI SDK for AMAPI mode (AmapiBackend, phase 13). Anything Google goes here only.
+    flavorDimensions "backend"
+    productFlavors {
+        offline {
+            dimension "backend"
+            isDefault true
+        }
+        gms {
+            dimension "backend"
+            applicationIdSuffix ".gms"
+            versionNameSuffix "-gms"
+        }
+    }
+
+    buildTypes {
+        debug {
+            // Lab builds talk to http:// servers on the LAN or the emulator host (10.0.2.2).
+            manifestPlaceholders = [cleartext: "true"]
+        }
+        release {
+            minifyEnabled false
+            manifestPlaceholders = [cleartext: "false"]
+        }
+    }
+
+    packaging {
+        // BouncyCastle jars each carry the same OSGi/version metadata.
+        resources.excludes += ["META-INF/versions/9/OSGI-INF/MANIFEST.MF"]
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+}
+
+dependencies {
+    implementation project(":core")
+    // PKCS#10 requests signed by the Keystore key (device identity certificate).
+    implementation "org.bouncycastle:bcpkix-jdk18on:$bouncycastleVersion"
+    // gmsImplementation "com.google.android.libraries.enterprise.amapi:amapi:<version>"  (phase 13)
+    testImplementation "junit:junit:$junitVersion"
+}
+
+// CI guard: the offline flavour must never pull in a Google library.
+tasks.register("checkOfflineHasNoGoogle") {
+    doLast {
+        def cfg = configurations.getByName("offlineReleaseRuntimeClasspath")
+        def bad = cfg.resolvedConfiguration.resolvedArtifacts.findAll {
+            def g = it.moduleVersion.id.group
+            g.startsWith("com.google.android.gms") || g.startsWith("com.google.firebase") ||
+                g.startsWith("com.google.android.libraries.enterprise")
+        }
+        if (!bad.isEmpty()) throw new GradleException("offline flavour depends on Google libraries: " + bad*.moduleVersion*.id)
+    }
+}
+
+// CI guard: one APK for every device. The agent is pure Java, so the APK has no native libraries
+// and runs on x86, x86_64, arm64-v8a and armeabi-v7a alike. If a dependency ever brings .so
+// files, they must cover at least x86, x86_64 and arm64-v8a, or some devices could not install it.
+tasks.register("checkApkAbis") {
+    dependsOn "assembleOfflineDebug"
+    doLast {
+        def required = ["x86", "x86_64", "arm64-v8a"] as Set
+        fileTree(layout.buildDirectory.dir("outputs/apk/offline/debug")).matching { include "*.apk" }.each { apk ->
+            def abis = [] as Set
+            new java.util.zip.ZipFile(apk).withCloseable { zip ->
+                zip.entries().each { e ->
+                    def m = e.name =~ /^lib\/([^\/]+)\/[^\/]+\.so$/
+                    if (m.matches()) abis << m.group(1)
+                }
+            }
+            def missing = abis.isEmpty() ? [] : (required - abis)
+            if (!missing.isEmpty()) throw new GradleException("${apk.name} has native libraries for ${abis} but not for ${missing}")
+            println "${apk.name}: " + (abis.isEmpty() ? "no native libraries (every ABI)" : "native libraries for ${abis}")
+        }
+    }
+}

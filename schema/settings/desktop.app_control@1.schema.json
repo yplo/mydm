@@ -1,0 +1,544 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.app_control@1",
+  "title": "App control: allow and block lists (Windows, Linux)",
+  "description": "Decides which programs may run. An allow list lets only the listed apps run; a block list stops only the listed ones. Lists are built on the App control page from apps your devices reported; training records what runs and suggests a list; audit reports what a list would block before you enforce it.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "windows",
+    "linux"
+  ],
+  "x-editor": "app_control",
+  "x-impact": "In enforce mode, programs the list doesn't allow stop starting (Windows: App Control for Business or AppLocker; Linux: eBPF or fanotify, and blocked packages pinned). Users see a notification, a dialog box or the tray's Blocked list, as chosen, and may ask for approval. Train and audit block nothing. Dropping the setting removes every rule it added.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "off",
+        "train",
+        "audit",
+        "enforce"
+      ],
+      "default": "off",
+      "title": "Mode",
+      "x-enum-descriptions": {
+        "off": "Off",
+        "train": "Train: record what runs, block nothing",
+        "audit": "Audit: report what would be blocked",
+        "enforce": "Enforce: block"
+      }
+    },
+    "list_kind": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "block"
+      ],
+      "default": "block",
+      "title": "List type",
+      "x-enum-descriptions": {
+        "allow": "Allow list: only listed apps run",
+        "block": "Block list: listed apps are stopped"
+      }
+    },
+    "lists": {
+      "type": "array",
+      "maxItems": 20,
+      "title": "App lists",
+      "items": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "List"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "title": "Version",
+            "description": "Empty = the latest published version when the policy is published."
+          }
+        }
+      },
+      "x-editor": "app_lists",
+      "x-list-platforms": [
+        "windows",
+        "linux"
+      ]
+    },
+    "entries": {
+      "type": "array",
+      "maxItems": 5000,
+      "title": "Entries",
+      "description": "Filled in by the server from the app lists when the policy is published.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "match"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "title": "Entry"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "title": "Name"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "block"
+            ],
+            "default": "allow",
+            "title": "Action",
+            "x-enum-descriptions": {
+              "allow": "Allow",
+              "block": "Block"
+            }
+          },
+          "match": {
+            "type": "object",
+            "title": "Match",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "publisher",
+                  "package_family",
+                  "hash",
+                  "path",
+                  "package",
+                  "android_package"
+                ],
+                "title": "Match by",
+                "x-enum-descriptions": {
+                  "publisher": "Publisher (signer) and product (Windows)",
+                  "package_family": "Store app package family (Windows)",
+                  "hash": "File hash (SHA-256)",
+                  "path": "Protected path (Windows, Linux)",
+                  "package": "Package and repository (Linux)",
+                  "android_package": "Package name and signing certificate (Android)"
+                }
+              },
+              "publisher": {
+                "type": "string",
+                "maxLength": 400,
+                "title": "Publisher",
+                "description": "The signer as the certificate names it, e.g. Mozilla Corporation."
+              },
+              "product": {
+                "type": "string",
+                "maxLength": 400,
+                "title": "Product",
+                "description": "Empty = any product of this publisher."
+              },
+              "file_name": {
+                "type": "string",
+                "maxLength": 260,
+                "title": "Original file name"
+              },
+              "min_version": {
+                "type": "string",
+                "maxLength": 64,
+                "title": "Lowest version"
+              },
+              "package_family": {
+                "type": "string",
+                "maxLength": 400,
+                "title": "Package family name"
+              },
+              "sha256": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64,
+                "pattern": "^[0-9a-fA-F]+$",
+                "title": "SHA-256"
+              },
+              "path": {
+                "type": "string",
+                "maxLength": 1024,
+                "title": "Path",
+                "description": "A file, a folder ending in / or \\, or a prefix ending in *. Only folders standard users can't write."
+              },
+              "package": {
+                "type": "string",
+                "maxLength": 255,
+                "title": "Package"
+              },
+              "repo_key": {
+                "type": "string",
+                "maxLength": 128,
+                "title": "Repository key fingerprint",
+                "description": "Empty = from any repository."
+              },
+              "signing_cert_sha256": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64,
+                "pattern": "^[0-9a-fA-F]+$",
+                "title": "Signing certificate SHA-256"
+              }
+            }
+          },
+          "app_key": {
+            "type": "string",
+            "maxLength": 512,
+            "title": "Inventory app"
+          },
+          "notify_on_use": {
+            "type": "boolean",
+            "default": false,
+            "title": "Tell admins when it is used"
+          },
+          "notify_on_block": {
+            "type": "boolean",
+            "default": true,
+            "title": "Tell admins when it is blocked"
+          }
+        }
+      },
+      "readOnly": true
+    },
+    "always_allow": {
+      "type": "array",
+      "maxItems": 500,
+      "title": "Always allow",
+      "description": "Entries that are never blocked, written into this policy.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "match"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "title": "Entry"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "title": "Name"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "block"
+            ],
+            "default": "allow",
+            "title": "Action",
+            "x-enum-descriptions": {
+              "allow": "Allow",
+              "block": "Block"
+            }
+          },
+          "match": {
+            "type": "object",
+            "title": "Match",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "publisher",
+                  "package_family",
+                  "hash",
+                  "path",
+                  "package",
+                  "android_package"
+                ],
+                "title": "Match by",
+                "x-enum-descriptions": {
+                  "publisher": "Publisher (signer) and product (Windows)",
+                  "package_family": "Store app package family (Windows)",
+                  "hash": "File hash (SHA-256)",
+                  "path": "Protected path (Windows, Linux)",
+                  "package": "Package and repository (Linux)",
+                  "android_package": "Package name and signing certificate (Android)"
+                }
+              },
+              "publisher": {
+                "type": "string",
+                "maxLength": 400,
+                "title": "Publisher",
+                "description": "The signer as the certificate names it, e.g. Mozilla Corporation."
+              },
+              "product": {
+                "type": "string",
+                "maxLength": 400,
+                "title": "Product",
+                "description": "Empty = any product of this publisher."
+              },
+              "file_name": {
+                "type": "string",
+                "maxLength": 260,
+                "title": "Original file name"
+              },
+              "min_version": {
+                "type": "string",
+                "maxLength": 64,
+                "title": "Lowest version"
+              },
+              "package_family": {
+                "type": "string",
+                "maxLength": 400,
+                "title": "Package family name"
+              },
+              "sha256": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64,
+                "pattern": "^[0-9a-fA-F]+$",
+                "title": "SHA-256"
+              },
+              "path": {
+                "type": "string",
+                "maxLength": 1024,
+                "title": "Path",
+                "description": "A file, a folder ending in / or \\, or a prefix ending in *. Only folders standard users can't write."
+              },
+              "package": {
+                "type": "string",
+                "maxLength": 255,
+                "title": "Package"
+              },
+              "repo_key": {
+                "type": "string",
+                "maxLength": 128,
+                "title": "Repository key fingerprint",
+                "description": "Empty = from any repository."
+              },
+              "signing_cert_sha256": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64,
+                "pattern": "^[0-9a-fA-F]+$",
+                "title": "Signing certificate SHA-256"
+              }
+            }
+          },
+          "app_key": {
+            "type": "string",
+            "maxLength": 512,
+            "title": "Inventory app"
+          },
+          "notify_on_use": {
+            "type": "boolean",
+            "default": false,
+            "title": "Tell admins when it is used"
+          },
+          "notify_on_block": {
+            "type": "boolean",
+            "default": true,
+            "title": "Tell admins when it is blocked"
+          }
+        }
+      }
+    },
+    "training": {
+      "type": "object",
+      "title": "Training",
+      "properties": {
+        "duration_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 90,
+          "default": 14,
+          "title": "Training duration",
+          "x-unit": "days"
+        },
+        "then": {
+          "type": "string",
+          "enum": [
+            "audit",
+            "off"
+          ],
+          "default": "audit",
+          "title": "Afterwards",
+          "x-enum-descriptions": {
+            "audit": "Switch to audit",
+            "off": "Switch off"
+          }
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time",
+          "readOnly": true,
+          "title": "Started",
+          "description": "Set by the server when the policy is published."
+        }
+      }
+    },
+    "notify": {
+      "type": "object",
+      "title": "Messages",
+      "properties": {
+        "user_style": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 3,
+          "default": [
+            "notification",
+            "tray"
+          ],
+          "title": "Tell the user with",
+          "items": {
+            "type": "string",
+            "enum": [
+              "notification",
+              "dialog",
+              "tray"
+            ],
+            "x-enum-descriptions": {
+              "notification": "A notification",
+              "dialog": "A dialog box with Request approval",
+              "tray": "The Blocked list in the tray"
+            }
+          },
+          "description": "Empty = users are not told."
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500,
+          "title": "Message to users"
+        },
+        "include_user": {
+          "type": "boolean",
+          "default": true,
+          "title": "Name the signed-in user in events"
+        },
+        "min_interval_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 10,
+          "title": "Collapse repeats within",
+          "x-unit": "minutes"
+        },
+        "admin_on_block": {
+          "type": "boolean",
+          "default": true,
+          "title": "Send blocks to admins at once"
+        }
+      }
+    },
+    "exceptions_allowed": {
+      "type": "boolean",
+      "default": true,
+      "title": "Users may request approval"
+    },
+    "request_durations_minutes": {
+      "type": "array",
+      "maxItems": 8,
+      "default": [
+        60,
+        1440,
+        10080
+      ],
+      "title": "Durations users may ask for",
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 129600,
+        "x-unit": "minutes"
+      }
+    },
+    "enforcement": {
+      "type": "object",
+      "title": "Enforcement",
+      "properties": {
+        "windows": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "wdac",
+            "applocker"
+          ],
+          "default": "auto",
+          "title": "Windows",
+          "x-enum-descriptions": {
+            "auto": "Best available (App Control for Business)",
+            "wdac": "App Control for Business (WDAC)",
+            "applocker": "AppLocker (Enterprise, Education, Server)"
+          }
+        },
+        "linux": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "ebpf",
+            "fanotify",
+            "packages_only"
+          ],
+          "default": "auto",
+          "title": "Linux",
+          "x-enum-descriptions": {
+            "auto": "Best available",
+            "ebpf": "eBPF (BPF LSM)",
+            "fanotify": "fanotify",
+            "packages_only": "Package pins only"
+          }
+        }
+      }
+    },
+    "linux": {
+      "type": "object",
+      "title": "Linux options",
+      "properties": {
+        "trust_distribution_packages": {
+          "type": "boolean",
+          "default": true,
+          "title": "Allow lists trust the distribution's packages"
+        },
+        "fail_closed": {
+          "type": "boolean",
+          "default": false,
+          "title": "Block when the agent doesn't answer (fanotify, allow lists)"
+        },
+        "remove_blocked_packages": {
+          "type": "boolean",
+          "default": false,
+          "title": "Remove blocked packages"
+        }
+      }
+    },
+    "windows": {
+      "type": "object",
+      "title": "Windows options",
+      "properties": {
+        "uninstall_blocked": {
+          "type": "boolean",
+          "default": false,
+          "title": "Uninstall blocked apps"
+        }
+      }
+    }
+  }
+}

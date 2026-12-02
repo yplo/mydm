@@ -1,0 +1,20 @@
+// Tiny app used by the lab scripts to exercise silent installs (not shipped).
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "net.yplo.mydm.testapp"
+    compileSdk 35
+    defaultConfig {
+        applicationId "net.yplo.mydm.testapp"
+        minSdk 26
+        targetSdk 35
+        versionCode Integer.parseInt(project.findProperty("testappVersionCode") ?: "1")
+        versionName "1.0." + (project.findProperty("testappVersionCode") ?: "1")
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

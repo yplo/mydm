@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/android.applications@1",
+  "title": "Managed app (Android)",
+  "description": "One managed app per setting id (use the package name). Offline mode installs from the MDM content store by SHA-256; AMAPI mode maps to applications[]. Fields beyond AMAPI live under mdm.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "Installs, offers, blocks or removes one app. The APK comes from the MDM's app catalog and is checked against the signed hash and signer.",
+  "x-amapi": {
+    "field": "applications[]",
+    "type": "ApplicationPolicy",
+    "checked_against": "androidmanagement v1, 2026-11"
+  },
+  "type": "object",
+  "required": [
+    "packageName",
+    "installType"
+  ],
+  "properties": {
+    "packageName": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$",
+      "title": "Package name",
+      "description": "For example com.example.app; filled in when you upload the APK."
+    },
+    "installType": {
+      "type": "string",
+      "enum": [
+        "INSTALL_TYPE_UNSPECIFIED",
+        "PREINSTALLED",
+        "FORCE_INSTALLED",
+        "BLOCKED",
+        "AVAILABLE",
+        "REQUIRED_FOR_SETUP",
+        "KIOSK"
+      ],
+      "title": "Install",
+      "x-enum-descriptions": {
+        "INSTALL_TYPE_UNSPECIFIED": "Not managed",
+        "PREINSTALLED": "Install once; the user may remove it",
+        "FORCE_INSTALLED": "Install and keep installed",
+        "BLOCKED": "Remove and block",
+        "AVAILABLE": "Offer in the on-device app store",
+        "REQUIRED_FOR_SETUP": "Install during setup, before the device is usable",
+        "KIOSK": "Install and run as the kiosk app"
+      }
+    },
+    "disabled": {
+      "type": "boolean",
+      "title": "Disable the app",
+      "description": "Installed but can't be opened."
+    },
+    "defaultPermissionPolicy": {
+      "type": "string",
+      "enum": [
+        "PERMISSION_POLICY_UNSPECIFIED",
+        "PROMPT",
+        "GRANT",
+        "DENY"
+      ],
+      "title": "Permissions",
+      "description": "What happens when the app asks for a runtime permission.",
+      "x-enum-descriptions": {
+        "PERMISSION_POLICY_UNSPECIFIED": "Not managed",
+        "PROMPT": "Ask the user",
+        "GRANT": "Grant automatically",
+        "DENY": "Deny automatically"
+      }
+    },
+    "managedConfiguration": {
+      "type": "object",
+      "title": "App configuration",
+      "description": "Settings the app reads (managed configuration), as JSON."
+    },
+    "minimumVersionCode": {
+      "type": "integer",
+      "minimum": 0,
+      "title": "Minimum version code",
+      "description": "Older versions are updated or blocked."
+    },
+    "mdm": {
+      "type": "object",
+      "description": "MDM-only: where offline mode gets the APK.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "Name",
+          "description": "Shown on the device while the app installs and in the app store. Filled from the app catalog; the package name when empty."
+        },
+        "versionCode": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "Version code"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Content-store blob of the APK",
+          "title": "APK SHA-256"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "Size (bytes)"
+        },
+        "signingCertSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Signer SHA-256",
+          "description": "The app must be signed by this certificate."
+        },
+        "abis": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "title": "Native code ABIs",
+          "description": "The processor types the APK has native code for (arm64-v8a, armeabi-v7a, x86_64, x86). Filled in from the APK when the policy is published. Devices that support none of them skip the app and report it as not for this device; empty: every device."
+        },
+        "uninstallBlocked": {
+          "type": "boolean",
+          "title": "Block uninstalling"
+        }
+      },
+      "title": "Package details"
+    }
+  }
+}

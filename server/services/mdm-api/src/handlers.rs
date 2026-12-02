@@ -1,0 +1,525 @@
+use crate::AppState;
+use axum::{
+    extract::{Path, Query, State},
+    http::StatusCode,
+    Json,
+};
+use chrono::{Duration, Utc};
+use mdm_core::{secrets, DeviceStatus, Platform};
+use mdm_db::{audit, devices, end_users, groups, inventory, tokens};
+use mdm_http::{check_len, page_limit, ApiError, ApiResult};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use uuid::Uuid;
+
+#[derive(Serialize)]
+pub struct Page<T> {
+    items: Vec<T>,
+    next_cursor: Option<String>,
+}
+
+// ---- device groups ---------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct CreateGroup {
+    name: String,
+}
+
+pub async fn list_groups(State(st): State<AppState>) -> ApiResult<Json<Vec<groups::DeviceGroup>>> {
+    Ok(Json(groups::list(&st.pool, st.tenant_id).await?))
+}
+
+/// `DELETE /api/v1/device-groups/{id}`: delete (archive) a group no active device is in. Its
+/// enrollment tokens and group approvals are revoked and its assignments, app rollout rules,
+/// approval rules and setting overrides removed; history and retired devices keep pointing at it
+/// (`mdm_db::groups::archive`).
+pub async fn delete_group(
+    State(st): State<AppState>,
+    axum::extract::Path(id): axum::extract::Path<uuid::Uuid>,
+) -> ApiResult<Json<groups::Archived>> {
+    let actor = crate::rbac::actor();
+    let mut tx = st.pool.begin().await?;
+    let done = match groups::archive(&mut tx, st.tenant_id, id, &actor).await? {
+        Ok(d) => d,
+        Err(groups::ArchiveRefused::NotFound) => return Err(ApiError::NotFound),
+        Err(groups::ArchiveRefused::HasDevices(n)) => {
+            return Err(ApiError::Conflict(format!(
+                "{n} device(s) that aren't retired are still in this group: move or unenroll them first"
+            )))
+        }
+    };
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &actor,
+        "device_group.delete",
+        &format!("device_group:{id}"),
+        serde_json::to_value(&done).map_err(|e| ApiError::Internal(e.into()))?,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(done))
+}
+
+pub async fn create_group(
+    State(st): State<AppState>,
+    Json(body): Json<CreateGroup>,
+) -> ApiResult<(StatusCode, Json<groups::DeviceGroup>)> {
+    let name = body.name.trim();
+    if name.is_empty() {
+        return Err(ApiError::BadRequest("`name` is required".into()));
+    }
+    check_len("name", Some(name), 200)?;
+    let mut tx = st.pool.begin().await?;
+    let group = groups::create(&mut tx, st.tenant_id, name)
+        .await?
+        .ok_or_else(|| {
+            ApiError::BadRequest(format!("a device group named `{name}` already exists"))
+        })?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &crate::rbac::actor(),
+        "device_group.create",
+        &format!("device_group:{}", group.id),
+        json!({ "name": name }),
+    )
+    .await?;
+    tx.commit().await?;
+    // Device-side values set on the Settings page apply to the new group too.
+    if let Err(e) = crate::agent_settings::sync_group(&st, group.id, &crate::rbac::actor()).await {
+        tracing::warn!(group = %group.id, "settings policy for the new group: {e}");
+    }
+    Ok((StatusCode::CREATED, Json(group)))
+}
+
+// ---- enrollment tokens -----------------------------------------------------
+
+#[derive(Deserialize, Default)]
+pub struct CreateToken {
+    #[serde(default)]
+    pub(crate) description: Option<String>,
+    #[serde(default)]
+    pub(crate) platform: Option<Platform>,
+    #[serde(default)]
+    pub(crate) device_group_id: Option<Uuid>,
+    /// Default 1 (one-time token).
+    #[serde(default)]
+    pub(crate) max_uses: Option<i32>,
+    /// Default 24 hours, at most 30 days.
+    #[serde(default)]
+    pub(crate) ttl_hours: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub struct CreatedToken {
+    /// The secret, shown only in this response.
+    token: String,
+    enrollment_token: tokens::EnrollmentToken,
+}
+
+pub async fn list_tokens(
+    State(st): State<AppState>,
+) -> ApiResult<Json<Vec<tokens::EnrollmentToken>>> {
+    Ok(Json(tokens::list(&st.pool, st.tenant_id).await?))
+}
+
+/// Validate, create and audit a token. `max_ttl_hours` differs per caller.
+pub(crate) async fn issue_token(
+    st: &AppState,
+    body: &CreateToken,
+    default_ttl_hours: Option<i64>,
+    max_ttl_hours: i64,
+    audit_detail: Value,
+    short: bool,
+) -> ApiResult<(String, tokens::EnrollmentToken)> {
+    check_len("description", body.description.as_deref(), 500)?;
+    // Defaults from the global settings (`enrollment.token_max_uses`, `enrollment.token_hours`).
+    let defaults = crate::settings::values(st).await?;
+    let max_uses = body
+        .max_uses
+        .unwrap_or(defaults.int("enrollment.token_max_uses") as i32);
+    if !(1..=10_000).contains(&max_uses) {
+        return Err(ApiError::BadRequest(
+            "`max_uses` must be between 1 and 10000".into(),
+        ));
+    }
+    let ttl_hours = body.ttl_hours.unwrap_or(
+        default_ttl_hours
+            .unwrap_or_else(|| defaults.int("enrollment.token_hours"))
+            .min(max_ttl_hours),
+    );
+    if !(1..=max_ttl_hours).contains(&ttl_hours) {
+        return Err(ApiError::BadRequest(format!(
+            "`ttl_hours` must be between 1 and {max_ttl_hours}"
+        )));
+    }
+    if body.platform == Some(Platform::Unknown) {
+        return Err(ApiError::BadRequest(
+            "`platform` must be windows, linux or android".into(),
+        ));
+    }
+
+    let mut tx = st.pool.begin().await?;
+    if let Some(gid) = body.device_group_id {
+        if !groups::exists(&mut tx, st.tenant_id, gid).await? {
+            return Err(ApiError::BadRequest(
+                "`device_group_id` does not exist".into(),
+            ));
+        }
+    }
+    let secret = if short {
+        secrets::generate_short_secret("mdmenr")
+    } else {
+        secrets::generate_secret("mdmenr")
+    };
+    let hash = secrets::hash_secret(&secret);
+    let row = tokens::create(
+        &mut tx,
+        st.tenant_id,
+        &tokens::NewToken {
+            token_hash: &hash,
+            description: body.description.as_deref(),
+            platform: body.platform.map(Platform::as_str),
+            device_group_id: body.device_group_id,
+            max_uses,
+            expires_at: Utc::now() + Duration::hours(ttl_hours),
+            created_by: &crate::rbac::actor(),
+        },
+    )
+    .await?;
+    let mut detail = json!({ "platform": row.platform, "device_group_id": row.device_group_id, "max_uses": max_uses, "expires_at": row.expires_at });
+    if let (Some(d), Value::Object(extra)) = (detail.as_object_mut(), audit_detail) {
+        d.extend(extra);
+    }
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &crate::rbac::actor(),
+        "enrollment_token.create",
+        &format!("enrollment_token:{}", row.id),
+        detail,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok((secret, row))
+}
+
+pub async fn create_token(
+    State(st): State<AppState>,
+    Json(body): Json<CreateToken>,
+) -> ApiResult<(StatusCode, Json<CreatedToken>)> {
+    let (token, enrollment_token) =
+        issue_token(&st, &body, None, 24 * 30, json!({}), false).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(CreatedToken {
+            token,
+            enrollment_token,
+        }),
+    ))
+}
+
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum EnrollMethod {
+    #[default]
+    Token,
+    Oidc,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Deserialize)]
+pub struct CreateOneLiners {
+    #[serde(default)]
+    method: EnrollMethod,
+    #[serde(flatten)]
+    token: CreateToken,
+}
+
+#[derive(Serialize)]
+pub struct OneLiners {
+    /// The secret, shown only in this response (it is also inside the commands).
+    token: String,
+    enrollment_token: tokens::EnrollmentToken,
+    commands: mdm_core::install::InstallCommands,
+}
+
+/// `POST /api/v1/enrollment/one-liners`: create a token and return the
+/// PowerShell and bash one-liners for it (PLAN.md, One-line enrollment).
+/// Defaults to 1 hour and 1 use; up to 7 days and many uses for bulk rollouts.
+pub async fn create_one_liners(
+    State(st): State<AppState>,
+    Json(body): Json<CreateOneLiners>,
+) -> ApiResult<(StatusCode, Json<OneLiners>)> {
+    match body.method {
+        EnrollMethod::Token => {}
+        EnrollMethod::Oidc => {
+            return Err(ApiError::BadRequest(
+                "OIDC enrollment is not available yet; use `method: token`".into(),
+            ))
+        }
+        EnrollMethod::Unknown => {
+            return Err(ApiError::BadRequest(
+                "`method` must be token or oidc".into(),
+            ))
+        }
+    }
+    let cfg = st.install.as_ref().ok_or_else(|| {
+        ApiError::BadRequest(
+            "one-line enrollment needs MDM_PUBLIC_URL to be configured on the server".into(),
+        )
+    })?;
+    if matches!(body.token.platform, Some(Platform::Android)) {
+        return Err(ApiError::BadRequest(
+            "Android enrolls by QR code, not a one-liner".into(),
+        ));
+    }
+    let (token, enrollment_token) = issue_token(
+        &st,
+        &body.token,
+        Some(1), // one-liners show the token in the command: an hour unless asked otherwise
+        24 * 7,
+        json!({ "via": "one-liners" }),
+        false,
+    )
+    .await?;
+    let packages = mdm_db::apps::current_desktop_packages(&st.pool, st.tenant_id).await?;
+    let commands = mdm_core::install::install_commands(
+        &cfg.bootstrap_url,
+        &cfg.server_url,
+        &token,
+        cfg.ca_sha256.as_deref(),
+        &mdm_core::install::render(&packages),
+    )
+    .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
+    Ok((
+        StatusCode::CREATED,
+        Json(OneLiners {
+            token,
+            enrollment_token,
+            commands,
+        }),
+    ))
+}
+
+pub async fn revoke_token(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<tokens::EnrollmentToken>> {
+    let mut tx = st.pool.begin().await?;
+    let row = tokens::revoke(&mut tx, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &crate::rbac::actor(),
+        "enrollment_token.revoke",
+        &format!("enrollment_token:{id}"),
+        json!({}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(row))
+}
+
+// ---- devices ---------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct DeviceQuery {
+    platform: Option<Platform>,
+    status: Option<DeviceStatus>,
+    device_group_id: Option<Uuid>,
+    cursor: Option<Uuid>,
+    limit: Option<i64>,
+    /// Leave out retired devices (default false, so older clients see what they always saw).
+    #[serde(default)]
+    hide_retired: bool,
+    /// Search hostname, serial, asset tag and IMEI.
+    #[serde(default)]
+    q: Option<String>,
+    /// Only devices assigned to this device user.
+    #[serde(default)]
+    primary_user_id: Option<Uuid>,
+    /// Only devices assigned to nobody.
+    #[serde(default)]
+    unassigned: bool,
+}
+
+pub async fn list_devices(
+    State(st): State<AppState>,
+    Query(q): Query<DeviceQuery>,
+) -> ApiResult<Json<Page<devices::Device>>> {
+    let limit = page_limit(q.limit);
+    let items = devices::list(
+        &st.pool,
+        st.tenant_id,
+        &devices::DeviceFilter {
+            platform: q.platform.map(Platform::as_str),
+            status: q.status.map(DeviceStatus::as_str),
+            device_group_id: q.device_group_id,
+            after: q.cursor,
+            limit,
+            hide_retired: q.hide_retired,
+            q: q.q
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.len() <= 100),
+            primary_user_id: q.primary_user_id,
+            unassigned: q.unassigned,
+        },
+    )
+    .await?;
+    let next_cursor = (items.len() as i64 == limit)
+        .then(|| items.last().map(|d| d.id.to_string()))
+        .flatten();
+    Ok(Json(Page { items, next_cursor }))
+}
+
+async fn load_device(st: &AppState, id: Uuid) -> ApiResult<devices::Device> {
+    devices::get(&st.pool, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)
+}
+
+pub async fn get_device(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<devices::Device>> {
+    Ok(Json(load_device(&st, id).await?))
+}
+
+#[derive(Serialize)]
+pub struct InventoryView {
+    device_id: Uuid,
+    sections: BTreeMap<String, Value>,
+}
+
+pub async fn get_inventory(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<InventoryView>> {
+    load_device(&st, id).await?;
+    let sections = inventory::current(&st.pool, id)
+        .await?
+        .into_iter()
+        .map(|s| {
+            let section = s.section.clone();
+            (section, serde_json::to_value(s).expect("row serialises"))
+        })
+        .collect();
+    Ok(Json(InventoryView {
+        device_id: id,
+        sections,
+    }))
+}
+
+pub async fn list_apps(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Vec<inventory::DeviceApp>>> {
+    load_device(&st, id).await?;
+    Ok(Json(inventory::apps(&st.pool, id).await?))
+}
+
+#[derive(Deserialize)]
+pub struct ChangesQuery {
+    section: Option<String>,
+    cursor: Option<i64>,
+    limit: Option<i64>,
+}
+
+pub async fn list_changes(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+    Query(q): Query<ChangesQuery>,
+) -> ApiResult<Json<Page<inventory::InventoryChange>>> {
+    load_device(&st, id).await?;
+    let limit = page_limit(q.limit);
+    let items = inventory::changes(&st.pool, id, q.section.as_deref(), q.cursor, limit).await?;
+    let next_cursor = (items.len() as i64 == limit)
+        .then(|| items.last().map(|c| c.id.to_string()))
+        .flatten();
+    Ok(Json(Page { items, next_cursor }))
+}
+
+#[derive(Deserialize)]
+pub struct DevicePatch {
+    /// Asset number or tag; an empty string clears it (the device's own tag then shows again).
+    #[serde(default)]
+    asset_tag: Option<String>,
+    /// Device user to assign the device to; `null` unassigns it, leaving it out changes nothing.
+    #[serde(default, deserialize_with = "some_or_null")]
+    primary_user_id: Option<Option<Uuid>>,
+}
+
+/// A field that may be left out (`None`), `null` (`Some(None)`) or a value.
+fn some_or_null<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
+/// `PATCH /api/v1/devices/{id}`: admin-set details (asset tag, device user).
+pub async fn patch_device(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(b): Json<DevicePatch>,
+) -> ApiResult<Json<devices::Device>> {
+    if b.asset_tag.is_none() && b.primary_user_id.is_none() {
+        return Err(ApiError::BadRequest("nothing to change".into()));
+    }
+    if b.primary_user_id.is_some() && !crate::rbac::grants("user.manage") {
+        return Err(ApiError::Forbidden {
+            code: "forbidden",
+            message: "your role does not allow assigning devices to users",
+        });
+    }
+    let before = load_device(&st, id).await?;
+    let mut tx = st.pool.begin().await?;
+    let mut d = None;
+    if let Some(tag) = &b.asset_tag {
+        check_len("asset_tag", Some(tag), 64)?;
+        d = devices::set_asset_tag(&mut tx, st.tenant_id, id, tag).await?;
+        audit::append(
+            &mut tx,
+            st.tenant_id,
+            &crate::rbac::actor(),
+            "device.update",
+            &format!("device:{id}"),
+            json!({"asset_tag": tag}),
+        )
+        .await?;
+    }
+    if let Some(user) = b.primary_user_id {
+        if let Some(u) = user {
+            if !end_users::exists(&mut tx, st.tenant_id, u).await? {
+                return Err(ApiError::BadRequest("no such device user".into()));
+            }
+        }
+        d = devices::set_primary_user(&mut tx, st.tenant_id, id, user).await?;
+        if before.primary_user_id != user {
+            audit::append(
+                &mut tx,
+                st.tenant_id,
+                &crate::rbac::actor(),
+                if user.is_some() {
+                    "device.assign_user"
+                } else {
+                    "device.unassign_user"
+                },
+                &format!("device:{id}"),
+                json!({"primary_user_id": user, "previous": before.primary_user_id}),
+            )
+            .await?;
+        }
+    }
+    let d = d.ok_or(ApiError::NotFound)?;
+    tx.commit().await?;
+    Ok(Json(d))
+}

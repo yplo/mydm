@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.ca_certificates@1",
+  "title": "Trusted CA certificates (Windows and Linux)",
+  "description": "CA certificates added to the machine trust store. Windows: the local machine Trusted Root or Intermediate store. Linux: the system trust anchors (update-ca-certificates on Debian, Ubuntu and SUSE; update-ca-trust on the RHEL family).",
+  "x-category": "Network",
+  "x-platforms": [
+    "windows",
+    "linux"
+  ],
+  "x-impact": "Browsers, apps, Wi-Fi and VPN on the device trust servers whose certificates these CAs issued. A trusted root can vouch for any web site: add only CAs your organisation runs or relies on. Removing the setting removes the certificates the agent added (ones that were already trusted stay).",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android; use android.ca_certificate@1"
+  },
+  "type": "object",
+  "required": [
+    "certificates"
+  ],
+  "properties": {
+    "certificates": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "title": "Certificates",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "x509"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9 ._()-]{1,64}$",
+            "title": "Name",
+            "description": "For the console and the agent's file names, e.g. \"Corporate root 2026\"."
+          },
+          "x509": {
+            "type": "string",
+            "minLength": 100,
+            "maxLength": 16384,
+            "pattern": "^[A-Za-z0-9+/=\\s]+$",
+            "title": "Certificate",
+            "description": "The CA certificate as base64 DER (the body of a PEM file without the BEGIN and END lines), as in android.ca_certificate@1."
+          },
+          "store": {
+            "type": "string",
+            "enum": [
+              "root",
+              "intermediate"
+            ],
+            "default": "root",
+            "title": "Store",
+            "description": "Windows only; Linux has one trust store for both.",
+            "x-enum-descriptions": {
+              "root": "Trusted root CA",
+              "intermediate": "Intermediate CA (helps chain building, trusts nothing on its own)"
+            }
+          }
+        }
+      }
+    }
+  }
+}

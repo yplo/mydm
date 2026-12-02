@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/windows.driver_updates@1",
+  "title": "Driver updates",
+  "description": "Installs the driver updates approved for this group from the MDM, or offers them to users in the tray's App store when approved as optional. The server writes the list of approved drivers into each group's managed policy \"Drivers: <group>\"; approve drivers on the Driver updates page instead of editing it. The agent installs an approved driver only on a PC with hardware it fits and only when it is newer than the driver in use, from the copy the MDM keeps: devices never contact Microsoft or Windows Update for drivers. Rolling back puts the previous driver back from the PC's driver store.",
+  "x-category": "Updates",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-impact": "Hardware may briefly disconnect while its driver is replaced (network, display, audio), and some drivers need a restart, which waits for the user like other updates. Windows Update stops installing drivers on its own (Group Policy \"Do not include drivers with Windows Updates\"), so drivers only change when approved here.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "properties": {
+    "exclude_from_windows_update": {
+      "type": "boolean",
+      "default": true,
+      "title": "Stop Windows Update installing drivers",
+      "description": "Sets \"Do not include drivers with Windows Updates\", so only drivers approved here are installed. The previous value comes back when the setting is removed."
+    },
+    "drivers": {
+      "type": "array",
+      "maxItems": 2000,
+      "title": "Approved drivers",
+      "description": "Written by the server from the approvals on the Driver updates page.",
+      "items": {
+        "type": "object",
+        "required": [
+          "update_id",
+          "version",
+          "hardware_ids",
+          "action"
+        ],
+        "properties": {
+          "update_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Catalog update ID"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Name"
+          },
+          "class": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Driver class"
+          },
+          "provider": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Provider"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9]+(\\.[0-9]+){0,3}$",
+            "title": "Driver version"
+          },
+          "hardware_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 2000,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 400
+            },
+            "title": "Hardware it fits"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "install",
+              "optional",
+              "uninstall"
+            ],
+            "title": "Action",
+            "x-enum-descriptions": {
+              "install": "Install where it fits and is newer",
+              "optional": "Offer it in the App store where it fits; installed when the user asks",
+              "uninstall": "Roll back: put the previous driver back"
+            }
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Driver package (SHA-256 in the content store)"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "title": "Size"
+          }
+        }
+      }
+    }
+  }
+}

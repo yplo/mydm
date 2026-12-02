@@ -1,0 +1,18 @@
+{
+  "aad": "vault_seal@1\n00000000-0000-0000-0000-000000000001\n019ac000-0000-7000-8000-000000000001\nbuiltin",
+  "account": "builtin",
+  "description": "vault_seal@1 (docs/contracts/v1.md §13): X25519 + HKDF-SHA256 + XChaCha20-Poly1305",
+  "device_id": "019ac000-0000-7000-8000-000000000001",
+  "ephemeral_secret_b64url": "ERERERERERERERERERERERERERERERERERERERERERE",
+  "plaintext": "Correct-Horse-9-Battery",
+  "sealed": {
+    "ct": "1VrDwTZVZHQfBdRkFZRR6YsJbBKaa4vCFCo9za_3htfrew-t_2kg",
+    "epk": "e06Qm75__kTEZaIgA31gjuNYl9Me-XLwf3SJLLD3PxM",
+    "format": "vault_seal@1",
+    "kid": "vault-1-0000000000000000",
+    "nonce": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIi"
+  },
+  "tenant_id": "00000000-0000-0000-0000-000000000001",
+  "vault_public_b64url": "EyxEK-AQ-9V-cmAzKKp25x_MwVA6riGTJ9FNnJmT9HI",
+  "vault_secret_b64url": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI"
+}

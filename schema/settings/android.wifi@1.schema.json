@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/android.wifi@1",
+  "title": "Wi-Fi network (Android)",
+  "description": "One Wi-Fi network per setting id, as an ONC NetworkConfiguration (the shape AMAPI openNetworkConfiguration uses). Passphrases are encrypted at rest on the server and only travel inside the signed policy over TLS.",
+  "x-category": "Network",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "Adds a saved Wi-Fi network; removing the setting removes the network. One setting per network (use the setting id).",
+  "x-amapi": {
+    "field": "openNetworkConfiguration.NetworkConfigurations[]",
+    "checked_against": "androidmanagement v1, 2026-11"
+  },
+  "type": "object",
+  "required": [
+    "GUID",
+    "Type",
+    "WiFi"
+  ],
+  "properties": {
+    "GUID": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "title": "Network id",
+      "description": "Any unique name for this network entry."
+    },
+    "Name": {
+      "type": "string",
+      "title": "Display name"
+    },
+    "Type": {
+      "const": "WiFi",
+      "title": "Type",
+      "description": "Always WiFi."
+    },
+    "WiFi": {
+      "type": "object",
+      "required": [
+        "SSID",
+        "Security"
+      ],
+      "properties": {
+        "SSID": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "title": "Network name (SSID)"
+        },
+        "HiddenSSID": {
+          "type": "boolean",
+          "default": false,
+          "title": "Hidden network",
+          "description": "The network doesn't broadcast its name."
+        },
+        "AutoConnect": {
+          "type": "boolean",
+          "default": true,
+          "title": "Connect automatically"
+        },
+        "Security": {
+          "type": "string",
+          "enum": [
+            "None",
+            "WEP-PSK",
+            "WPA-PSK",
+            "WPA-EAP",
+            "WPA3-PSK"
+          ],
+          "title": "Security",
+          "x-enum-descriptions": {
+            "None": "Open network",
+            "WEP-PSK": "WEP (insecure, legacy only)",
+            "WPA-PSK": "WPA2 personal (password)",
+            "WPA-EAP": "WPA2/WPA3 enterprise (802.1X)",
+            "WPA3-PSK": "WPA3 personal (password)"
+          }
+        },
+        "Passphrase": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 63,
+          "title": "Password",
+          "description": "Stored in the signed policy; visible to policy authors."
+        },
+        "EAP": {
+          "type": "object",
+          "description": "ONC EAP block (Outer: EAP-TLS, PEAP, EAP-TTLS); applied from phase 3."
+        }
+      },
+      "title": "Wi-Fi"
+    }
+  }
+}

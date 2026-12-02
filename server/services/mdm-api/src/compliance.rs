@@ -1,0 +1,253 @@
+//! Compliance profiles in the admin API (PLAN.md, Compliance configuration; docs/contracts/v1.md
+//! §20): XCCDF/OVAL import into a draft profile, the fleet summary and per-device results.
+//!
+//! Profiles themselves are published as the setting `desktop.compliance_profile@1` in a policy
+//! (checked by `policy::validate_setting`), so signing, rings and rollback are the policy's.
+//! Devices whose agent doesn't know compliance profiles are counted as "not reporting", never
+//! as failing (AGENTS.md rule 5).
+
+use crate::AppState;
+use axum::{
+    extract::{Query, State},
+    Json,
+};
+use mdm_core::compliance::scap::{import as scap_import, ImportError, ImportOptions};
+use mdm_db::{audit, compliance as db};
+use mdm_http::{check_len, ApiError, ApiResult};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+/// Largest XCCDF or OVAL document (each).
+const MAX_DOC: usize = 64 << 20;
+/// Body limit of the import route (two documents plus JSON escaping).
+pub const MAX_IMPORT_BODY: usize = 140 << 20;
+
+fn caller_groups() -> Option<Vec<Uuid>> {
+    crate::rbac::PRINCIPAL
+        .try_with(|p| p.device_groups.clone())
+        .ok()
+        .flatten()
+}
+
+#[derive(Deserialize)]
+pub struct ImportBody {
+    /// XCCDF benchmark, or a SCAP source data stream holding XCCDF and OVAL.
+    xccdf: String,
+    /// OVAL definitions, when separate from the XCCDF.
+    #[serde(default)]
+    oval: Option<String>,
+    /// XCCDF profile to select rules with (e.g. CIS Level 1).
+    #[serde(default)]
+    xccdf_profile: Option<String>,
+    /// ID and name of the draft profile (default from the benchmark).
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// `POST /api/v1/compliance/import`: converts XCCDF/OVAL into a draft `compliance_profile@1`
+/// (version 1, no remediations) and lists the rules that need manual review. Nothing is stored:
+/// the admin edits the draft and publishes it in a policy.
+pub async fn import(
+    State(st): State<AppState>,
+    Json(b): Json<ImportBody>,
+) -> ApiResult<Json<Value>> {
+    if b.xccdf.len() > MAX_DOC || b.oval.as_ref().is_some_and(|o| o.len() > MAX_DOC) {
+        return Err(ApiError::BadRequest(
+            "each document is at most 64 MiB".into(),
+        ));
+    }
+    if let Some(p) = &b.xccdf_profile {
+        check_len("xccdf_profile", Some(p), 500)?;
+    }
+    if let Some(id) = &b.id {
+        check_len("id", Some(id), 200)?;
+    }
+    if let Some(n) = &b.name {
+        check_len("name", Some(n), 200)?;
+    }
+    let opts = ImportOptions {
+        profile: b.xccdf_profile.clone(),
+        max_bytes: MAX_DOC,
+    };
+    let imported = scap_import(&b.xccdf, b.oval.as_deref(), &opts).map_err(|e| match e {
+        ImportError::TooLarge(_)
+        | ImportError::Xml(_)
+        | ImportError::NoBenchmark
+        | ImportError::UnknownProfile(_) => ApiError::BadRequest(e.to_string()),
+    })?;
+    let mut h = Sha256::new();
+    h.update(b.xccdf.as_bytes());
+    if let Some(o) = &b.oval {
+        h.update(b"\n");
+        h.update(o.as_bytes());
+    }
+    let sha = hex::encode(h.finalize());
+    let title = imported.benchmark.title.clone();
+    let id = b.id.clone().unwrap_or_else(|| {
+        let slug: String = title
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let slug = slug
+            .split('-')
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("-");
+        if slug.is_empty() {
+            "imported-profile".into()
+        } else {
+            slug.chars().take(200).collect()
+        }
+    });
+    let name = b.name.clone().unwrap_or_else(|| {
+        if title.is_empty() {
+            "Imported profile".into()
+        } else {
+            title.chars().take(200).collect()
+        }
+    });
+    let converted = imported.rules.len();
+    let manual = imported.manual_review.clone();
+    let benchmark = imported.benchmark.clone();
+    let profile = imported.into_profile(&id, 1, &name);
+    let actor = crate::rbac::actor();
+    let mut tx = st.pool.begin().await?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &actor,
+        "compliance.imported",
+        &format!("compliance_profile:{id}"),
+        json!({"benchmark": benchmark.title, "version": benchmark.version,
+               "xccdf_profile": b.xccdf_profile, "converted": converted,
+               "manual_review": manual.len(), "sha256": sha}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({
+        "profile": profile,
+        "manual_review": manual,
+        "sha256": sha,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct SummaryQuery {
+    #[serde(default)]
+    group_id: Option<Uuid>,
+}
+
+/// `GET /api/v1/compliance/summary`: rate per profile and platform, plus the devices that
+/// report no compliance result (older agents or no profile assigned).
+pub async fn summary(
+    State(st): State<AppState>,
+    Query(q): Query<SummaryQuery>,
+) -> ApiResult<Json<Value>> {
+    let groups = caller_groups();
+    let profiles = db::summary(&st.pool, st.tenant_id, groups.as_deref(), q.group_id).await?;
+    let not_reporting: Vec<Value> =
+        db::not_reporting(&st.pool, st.tenant_id, groups.as_deref(), q.group_id)
+            .await?
+            .into_iter()
+            .map(|(platform, devices)| json!({"platform": platform, "devices": devices}))
+            .collect();
+    Ok(Json(
+        json!({"profiles": profiles, "not_reporting": not_reporting}),
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct ResultsQuery {
+    #[serde(default)]
+    device_id: Option<Uuid>,
+    #[serde(default)]
+    setting_id: Option<String>,
+    #[serde(default)]
+    profile_id: Option<String>,
+    /// Device state: `compliant`, `non_compliant`, `unknown`.
+    #[serde(default)]
+    state: Option<String>,
+    /// Rule outcome filter for the per-rule list (`fail`, `pass`, …).
+    #[serde(default)]
+    outcome: Option<String>,
+    #[serde(default)]
+    limit: Option<i64>,
+}
+
+/// `GET /api/v1/compliance/results`: latest result per device and setting; with `device_id` and
+/// `setting_id` also every rule's result (optionally one `outcome`).
+pub async fn results(
+    State(st): State<AppState>,
+    Query(q): Query<ResultsQuery>,
+) -> ApiResult<Json<Value>> {
+    for (name, v, max) in [
+        ("setting_id", &q.setting_id, 128),
+        ("profile_id", &q.profile_id, 200),
+        ("state", &q.state, 32),
+        ("outcome", &q.outcome, 32),
+    ] {
+        check_len(name, v.as_deref(), max)?;
+    }
+    let groups = caller_groups();
+    let limit = q.limit.unwrap_or(100).clamp(1, 1000);
+    let items = db::devices(
+        &st.pool,
+        st.tenant_id,
+        groups.as_deref(),
+        q.device_id,
+        q.profile_id.as_deref(),
+        q.state.as_deref(),
+        limit,
+    )
+    .await?;
+    let mut rules = None;
+    if let (Some(device_id), Some(setting_id)) = (q.device_id, &q.setting_id) {
+        // In scope only when the device's own summary row came back through the scoped query.
+        if items
+            .iter()
+            .any(|i| i.device_id == device_id && &i.setting_id == setting_id)
+        {
+            rules = Some(
+                db::rules(
+                    &st.pool,
+                    st.tenant_id,
+                    device_id,
+                    setting_id,
+                    q.outcome.as_deref(),
+                )
+                .await?,
+            );
+        }
+    }
+    Ok(Json(json!({"items": items, "rules": rules})))
+}
+
+#[derive(Deserialize)]
+pub struct FailingQuery {
+    profile_id: String,
+    #[serde(default)]
+    limit: Option<i64>,
+}
+
+/// `GET /api/v1/compliance/failing-rules?profile_id=`: rules failing on the most devices.
+pub async fn failing_rules(
+    State(st): State<AppState>,
+    Query(q): Query<FailingQuery>,
+) -> ApiResult<Json<Value>> {
+    check_len("profile_id", Some(&q.profile_id), 200)?;
+    let groups = caller_groups();
+    let items = db::failing_rules(
+        &st.pool,
+        st.tenant_id,
+        groups.as_deref(),
+        &q.profile_id,
+        q.limit.unwrap_or(20).clamp(1, 200),
+    )
+    .await?;
+    Ok(Json(json!({"items": items})))
+}
