@@ -313,6 +313,16 @@ Designed in [`PLAN.md`](PLAN.md), not built yet: Google Android Management API (
 
 MyDM is one container image plus PostgreSQL 17. CI publishes the image to the GitHub Container Registry as `ghcr.io/yplo/mydm` and to Docker Hub as `docker.io/yplo/mydm` (the same tags: `latest` for the newest release, each version such as `26.12.2`, and `<version>-agents` with every agent package bundled for sites without internet access). The examples below use GHCR; `yplo/mydm` from Docker Hub works the same way. Agent packages and the signed agent index are on the [GitHub releases page](https://github.com/yplo/mydm/releases).
 
+### Verifying the image
+
+Every published image is signed with [cosign](https://docs.sigstore.dev/) (keyless, by the GitHub Actions workflow that built it) and carries an SBOM and build provenance. Check an image before you run it (the same works for `docker.io/yplo/mydm`):
+
+```sh
+cosign verify ghcr.io/yplo/mydm:26.12.2 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/yplo/mydm/\.github/workflows/(ci|release|sign-images)\.yml@refs/(heads/main|tags/v.+)$'
+```
+
 ### Ports
 
 | Port | Protocol | Who connects | What it carries |

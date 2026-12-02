@@ -19,6 +19,7 @@ permissions:
   contents: write
   packages: write
   actions: read
+  id-token: write       # keyless cosign signatures of the -agents images
 
 jobs:
   release:
@@ -108,6 +109,7 @@ jobs:
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@v3
       - name: "-agents image (server image + bundled agent packages)"
         env:
           DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_USERNAME != '' && format('docker.io/{0}/mydm', vars.DOCKERHUB_USERNAME) || '' }}
@@ -128,3 +130,8 @@ jobs:
               docker push "$DOCKERHUB_IMAGE:$t"
             done
           fi
+          # Signed like the server image (keyless, by digest, in each registry).
+          for repo in "$IMAGE" ${DOCKERHUB_IMAGE:+"$DOCKERHUB_IMAGE"}; do
+            d="$(docker buildx imagetools inspect "$repo:$v-agents" --format '{{json .Manifest}}' | jq -r .digest)"
+            cosign sign --yes "$repo@$d"
+          done

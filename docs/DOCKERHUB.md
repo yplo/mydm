@@ -19,6 +19,16 @@ MyDM (My Device Management) is a self-hosted MDM for **Windows, Linux and Androi
 
 Policies with signed versions and rollback, Windows, Linux and Android settings, CIS hardening templates, compliance profiles, app catalogue with upstream updates (Chocolatey, winget, NuGet, apt, yum/dnf, Alpine, F-Droid, Google Play), app allow and block lists, Windows updates and drivers through a built-in WSUS endpoint, credential vault with rotating local admin passwords, BitLocker and LUKS recovery keys, temporary admin rights, network boot installs, branding, kiosks, inventory and an audit log, all in an English, Chinese, Japanese, Korean, Malay, Indonesian and German web console.
 
+## Verifying the image
+
+Every published image is signed with [cosign](https://docs.sigstore.dev/) (keyless, by the GitHub Actions workflow that built it) and carries an SBOM and build provenance. Check an image before you run it (the same works for `docker.io/yplo/mydm`):
+
+```sh
+cosign verify ghcr.io/yplo/mydm:26.12.2 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/yplo/mydm/\.github/workflows/(ci|release|sign-images)\.yml@refs/(heads/main|tags/v.+)$'
+```
+
 ## Ports
 
 | Port | Protocol | Who connects | What it carries |

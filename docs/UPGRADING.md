@@ -15,7 +15,7 @@ On `main` after 26.12.2; no new migrations so far.
   feeds can check each package's own signature.
 - App allow and block lists on Windows now also write AppLocker rules, and Android learns from app
   launches in training mode.
-- Images: `latest` now names the newest release only; builds of `main` are tagged `main`.
+- Images: `latest` now names the newest release only; builds of `main` are tagged `main`. Images are signed (cosign, keyless) with an SBOM and provenance; see the README, "Verifying the image".
 
 ## Every upgrade
 
