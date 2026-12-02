@@ -48,6 +48,15 @@
     <string name="setting_mdm_kiosk_unlock">Buka kunci kiosk</string>
     <string name="setting_mdm_agent_config">Jadual ejen</string>
     <string name="setting_mdm_agent_ui">Aplikasi ejen</string>
+    <string name="setting_mdm_helpdesk">Butiran meja bantuan</string>
+    <string name="key_helpdesk_phone">Telefon</string>
+    <string name="key_helpdesk_email">E-mel</string>
+    <string name="key_helpdesk_website">Laman web</string>
+    <string name="key_helpdesk_hours">Waktu</string>
+    <string name="helpdesk_call">Hubungi %1$s</string>
+    <string name="helpdesk_email">E-mel %1$s</string>
+    <string name="helpdesk_open">Buka laman web meja bantuan</string>
+    <string name="helpdesk_no_app">Tiada apl pada peranti ini yang boleh membuka ini</string>
     <string name="setting_mdm_disk_encryption">Penyulitan cakera</string>
     <string name="state_ok">OK</string>
     <string name="state_attention">Perlu perhatian</string>
@@ -154,4 +163,6 @@
     <string name="store_note_from_it">Nota daripada IT: %1$s</string>
     <string name="store_catalog_failed">Aplikasi yang belum diluluskan tidak dapat disenaraikan sekarang: %1$s</string>
     <string name="store_update_available">Kemas kini tersedia</string>
+    <!-- Material top app bar -->
+    <string name="navigate_up">Kembali</string>
 </resources>

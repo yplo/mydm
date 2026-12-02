@@ -48,6 +48,15 @@
     <string name="setting_mdm_kiosk_unlock">Kiosk 解锁</string>
     <string name="setting_mdm_agent_config">代理程序计划</string>
     <string name="setting_mdm_agent_ui">代理程序应用</string>
+    <string name="setting_mdm_helpdesk">服务台信息</string>
+    <string name="key_helpdesk_phone">电话</string>
+    <string name="key_helpdesk_email">电子邮件</string>
+    <string name="key_helpdesk_website">网站</string>
+    <string name="key_helpdesk_hours">服务时间</string>
+    <string name="helpdesk_call">拨打 %1$s</string>
+    <string name="helpdesk_email">发送电子邮件至 %1$s</string>
+    <string name="helpdesk_open">打开服务台网站</string>
+    <string name="helpdesk_no_app">此设备上没有可以打开它的应用</string>
     <string name="setting_mdm_disk_encryption">磁盘加密</string>
     <string name="state_ok">正常</string>
     <string name="state_attention">需要处理</string>
@@ -154,4 +163,6 @@
     <string name="store_note_from_it">IT 的备注：%1$s</string>
     <string name="store_catalog_failed">现在无法列出未批准的应用：%1$s</string>
     <string name="store_update_available">有可用更新</string>
+    <!-- Material top app bar -->
+    <string name="navigate_up">返回</string>
 </resources>

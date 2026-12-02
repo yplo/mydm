@@ -30,6 +30,7 @@ final class Labels {
             case "mdm.kiosk_unlock": id = R.string.setting_mdm_kiosk_unlock; break;
             case "mdm.agent_config": id = R.string.setting_mdm_agent_config; break;
             case "mdm.agent_ui": id = R.string.setting_mdm_agent_ui; break;
+            case "mdm.helpdesk": id = R.string.setting_mdm_helpdesk; break;
             case "mdm.disk_encryption": id = R.string.setting_mdm_disk_encryption; break;
             default: return type;
         }

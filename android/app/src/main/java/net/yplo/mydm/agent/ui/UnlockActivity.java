@@ -1,18 +1,16 @@
 package net.yplo.mydm.agent.ui;
 
-import android.app.Activity;
 import android.app.admin.DevicePolicyManager;
 import android.os.Bundle;
-import android.text.InputType;
-import android.widget.ArrayAdapter;
-import android.widget.Button;
-import android.widget.EditText;
-import android.widget.LinearLayout;
-import android.widget.Spinner;
+import android.view.inputmethod.EditorInfo;
 import android.widget.TextView;
 
 import com.github.openjson.JSONArray;
 import com.github.openjson.JSONObject;
+import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.textfield.MaterialAutoCompleteTextView;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
 
 import net.yplo.mydm.agent.AdminReceiver;
 import net.yplo.mydm.agent.AgentStore;
@@ -33,20 +31,17 @@ import java.util.List;
  * challenges expire, wrong codes lock the screen with doubling delays, and every attempt is queued
  * as an audit event for the next sync.
  */
-public final class UnlockActivity extends Activity {
-
-    @Override
-    protected void attachBaseContext(android.content.Context base) {
-        super.attachBaseContext(Lang.wrap(base));
-    }
+public final class UnlockActivity extends AgentActivity {
     private static final SecureRandom RNG = new SecureRandom();
 
     private AgentStore store;
     private TextView info;
     private TextView challengeView;
     private List<String> actions = new ArrayList<>();
-    private EditText code;
-    private Spinner action;
+    private TextInputEditText code;
+    private TextInputLayout codeLayout;
+    private MaterialAutoCompleteTextView action;
+    private int selected = -1;
     private String challenge;
     private long challengeAt;
 
@@ -54,53 +49,34 @@ public final class UnlockActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         store = AgentStore.get(this);
-        LinearLayout root = Ui.column(this);
-        int pad = Ui.dp(this, 16);
-        root.setPadding(pad, Ui.dp(this, 20), pad, Ui.dp(this, 24));
-        root.addView(Ui.headline(this, getString(R.string.unlock_title)));
-        TextView intro = Ui.text(this, getString(R.string.unlock_intro), 14, false);
-        intro.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 16));
-        root.addView(intro);
-
-        LinearLayout ids = Ui.card(this);
-        ids.addView(Ui.text(this, getString(R.string.key_device_id), 13, false));
-        TextView dev = Ui.text(this, store.config().optString("device_id", getString(R.string.unlock_not_enrolled)), 15, true);
-        dev.setTextIsSelectable(true);
-        dev.setTypeface(android.graphics.Typeface.MONOSPACE);
-        ids.addView(dev);
-        ids.addView(Ui.divider(this));
-        ids.addView(Ui.text(this, getString(R.string.unlock_challenge), 13, false));
-        challengeView = Ui.text(this, "", 34, true);
-        challengeView.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD));
-        challengeView.setLetterSpacing(0.08f);
-        ids.addView(challengeView);
-        root.addView(ids);
-
-        LinearLayout form = Ui.card(this);
-        form.addView(Ui.text(this, getString(R.string.unlock_what), 13, false));
-        action = new Spinner(this);
+        // activity_unlock is one column on phones, centred on tablets and two panes in landscape
+        // (layout aliases in values-land, values-sw600dp and values-sw600dp-land).
+        setContent(R.layout.activity_unlock, true);
+        ((MaterialToolbar) findViewById(R.id.toolbar)).setTitle(R.string.unlock_title);
+        ((TextView) findViewById(R.id.device_id)).setText(store.config().optString("device_id", getString(R.string.unlock_not_enrolled)));
+        challengeView = findViewById(R.id.challenge);
+        info = findViewById(R.id.info);
+        codeLayout = findViewById(R.id.code_layout);
+        code = findViewById(R.id.code);
+        action = findViewById(R.id.action);
         List<String> acts = allowedActions();
         List<String> labels = new ArrayList<>();
         for (String x : acts) labels.add(actionLabel(x));
-        action.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, labels));
         actions = acts;
-        form.addView(action);
-        code = new EditText(this);
-        code.setHint(R.string.unlock_code_hint);
-        code.setInputType(InputType.TYPE_CLASS_NUMBER);
-        code.setTextSize(20);
-        form.addView(code);
-        Button ok = Ui.button(this, getString(R.string.unlock_button), true);
-        ok.setOnClickListener(v -> attempt());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Ui.dp(this, 12);
-        form.addView(ok, lp);
-        root.addView(form);
-        info = Ui.text(this, "", 14, true);
-        root.addView(info);
-        android.widget.ScrollView sv = new android.widget.ScrollView(this);
-        sv.addView(root);
-        setContentView(sv);
+        action.setSimpleItems(labels.toArray(new String[0]));
+        if (!labels.isEmpty()) {
+            selected = 0;
+            action.setText(labels.get(0), false);
+        }
+        action.setOnItemClickListener((parent, view, position, id) -> selected = position);
+        code.setOnEditorActionListener((v, id, ev) -> {
+            if (id == EditorInfo.IME_ACTION_DONE) {
+                attempt();
+                return true;
+            }
+            return false;
+        });
+        findViewById(R.id.unlock).setOnClickListener(v -> attempt());
         newChallenge();
     }
 
@@ -136,6 +112,7 @@ public final class UnlockActivity extends Activity {
     private void render(String msg) {
         challengeView.setText(challenge.substring(0, 4) + " " + challenge.substring(4));
         info.setText(msg == null ? "" : msg);
+        codeLayout.setError(null);
     }
 
     private void attempt() {
@@ -143,11 +120,13 @@ public final class UnlockActivity extends Activity {
         long now = System.currentTimeMillis();
         long lockedUntil = bs.optLong("unlock_locked_until", 0);
         if (now < lockedUntil) {
-            render(Labels.plural(this, R.plurals.unlock_locked, (lockedUntil - now) / 1000 + 1));
+            String locked = Labels.plural(this, R.plurals.unlock_locked, (lockedUntil - now) / 1000 + 1);
+            render(locked);
+            codeLayout.setError(locked);
             return;
         }
         long lifetimeMs = 15 * 60 * 1000L;
-        int sel = action.getSelectedItemPosition();
+        int sel = selected;
         if (sel < 0 || sel >= actions.size()) return;
         String act = actions.get(sel);
         boolean ok = false;
@@ -167,7 +146,7 @@ public final class UnlockActivity extends Activity {
                 reason = "no offline secret on this device";
                 shown = R.string.unlock_reason_no_secret;
             } else {
-                ok = Unlock.verify(secret, store.config().optString("device_id"), act, challenge, code.getText().toString());
+                ok = Unlock.verify(secret, store.config().optString("device_id"), act, challenge, String.valueOf(code.getText()));
                 reason = ok ? null : "wrong code";
                 shown = R.string.unlock_reason_wrong;
             }
@@ -181,10 +160,11 @@ public final class UnlockActivity extends Activity {
         data.put("challenge", challenge);
         if (reason != null) data.put("reason", reason);
         store.queueEvent(ok ? "offline_unlock.success" : "offline_unlock.failed", Instant.now(), data);
-        code.setText("");
+        if (code.getText() != null) code.getText().clear();
         if (!ok) {
             newChallenge(); // single use: a new challenge after every attempt
             render(getString(R.string.unlock_not_accepted, getString(shown)));
+            codeLayout.setError(getString(shown));
             return;
         }
         store.markOfflineSecretUsed();

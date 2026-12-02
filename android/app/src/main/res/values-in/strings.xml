@@ -48,6 +48,15 @@
     <string name="setting_mdm_kiosk_unlock">Buka kunci kios</string>
     <string name="setting_mdm_agent_config">Jadwal agen</string>
     <string name="setting_mdm_agent_ui">Aplikasi agen</string>
+    <string name="setting_mdm_helpdesk">Detail helpdesk</string>
+    <string name="key_helpdesk_phone">Telepon</string>
+    <string name="key_helpdesk_email">Email</string>
+    <string name="key_helpdesk_website">Situs web</string>
+    <string name="key_helpdesk_hours">Jam layanan</string>
+    <string name="helpdesk_call">Telepon %1$s</string>
+    <string name="helpdesk_email">Email %1$s</string>
+    <string name="helpdesk_open">Buka situs web helpdesk</string>
+    <string name="helpdesk_no_app">Tidak ada aplikasi di perangkat ini yang dapat membukanya</string>
     <string name="setting_mdm_disk_encryption">Enkripsi disk</string>
     <string name="state_ok">OK</string>
     <string name="state_attention">Perlu perhatian</string>
@@ -154,4 +163,6 @@
     <string name="store_note_from_it">Catatan dari TI: %1$s</string>
     <string name="store_catalog_failed">Aplikasi yang belum disetujui tidak dapat ditampilkan saat ini: %1$s</string>
     <string name="store_update_available">Pembaruan tersedia</string>
+    <!-- Material top app bar -->
+    <string name="navigate_up">Kembali</string>
 </resources>

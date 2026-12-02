@@ -326,6 +326,8 @@ and Linux, and *Hardened kiosk* for Android.
   unlock**. The kiosk pauses for the policy's time (30 minutes by default) and comes back by itself.
 - **Leaving it remotely:** **Pause kiosk** on the device page (minutes; 0 ends a pause).
 
+The full guide, with every field, the setup steps and troubleshooting, is [Kiosks](KIOSK.md).
+
 ![A Windows kiosk: Edge full screen, signed in by Windows' own kiosk account](images/kiosk-windows-edge.png)
 
 ![The Linux kiosk's offline unlock console on Ctrl+Alt+F6](images/kiosk-linux-unlock.png)

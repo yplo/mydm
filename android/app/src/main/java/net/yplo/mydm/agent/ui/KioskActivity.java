@@ -1,6 +1,5 @@
 package net.yplo.mydm.agent.ui;
 
-import android.app.Activity;
 import android.app.ActivityManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -15,11 +14,11 @@ import android.view.View;
 import android.widget.GridLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.github.openjson.JSONArray;
 import com.github.openjson.JSONObject;
+import com.google.android.material.appbar.MaterialToolbar;
 
 import net.yplo.mydm.agent.AgentStore;
 import net.yplo.mydm.agent.R;
@@ -28,14 +27,9 @@ import net.yplo.mydm.agent.R;
  * Kiosk home screen (PLAN.md, "Kiosk launcher app"; basic launcher of the month-1 MVP, replaced by
  * the Launcher3 fork in phase 4). Runs in lock task. Single-app mode starts the one app and starts
  * it again whenever the kiosk comes back to the front; multi-app mode shows only the allowed apps.
- * Seven quick taps in the top-left corner open the offline unlock screen.
+ * Seven quick taps on the left of the top bar open the offline unlock screen.
  */
-public final class KioskActivity extends Activity {
-
-    @Override
-    protected void attachBaseContext(android.content.Context base) {
-        super.attachBaseContext(Lang.wrap(base));
-    }
+public final class KioskActivity extends AgentActivity {
     public static final String ACTION_EXIT = "net.yplo.mydm.agent.KIOSK_EXIT";
     private static final int TAPS = 7;
     private static final long TAP_WINDOW_MS = 3000;
@@ -94,23 +88,17 @@ public final class KioskActivity extends Activity {
 
     private void showGrid(JSONObject k) {
         PackageManager pm = getPackageManager();
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (16 * getResources().getDisplayMetrics().density);
-        root.setPadding(pad, pad, pad, pad);
-        TextView title = new TextView(this);
-        title.setText(k.optString("title", ""));
-        title.setTextSize(22);
-        title.setOnTouchListener(this::cornerTap);
-        title.setMinHeight(pad * 4);
-        root.addView(title);
+        // activity_kiosk: Material top bar, the allowed apps in a grid (@integer/kiosk_columns:
+        // 4 on phones, more in landscape and on tablets) and the optional store button.
+        setContent(R.layout.activity_kiosk, false);
+        MaterialToolbar bar = findViewById(R.id.toolbar);
+        bar.setTitle(k.optString("title", ""));
+        bar.setOnTouchListener(this::cornerTap);
         // Optional store button (mdm.agent_ui@1 show_app_store, default on); opens inside lock task.
-        android.widget.Button store = new android.widget.Button(this);
-        store.setText(R.string.app_store);
-        store.setOnClickListener(v -> startActivity(new Intent(this, StoreActivity.class)));
-        root.addView(store);
-        GridLayout grid = new GridLayout(this);
-        grid.setColumnCount(4);
+        findViewById(R.id.store).setOnClickListener(v -> startActivity(new Intent(this, StoreActivity.class)));
+        GridLayout grid = findViewById(R.id.grid);
+        grid.removeAllViews();
+        int pad = Ui.dp(this, 8);
         JSONArray apps = k.optJSONArray("apps");
         for (int i = 0; apps != null && i < apps.length(); i++) {
             String pkg = apps.getString(i);
@@ -119,7 +107,8 @@ public final class KioskActivity extends Activity {
             LinearLayout cell = new LinearLayout(this);
             cell.setOrientation(LinearLayout.VERTICAL);
             cell.setGravity(Gravity.CENTER_HORIZONTAL);
-            cell.setPadding(pad / 2, pad / 2, pad / 2, pad / 2);
+            cell.setPadding(pad, pad * 2, pad, pad * 2);
+            cell.setBackgroundResource(ripple());
             ImageView icon = new ImageView(this);
             TextView label = new TextView(this);
             try {
@@ -129,17 +118,27 @@ public final class KioskActivity extends Activity {
             } catch (PackageManager.NameNotFoundException e) {
                 continue;
             }
-            int size = pad * 4;
+            icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            int size = Ui.dp(this, 56);
             cell.addView(icon, new LinearLayout.LayoutParams(size, size));
+            label.setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelLarge);
             label.setGravity(Gravity.CENTER);
+            label.setMaxLines(2);
+            label.setPadding(0, pad, 0, 0);
             cell.addView(label);
+            cell.setContentDescription(label.getText());
             cell.setOnClickListener(v -> startActivity(launch));
-            grid.addView(cell);
+            GridLayout.LayoutParams lp = new GridLayout.LayoutParams(
+                    GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f));
+            lp.width = 0;
+            grid.addView(cell, lp);
         }
-        root.addView(grid);
-        ScrollView sv = new ScrollView(this);
-        sv.addView(root);
-        setContentView(sv);
+    }
+
+    private int ripple() {
+        android.util.TypedValue tv = new android.util.TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true);
+        return tv.resourceId;
     }
 
     /** Hidden admin gesture: seven quick taps in the top-left corner. */

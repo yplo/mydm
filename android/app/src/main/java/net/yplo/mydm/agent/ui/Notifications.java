@@ -17,7 +17,7 @@ public final class Notifications {
         String title = params == null ? fallback : params.optString("title", fallback);
         String body = params == null ? "" : params.optString("body", "");
         Notification n = new Notification.Builder(ctx, AgentApp.CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(net.yplo.mydm.agent.R.drawable.ic_stat_shield)
                 .setContentTitle(title.length() > 100 ? title.substring(0, 100) : title)
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body.length() > 2000 ? body.substring(0, 2000) : body))

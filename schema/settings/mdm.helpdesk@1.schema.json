@@ -2,14 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "mdm:setting/mdm.helpdesk@1",
   "title": "Helpdesk details",
-  "description": "How users reach your IT helpdesk, shown in the MyDM app: the tray menu and device status on Windows and Linux. Every detail is off until you fill it in.",
+  "description": "How users reach your IT helpdesk, shown in the MyDM app: the tray menu and device status on Windows and Linux, the status screen's Help card on Android. Every detail is off until you fill it in.",
   "x-category": "Agent",
   "x-platforms": [
     "android",
     "windows",
     "linux"
   ],
-  "x-impact": "Users see the details you fill in under \"IT support\" in the MyDM tray menu and in Device status; choosing the email address or website opens the mail app or browser. Empty fields are not shown. Agents older than 0.3.2 report this setting as unsupported and stay compliant (they still show mdm.agent_ui's support contact).",
+  "x-impact": "Users see the details you fill in under \"IT support\" in the MyDM tray menu and in Device status, and in the Help card of the Android status screen; choosing the phone number (Android), email address or website opens the dialler, mail app or browser. Empty fields are not shown. Agents older than 0.3.2 report this setting as unsupported and stay compliant (they still show mdm.agent_ui's support contact).",
   "x-amapi": {
     "field": null,
     "amapi_mode": "delivered to the extension app"

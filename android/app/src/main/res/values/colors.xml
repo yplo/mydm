@@ -1,15 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Status colours, also used for the tray icons on Windows and Linux (ui/mdm-tray). -->
+    <!-- Status colours, also used for the tray icons on Windows and Linux (ui/mdm-tray). They stay
+         fixed (not dynamic colour): green, amber, blue and grey mean the same on every device. -->
     <color name="status_good">#1E8E3E</color>
-    <color name="status_attention">#D97706</color>
+    <color name="status_attention">#B45309</color>
     <color name="status_busy">#2563EB</color>
     <color name="status_off">#6B7280</color>
     <color name="brand">#2563EB</color>
-    <color name="on_brand">#FFFFFF</color>
-    <color name="page">#F4F6F9</color>
-    <color name="card">#FFFFFF</color>
-    <color name="card_stroke">#E3E7EE</color>
-    <color name="text_primary">#111827</color>
-    <color name="text_secondary">#5B6472</color>
+
+    <!-- Material 3 colour scheme from the MyDM brand blue (light). Android 12+ uses the
+         wallpaper's dynamic colours instead where the device offers them. -->
+    <color name="md_primary">#2058D0</color>
+    <color name="md_on_primary">#FFFFFF</color>
+    <color name="md_primary_container">#DCE4FF</color>
+    <color name="md_on_primary_container">#001849</color>
+    <color name="md_secondary">#575E71</color>
+    <color name="md_on_secondary">#FFFFFF</color>
+    <color name="md_secondary_container">#DBE2F9</color>
+    <color name="md_on_secondary_container">#141B2C</color>
+    <color name="md_tertiary">#715573</color>
+    <color name="md_on_tertiary">#FFFFFF</color>
+    <color name="md_tertiary_container">#FBD7FC</color>
+    <color name="md_on_tertiary_container">#29132D</color>
+    <color name="md_error">#BA1A1A</color>
+    <color name="md_on_error">#FFFFFF</color>
+    <color name="md_error_container">#FFDAD6</color>
+    <color name="md_on_error_container">#410002</color>
+    <color name="md_surface">#F9F9FF</color>
+    <color name="md_on_surface">#1A1B20</color>
+    <color name="md_surface_variant">#E1E2EC</color>
+    <color name="md_on_surface_variant">#44464F</color>
+    <color name="md_outline">#757780</color>
+    <color name="md_outline_variant">#C5C6D0</color>
+    <color name="md_surface_container_lowest">#FFFFFF</color>
+    <color name="md_surface_container_low">#F3F3FA</color>
+    <color name="md_surface_container">#EDEDF4</color>
+    <color name="md_surface_container_high">#E7E8EE</color>
+    <color name="md_surface_container_highest">#E2E2E9</color>
 </resources>

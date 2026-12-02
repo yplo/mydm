@@ -2,7 +2,7 @@
   "template_format": 1,
   "id": "windows-kiosk-autologon",
   "name": "Unattended kiosk with automatic sign-in (Windows)",
-  "description": "The PC signs in to a dedicated kiosk account at every start and shows only the kiosk app: Edge full screen on one website as a starting point, changed to your own app or apps (one or several) before you assign it. The kiosk account's password is made on the PC, kept in the credential vault and rotated; nobody types it. Every restriction is on, as in the hardened kiosk, and the session starts fresh after 15 idle minutes.",
+  "description": "The PC signs in to a dedicated kiosk account at every start and shows only the kiosk app: Edge full screen on one website as a starting point, changed to your own app or apps (one or several) before you assign it. Windows creates the kiosk account and signs it in by itself (Assigned Access), so the account has no password for anyone to know. Every restriction is on, as in the hardened kiosk, and the session starts fresh after 15 idle minutes.",
   "category": "Kiosk",
   "platforms": [
     "windows"

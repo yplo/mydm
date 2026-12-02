@@ -48,6 +48,15 @@
     <string name="setting_mdm_kiosk_unlock">キオスクのロック解除</string>
     <string name="setting_mdm_agent_config">エージェントのスケジュール</string>
     <string name="setting_mdm_agent_ui">エージェントアプリ</string>
+    <string name="setting_mdm_helpdesk">ヘルプデスク情報</string>
+    <string name="key_helpdesk_phone">電話</string>
+    <string name="key_helpdesk_email">メール</string>
+    <string name="key_helpdesk_website">Web サイト</string>
+    <string name="key_helpdesk_hours">受付時間</string>
+    <string name="helpdesk_call">%1$s に電話</string>
+    <string name="helpdesk_email">%1$s にメール</string>
+    <string name="helpdesk_open">ヘルプデスクの Web サイトを開く</string>
+    <string name="helpdesk_no_app">このデバイスにはこれを開けるアプリがありません</string>
     <string name="setting_mdm_disk_encryption">ディスクの暗号化</string>
     <string name="state_ok">OK</string>
     <string name="state_attention">対応が必要</string>
@@ -154,4 +163,6 @@
     <string name="store_note_from_it">IT からのメモ: %1$s</string>
     <string name="store_catalog_failed">未承認のアプリを今は一覧表示できません: %1$s</string>
     <string name="store_update_available">更新があります</string>
+    <!-- Material top app bar -->
+    <string name="navigate_up">戻る</string>
 </resources>

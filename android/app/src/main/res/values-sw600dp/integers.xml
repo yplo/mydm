@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <integer name="store_columns">2</integer>
+    <integer name="kiosk_columns">5</integer>
+    <dimen name="page_padding">24dp</dimen>
+    <dimen name="pane_gap">24dp</dimen>
+</resources>

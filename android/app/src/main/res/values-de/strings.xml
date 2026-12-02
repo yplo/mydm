@@ -53,6 +53,15 @@
     <string name="setting_mdm_kiosk_unlock">Kiosk-Entsperrung</string>
     <string name="setting_mdm_agent_config">Zeitplan des Agenten</string>
     <string name="setting_mdm_agent_ui">Agenten-App</string>
+    <string name="setting_mdm_helpdesk">Helpdesk-Kontakt</string>
+    <string name="key_helpdesk_phone">Telefon</string>
+    <string name="key_helpdesk_email">E-Mail</string>
+    <string name="key_helpdesk_website">Website</string>
+    <string name="key_helpdesk_hours">Erreichbar</string>
+    <string name="helpdesk_call">%1$s anrufen</string>
+    <string name="helpdesk_email">E-Mail an %1$s</string>
+    <string name="helpdesk_open">Helpdesk-Website öffnen</string>
+    <string name="helpdesk_no_app">Keine App auf diesem Gerät kann das öffnen</string>
     <string name="setting_mdm_disk_encryption">Laufwerksverschlüsselung</string>
 
     <string name="state_ok">OK</string>
@@ -168,4 +177,6 @@
     <string name="store_note_from_it">Hinweis der IT: %1$s</string>
     <string name="store_catalog_failed">Nicht freigegebene Apps können gerade nicht angezeigt werden: %1$s</string>
     <string name="store_update_available">Update verfügbar</string>
+    <!-- Material top app bar -->
+    <string name="navigate_up">Zurück</string>
 </resources>

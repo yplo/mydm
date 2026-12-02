@@ -153,7 +153,7 @@
       "type": "boolean",
       "default": false,
       "title": "Sign in automatically",
-      "description": "Kiosk account only: the device signs in to the kiosk account at every start, for unattended kiosks. Its password is made on the device, kept in the credential vault and rotated like other vault passwords; nobody needs to know it."
+      "description": "Kiosk account only: the device signs in to the kiosk account at every start, for unattended kiosks. The account the agent creates has no password; GDM or LightDM signs it in."
     },
     "account": {
       "type": "object",

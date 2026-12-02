@@ -1,7 +1,5 @@
 package net.yplo.mydm.agent.ui;
 
-import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.admin.DevicePolicyManager;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
@@ -10,26 +8,31 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
-import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
 import android.widget.BaseAdapter;
-import android.widget.Button;
+import android.text.InputType;
 import android.widget.EditText;
-import android.widget.HorizontalScrollView;
+import android.widget.GridView;
 import android.widget.ImageView;
+import android.widget.PopupMenu;
 import android.widget.LinearLayout;
-import android.widget.ListView;
-import android.widget.Spinner;
-import android.widget.Switch;
 import android.widget.TextView;
 
 import com.github.openjson.JSONArray;
 import com.github.openjson.JSONObject;
+import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.card.MaterialCardView;
+import com.google.android.material.chip.Chip;
+import com.google.android.material.chip.ChipGroup;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.materialswitch.MaterialSwitch;
+import com.google.android.material.snackbar.Snackbar;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
 
 import net.yplo.mydm.agent.AdminReceiver;
 import net.yplo.mydm.agent.AgentStore;
@@ -59,13 +62,11 @@ import java.util.Set;
  * <p>Where {@code mdm.agent_ui@1 store_show_unapproved} is on, a switch lists unapproved apps from
  * the server's feed catalogues ({@code GET /device/v1/store/catalog}, F-Droid for Android), a page
  * at a time; they can only be requested ({@code POST /device/v1/store/requests}).
+ *
+ * <p>Material 3: search field, filter chips, a category chip and one card per app in a grid whose
+ * column count follows the window size ({@code @integer/store_columns}).
  */
-public final class StoreActivity extends Activity {
-
-    @Override
-    protected void attachBaseContext(android.content.Context base) {
-        super.attachBaseContext(Lang.wrap(base));
-    }
+public final class StoreActivity extends AgentActivity {
 
     /** Marks an {@code android.play_app@1} entry in the list (installed by the Play Store). */
     private static final String FROM_PLAY = "_from_play";
@@ -74,13 +75,14 @@ public final class StoreActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final List<Object> rows = new ArrayList<>();
     private final Set<String> installing = new HashSet<>();
-    private EditText search;
-    private LinearLayout filters;
-    private Spinner categories;
-    private Switch unapproved;
+    private TextInputEditText search;
+    private ChipGroup filters;
+    private Chip categories;
+    private MaterialSwitch unapproved;
     private TextView note;
     private TextView empty;
-    private Button more;
+    private MaterialButton more;
+    private GridView grid;
     private Adapter adapter;
     private List<StoreList.Item> all = new ArrayList<>();
     private StoreList.Filter filter = StoreList.Filter.ALL;
@@ -92,14 +94,9 @@ public final class StoreActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        LinearLayout root = Ui.column(this);
-        int pad = Ui.dp(this, 16);
-        root.setPadding(pad, Ui.dp(this, 20), pad, 0);
-        root.addView(Ui.headline(this, getString(R.string.app_store)));
-        search = new EditText(this);
-        search.setHint(R.string.store_search);
-        search.setSingleLine(true);
-        search.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_FILTER);
+        setContent(R.layout.activity_store, true);
+        ((MaterialToolbar) findViewById(R.id.toolbar)).setTitle(R.string.app_store);
+        search = findViewById(R.id.search);
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b2, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b2, int c) {}
@@ -108,48 +105,23 @@ public final class StoreActivity extends Activity {
                 ui.postDelayed(refreshSoon, 250);
             }
         });
-        root.addView(search);
-        HorizontalScrollView hs = new HorizontalScrollView(this);
-        hs.setHorizontalScrollBarEnabled(false);
-        filters = new LinearLayout(this);
-        filters.setOrientation(LinearLayout.HORIZONTAL);
-        hs.addView(filters);
-        root.addView(hs);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        categories = new Spinner(this);
-        row.addView(categories, Ui.weight(1));
-        unapproved = new Switch(this);
-        unapproved.setText(R.string.store_show_unapproved);
-        unapproved.setTextColor(Ui.color(this, R.color.text_primary));
+        filters = findViewById(R.id.filters);
+        categories = findViewById(R.id.category);
+        categories.setChipIconResource(R.drawable.ic_apps);
+        categories.setChipIconVisible(true);
+        unapproved = findViewById(R.id.unapproved);
         unapproved.setOnCheckedChangeListener((v, on) -> {
             if (on == showUnapproved) return;
             showUnapproved = on;
             refresh();
         });
-        row.addView(unapproved);
-        root.addView(row);
-        note = Ui.text(this, "", 13, false);
-        note.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
-        root.addView(note);
-        empty = Ui.text(this, "", 15, false);
-        empty.setGravity(Gravity.CENTER);
-        empty.setPadding(0, Ui.dp(this, 40), 0, 0);
-        root.addView(empty);
-        ListView list = new ListView(this);
-        list.setDivider(null);
-        adapter = new Adapter();
-        more = Ui.button(this, getString(R.string.store_load_more), false);
+        note = findViewById(R.id.note);
+        empty = findViewById(R.id.empty);
+        more = findViewById(R.id.more);
         more.setOnClickListener(v -> loadCatalog(false));
-        LinearLayout foot = new LinearLayout(this);
-        foot.setGravity(Gravity.CENTER);
-        foot.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 24));
-        foot.addView(more);
-        list.addFooterView(foot, null, false);
-        list.setAdapter(adapter);
-        root.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        setContentView(root);
+        grid = findViewById(R.id.apps);
+        adapter = new Adapter();
+        grid.setAdapter(adapter);
         // Lab screenshots and links: --es query, --es filter, --ez unapproved.
         String q = getIntent().getStringExtra("query");
         if (q != null) search.setText(q);
@@ -271,48 +243,46 @@ public final class StoreActivity extends Activity {
         };
         for (Object[] x : f) {
             StoreList.Filter which = (StoreList.Filter) x[0];
-            Button b = Ui.button(this, (String) x[1], !showUnapproved && which == filter);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = Ui.dp(this, 8);
-            lp.topMargin = Ui.dp(this, 8);
-            b.setOnClickListener(v -> {
+            Chip chip = new Chip(this, null, com.google.android.material.R.attr.chipStyle);
+            chip.setText((String) x[1]);
+            chip.setCheckable(true);
+            chip.setCheckedIconVisible(true);
+            chip.setChecked(!showUnapproved && which == filter);
+            chip.setOnClickListener(v -> {
                 filter = which;
                 showUnapproved = false;
                 unapproved.setChecked(false);
                 refresh();
             });
-            filters.addView(b, lp);
+            filters.addView(chip);
         }
     }
 
     private void drawCategories(StoreList.Page p) {
         if (p.categories.isEmpty() && category == null) {
-            categories.setVisibility(View.INVISIBLE);
+            categories.setVisibility(View.GONE);
             return;
         }
         categories.setVisibility(View.VISIBLE);
-        List<String> names = new ArrayList<>();
-        List<String> keys = new ArrayList<>();
-        names.add(getString(R.string.store_all_categories));
-        keys.add(null);
-        int sel = 0;
-        for (Map.Entry<String, Integer> e : p.categories.entrySet()) {
-            if (category != null && e.getKey().equalsIgnoreCase(category)) sel = names.size();
-            names.add(e.getKey() + " (" + e.getValue() + ")");
-            keys.add(e.getKey());
-        }
-        categories.setOnItemSelectedListener(null);
-        categories.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
-        categories.setSelection(sel, false);
-        categories.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> a, View v, int pos, long id) {
-                String want = keys.get(pos);
+        categories.setText(category == null ? getString(R.string.store_all_categories) : category);
+        categories.setOnClickListener(v -> {
+            PopupMenu menu = new PopupMenu(this, categories);
+            List<String> keys = new ArrayList<>();
+            menu.getMenu().add(0, 0, 0, getString(R.string.store_all_categories));
+            keys.add(null);
+            for (Map.Entry<String, Integer> e : p.categories.entrySet()) {
+                menu.getMenu().add(0, keys.size(), keys.size(), e.getKey() + " (" + e.getValue() + ")");
+                keys.add(e.getKey());
+            }
+            menu.setOnMenuItemClickListener(item -> {
+                String want = keys.get(item.getItemId());
                 if (want == null ? category != null : !want.equalsIgnoreCase(category)) {
                     category = want;
                     refresh();
                 }
-            }
-            @Override public void onNothingSelected(AdapterView<?> a) {}
+                return true;
+            });
+            menu.show();
         });
     }
 
@@ -396,6 +366,7 @@ public final class StoreActivity extends Activity {
         @Override public Object getItem(int i) { return rows.get(i); }
         @Override public long getItemId(int i) { return i; }
         @Override public boolean isEnabled(int i) { return false; }
+        @Override public boolean areAllItemsEnabled() { return false; }
 
         @Override
         public View getView(int i, View convert, ViewGroup parent) {
@@ -404,22 +375,37 @@ public final class StoreActivity extends Activity {
         }
     }
 
+    /**
+     * One app as a Material card: icon, name and details, then the action button. Cards share a row
+     * in the grid, so each fills its cell.
+     */
     private View rowShell(LinearLayout words, View icon, View action) {
-        LinearLayout card = Ui.card(this);
+        MaterialCardView card = Ui.cardView(this);
+        LinearLayout inner = (LinearLayout) card.getChildAt(0);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        int size = Ui.dp(this, 44);
+        row.setMinimumHeight(Ui.dp(this, 56));
+        int size = Ui.dp(this, 48);
         LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(size, size);
-        ip.rightMargin = Ui.dp(this, 14);
+        ip.rightMargin = Ui.dp(this, 16);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(icon, ip);
         row.addView(words, Ui.weight(1));
-        if (action != null) row.addView(action);
-        card.addView(row);
-        // ListView items need AbsListView parameters; the card keeps its own margins inside.
-        LinearLayout wrap = new LinearLayout(this);
-        wrap.addView(card);
-        return wrap;
+        if (action != null) {
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            bp.leftMargin = Ui.dp(this, 8);
+            row.addView(action, bp);
+        }
+        inner.addView(row);
+        card.setLayoutParams(new android.widget.AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return card;
+    }
+
+    private static TextView oneLine(TextView t) {
+        t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        return t;
     }
 
     private View appRow(StoreList.Item it) {
@@ -430,36 +416,42 @@ public final class StoreActivity extends Activity {
         try {
             icon.setImageDrawable(pm.getApplicationIcon(pkg));
         } catch (PackageManager.NameNotFoundException e) {
-            icon.setImageResource(android.R.drawable.sym_def_app_icon);
+            icon.setImageResource(R.drawable.ic_apps);
+            icon.setImageTintList(android.content.res.ColorStateList.valueOf(
+                    com.google.android.material.color.MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant, 0)));
         }
         boolean fromPlay = v.optBoolean(FROM_PLAY, false);
         LinearLayout words = Ui.column(this);
-        words.addView(Ui.text(this, it.name, 16, true));
+        TextView title = Ui.title(this, it.name);
+        // A package name (app not installed yet) has no spaces to wrap at: keep it on one line.
+        title.setMaxLines(pkg.contentEquals(it.name) ? 1 : 2);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        words.addView(title);
         String sub = it.category != null ? pkg + " · " + it.category : pkg;
-        if (!pkg.contentEquals(it.name) || it.category != null) words.addView(Ui.text(this, sub, 13, false));
-        if (fromPlay) words.addView(Ui.text(this, getString(R.string.store_from_play), 13, false));
-        if (it.update) words.addView(Ui.pill(this, getString(R.string.store_update_available), Ui.Tone.ATTENTION));
+        if (!pkg.contentEquals(it.name) || it.category != null) words.addView(oneLine(Ui.text(this, sub, false)));
+        if (fromPlay) words.addView(Ui.text(this, getString(R.string.store_from_play), false));
+        if (it.update) words.addView(chip(Ui.stateChip(this, getString(R.string.store_update_available), Ui.Tone.ATTENTION)));
         Intent launch = pm.getLaunchIntentForPackage(pkg);
-        Button act;
+        MaterialButton act;
         if (installing.contains(pkg)) {
-            act = Ui.button(this, getString(R.string.store_installing), true);
+            act = Ui.button(this, getString(R.string.store_installing), Ui.ButtonStyle.FILLED, 0);
             act.setEnabled(false);
         } else if (it.installed && !it.update) {
-            act = Ui.button(this, getString(R.string.store_open), false);
+            act = Ui.button(this, getString(R.string.store_open), Ui.ButtonStyle.OUTLINED, 0);
             act.setEnabled(launch != null);
             if (launch != null) act.setOnClickListener(x -> startActivity(launch));
         } else if (fromPlay) {
             // Google Play installs it; the agent only opens the app's page.
-            act = Ui.button(this, getString(R.string.store_install), true);
+            act = Ui.button(this, getString(R.string.store_install), Ui.ButtonStyle.FILLED, R.drawable.ic_open_in_new);
             act.setOnClickListener(x -> startActivity(net.yplo.mydm.agent.backend.PlayApps.playPage(pkg)));
         } else {
-            act = Ui.button(this, getString(it.update ? R.string.store_update : R.string.store_install), true);
+            act = Ui.button(this, getString(it.update ? R.string.store_update : R.string.store_install), Ui.ButtonStyle.FILLED, R.drawable.ic_download);
             act.setOnClickListener(x -> install(v, pkg, act, words));
         }
         return rowShell(words, icon, act);
     }
 
-    private void install(JSONObject v, String pkg, Button act, LinearLayout words) {
+    private void install(JSONObject v, String pkg, MaterialButton act, LinearLayout words) {
         AgentStore store = AgentStore.get(this);
         installing.add(pkg);
         act.setEnabled(false);
@@ -479,7 +471,7 @@ public final class StoreActivity extends Activity {
                 if (e2 != null) {
                     act.setText(R.string.store_try_again);
                     act.setEnabled(true);
-                    words.addView(Ui.text(this, getString(R.string.store_not_installed, e2), 13, false));
+                    Snackbar.make(grid, getString(R.string.store_not_installed, e2), Snackbar.LENGTH_LONG).show();
                 } else {
                     all = available();
                     refresh();
@@ -491,14 +483,14 @@ public final class StoreActivity extends Activity {
     private View catalogRow(JSONObject c) {
         String name = c.optString("name", c.optString("package_id"));
         LinearLayout words = Ui.column(this);
-        words.addView(Ui.text(this, name, 16, true));
+        words.addView(oneLine(Ui.title(this, name)));
         List<String> meta = new ArrayList<>();
         for (String k : new String[] {"publisher", "version"}) if (!c.optString(k).isEmpty()) meta.add(c.optString(k));
         if (!c.optString("source").isEmpty()) meta.add(getString(R.string.store_from_source, c.optString("source")));
-        if (!meta.isEmpty()) words.addView(Ui.text(this, android.text.TextUtils.join(" · ", meta), 13, false));
+        if (!meta.isEmpty()) words.addView(oneLine(Ui.text(this, android.text.TextUtils.join(" · ", meta), false)));
         String desc = c.optString("description");
         if (!desc.isEmpty()) {
-            TextView d = Ui.text(this, desc, 13, false);
+            TextView d = Ui.text(this, desc, false);
             d.setMaxLines(2);
             d.setEllipsize(android.text.TextUtils.TruncateAt.END);
             words.addView(d);
@@ -508,29 +500,34 @@ public final class StoreActivity extends Activity {
         if (state != null) {
             int label = "approved".equals(state) ? R.string.store_approved : "denied".equals(state) ? R.string.store_denied : R.string.store_requested;
             Ui.Tone tone = "approved".equals(state) ? Ui.Tone.GOOD : "denied".equals(state) ? Ui.Tone.OFF : Ui.Tone.ATTENTION;
-            words.addView(Ui.pill(this, getString(label), tone));
-            if (!r.optString("note").isEmpty()) words.addView(Ui.text(this, getString(R.string.store_note_from_it, r.optString("note")), 13, false));
+            words.addView(chip(Ui.stateChip(this, getString(label), tone)));
+            if (!r.optString("note").isEmpty()) words.addView(Ui.text(this, getString(R.string.store_note_from_it, r.optString("note")), false));
         }
-        Button act = null;
+        MaterialButton act = null;
         if (state == null || "denied".equals(state)) {
-            act = Ui.button(this, getString(R.string.store_request), false);
+            act = Ui.button(this, getString(R.string.store_request), Ui.ButtonStyle.TONAL, 0);
             act.setOnClickListener(x -> ask(c, name));
         }
         ImageView icon = new ImageView(this);
-        icon.setImageResource(android.R.drawable.sym_def_app_icon);
+        icon.setImageResource(R.drawable.ic_apps);
+        icon.setImageTintList(android.content.res.ColorStateList.valueOf(
+                com.google.android.material.color.MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant, 0)));
         return rowShell(words, icon, act);
     }
 
     private void ask(JSONObject c, String name) {
-        EditText reason = new EditText(this);
-        reason.setHint(R.string.store_reason_hint);
+        TextInputLayout field = new TextInputLayout(this, null, com.google.android.material.R.attr.textInputOutlinedStyle);
+        field.setHint(R.string.store_reason_hint);
+        EditText reason = new TextInputEditText(field.getContext());
         reason.setMinLines(3);
+        reason.setGravity(Gravity.TOP | Gravity.START);
         reason.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        int pad = Ui.dp(this, 20);
+        field.addView(reason);
+        int pad = Ui.dp(this, 24);
         LinearLayout box = new LinearLayout(this);
         box.setPadding(pad, Ui.dp(this, 8), pad, 0);
-        box.addView(reason, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        new AlertDialog.Builder(this)
+        box.addView(field, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new MaterialAlertDialogBuilder(this)
                 .setTitle(getString(R.string.store_request_title, name))
                 .setView(box)
                 .setNegativeButton(R.string.store_cancel, null)
@@ -554,10 +551,18 @@ public final class StoreActivity extends Activity {
             }
             String e2 = err;
             runOnUiThread(() -> {
-                android.widget.Toast.makeText(this, e2 == null ? getString(R.string.store_request_sent)
-                        : getString(R.string.store_request_failed, e2), android.widget.Toast.LENGTH_LONG).show();
+                Snackbar.make(grid, e2 == null ? getString(R.string.store_request_sent)
+                        : getString(R.string.store_request_failed, e2), Snackbar.LENGTH_LONG).show();
                 loadCatalog(true);
             });
         }).start();
+    }
+
+    /** A state chip below an app's name, with a little space above it. */
+    private View chip(Chip c) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(this, 4);
+        c.setLayoutParams(lp);
+        return c;
     }
 }

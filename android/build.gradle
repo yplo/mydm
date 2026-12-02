@@ -7,4 +7,6 @@ ext {
     bouncycastleVersion = "1.78.1"
     openjsonVersion = "1.0.13"
     junitVersion = "4.13.2"
+    // Material Design 3 components (open source, no Play services): both flavours.
+    materialVersion = "1.12.0"
 }

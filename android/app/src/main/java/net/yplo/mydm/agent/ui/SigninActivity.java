@@ -1,6 +1,5 @@
 package net.yplo.mydm.agent.ui;
 
-import android.app.Activity;
 import android.app.ActivityManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -11,13 +10,15 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.view.View;
-import android.widget.Button;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.github.openjson.JSONArray;
 import com.github.openjson.JSONObject;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.progressindicator.LinearProgressIndicator;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
 
 import net.yplo.mydm.agent.AgentStore;
 import net.yplo.mydm.agent.R;
@@ -36,14 +37,15 @@ import java.nio.charset.StandardCharsets;
  * person the screen waits until every other setting of the policy is applied (apps installed,
  * restrictions on) before it lets them in (owner, 1 Dec 2026).
  */
-public final class SigninActivity extends Activity {
+public final class SigninActivity extends AgentActivity {
     public static final String ACTION_DONE = "net.yplo.mydm.agent.SIGNIN_DONE";
     /** How long the setup wait lasts before the screen says what is still open. */
     private static final long SETUP_WAIT_MS = 45 * 60 * 1000L;
 
-    private EditText user, pass, newPass, newPass2;
+    private TextInputEditText user, pass, newPass, newPass2;
     private TextView info;
-    private Button go;
+    private MaterialButton go;
+    private LinearProgressIndicator progress;
     private boolean wantNew;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final BroadcastReceiver done = new BroadcastReceiver() {
@@ -54,56 +56,66 @@ public final class SigninActivity extends Activity {
     };
 
     @Override
-    protected void attachBaseContext(Context base) {
-        super.attachBaseContext(Lang.wrap(base));
-    }
-
-    @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         registerReceiver(done, new IntentFilter(ACTION_DONE), Context.RECEIVER_NOT_EXPORTED);
         LinearLayout root = Ui.column(this);
         int pad = Ui.dp(this, 24);
         root.setPadding(pad, Ui.dp(this, 48), pad, pad);
-        root.addView(Ui.shield(this, Ui.Tone.BUSY, 56));
-        root.addView(Ui.headline(this, getString(R.string.signin_title)));
-        TextView intro = Ui.text(this, getString(R.string.signin_intro), 14, false);
+        root.addView(Ui.badge(this, Ui.Tone.BUSY, 64));
+        TextView title = Ui.headline(this, getString(R.string.signin_title));
+        title.setPadding(0, Ui.dp(this, 16), 0, 0);
+        root.addView(title);
+        TextView intro = Ui.text(this, getString(R.string.signin_intro), false);
         intro.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 16));
         root.addView(intro);
-        LinearLayout card = Ui.card(this);
-        user = field(getString(R.string.signin_username), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
-        pass = field(getString(R.string.signin_password), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        newPass = field(getString(R.string.signin_new_password), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        newPass2 = field(getString(R.string.signin_repeat_password), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        newPass.setVisibility(View.GONE);
-        newPass2.setVisibility(View.GONE);
-        card.addView(user);
-        card.addView(pass);
-        card.addView(newPass);
-        card.addView(newPass2);
-        go = Ui.button(this, getString(R.string.signin_button), true);
+        LinearLayout card = Ui.card(root);
+        user = field(card, getString(R.string.signin_username), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        pass = field(card, getString(R.string.signin_password), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        newPass = field(card, getString(R.string.signin_new_password), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        newPass2 = field(card, getString(R.string.signin_repeat_password), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        ((View) newPass.getParent().getParent()).setVisibility(View.GONE);
+        ((View) newPass2.getParent().getParent()).setVisibility(View.GONE);
+        progress = new LinearProgressIndicator(this);
+        progress.setIndeterminate(true);
+        progress.setVisibility(View.INVISIBLE);
+        card.addView(progress, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        go = Ui.button(this, getString(R.string.signin_button), Ui.ButtonStyle.FILLED, 0);
         go.setOnClickListener(v -> attempt());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Ui.dp(this, 12);
+        lp.topMargin = Ui.dp(this, 8);
         card.addView(go, lp);
-        root.addView(card);
-        info = Ui.text(this, "", 14, true);
-        info.setPadding(0, Ui.dp(this, 12), 0, 0);
+        info = Ui.text(this, "", true);
+        info.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         root.addView(info);
-        android.widget.ScrollView sv = new android.widget.ScrollView(this);
-        sv.addView(root);
+        // One column, at most 560 dp wide and centred on tablets and in landscape.
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        int max = Ui.dp(this, 560);
+        int width = getResources().getDisplayMetrics().widthPixels > max ? max : android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+        frame.addView(root, new android.widget.FrameLayout.LayoutParams(width, android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.CENTER_HORIZONTAL));
+        androidx.core.widget.NestedScrollView sv = new androidx.core.widget.NestedScrollView(this);
+        sv.setFitsSystemWindows(true);
+        sv.addView(frame);
         setContentView(sv);
     }
 
-    private EditText field(String hint, int type) {
-        EditText e = new EditText(this);
-        e.setHint(hint);
+    /** A Material outlined text field added to {@code card}; passwords get the show/hide eye. */
+    private TextInputEditText field(LinearLayout card, String hint, int type) {
+        TextInputLayout box = new TextInputLayout(this, null, com.google.android.material.R.attr.textInputOutlinedStyle);
+        box.setHint(hint);
+        TextInputEditText e = new TextInputEditText(box.getContext());
         // setSingleLine resets the input type, so it goes first; passwords are always masked.
         e.setSingleLine(true);
         e.setInputType(type);
         if ((type & InputType.TYPE_TEXT_VARIATION_PASSWORD) == InputType.TYPE_TEXT_VARIATION_PASSWORD) {
             e.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+            box.setEndIconMode(TextInputLayout.END_ICON_PASSWORD_TOGGLE);
         }
+        box.addView(e);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = Ui.dp(this, 12);
+        card.addView(box, lp);
         return e;
     }
 
@@ -145,15 +157,16 @@ public final class SigninActivity extends Activity {
     }
 
     private void attempt() {
-        String u = user.getText().toString().trim();
-        String p = pass.getText().toString();
-        String n = newPass.getText().toString();
+        String u = String.valueOf(user.getText()).trim();
+        String p = String.valueOf(pass.getText());
+        String n = String.valueOf(newPass.getText());
         if (u.isEmpty() || p.isEmpty()) return;
-        if (wantNew && !n.equals(newPass2.getText().toString())) {
+        if (wantNew && !n.equals(String.valueOf(newPass2.getText()))) {
             info.setText(R.string.signin_mismatch);
             return;
         }
         go.setEnabled(false);
+        progress.setVisibility(View.VISIBLE);
         info.setText(R.string.signin_checking);
         boolean withNew = wantNew;
         new Thread(() -> {
@@ -206,6 +219,7 @@ public final class SigninActivity extends Activity {
                     waitForSetup(accepted, System.currentTimeMillis());
                 } else {
                     info.setText(m);
+                    progress.setVisibility(View.INVISIBLE);
                     go.setEnabled(true);
                 }
             });
@@ -214,8 +228,8 @@ public final class SigninActivity extends Activity {
 
     private void askNew() {
         wantNew = true;
-        newPass.setVisibility(View.VISIBLE);
-        newPass2.setVisibility(View.VISIBLE);
+        ((View) newPass.getParent().getParent()).setVisibility(View.VISIBLE);
+        ((View) newPass2.getParent().getParent()).setVisibility(View.VISIBLE);
         newPass.requestFocus();
     }
 
@@ -249,6 +263,7 @@ public final class SigninActivity extends Activity {
                 leave();
             } else if (System.currentTimeMillis() - since > SETUP_WAIT_MS) {
                 info.setText(Labels.plural(this, R.plurals.signin_still_open, open));
+                progress.setVisibility(View.INVISIBLE);
                 go.setEnabled(true);
             } else {
                 info.setText(Labels.plural(this, R.plurals.signin_still_open, open));

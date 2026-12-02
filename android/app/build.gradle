@@ -70,6 +70,8 @@ android {
 
 dependencies {
     implementation project(":core")
+    // Material Design 3 (Java API; Apache-2.0, no Google Play services, allowed in the offline flavour).
+    implementation "com.google.android.material:material:$materialVersion"
     // PKCS#10 requests signed by the Keystore key (device identity certificate).
     implementation "org.bouncycastle:bcpkix-jdk18on:$bouncycastleVersion"
     // gmsImplementation "com.google.android.libraries.enterprise.amapi:amapi:<version>"  (phase 13)

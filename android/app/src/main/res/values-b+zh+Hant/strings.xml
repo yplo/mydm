@@ -48,6 +48,15 @@
     <string name="setting_mdm_kiosk_unlock">Kiosk 解鎖</string>
     <string name="setting_mdm_agent_config">代理程式排程</string>
     <string name="setting_mdm_agent_ui">代理程式應用程式</string>
+    <string name="setting_mdm_helpdesk">服務台資訊</string>
+    <string name="key_helpdesk_phone">電話</string>
+    <string name="key_helpdesk_email">電子郵件</string>
+    <string name="key_helpdesk_website">網站</string>
+    <string name="key_helpdesk_hours">服務時間</string>
+    <string name="helpdesk_call">撥打 %1$s</string>
+    <string name="helpdesk_email">寄電子郵件至 %1$s</string>
+    <string name="helpdesk_open">開啟服務台網站</string>
+    <string name="helpdesk_no_app">此裝置上沒有可開啟它的應用程式</string>
     <string name="setting_mdm_disk_encryption">磁碟加密</string>
     <string name="state_ok">正常</string>
     <string name="state_attention">需要處理</string>
@@ -154,4 +163,6 @@
     <string name="store_note_from_it">IT 的備註：%1$s</string>
     <string name="store_catalog_failed">目前無法列出未核准的應用程式：%1$s</string>
     <string name="store_update_available">有可用更新</string>
+    <!-- Material top app bar -->
+    <string name="navigate_up">返回</string>
 </resources>

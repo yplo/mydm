@@ -66,6 +66,15 @@
     <string name="setting_mdm_kiosk_unlock">Kiosk unlock</string>
     <string name="setting_mdm_agent_config">Agent schedule</string>
     <string name="setting_mdm_agent_ui">Agent app</string>
+    <string name="setting_mdm_helpdesk">Helpdesk details</string>
+    <string name="key_helpdesk_phone">Phone</string>
+    <string name="key_helpdesk_email">Email</string>
+    <string name="key_helpdesk_website">Website</string>
+    <string name="key_helpdesk_hours">Hours</string>
+    <string name="helpdesk_call">Call %1$s</string>
+    <string name="helpdesk_email">Email %1$s</string>
+    <string name="helpdesk_open">Open the helpdesk website</string>
+    <string name="helpdesk_no_app">No app on this device can open this</string>
     <string name="setting_mdm_disk_encryption">Disk encryption</string>
 
     <!-- Setting states -->
@@ -185,4 +194,6 @@
     <string name="store_note_from_it">Note from IT: %1$s</string>
     <string name="store_catalog_failed">Unapproved apps can\'t be listed right now: %1$s</string>
     <string name="store_update_available">Update available</string>
+    <!-- Material top app bar -->
+    <string name="navigate_up">Back</string>
 </resources>

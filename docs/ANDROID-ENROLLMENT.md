@@ -64,11 +64,18 @@ last synced, each setting your policy applies with its state, and the device's d
 policy revision, agent version) to read out to the help desk. **Sync now** shows progress until the
 round finishes; **App store** and **Sync now** can be hidden with `mdm.agent_ui@1`, which can also
 add your help desk's contact. **Admin unlock…** opens the offline unlock screen. The app follows the
-phone's light or dark theme.
+phone's light or dark theme (Material Design 3, with the wallpaper's colours on Android 12 and
+later) and adapts to the screen: one column on a phone, two panes in landscape and on tablets.
 
-![Agent status screen](images/android-status.png)
+| Phone | Phone, dark |
+| --- | --- |
+| ![Agent status screen](images/android-status.png) | ![Agent status screen in dark mode](images/android-status-dark.png) |
 
-![Agent status screen in dark mode](images/android-status-dark.png)
+![Agent status screen in landscape: status and this device beside the settings](images/android-status-land.png)
+
+![Agent status screen on a tablet](images/android-status-tablet.png)
+
+![Agent status screen on a tablet in landscape, dark](images/android-status-tablet-land-dark.png)
 
 ## Troubleshooting
 

@@ -52,6 +52,7 @@ Each name links to its description below. Everything listed is built and on `mai
 | [Managing Android devices](docs/ANDROID-MANAGEMENT.md) | Policies, groups and rollback, apps, kiosk, remote actions, offline unlock codes, compliance and inventory |
 | [Windows and Linux devices](docs/WINDOWS-LINUX.md) | One-line install and enrollment, the tray, the settings the desktop agent applies, temporary admin rights, the vault and BitLocker keys |
 | [App store management](docs/APP-STORE.md) | Adding apps from Chocolatey, NuGet, winget, apt repositories, yum/dnf (rpm) repositories, Alpine (apk) repositories, F-Droid and Google Play; searching feeds and type-ahead suggestions (`zip` finds NanaZip, 7-Zip…); offering apps in the store; what users see while an app installs on Windows, GNOME, KDE Plasma, Xfce and Android |
+| [Kiosks](docs/KIOSK.md) | Locking Windows, Linux and Android devices to one app or a few: templates, the kiosk settings, who gets the kiosk, automatic sign-in, leaving a kiosk from the console or offline with a code, troubleshooting |
 | [Application allow and block lists](docs/APP-CONTROL.md) | Allow and block lists per policy, training on a group or one device to get a suggested list, approving and linking apps, keeping listed apps updated through the feeds, notifications and exceptions |
 | [CIS hardening templates](docs/CIS-HARDENING.md) | The Level 1 and Level 2 templates per platform, what they enforce and what they only check |
 | [Installing and recovering PCs from the network](docs/NETBOOT.md) | PXE boot through netboot.xyz: pairing a new machine from the console, enrollment codes, Ubuntu and Windows installs, reinstalling a known device back to its group, apps and accounts |
@@ -119,7 +120,7 @@ A newly enrolled Windows, Linux or Android device shows a hardened sign-in (the 
 
 #### Kiosks
 
-`windows.kiosk@1` (Assigned Access, one app or several, Windows' own automatic sign-in) and `linux.kiosk@1` (one app in a cage session, automatic sign-in), apps set in the profile; templates for hardened and unattended kiosks on Windows, Linux and Android; `pause_kiosk` pauses one from the console.
+`windows.kiosk@1` (Assigned Access, one app or several, Windows' own automatic sign-in) and `linux.kiosk@1` (one app in a cage session, automatic sign-in), apps set in the profile; templates for hardened and unattended kiosks on Windows, Linux and Android; `pause_kiosk` pauses one from the console. Guide: [Kiosks](docs/KIOSK.md).
 
 ### Network boot
 
@@ -220,7 +221,7 @@ Every setting a policy can carry, and where the agents carry it out. Taken from 
 | **Agent** | | | | | | | | | |
 | `mdm.agent_config@1` agent timing | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | Managed by the server from the Settings page (`Settings: <group>` policy) |
 | `mdm.agent_ui@1` agent app on the device | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | Desktop: needs the tray (Linux add-on package `mydm-agent-desktop`) |
-| `mdm.helpdesk@1` helpdesk details | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | The schema lists Android, but the Android agent reports it `unsupported` for now |
+| `mdm.helpdesk@1` helpdesk details | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | Desktop: tray menu and Device status; Android: the status screen's Help card (tap to call, email or open the site) |
 
 ¹ The Windows 7 SP1, 8 and 8.1 agent is on branch `feature/win7-agent`, not on `main` yet and not run in the lab: this column is what that agent reports (settings needing Windows 10 report `unsupported`).
 ² Yocto images run the static Linux agent; a setting works where the image has the tools it needs, and with a read-only root file system settings that write to `/etc` need a writable `/etc` (see [`yocto/README.md`](yocto/README.md)).

@@ -49,7 +49,7 @@ public final class PushService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         android.content.Context words = net.yplo.mydm.agent.ui.Lang.wrap(this);
         Notification n = new Notification.Builder(this, AgentApp.CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_lock_lock)
+                .setSmallIcon(net.yplo.mydm.agent.R.drawable.ic_stat_shield)
                 .setContentTitle(words.getString(net.yplo.mydm.agent.R.string.push_title))
                 .setContentText(words.getString(net.yplo.mydm.agent.R.string.push_text))
                 .setOngoing(true)

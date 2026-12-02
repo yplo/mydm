@@ -71,6 +71,10 @@ user can only **Request** one, with a reason, and sees your answer there (see
 <img src="images/android-store-request.png" alt="Requesting an unapproved app" width="24%">
 </p>
 
+In landscape and on tablets the store shows its apps in two or three columns:
+
+![The app store on a tablet in landscape](images/android-store-tablet-land.png)
+
 While an app downloads and installs, the phone shows a notification with a progress bar: the
 download with its size ("75 MB of 157 MB") and percent, then checking the file and installing with a
 moving bar. It uses its own **Downloads** notification channel, which never makes a sound, so users
@@ -117,9 +121,11 @@ reported unsupported. Older agents report the setting unsupported too.
 
 `android.kiosk@1` with `mode: multi_app` turns the agent into the home screen in lock task, showing
 only the allowed apps (`single_app` starts one app and keeps it in front). The kiosk comes back
-locked after a reboot. Seven quick taps in the top-left corner open the admin unlock screen.
+locked after a reboot. Seven quick taps on the left of the top bar open the admin unlock screen.
+The app grid has more columns in landscape and on tablets. The full guide for every platform is
+[Kiosks](KIOSK.md).
 
-![Kiosk home screen](images/android-kiosk.png)
+![Kiosk home screen (earlier design)](images/android-kiosk.png)
 
 ## Wallpaper
 
@@ -146,13 +152,22 @@ acknowledges each one once. Wipe and unenroll need the Admin role or higher.
 
 When a kiosk must be exited or a device released and the phone is offline:
 
-1. On the phone, open the unlock screen (kiosk: seven taps top-left; otherwise **Admin unlock…**).
+1. On the phone, open the unlock screen (kiosk: seven taps on the left of the top bar; otherwise **Admin unlock…**).
    It shows the device ID and an 8-digit challenge.
 2. The user reads both to IT. In the console, on the device's page, choose the action and enter the
    challenge, then **Get code**. The request is audited with your name.
 3. The user types the 8-digit code. Exit kiosk lasts the profile's exit time, then the kiosk returns.
 
-![Offline unlock screen](images/android-unlock.png)
+| Phone | Phone, dark |
+| --- | --- |
+| ![Offline unlock screen](images/android-unlock.png) | ![Offline unlock screen in dark mode](images/android-unlock-dark.png) |
+
+In landscape the challenge and the code field sit side by side, so the keyboard doesn't cover the
+challenge; on a tablet in portrait the screen is a centred column.
+
+![Offline unlock screen in landscape, dark](images/android-unlock-land-dark.png)
+
+![Offline unlock screen on a tablet](images/android-unlock-tablet.png)
 
 **Reset passcode** (when the policy's unlock actions allow it) removes a forgotten passcode; the user
 then sets a new one. It uses a reset token the agent keeps on the phone and in the MDM's credential
@@ -162,6 +177,17 @@ now**). It works on fully managed phones once the user has unlocked the phone af
 Codes work once, for one device, action and challenge; challenges expire after 15 minutes; wrong
 codes lock the screen with growing delays; every attempt is reported at the next sync, and the
 device's secret is replaced after a code is used.
+
+## Helpdesk details
+
+A policy with **Helpdesk details** (`mdm.helpdesk@1`: name, phone, email, website, opening hours)
+shows them in the **Help** card of the MyDM status screen. Tapping the phone number opens the dialler,
+the email address the mail app and the website the browser (https addresses only). Fields left empty
+are not shown; without the setting the card shows the free-text support contact of **Agent app**
+(`mdm.agent_ui@1`). Agents older than this change report the setting `unsupported`, which counts as
+compliant.
+
+![The Help card with the helpdesk details](images/android-status-help.png)
 
 ## Compliance and inventory
 

@@ -319,7 +319,8 @@ public final class DpcBackend implements PolicyBackend {
                             r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
                             break;
                         case "mdm.agent_ui":
-                            // Read by the agent itself from the merged policy.
+                        case "mdm.helpdesk":
+                            // Read by the agent itself (status screen) from the merged policy.
                             r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
                             break;
                         default:

@@ -6,7 +6,40 @@ Device-owner / profile-owner agent for offline mode, with `offline` and `gms` bu
 | Module | What it is |
 | --- | --- |
 | `core` | Pure Java, no Android APIs: `Envelope` + `TrustStore` (envelope@1, key_manifest@1, BouncyCastle Ed25519), `Jcs` (RFC 8785), `PolicyMerge`, `Unlock` (unlock@1), `Backoff`, `SyncEngine` (one sync round: verify, refuse downgrades and replays, merge). Unit-tested on the JVM against `../schema/test-vectors` |
-| `app` | The agent: `AdminReceiver`, QR provisioning activities, `Enrollment`, `AgentStore` (state files + Keystore-sealed secrets), `HttpClient` (CA pinning), `SyncJobService`, `backend/PolicyBackend` with `DpcBackend`, `ui/StatusActivity` |
+| `app` | The agent: `AdminReceiver`, QR provisioning activities, `Enrollment`, `AgentStore` (state files + Keystore-sealed secrets), `HttpClient` (CA pinning), `SyncJobService`, `backend/PolicyBackend` with `DpcBackend`, the Material 3 screens in `ui/` |
+
+## User interface (Material Design 3)
+
+The screens (`ui/StatusActivity`, `StoreActivity`, `UnlockActivity`, `KioskActivity`, `SigninActivity`,
+all on `ui/AgentActivity`) use **Material Components for Android** (`com.google.android.material:material`,
+`materialVersion` in `build.gradle`; open source, no Play services, so it is in both flavours and
+`checkOfflineHasNoGoogle` still passes). Theme `AgentTheme` (`res/values/themes.xml`) is
+`Theme.Material3.DayNight.NoActionBar` with a colour scheme from the MyDM blue (light and dark,
+`md_*` colours); on Android 12+ `DynamicColors` takes the wallpaper's colours where the device has
+them. The four status tones (good, attention, busy, off) stay fixed: they mean the same as the
+Windows and Linux tray. Android 15 keeps content clear of the system bars (`values-v35`). Every word
+comes from the string resources (see Languages); `AgentActivity` applies the language picked on the
+status screen.
+
+- Components: top app bar (`layout/app_bar.xml`), filled cards, filled/tonal/outlined/text buttons,
+  state chips with symbols, a linear progress indicator while syncing or signing in, outlined text
+  fields (search, unlock code, sign-in with a password toggle), filter chips and a category chip in
+  the store, a Material switch for unapproved apps, Material dialogs and Snackbars.
+- Icons: **Material Symbols** (outlined, Apache-2.0, `app/NOTICE-material-symbols.txt`) as vector
+  drawables `res/drawable/ic_*.xml`; the notification icon is `ic_stat_shield` (plain white).
+- Layouts by window size, chosen by resource qualifiers (no runtime size checks): phones in
+  portrait get one column; landscape (`values-land`) and tablets (`values-sw600dp`,
+  `values-sw600dp-land`) alias `activity_status` to `activity_status_two_pane` (status and this
+  device beside the settings) and `activity_unlock` to `activity_unlock_two_pane` or, on tablets in
+  portrait, `activity_unlock_centered`; the store grid and the kiosk grid take their column counts
+  from `@integer/store_columns` and `@integer/kiosk_columns` (`values`, `-land`, `-sw600dp`,
+  `-sw600dp-land`, `-sw840dp`); the sign-in screen is one column at most 560 dp wide.
+- Screenshots (3 Dec 2026, mdm35 emulator enrolled against the store test server
+  `server/deploy/lab-store-run.sh` seeded by `lab-store-seed.py`): `sh android/scripts/screenshots.sh`
+  on the running emulator writes `docs/images/android-{status,store,unlock}[-land|-tablet|-tablet-land][-dark].png`
+  (phone, landscape and a 1600x2560 tablet display, light and dark) and puts the display back
+  afterwards; `SHOTS=docs/images sh android/scripts/store-emulator-test.sh` takes the store's own
+  screenshots (installed, unapproved, request, approved).
 
 ## Build and test
 
@@ -56,6 +89,12 @@ MQTT push: with an HTTPS server and a pinned root, `push/PushService` (a `system
 service, allowed for device owners) keeps an MQTT connection to the broker on port 8883 with the
 device certificate, subscribes to its own `cmd`/`msg` topics and its group's `notify`, and runs a sync on
 any message. `push/MqttLite` is a minimal MQTT 3.1.1 client (no library).
+
+The status screen's Help card shows the helpdesk details from `mdm.helpdesk@1` (name, phone, email,
+website, hours; tap to call, email or open the https site) and falls back to `mdm.agent_ui@1`
+`support_contact` when the setting is absent; values that fail the schema's patterns are dropped on the
+device too (`core/Helpdesk.java`). Lab: `scripts/helpdesk-emulator-test.sh` (card, dialler, fallback) 13/13 on
+the API 35 emulator against the lab container, 3 Dec 2026.
 
 Also: an app store screen (status screen and kiosk) lists AVAILABLE apps from the signed policy and
 installs them on request with the same hash/package/signer checks; the kiosk comes back locked after a

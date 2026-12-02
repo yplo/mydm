@@ -138,7 +138,12 @@ def main():
     deb_blob = upload(deb, "mydm-lab-app_1.1.0_all.deb")
     settings = [{"type": "mdm.agent_ui@1", "id": "default",
                  "value": {"show_app_store": True, "store_show_unapproved": True,
-                           "support_contact": "IT service desk, ext. 4357"}}]
+                           "support_contact": "IT service desk, ext. 4357"}},
+                # Helpdesk details for the Android status screen's Help card (screenshots).
+                {"type": "mdm.helpdesk@1", "id": "default", "platforms": ["android"],
+                 "value": {"name": "IT Service Desk", "phone": "+65 6123 4357",
+                           "email": "servicedesk@example.com", "website": "https://help.example.com",
+                           "hours": "Mon-Fri 8:00-18:00"}}]
     for ident, name, pub, cat, shape, colour, desc in DESKTOP:
         app_id = catalog_app("windows", "lab:" + ident, name, desc, icon(name[0], colour, shape))
         if ident == "teamnotes":

@@ -48,6 +48,15 @@
     <string name="setting_mdm_kiosk_unlock">키오스크 잠금 해제</string>
     <string name="setting_mdm_agent_config">에이전트 일정</string>
     <string name="setting_mdm_agent_ui">에이전트 앱</string>
+    <string name="setting_mdm_helpdesk">헬프데스크 정보</string>
+    <string name="key_helpdesk_phone">전화</string>
+    <string name="key_helpdesk_email">이메일</string>
+    <string name="key_helpdesk_website">웹사이트</string>
+    <string name="key_helpdesk_hours">운영 시간</string>
+    <string name="helpdesk_call">%1$s에 전화 걸기</string>
+    <string name="helpdesk_email">%1$s에 이메일 보내기</string>
+    <string name="helpdesk_open">헬프데스크 웹사이트 열기</string>
+    <string name="helpdesk_no_app">이 기기에 이것을 열 수 있는 앱이 없습니다</string>
     <string name="setting_mdm_disk_encryption">디스크 암호화</string>
     <string name="state_ok">정상</string>
     <string name="state_attention">조치 필요</string>
@@ -154,4 +163,6 @@
     <string name="store_note_from_it">IT 메모: %1$s</string>
     <string name="store_catalog_failed">지금은 승인되지 않은 앱을 표시할 수 없습니다: %1$s</string>
     <string name="store_update_available">업데이트 있음</string>
+    <!-- Material top app bar -->
+    <string name="navigate_up">뒤로</string>
 </resources>
