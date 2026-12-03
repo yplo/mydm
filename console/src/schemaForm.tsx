@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Forms generated from setting JSON Schemas (README phase 2: "policy forms from schemas"). The same
 // schema files the server validates against arrive through GET /api/v1/setting-types, so a new
 // setting type gets a form with no console change. Anything the generator can't render is edited as
@@ -10,6 +11,7 @@ import type { JsonSchema } from "./api";
 import { DurationInput, formatDuration, isTimeUnit } from "./duration";
 import { AdmxEditor } from "./admx";
 import { ImageField } from "./imageField";
+import { WebAppPicker } from "./webApps";
 
 import { t } from "./i18n";
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
@@ -123,6 +125,8 @@ export function SchemaField({ name, schema, value, onChange, required }: FieldPr
   if (schema["x-editor"] === "app_lists")
     return <AppListPicker value={value} onChange={(v) => onChange(v as Json)} platforms={schema["x-list-platforms"] ?? ["windows", "linux", "android"]} />;
   // Branding images: upload or create one; the value is {sha256, size, name}.
+  // Web apps: which catalogue entry the setting installs.
+  if (schema["x-editor"] === "web_app") return <WebAppPicker value={value} onChange={(v) => onChange(v)} />;
   if (schema["x-editor"] === "image") return <ImageField name={name} schema={schema} value={value} onChange={onChange} required={required} />;
   if (ty === "object" && schema.properties) {
     const obj = (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as { [k: string]: Json };

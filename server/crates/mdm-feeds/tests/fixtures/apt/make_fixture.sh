@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Regenerate the signed apt test repository in this directory (needs python and gpg).
 # Two throwaway keys: key.asc signs the repository, other.asc doesn't. The private keys live
 # only in a temporary GNUPGHOME, removed at the end.

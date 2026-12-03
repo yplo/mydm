@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! PostgreSQL access for the MDM server: migrations and one module per area.
 //!
 //! Queries take `&mut PgConnection` when they must run inside the caller's
@@ -36,6 +37,7 @@ pub mod policies;
 pub mod preferences;
 pub mod releases;
 pub mod roles;
+pub mod scans;
 pub mod security_tools;
 pub mod settings;
 pub mod store;
@@ -44,6 +46,7 @@ pub mod update_approvals;
 pub mod user_signin;
 pub mod users;
 pub mod vault;
+pub mod web_apps;
 pub mod wsus;
 
 use sqlx::{migrate::Migrator, postgres::PgPoolOptions, PgPool};

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Admin side of the credential vault (PLAN.md, "Credential vault: rotating device admin
 //! accounts"): list managed accounts and their versions (no secrets), view one version with a
 //! fresh second factor and a stated reason, and ask for a rotation.

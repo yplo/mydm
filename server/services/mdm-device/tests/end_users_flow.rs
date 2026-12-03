@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Device users (PLAN.md, Device users): devices enroll without a user; an admin creates users,
 //! imports them, assigns devices, filters and searches by them; re-enrolled hardware keeps its user;
 //! deleting a user leaves the devices enrolled and unassigned.

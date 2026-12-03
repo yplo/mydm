@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, getToken, setToken } from "./api";
+import { WebAppsPage } from "./webApps";
 import { Access, Audit, can, MyFactors, Sso, Users, type Me } from "./access";
-import { Boxes, ClipboardCheck, Contact, FileSliders, KeyRound, LayoutTemplate, LogOut, MonitorSmartphone, Network, Package, PackageSearch, QrCode, RefreshCw, ScrollText, Settings as SettingsIcon, CloudDownload, ShieldCheck, ShieldBan, UserCog, Users as UsersIcon, Cpu, type LucideIcon } from "lucide-react";
+import { Boxes, Globe, ClipboardCheck, Contact, FileSliders, KeyRound, LayoutTemplate, LogOut, MonitorSmartphone, Network, Package, PackageSearch, QrCode, RefreshCw, ScrollText, Settings as SettingsIcon, CloudDownload, ShieldCheck, ShieldBan, UserCog, Users as UsersIcon, Cpu, type LucideIcon } from "lucide-react";
 import { loadBranding, productName, useBranding } from "./branding";
 import { SettingsPage } from "./settings";
 import { UpdatesPage } from "./updatesPage";
@@ -63,6 +65,7 @@ const NAV: [string, [string, PageInfo][]][] = [
       ["policies", { label: t("Policies"), icon: FileSliders, perm: "policy.view", subtitle: t("Settings for devices, published as signed versions.") }],
       ["templates", { label: t("Admin Templates"), icon: LayoutTemplate, perm: "policy.view", subtitle: t("Windows Administrative Templates (ADMX): import them, then set any of their policies in a policy.") }],
       ["apps", { label: t("Apps"), icon: Package, perm: "app.view", subtitle: t("Apps on your devices, the app catalog and the MyDM agent packages.") }],
+      ["web-apps", { label: t("Web apps"), icon: Globe, perm: "app.view", subtitle: t("Web sites that devices install as apps, with their own name, icon and window.") }],
       ["app-updates", { label: t("App updates"), icon: RefreshCw, perm: "app.view", subtitle: t("New versions from Chocolatey, NuGet, winget, apt and yum/dnf repositories and F-Droid, held in quarantine, then approved and rolled out per group.") }],
       ["drivers", { label: t("Driver updates"), icon: Cpu, perm: "app.view", subtitle: t("Driver updates for the hardware your Windows devices report, from the Microsoft Update Catalog. Approved drivers are kept by the MDM; devices never contact Microsoft for them.") }],
       ["app-control", { label: t("App control"), icon: ShieldBan, perm: "app_control.view", subtitle: t("Allow and block lists for Windows, Linux and Android: train on devices, approve what they run, then enforce. Users' requests for blocked apps land here too.") }],
@@ -171,6 +174,9 @@ function App() {
       break;
     case "apps":
       body = <Apps go={go} />;
+      break;
+    case "web-apps":
+      body = <WebAppsPage />;
       break;
     case "app-updates":
       body = <AppUpdates go={go} />;

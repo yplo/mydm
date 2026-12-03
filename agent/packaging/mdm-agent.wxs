@@ -25,6 +25,13 @@
             <ServiceControl Id="AgentServiceControl" Name="MyDMAgent" Start="install" Stop="both"
                             Remove="uninstall" Wait="yes" />
           </Component>
+          <!-- Licence texts and NOTICE: NOTICE's GPL-3.0 section 7(b) terms ask for it in every copy
+               in object code form. Its own component, so the Agent component stays as it was. -->
+          <Component Id="Legal" Guid="43B6C1DC-3297-4DE6-8858-E5E20996D291" Win64="$(var.Win64)">
+            <File Id="NoticeTxt" Name="NOTICE.txt" Source="NOTICE.txt" KeyPath="yes" />
+            <File Id="LicenseTxt" Name="LICENSE.txt" Source="LICENSE.txt" />
+            <File Id="LicenseGplTxt" Name="LICENSE.GPL-3.0.txt" Source="LICENSE.GPL-3.0.txt" />
+          </Component>
           <!-- tray-begin: the tray runs as each signed-in user (no admin rights), started at sign-in.
                build-msi.sh drops these lines when there is no tray exe. -->
           <Component Id="Tray" Guid="C7E2905B-1D4F-4A3C-B8E6-3F9A0D5C7B12" Win64="$(var.Win64)">
@@ -57,6 +64,7 @@
     </Directory>
     <Feature Id="Main" Level="1">
       <ComponentRef Id="Agent" />
+      <ComponentRef Id="Legal" />
       <!-- tray-begin -->
       <ComponentRef Id="Tray" />
       <!-- tray-end -->

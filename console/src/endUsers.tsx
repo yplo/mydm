@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Device users (PLAN.md, Device users): the people who use the devices, not console accounts.
 // Devices enroll without one; here an admin creates users (or imports a CSV) and assigns devices.
 import { useEffect, useState } from "react";
 import { Ban, CircleCheck, Contact, FileUp, KeyRound, Laptop, Link2, LogIn, Save, Search, Trash2, Unlink, UserPlus, Users as UsersIcon } from "lucide-react";
-import { usePaged } from "./readable";
 import { api, type Device, type EndUser } from "./api";
-import { fail, Msg, useLoad, type Flash } from "./pages";
+import { fail, Msg, useCursorPage, useLoad, type Flash } from "./pages";
 import { Empty, nice, Note, PlatformIcon, Section, Status } from "./ui";
 import { usersFromCsv, type UserRow } from "./endUsersCsv";
 import { t, tn } from "./i18n";
@@ -57,9 +57,8 @@ const EMPTY: UserRow = { username: "" };
 export function EndUsers({ go }: { go: Go }) {
   const [q, setQ] = useState("");
   const search = useSettled(q);
-  const [page, err, reload] = useLoad<{ items: EndUser[] }>(`/end-users?limit=200${search ? `&q=${encodeURIComponent(search)}` : ""}`);
-  const rows = page?.items;
-  const paged = usePaged(rows, "deviceUsers");
+  const paged = useCursorPage<EndUser>(`/end-users${search ? `?q=${encodeURIComponent(search)}` : ""}`, "deviceUsers");
+  const { rows, err, reload } = paged;
   const [form, setForm] = useState<UserRow>(EMPTY);
   const [msg, setMsg] = useState<Flash>(null);
   const [imported, setImported] = useState<{ created: number; existing: number; invalid: number; rows: { row: number; username: string; result: string; error?: string }[] } | null>(null);
@@ -118,7 +117,7 @@ export function EndUsers({ go }: { go: Go }) {
               </tr>
             </thead>
             <tbody>
-              {paged.page.map((u) => (
+              {rows.map((u) => (
                 <tr key={u.id} className="click" onClick={() => go(`end-user/${u.id}`)}>
                   <td>
                     <strong>{userLabel(u)}</strong>

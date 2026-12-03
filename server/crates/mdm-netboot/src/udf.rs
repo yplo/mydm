@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Read single files out of a UDF image (Windows installation media, made with `oscdimg -u2`:
 //! UDF 1.02 beside a stub ISO 9660 tree), so `bootmgr`, `boot/bcd`, `boot/boot.sdi`,
 //! `sources/boot.wim` and `sources/install.wim` are served straight from the uploaded ISO

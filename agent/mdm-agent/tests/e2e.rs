@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! The agent against the real server code over a real socket: enroll, verified policy sync, drift
 //! check with ETag, commands with acks, refusal of a tampered response, unenroll. The OS is a
 //! `FakeSys`, so nothing on the test machine changes.

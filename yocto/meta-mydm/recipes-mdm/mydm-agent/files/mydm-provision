@@ -1,5 +1,5 @@
 #!/bin/sh
-# mdm-provision (meta-mydm): enroll this device once, from an enrollment file, at boot.
+# mydm-provision (meta-mydm): enroll this device once, from an enrollment file, at boot.
 #
 # The first readable file wins:
 #   $MDM_AGENT_DIR/enroll.conf            written by a factory or provisioning tool
@@ -17,13 +17,13 @@ if [ -r /etc/mydm/agent.conf ]; then
   . /etc/mydm/agent.conf
   set +a
 fi
-STATE=${MDM_AGENT_DIR:-/var/lib/mdm}
+STATE=${MDM_AGENT_DIR:-/var/lib/mydm}
 AGENT=${MDM_AGENT_BIN:-/usr/bin/mydm-agent}
 MARK="$STATE/provisioned"
 
 log() {
-  echo "mdm-provision: $*"
-  logger -t mdm-provision "$*" 2>/dev/null || true
+  echo "mydm-provision: $*"
+  logger -t mydm-provision "$*" 2>/dev/null || true
 }
 
 if [ -e "$MARK" ]; then

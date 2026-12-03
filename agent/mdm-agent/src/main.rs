@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use mdm_agent::{agent, net, plugins, state, sys::OsSys};
@@ -12,7 +13,7 @@ use std::process::ExitCode;
     about = "MyDM agent for Windows and Linux"
 )]
 struct Cli {
-    /// State directory (default %ProgramData%\MDM or /var/lib/mdm; or MDM_AGENT_DIR).
+    /// State directory (default %ProgramData%\MyDM or /var/lib/mydm; or MDM_AGENT_DIR).
     #[arg(long, global = true)]
     dir: Option<std::path::PathBuf>,
     #[command(subcommand)]
@@ -49,6 +50,9 @@ enum Cmd {
     Update,
     /// Show enrollment and the last sync.
     Status,
+    /// Print the copyright, licence and attribution notice (NOTICE) this agent is distributed
+    /// under: LGPL-3.0-only with additional terms under GPL-3.0 section 7(b).
+    Notices,
     /// Print the inventory this device would report, as JSON (read-only, nothing is sent).
     Inventory {
         /// Only this section, e.g. `containers`.
@@ -321,7 +325,15 @@ fn print_admin(a: &mdm_core::local::AdminAccess) {
 }
 
 fn main() -> ExitCode {
-    let service = std::env::args().nth(1).as_deref() == Some("service");
+    // State and log folders under their new names (mdm_agent::names): moved by the service before
+    // anything opens a file in them.
+    let args: Vec<String> = std::env::args().collect();
+    let moved = if mdm_agent::names::may_migrate_dirs(&args) {
+        mdm_agent::names::migrate_dirs()
+    } else {
+        Vec::new()
+    };
+    let service = args.get(1).map(String::as_str) == Some("service");
     let filter =
         || tracing_subscriber::EnvFilter::try_from_env("MDM_LOG").unwrap_or_else(|_| "info".into());
     if service {
@@ -345,6 +357,9 @@ fn main() -> ExitCode {
             .with_env_filter(filter())
             .with_writer(std::io::stderr)
             .init();
+    }
+    for m in &moved {
+        tracing::warn!("{m}");
     }
     net::install_crypto();
     if service {
@@ -584,6 +599,8 @@ async fn main_inner() -> Result<()> {
         Cmd::Service => {
             anyhow::bail!("`service` is only for the Windows service manager; use `run`")
         }
+        // Built in, so a bare static binary carries its notice (NOTICE, GPL-3.0 section 7(b)).
+        Cmd::Notices => print!("{}", mdm_agent::NOTICE),
         Cmd::Status => match store.load()? {
             None => {
                 println!("not enrolled");

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 """Check that relative links in the repository's Markdown files point at files that exist, and that
 every PNG under docs/ is intact (CI job `docs`). A PNG whose CR LF bytes were rewritten (a line-ending
 fix run over every changed file) fails its signature or chunk CRCs and shows as a broken image."""

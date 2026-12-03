@@ -6,16 +6,16 @@
 # Default-Start:     2 3 4 5
 # Default-Stop:      0 1 6
 # Short-Description: MyDM device management agent
-# Description:       Enrolls from a provisioning file (mdm-provision), then runs mydm-agent,
+# Description:       Enrolls from a provisioning file (mydm-provision), then runs mydm-agent,
 #                    restarting it after a failure like the systemd unit does.
 ### END INIT INFO
 # meta-mydm, for images without systemd. Needs only a POSIX shell (BusyBox is enough).
 
 NAME=mydm-agent
 DAEMON=/usr/bin/mydm-agent
-PROVISION=/usr/sbin/mdm-provision
+PROVISION=/usr/sbin/mydm-provision
 PIDFILE=/run/mydm-agent.pid
-PROVPID=/run/mdm-provision.pid
+PROVPID=/run/mydm-provision.pid
 LOG=/var/log/mydm-agent.log
 
 [ -x "$DAEMON" ] || exit 0

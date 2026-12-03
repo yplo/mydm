@@ -3,6 +3,7 @@ name = "mdm-staging"
 description = "Staging role: polls app feeds (Chocolatey/NuGet, winget), downloads and converts new versions into the content store"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]
@@ -21,6 +22,7 @@ serde_json.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

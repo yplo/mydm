@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Compliance profiles (PLAN.md, Compliance configuration; docs/contracts/v1.md §20): the fleet
 // summary, rules failing most, XCCDF/OVAL import into a new policy, and one device's per-rule
 // results. Devices whose agent can't test profiles are "not reporting", never "non-compliant"

@@ -3,6 +3,7 @@ name = "mdm-db"
 description = "PostgreSQL schema, migrations and queries for the MDM server"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

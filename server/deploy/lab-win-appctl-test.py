@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 """Lab only: app control on a Windows VM (PLAN.md, "Application allow and block lists (app control)"),
 against the branch test server of lab-appctl-run.sh.
 
@@ -131,7 +132,7 @@ try:
     # The program to block: another of this build's programs (unsigned, not the agent), made unique
     # for this run (Code Integrity logs a file in audit mode only once until the next restart).
     tool = os.path.join(LAB, "appctl-tool.exe")
-    with open(os.path.join(TARGET, "debug", "mdmctl.exe"), "rb") as f, open(tool, "wb") as g:
+    with open(os.path.join(TARGET, "debug", "mydmctl.exe"), "rb") as f, open(tool, "wb") as g:
         g.write(f.read() + os.urandom(64))
     subprocess.run(["scp", "-q", "-i", KEY, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
                     "-o", "UserKnownHostsFile=/dev/null", tool, f"lab@{ip}:C:/Users/lab/appctl-tool.exe"], check=True)
@@ -171,7 +172,7 @@ try:
 
     def seen():
         s = api(f"/app-control/suggest?list_id={lst['id']}&days=1")["suggestions"]
-        return next((x for x in s if "appctl-tool" in " ".join(x["paths"]).lower() or "mdmctl" in x["name"].lower()), None)
+        return next((x for x in s if "appctl-tool" in " ".join(x["paths"]).lower() or "mydmctl" in x["name"].lower()), None)
     sug = wait("training data", seen, minutes=4, every=15)
     ok(sug is not None, "training saw the program")
     if sug:

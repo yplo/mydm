@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Driver updates from the MDM's cache (PLAN.md, "Driver updates from Windows Update"): a Windows
 //! device reports its hardware (`pnp_devices`), a candidate driver from the catalog counts it, an
 //! approval within the cache cap waits until staging kept the file, then the group's managed

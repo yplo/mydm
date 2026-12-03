@@ -10,4 +10,6 @@
     <string name="play_required_text">Your organisation requires %s. Tap to install it from Google Play.</string>
     <string name="play_update_text">Your organisation requires a newer version of %s. Tap to update it in Google Play.</string>
     <string name="app_blocked_body">%1$s is blocked by your organisation.</string>
+    <string name="key_licence">Licence</string>
+    <string name="licence_title">Licence and notices</string>
 </resources>

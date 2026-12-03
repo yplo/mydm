@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Deleting device groups (TODO "Test runs clean up after themselves"): refused while active
 //! devices are in the group; afterwards the group is gone from lists, its name free, its tokens
 //! revoked, and nothing can be assigned to it. Needs `DATABASE_URL`; each test gets a fresh database.
@@ -145,4 +146,96 @@ async fn groups_are_deleted_once_no_active_device_is_left(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(n, 1);
+}
+
+/// Device list pages (TODO "Paging on every list"): the console pages through the server with
+/// cursors, and `counts=true` counts the whole filter, not one page; without it the answer keeps
+/// its old shape.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn device_list_pages_and_counts_the_whole_filter(pool: PgPool) {
+    let admin = mdm_api::router(mdm_api::AppState::new(
+        pool.clone(),
+        DEFAULT_TENANT_ID,
+        &[ADMIN.to_string()],
+    ));
+    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    let (_, g) = call(
+        &admin,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "pages"})),
+    )
+    .await;
+    let (_, t) = call(
+        &admin,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(json!({"platform": "linux", "device_group_id": g["id"], "max_uses": 5})),
+    )
+    .await;
+    let mut ids = Vec::new();
+    for host in ["pc-1", "pc-2", "pc-3"] {
+        let (s, e) = call(
+            &device,
+            Method::POST,
+            "/device/v1/enroll",
+            Some(json!({"token": t["token"], "platform": "linux", "hostname": host})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{e}");
+        ids.push(e["device_id"].as_str().unwrap().to_string());
+    }
+    sqlx::query(
+        "UPDATE devices SET compliance = 'compliant', last_seen = now() WHERE id = $1::uuid",
+    )
+    .bind(&ids[0])
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE devices SET last_seen = now() - interval '2 days' WHERE id = $1::uuid")
+        .bind(&ids[1])
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE devices SET status = 'retired' WHERE id = $1::uuid")
+        .bind(&ids[2])
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (s, p1) = call(
+        &admin,
+        Method::GET,
+        "/api/v1/devices?hide_retired=true&counts=true&limit=1",
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{p1}");
+    assert_eq!(p1["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        p1["counts"],
+        json!({"total": 2, "compliant": 1, "non_compliant": 0, "not_seen_day": 1})
+    );
+    let cursor = p1["next_cursor"].as_str().unwrap();
+    let (_, p2) = call(
+        &admin,
+        Method::GET,
+        &format!("/api/v1/devices?hide_retired=true&counts=true&limit=1&cursor={cursor}"),
+        None,
+    )
+    .await;
+    assert_eq!(p2["items"][0]["id"], json!(ids[1]));
+    assert_eq!(p2["counts"]["total"], 2, "counts don't depend on the page");
+    // A search narrows the counts too; without counts=true there is no `counts`.
+    let (_, p) = call(
+        &admin,
+        Method::GET,
+        "/api/v1/devices?hide_retired=true&counts=true&q=pc-2",
+        None,
+    )
+    .await;
+    assert_eq!(p["counts"]["total"], 1, "{p}");
+    let (_, p) = call(&admin, Method::GET, "/api/v1/devices", None).await;
+    assert_eq!(p["items"].as_array().unwrap().len(), 3);
+    assert!(p.get("counts").is_none(), "{p}");
 }

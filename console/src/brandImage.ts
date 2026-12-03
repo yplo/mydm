@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Branding images made in the browser (PLAN.md, "Branding images"): a corporate wallpaper (a soft
 // gradient sky over rolling hills, drawn from a seed, with the organization's name in the middle)
 // and a text logo, plus the conversions the device settings need (BMP for the Windows "About"

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Windows (MSVC): embed the manifest (common controls 6 for the task dialog, per-monitor DPI,
 //! runs as the invoking user). Other targets fall back to a message box at run time.
 fn main() {

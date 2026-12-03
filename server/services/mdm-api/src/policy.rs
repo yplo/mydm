@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Policies, group assignments, commands, offline unlock codes and signing
 //! keys (PLAN.md "Policy model", "Key inventory and rotation"; contracts v1).
 //!
@@ -358,6 +359,45 @@ pub async fn update_policy(
     ))
 }
 
+/// `DELETE /api/v1/policies/{id}`: delete (archive) a policy no device group uses
+/// (TODO "Test runs clean up after themselves"). Refused while it is assigned to a group, and for
+/// the policies the Settings and Driver updates pages keep. Its signed versions stay, so group
+/// manifests and history that name it still read.
+pub async fn delete_policy(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<policies::Archived>> {
+    let actor = crate::rbac::actor();
+    let mut tx = st.pool.begin().await?;
+    refuse_managed(&mut tx, &st, id).await?;
+    let done = match policies::archive(&mut tx, st.tenant_id, id, &actor).await? {
+        Ok(d) => d,
+        Err(policies::ArchiveRefused::NotFound) => return Err(ApiError::NotFound),
+        Err(policies::ArchiveRefused::Assigned(groups)) => {
+            return Err(ApiError::Conflict(format!(
+                "the policy is assigned to {}: remove it from {} first",
+                groups.join(", "),
+                if groups.len() == 1 {
+                    "that group"
+                } else {
+                    "those groups"
+                }
+            )))
+        }
+    };
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &actor,
+        "policy.delete",
+        &format!("policy:{id}"),
+        serde_json::to_value(&done).map_err(|e| ApiError::Internal(e.into()))?,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(done))
+}
+
 pub async fn list_policies(State(st): State<AppState>) -> ApiResult<Json<Vec<policies::Policy>>> {
     Ok(Json(policies::list(&st.pool, st.tenant_id).await?))
 }
@@ -524,6 +564,7 @@ pub async fn sign_policy_version(
     crate::updates::stamp_approvals(st, id, &mut settings).await?;
     crate::app_arch::stamp(st, &mut settings).await?;
     crate::store_requests::stamp(st, &mut settings).await?;
+    crate::web_apps::stamp(st, &mut settings).await?;
     if settings.len() > 500 {
         return Err(ApiError::BadRequest(
             "at most 500 settings per policy".into(),
@@ -708,6 +749,12 @@ pub async fn put_group_policies(
         return Err(ApiError::NotFound);
     }
     for a in &body.assignments {
+        if !policies::is_live(&mut tx, st.tenant_id, a.policy_id).await? {
+            return Err(ApiError::BadRequest(format!(
+                "policy {} does not exist or was deleted",
+                a.policy_id
+            )));
+        }
         if policies::version(&mut tx, st.tenant_id, a.policy_id, a.version)
             .await?
             .is_none()

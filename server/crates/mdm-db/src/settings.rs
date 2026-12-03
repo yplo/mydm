@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Global server settings: the registry, validation, storage and a short per-process cache
 //! (PLAN.md, Configurable settings -> Global server settings page).
 //!
@@ -135,9 +136,20 @@ pub const CATEGORIES: &[Category] = &[
     Category { id: "os_update_rollout", title: "Windows update deployment", description: "How an approved Windows update reaches devices through the built-in WSUS endpoint: a trial group first, an A/B test on a share of the devices, Promote by hand, then gradual stages. Without these, every approved device gets it at once, as before.", icon: "shield-check" },
     Category { id: "server_updates", title: "Server updates", description: "Updating the server means running a newer container image. A small updater on the container host carries it out: it backs up the database, pulls the image by digest, restarts and goes back to the old image if the new one doesn't start.", icon: "server" },
     Category { id: "app_control", title: "App control", description: "Application allow and block lists: how long training data and events are kept, when switching to enforce warns, and how long users' approval requests wait.", icon: "shield-ban" },
+    Category { id: "scan", title: "Malware scan", description: "Staging scans every package it converts with ClamAV (a clamd you run) and/or VirusTotal before a version can be approved. Private feeds (with a credential or on an intranet address) only ever send VirusTotal the file's hash.", icon: "shield-ban" },
+    Category { id: "web_apps", title: "Web apps", description: "Web sites installed on devices as apps (Apps, Web apps): which addresses they may use.", icon: "globe" },
     Category { id: "cleanup", title: "Cleanup", description: "The nightly cleanup of replaced Windows updates, old app versions and files nothing uses any more.", icon: "trash-2" },
     Category { id: "protection", title: "Unrecognised traffic and bans", description: "Callers without a credential get no answer (or a bare 404, see below) on everything but sign-in, discovery, enrollment and the other public paths. These limits count per client address; going over a sign-in or enrollment limit, or probing, bans the address (each repeat bans twice as long). Banned clients are listed below.", icon: "shield-check" },
     Category { id: "sizing", title: "Server sizing", description: "What this server has to work with. The sizing panel below compares it with the memory, disk and network each feature needs and recommends which to turn on or off. Leave a speed at 0 to use what the server measures.", icon: "gauge" },
+];
+
+const SCAN_MODE: &[(&str, &str)] = &[
+    ("off", "Off: packages are not scanned"),
+    (
+        "warn",
+        "Warn: a detection is a review note; the version can still be approved",
+    ),
+    ("block", "Block: a detected version is rejected"),
 ];
 
 const APPROVAL: &[(&str, &str)] = &[
@@ -331,6 +343,20 @@ pub const REGISTRY: &[Def] = &[
     def("updates.catalog_cache", "updates", "Keep feed catalogs for offline search", "On: staging copies the package list (names, versions, summaries and tags; no packages) of Chocolatey and winget community feeds, so the package browser and the allow-list box find packages by any part of their name, or a near miss, without asking the feed. apt and F-Droid indexes are always kept.", Kind::Boolean, Default::Bool(true), Edit::Admin),
     def("updates.catalog_refresh_hours", "updates", "Read feed catalogs every", "How often staging reads a Chocolatey or winget catalog again. Reading Chocolatey's takes several minutes of slow paging, so keep it at a day or more for the community repository.", int(1, 720, "hours"), Default::Int(24), Edit::Admin),
     // App control (PLAN.md, "Application allow and block lists (app control)")
+    def("scan.mode", "scan", "Scan packages", "What a detection does. Each tracked app can override it.", Kind::Choice(SCAN_MODE), Default::Str("off"), Edit::Admin),
+    env(def("scan.clamd", "scan", "ClamAV (clamd) address", "unix:/run/clamav/clamd.sock or tcp://host:3310 (the scan compose profile runs one). Empty: ClamAV off.", Kind::Text { max: 300 }, Default::Str(""), Edit::Owner), "MDM_CLAMD"),
+    def("scan.clamd_max_mb", "scan", "Largest file sent to ClamAV", "Keep it at or below clamd's StreamMaxLength. A larger package is not scanned (an error, never clean).", int(1, 4096, "MB"), Default::Int(100), Edit::Admin),
+    def("scan.virustotal_api_key", "scan", "VirusTotal API key", "Stored encrypted; it is never shown again. Empty: VirusTotal off.", Kind::Secret, Default::None, Edit::Owner),
+    def("scan.virustotal_api_key_next", "scan", "Next VirusTotal API key", "During a key change: tried when the key above is refused. Move it up once the old key is retired.", Kind::Secret, Default::None, Edit::Owner),
+    def("scan.virustotal_threshold", "scan", "Engines that must detect", "VirusTotal reports a file as detected when at least this many engines flag it.", int(1, 100, "engines"), Default::Int(3), Edit::Admin),
+    def("scan.virustotal_trusted_engines", "scan", "Trusted engines", "Comma-separated engine names (as VirusTotal shows them) of which one detection is enough.", Kind::Text { max: 1000 }, Default::Str(""), Edit::Admin),
+    def("scan.virustotal_submit_url", "scan", "Send public download addresses", "When VirusTotal doesn't know a package from a public feed, send it the package's public download address to fetch and scan. Never for private feeds.", Kind::Boolean, Default::Bool(true), Edit::Admin),
+    planned(def("scan.virustotal_upload", "scan", "Upload unknown public packages", "Upload a public feed's package VirusTotal still doesn't know (shares the file with VirusTotal's customers). Never for private feeds.", Kind::Boolean, Default::Bool(false), Edit::Owner), "the upload path of the malware scan"),
+    def("scan.virustotal_per_minute", "scan", "VirusTotal requests per minute", "4 on a free key. Lookups over the limit wait for the next round.", int(1, 1000, "requests"), Default::Int(4), Edit::Admin),
+    def("scan.require_result", "scan", "Wait for every scanner", "Automatic approval waits until every configured scanner answered; approving an unscanned version by hand needs a reason.", Kind::Boolean, Default::Bool(true), Edit::Admin),
+    def("scan.private_clamav_only", "scan", "ClamAV alone for private feeds", "A private package VirusTotal doesn't know is accepted on ClamAV's clean result instead of waiting for review.", Kind::Boolean, Default::Bool(false), Edit::Admin),
+    planned(def("scan.max_age_hours", "scan", "Rescan before approval after", "Scan again before automatic approval when the last scan is older, so signatures that arrived during the quarantine count.", int(1, 720, "hours"), Default::Int(24), Edit::Admin), "rescans before automatic approval"),
+    def("web_apps.http_hosts", "web_apps", "Hosts allowed over plain http", "Comma-separated host names (e.g. wiki.corp.lan) whose web apps may start at an http:// address. Every other web app must use https://. Empty: https:// only.", Kind::Text { max: 2000 }, Default::Str(""), Edit::Owner),
     def("app_control.observation_days", "app_control", "Keep training data for", "What devices reported running (per program and day) is kept this long for suggestions and the replay check.", int(7, 730, "days"), Default::Int(90), Edit::Admin),
     def("app_control.event_days", "app_control", "Keep block events for", "Blocked, would-block and watched-use events are kept this long.", int(7, 3650, "days"), Default::Int(180), Edit::Admin),
     def("app_control.enforce_warn_percent", "app_control", "Warn before enforcing above", "Switching a list to enforce warns when the replay of recent training data shows blocks on more than this share of devices.", int(0, 100, "%"), Default::Int(5), Edit::Admin),

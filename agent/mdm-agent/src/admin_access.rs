@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Temporary admin rights on the device (PLAN.md, "Temporary admin rights";
 //! docs/contracts/v1.md §18; setting `desktop.temporary_admin@1`).
 //!
@@ -1712,7 +1713,7 @@ pub fn run_command(dir: &Path, sys: &dyn Sys, rid: Uuid) {
     ];
     args.extend(cmd.argv.iter().map(String::as_str));
     tracing::info!(command = %display_argv(&cmd.argv), "running a queued command as root");
-    let log = PathBuf::from(format!("/var/log/mdm/admin-run-{rid}.log"));
+    let log = crate::state::log_dir().join(format!("admin-run-{rid}.log"));
     match sys.run("timeout", &args) {
         Ok(o) => {
             let all = format!("{}{}", o.stdout, o.stderr);
@@ -2433,7 +2434,11 @@ mod tests {
         assert!(q.output_tail.unwrap().contains("newest version"));
         assert!(e.dirty);
         assert!(sys
-            .file(&format!("/var/log/mdm/admin-run-{rid}.log"))
+            .file(
+                &crate::state::log_dir()
+                    .join(format!("admin-run-{rid}.log"))
+                    .to_string_lossy()
+            )
             .is_some());
     }
 

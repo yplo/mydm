@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Content uploads, the Android app catalog, agent releases and QR provisioning
 //! (PLAN.md "Offline content", "App lifecycle and internal app store",
 //! "Android kiosk mode and QR provisioning").

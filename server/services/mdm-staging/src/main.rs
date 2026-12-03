@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 use anyhow::Context;
 use mdm_staging::Staging;
 
@@ -206,6 +207,10 @@ async fn main() -> anyhow::Result<()> {
                 if let Err(e) = staging.poll_due(chrono::Utc::now()).await {
                     tracing::warn!(error = %format!("{e:#}"), "feed round failed");
                 }
+                // Rescans an admin asked for (malware scan).
+                if let Err(e) = staging.rescan_round(20).await {
+                    tracing::warn!(error = %format!("{e:#}"), "rescan round failed");
+                }
             }
             _ = interval.tick() => {
                 agent_round(&staging).await;
@@ -219,6 +224,9 @@ async fn main() -> anyhow::Result<()> {
                     Ok(s) if s.sources > 0 => tracing::info!(?s, "feed round done"),
                     Ok(_) => {}
                     Err(e) => tracing::warn!(error = %format!("{e:#}"), "feed round failed"),
+                }
+                if let Err(e) = staging.rescan_round(20).await {
+                    tracing::warn!(error = %format!("{e:#}"), "rescan round failed");
                 }
                 // Driver updates: catalog lookups for the fleet's hardware, approved files.
                 match staging.driver_round(chrono::Utc::now()).await {

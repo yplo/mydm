@@ -15,8 +15,8 @@ yocto/
   meta-mydm/
     conf/layer.conf
     recipes-mdm/mydm-agent/mydm-agent.bb      the agent, its service and provisioning
-    recipes-mdm/mydm-agent/files/            mdm-provision, mydm-agent.init (SysV),
-                                              mydm-agent.service, mdm-provision.service, agent.conf
+    recipes-mdm/mydm-agent/files/            mydm-provision, mydm-agent.init (SysV),
+                                              mydm-agent.service, mydm-provision.service, agent.conf
     recipes-core/images/mydm-image-minimal.bb lab/reference image (core-image-minimal + agent)
   kas/mydm-qemux86-64.yml                     reference build (kas)
   kas/lab.yml                                 the dev PC's build limits
@@ -25,7 +25,7 @@ yocto/
 ## Adding the agent to a product image
 
 1. Build the agent binary for the target architecture: `sh agent/packaging/build.sh linux`
-   writes `agent/dist/mdm-agent-<version>-x86_64`; CI builds the same file for releases.
+   writes `agent/dist/mydm-agent-<version>-x86_64`; CI builds the same file for releases.
    AArch64 binaries are not built yet (see "Not yet"), although the recipe already takes them.
 2. Add the layer (`bitbake-layers add-layer .../yocto/meta-mydm`, or a kas `repos` entry) and in
    `local.conf` or your distro configuration:
@@ -50,11 +50,11 @@ yocto/
 | `MDM_AGENT_SHA256` | (required) | SHA-256 of the binary; checked in `do_install` |
 | `MDM_AGENT_DIST` | `<layer>/../../agent/dist` | Directory with `mydm-agent-<version>-<arch>` |
 | `MDM_AGENT_URI` | `file://${MDM_AGENT_FILE}` | Any fetcher URI instead (then also checked by the fetcher) |
-| `MDM_STATE_DIR` | `/var/lib/mdm` | Enrollment, device key, held policy. Must be writable and persistent; when it is elsewhere, `/var/lib/mdm` becomes a link to it |
+| `MDM_STATE_DIR` | `/var/lib/mydm` (`/var/lib/mdm` links to it) | Enrollment, device key, held policy. Must be writable and persistent; when it is elsewhere, `/var/lib/mdm` becomes a link to it |
 | `MDM_SERVER`, `MDM_CA_SHA256`, `MDM_ENROLL_TOKEN` | empty | Optional enrollment baked into the package `mydm-agent-enroll` (`/etc/mydm/enroll.conf`) |
 
 The init system follows `DISTRO_FEATURES`: systemd units (`mydm-agent.service`,
-`mdm-provision.service`) or the SysV script `/etc/init.d/mdm-agent`, which needs only a POSIX
+`mydm-provision.service`) or the SysV script `/etc/init.d/mydm-agent`, which needs only a POSIX
 shell (BusyBox is enough) and restarts the agent 30 s after a failure.
 
 ## Enrollment on the device
@@ -62,7 +62,7 @@ shell (BusyBox is enough) and restarts the agent 30 s after a failure.
 Interactive: `mydm-agent enroll --server https://mdm.example:8443 --token <token> --ca-sha256 <hash>`
 (the console's **Enroll** page shows the values).
 
-Unattended, at boot, `mdm-provision` enrolls once from the first file it finds:
+Unattended, at boot, `mydm-provision` enrolls once from the first file it finds:
 
 | File | Use |
 | --- | --- |
@@ -86,7 +86,7 @@ boot partition file.
 
 ## How the agent behaves on an image
 
-The recipe writes `/usr/lib/mdm/built-in`. An agent that finds it (`agent/mdm-agent/src/image.rs`):
+The recipe writes `/usr/lib/mydm/built-in` (`/usr/lib/mdm/built-in` in images built before 2 Dec 2026). An agent that finds it (`agent/mdm-agent/src/image.rs`):
 
 - **never updates itself.** Its package flavour is `image-<arch>`, which no agent release lists,
   and it doesn't ask for releases. The agent changes with the image: a new image through the

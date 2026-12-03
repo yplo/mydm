@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { t } from "./i18n";
 // Thin client for the public admin API (/api/v1). The console uses nothing else (AGENTS.md §3).
 // Auth: an OIDC session (mdmses_), an API token or the bootstrap token, kept in sessionStorage for
@@ -127,6 +128,14 @@ export interface Group {
   name: string;
 }
 
+/** `GET /devices?counts=true`: how many devices the whole filter matches. */
+export interface DeviceCounts {
+  total: number;
+  compliant: number;
+  non_compliant: number;
+  not_seen_day: number;
+}
+
 export interface Policy {
   id: string;
   name: string;
@@ -134,6 +143,8 @@ export interface Policy {
   latest_version?: number;
   /** Kept by the Settings page for this device group: read-only here. */
   managed_group_id?: string | null;
+  /** Set when the policy was deleted (archived); its versions stay readable. */
+  deleted_at?: string | null;
 }
 
 export interface Setting {

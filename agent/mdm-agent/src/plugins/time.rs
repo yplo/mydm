@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! `desktop.time@1`: time servers and time zone (PLAN.md, Plugins: time sync).
 //!
 //! Linux: chrony when `/etc/chrony.conf` exists (the agent's `server` lines go in a marked block

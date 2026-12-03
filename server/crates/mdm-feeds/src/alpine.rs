@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Alpine (apk) repositories as a feed (`FeedKind::Alpine`; PLAN.md, "Upstream updates", Alpine
 //! sources): Alpine's own `main` and `community` repositories, mirrors, and repositories made
 //! with `abuild` or `apk mkndx`, as an `/etc/apk/repositories` line names them, for one

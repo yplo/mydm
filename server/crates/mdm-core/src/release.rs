@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! `agent_release@1`: a desktop agent release signed offline with the tenant's release key
 //! (`mdm-keytool release-sign`), never by the server (PLAN.md, "Key inventory and rotation":
 //! release keys; README phase 5, "signed self-update with rollback"). Devices update only to a

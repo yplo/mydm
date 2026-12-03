@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! End-to-end: offline trust root → key manifest → signed policy and group
 //! manifest → device sync and verification → commands and acks → offline
 //! unlock → key rotation and revocation (docs/contracts/v1.md).
@@ -980,4 +981,130 @@ async fn active_key_is_only_revoked_with_a_replacement(pool: PgPool) {
     )
     .await;
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
+}
+
+/// Deleting unused policies (TODO "Test runs clean up after themselves"): refused while a group
+/// has the policy assigned; afterwards it is gone from the list, its name free, its versions
+/// still readable, and it can't be published or assigned again.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn unused_policies_are_deleted(pool: PgPool) {
+    let l = setup(&pool).await;
+    let (_, g) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "e2e-7"})),
+    )
+    .await;
+    let gid = g["id"].as_str().unwrap().to_string();
+    let (s, p) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "e2e-policy"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{p}");
+    let pid = p["id"].as_str().unwrap().to_string();
+    let settings =
+        json!([{"type": "android.screen_lock@1", "value": {"maximumTimeToLock": "60000"}}]);
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({"settings": settings})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let assign = json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]});
+    let (s, v) = admin(
+        &l,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(assign.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    // Assigned: refused, naming the group.
+    let (s, v) = admin(&l, Method::DELETE, &format!("/api/v1/policies/{pid}"), None).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert!(v.to_string().contains("e2e-7"), "{v}");
+
+    // Unassigned: deleted.
+    let (s, v) = admin(
+        &l,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(json!({"assignments": []})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = admin(&l, Method::DELETE, &format!("/api/v1/policies/{pid}"), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["name"], "e2e-policy");
+    assert_eq!(v["versions_kept"], 1);
+
+    // Gone from the list; still readable with its versions; the name is free.
+    let (_, list) = admin(&l, Method::GET, "/api/v1/policies", None).await;
+    assert!(
+        list.as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["id"] != json!(pid)),
+        "{list}"
+    );
+    let (s, v) = admin(&l, Method::GET, &format!("/api/v1/policies/{pid}"), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["deleted_at"].is_string(), "{v}");
+    let (s, _) = admin(
+        &l,
+        Method::GET,
+        &format!("/api/v1/policies/{pid}/versions/1"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "e2e-policy"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+
+    // No new versions, no renames, no assignment, no second delete.
+    let (s, _) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({"settings": settings})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = admin(
+        &l,
+        Method::PATCH,
+        &format!("/api/v1/policies/{pid}"),
+        Some(json!({"name": "back"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, v) = admin(
+        &l,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(assign),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let (s, _) = admin(&l, Method::DELETE, &format!("/api/v1/policies/{pid}"), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let n: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'policy.delete'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(n, 1);
 }

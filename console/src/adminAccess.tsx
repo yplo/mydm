@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Temporary admin rights (PLAN.md "Temporary admin rights"; docs/contracts/v1.md §18): the queue of
 // users' requests with approve, deny and revoke, and on a Windows or Linux device page its requests
 // and a form to grant rights to an account directly. The device decides when rights start and end;

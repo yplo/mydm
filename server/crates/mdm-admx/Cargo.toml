@@ -3,6 +3,7 @@ name = "mdm-admx"
 description = "Read Administrative Template files (ADMX/ADML) on the Linux server and turn policy choices into registry values, pure Rust"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Lab only: agent self-update and rollback on one Linux lab VM (README phase 5; contract §14).
 #   sh server/deploy/lab-update-test.sh <vm name> <vm ip>
 # Needs, in agent/dist: packages for BASE (installed first), GOOD (a good update) and BAD

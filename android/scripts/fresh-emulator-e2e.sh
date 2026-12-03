@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Wipe and boot the lab AVD headless, then run emulator-e2e.sh against it.
 # Needs the lab server running (server/deploy/lab-run.sh) with signing set up (lab-setup.sh).
 #

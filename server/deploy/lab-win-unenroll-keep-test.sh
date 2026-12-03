@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Lab only: unenroll that keeps the hardening (docs/contracts/v1.md §21) on the Windows lab VM.
 # A second agent with its own state (C:\mdm-keep) enrolls against a branch test server reached over
 # `ssh -R`, so the VM's own enrollment is left alone (its service is paused during the run). The

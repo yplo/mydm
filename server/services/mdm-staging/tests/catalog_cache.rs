@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Offline search cache end to end (PLAN.md, "Upstream updates", offline search cache): a
 //! Chocolatey-style NuGet v2 feed and a winget feed with a source index are added → staging
 //! copies both catalogs (metadata only) → the package browser and the allow-list box find

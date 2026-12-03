@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Staging: the only process that talks to app feeds (PLAN.md, "Upstream updates: quarantine,
 //! then automatic or manual approval"; ARCHITECTURE.md §5.2).
 //!
@@ -23,6 +24,7 @@
 
 pub mod agent_source;
 pub mod drivers;
+pub mod scan;
 
 use anyhow::Context;
 use chrono::{DateTime, Utc};
@@ -1300,6 +1302,7 @@ impl Staging {
     ) -> anyhow::Result<()> {
         let mut setting = None;
         let mut blob = None;
+        let mut scanned: Option<(String, Vec<mdm_feeds::scan::ScanResult>, Option<String>)> = None;
         if let (Some(file), Some(plan)) = (file, resolved.installer.clone()) {
             // Read the package's own metadata from disk; only formats that need it are read into
             // memory, and only up to INSPECT_MAX.
@@ -1330,6 +1333,27 @@ impl Staging {
                 .adopt(&file.keep(), self.max_bytes)
                 .await
                 .map_err(|e| anyhow::anyhow!("content store: {e}"))?;
+            // Malware scan before the version can be approved (PLAN.md "Malware scan of staged
+            // packages before approval").
+            let cfg = self.scan_config().await?;
+            let mode = src.scan_mode.clone().unwrap_or_else(|| cfg.mode.clone());
+            if mode != "off" && (cfg.clamd.is_some() || cfg.vt.is_some()) {
+                let cfg = scan::ScanConfig { mode, ..cfg };
+                let private = match db::feed(&self.pool, self.tenant_id, src.feed_id).await? {
+                    Some(f) => scan::feed_is_private(&f),
+                    None => true,
+                };
+                let path = self
+                    .store
+                    .path(&stored.sha256)
+                    .ok_or_else(|| anyhow::anyhow!("content store: stored file not found"))?;
+                let results = self
+                    .scan_package(&cfg, &path, &stored.sha256, private, plan.url.as_deref())
+                    .await;
+                let out = scan::outcome(&cfg, &results, private);
+                resolved.review.extend(out.notes);
+                scanned = Some((stored.sha256.clone(), results, out.reject));
+            }
             let (s, notes) = if let Some(apk) = apk_bytes.as_deref() {
                 build_android_setting(
                     &resolved,
@@ -1416,6 +1440,54 @@ impl Staging {
                 "{} {version} is approved with another installer: not replaced",
                 src.package_id
             );
+        }
+        if let Some((hash, results, reject)) = &scanned {
+            for r in results {
+                mdm_db::scans::insert(
+                    &mut tx,
+                    self.tenant_id,
+                    src.id,
+                    version,
+                    hash,
+                    &mdm_db::scans::NewScan {
+                        scanner: &r.scanner,
+                        verdict: r.verdict.as_str(),
+                        names: &r.names,
+                        detections: r.detections,
+                        engines: r.engines,
+                        engine_version: r.engine_version.as_deref(),
+                        signature_version: r.signature_version.as_deref(),
+                        report_url: r.report_url.as_deref(),
+                        detail: r.detail.as_deref(),
+                    },
+                )
+                .await?;
+            }
+            mdm_db::audit::append(
+                &mut tx,
+                self.tenant_id,
+                ACTOR,
+                "app_update.scanned",
+                &format!("app_source:{}", src.id),
+                json!({"version": version, "sha256": hash,
+                       "results": results.iter().map(|r| json!({"scanner": r.scanner, "verdict": r.verdict, "names": r.names})).collect::<Vec<_>>()}),
+            )
+            .await?;
+            if let Some(reason) = reject {
+                if mdm_db::scans::reject_detected(&mut tx, self.tenant_id, src.id, version, reason)
+                    .await?
+                {
+                    mdm_db::audit::append(
+                        &mut tx,
+                        self.tenant_id,
+                        ACTOR,
+                        "app_update.rejected",
+                        &format!("app_source:{}", src.id),
+                        json!({"version": version, "reason": reason}),
+                    )
+                    .await?;
+                }
+            }
         }
         mdm_db::audit::append(
             &mut tx,

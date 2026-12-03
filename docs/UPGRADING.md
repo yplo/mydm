@@ -7,27 +7,52 @@ publishing").
 
 ## Next release (not released yet)
 
-On `main` after 26.12.2; no new migrations so far.
+On `main` after 26.12.2.
+
+- **New licence: LGPL version 3 with attribution terms** (3 Dec 2026). MyDM moves from the LGPL
+  2.1 only to the LGPL 3.0 only, plus additional terms under section 7(b) of the GPL v3 (in
+  `NOTICE`): copies and derivatives must keep the source file headers and `NOTICE`, and name
+  MyDM with its link in any legal notices they display. Releases up to 26.12.2 stay under the
+  LGPL 2.1. The image now carries `LICENSE`, `LICENSE.GPL-3.0` and `NOTICE` in
+  `/usr/share/doc/mydm/`, the .deb packages in `/usr/share/doc/<package>/`, the .rpm packages in
+  `/usr/share/licenses/<package>/` and the MSI in `C:\Program Files\MyDM\` (`NOTICE.txt`,
+  `LICENSE.txt`, `LICENSE.GPL-3.0.txt`, a new component of its own); the .rpm package's licence
+  field reads `LGPL-3.0-only`.
+  - **Runs by itself:** nothing changes in how the server, agents or packages work.
+  - **By hand:** nothing. If you redistribute MyDM or a modified copy, read `NOTICE`.
+  - **Rollback:** not affected; an older image or agent keeps the licence it shipped with.
 
 - **The agent is now `mydm-agent`** (packages, files and services had the generic `mdm` name).
   Windows: `C:\Program Files\MyDM\mydm-agent.exe`, `mydm-tray.exe`, `mydm-credprov.dll` (service
   still `MyDMAgent`, same MSI product). Linux: packages `mydm-agent` and `mydm-agent-desktop`,
   `/usr/bin/mydm-agent` (`/usr/bin/mdm-agent` stays as a link), `mydm-agent.service`, tray
   `mydm-tray`. Release files `mydm-agent-<version>-…`; the Yocto recipe `mydm-agent`; the Android
-  APK file `mydm-agent-<flavour>-<type>.apk`. Enrollment, state (`/var/lib/mdm`,
-  `C:\ProgramData\MDM`) and the server are unchanged.
+  APK file `mydm-agent-<flavour>-<type>.apk`. State and log folders `C:\ProgramData\MyDM`,
+  `/var/lib/mydm`, `/var/log/mydm` (install logs `enroll.log` there too); the Windows App Store
+  finds the renamed tray. Yocto: `mydm-provision` and `/usr/lib/mydm/built-in`, state default
+  `/var/lib/mydm`. The admin command line is `mydmctl` (below). Enrollment, the local sockets and
+  the server are unchanged.
   - **Runs by itself:** approving the release on **Updates** moves agents over: the MSI upgrades in
     place, the .deb/.rpm replace `mdm-agent`, the old unit is stopped and removed, and a rollback
-    still hands the device back to the older agent. Install scripts, manual agent uploads and
-    `mdmctl keytool index-make` take both names.
+    still hands the device back to the older agent. The new service moves the old state and log
+    folders to their new names at its first start and leaves a link (a junction on Windows) under
+    each old name. Install scripts, manual agent uploads and `mydmctl keytool index-make` take
+    both names.
   - **By hand:** scripts, monitoring checks and allow lists outside MyDM that name `mdm-agent`,
     `mdm-agent.service`, `mdm-tray.exe` or `mdm-credprov.dll`; static Linux installs (no .deb or
     .rpm) keep the old names until the one-line install is run again; Yocto images change at their
-    next build; Linux devices whose upgrade rolled back need the one-line install once the release
-    is fixed.
+    next build (an image that keeps its state on a partition mounted at `/var/lib/mdm` sets
+    `MDM_STATE_DIR = "/var/lib/mdm"`); Linux devices whose upgrade rolled back need the one-line
+    install once the release is fixed. Tools that read `C:\ProgramData\MDM` or `/var/lib/mdm`
+    keep working through the links; point them at the new folders when you can.
   - **Rolling back:** as for any agent release (halt it on **Updates**; a device that fails the
     health check returns to its older agent by itself).
   - Details per platform: [Windows and Linux guide](WINDOWS-LINUX.md#upgrading-from-v26122-or-older-agent-renamed-to-mydm-agent).
+- **The admin command line is now `mydmctl`** (was `mdmctl`). Saved sign-ins carry over by
+  themselves (`mdmctl.json` is read and copied to `mydmctl.json`), and the old `MDMCTL_*`
+  variables still work beside the new `MYDMCTL_*`. By hand: install the new binary and change
+  scripts that call `mdmctl` (or keep a link named `mdmctl`). Rolling back: the old binary still
+  reads its own `mdmctl.json`. [Details](ADMIN-CLI.md#upgrading-from-mdmctl).
 - New setting type `linux.apk_package@1` (Alpine packages from Alpine feeds). Older agents report
   it as not supported.
 - **The app store is a full-screen app.** The tray menu's **App store** submenu is replaced by
@@ -44,6 +69,33 @@ On `main` after 26.12.2; no new migrations so far.
 - App allow and block lists on Windows now also write AppLocker rules, and Android learns from app
   launches in training mode.
 - New setting **Push port (MQTT)** (`agent.mqtt_port`, default 8883; field `mqtt_port` of `mdm.agent_config@1`) for servers whose 8883 is mapped to another port outside. Nothing to do if you keep 8883. Agents released before this setting always use 8883. The managed `Settings: <group>` policies get the new field once, so every device syncs one new policy version after the upgrade.
+- **Web apps** (contract §28; server part): migration `20261203000130` adds the table `web_apps`
+  (runs by itself, expand only), new setting **Hosts allowed over plain http**
+  (`web_apps.http_hosts`, Owner, empty) and the setting types `desktop.web_app@1` and
+  `android.web_app@1`. Agents that don't know them report them unsupported (compliant); Windows
+  and Linux agents from this release install required web apps. Nothing to
+  do by hand. Rolling back leaves the table unused; an older server refuses to publish policies
+  with the new types.
+- **Policies can be deleted** (`DELETE /api/v1/policies/{id}`, **Delete policy** on the policy
+  page, `mdmctl policies delete`). Migration `20261203000120` adds `policies.deleted_at` and
+  `deleted_by` (runs by itself, expand only). A deleted policy is archived, not removed: refused
+  while a device group has it assigned, and for the managed `Settings:` and `Drivers:` policies;
+  its signed versions stay readable and its name is free again. Nothing to do by hand. Rolling
+  back the server leaves the columns unused: an older server lists deleted policies again, as
+  normal policies under their changed names (`<name> (deleted <time> <id>)`).
+- `GET /api/v1/devices?counts=true` also returns `counts` (total, compliant, non-compliant, not
+  seen for a day) for the whole filter; the console's Devices and Device users pages now page
+  through the server instead of loading the first 200. Without `counts=true` the answer is
+  unchanged.
+- **Malware scan of staged packages** (off by default): migration `20261203000140` adds
+  `app_feeds.visibility`, `app_sources.scan_mode` and the insert-only table `package_scans`, and
+  migration `20261203000150` the rescan queue `package_scan_requests` (both run by itself, expand only; `mdm_staging` gets `SELECT, INSERT` on `package_scans` and full rights on the queue: on a separate staging
+  host run `mdm-staging --db-grants <role>` again). New settings under **Malware scan**
+  (`scan.*`) and the optional variable `MDM_CLAMD` (clamd address, locks `scan.clamd`). Nothing
+  changes until an admin sets `scan.mode` to `warn` or `block` and gives a clamd address or a
+  VirusTotal key. Rolling back leaves the columns and table unused; versions rejected for malware
+  stay rejected. `deploy/compose.yml` has a new optional profile `scan` (a ClamAV container,
+  started only with `--profile scan`) and passes `MDM_CLAMD` through.
 - Images: `latest` now names the newest release only; builds of `main` are tagged `main`. Images are signed (cosign, keyless) with an SBOM and provenance; see the README, "Verifying the image".
 
 ## Every upgrade

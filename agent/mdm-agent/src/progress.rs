@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! How far the agent got with each package it is fetching or installing, by SHA-256 (PLAN.md,
 //! "Progress and notifications on devices"). The sync round writes it, the local socket reads it
 //! for the app store's `progress` (`agent_local@1`), so the tray and other user apps can show a

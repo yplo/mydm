@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! `windows.security_policy@1`: the Security Settings part of local group policy
 //! (docs/contracts/v1.md §16; PLAN.md, "Windows group policy without a domain"):
 //! account policies and local account options (`secedit`, `[System Access]`), user rights
@@ -30,7 +31,7 @@ const STRING_KEYS: [&str; 2] = ["NewAdministratorName", "NewGuestName"];
 fn mdm_dir() -> PathBuf {
     let dir =
         PathBuf::from(std::env::var("ProgramData").unwrap_or_else(|_| "C:\\ProgramData".into()))
-            .join("MDM");
+            .join("MyDM");
     #[cfg(all(windows, not(test)))]
     let _ = std::fs::create_dir_all(&dir);
     dir

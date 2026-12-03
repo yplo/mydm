@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 """Check (or add, with --fix) the copyright header on MyDM's own source files.
 
-Every source file tracked by git with one of the extensions below must carry, near its top:
+Every source file tracked by git with one of the extensions below must carry, near its top and
+in the file's comment style:
 
     SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-    SPDX-License-Identifier: LGPL-2.1-only
+    SPDX-License-Identifier: LGPL-3.0-only
+    Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 
-in the file's comment style (the year the file was added; any year is accepted). The copyright line names the project and its repository, so the LGPL's duty to keep
-copyright notices intact (sections 1 and 2) also keeps the reference back to MyDM. See NOTICE.
+(the year the file was added; any year is accepted). The third line is the notice GPL-3.0
+section 7 asks for in every source file an additional term applies to: it says where the
+attribution term is. See NOTICE.
 
     python3 scripts/check-copyright.py          # exit 1 and list files without the header
-    python3 scripts/check-copyright.py --fix    # add the header where it is missing
+    python3 scripts/check-copyright.py --fix    # add the header, or bring an older one up to date
 
 Files that are generated, copied from elsewhere (third-party) or must stay byte-for-byte
 (sqlx migrations are checksummed by installed servers) are skipped: see SKIP below.
@@ -23,7 +27,8 @@ import sys
 from datetime import date
 
 HOLDER = "MyDM contributors <https://github.com/yplo/mydm>"
-LICENSE = "LGPL-2.1-only"
+LICENSE = "LGPL-3.0-only"
+TERMS = "Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE."
 
 # Comment style per file kind: (line prefix, line suffix).
 SLASH = ("// ", "")
@@ -45,7 +50,7 @@ SKIP = (
     "server/crates/mdm-feeds/tests/fixtures/msucatalog/",  # copies of Microsoft's pages
 )
 
-MARK = "SPDX-License-Identifier:"
+HEAD_LINES = 15
 
 
 def style_for(path):
@@ -61,35 +66,49 @@ def tracked():
     return [p for p in out.decode("utf-8").split("\0") if p]
 
 
-def has_header(text):
-    return MARK in "\n".join(text.splitlines()[:15])
+def line(style, text):
+    pre, suf = style
+    return f"{pre}{text}{suf}"
 
 
 def header(style, year):
-    pre, suf = style
-    return [f"{pre}SPDX-FileCopyrightText: {year} {HOLDER}{suf}",
-            f"{pre}SPDX-License-Identifier: {LICENSE}{suf}"]
+    return [line(style, f"SPDX-FileCopyrightText: {year} {HOLDER}"),
+            line(style, f"SPDX-License-Identifier: {LICENSE}"),
+            line(style, TERMS)]
 
 
-def add_header(path, style):
+def has_header(lines):
+    head = lines[:HEAD_LINES]
+    for i, ln in enumerate(head):
+        if f"SPDX-License-Identifier: {LICENSE}" in ln:
+            return i + 1 < len(lines) and TERMS in lines[i + 1] and "SPDX-FileCopyrightText:" in "".join(head[:i])
+    return False
+
+
+def fix_file(path, style):
     raw = open(path, "rb").read()
     bom = raw.startswith(b"\xef\xbb\xbf")
     text = raw[3:].decode("utf-8") if bom else raw.decode("utf-8")
     nl = "\r\n" if "\r\n" in text else "\n"
     lines = text.split(nl)
-    at = 0
-    # Keep lines that must come first: shebang, Python coding line, HTML doctype, XML declaration.
-    if lines and lines[0].startswith("#!"):
-        at = 1
-    if style == HASH and len(lines) > at and re.match(r"#.*coding[:=]", lines[at]):
-        at += 1
-    if style == HTML and lines and re.match(r"(?i)<!doctype", lines[0]):
-        at = 1
-    year = date.today().year
-    new = lines[:at] + header(style, year) + lines[at:]
-    data = nl.join(new).encode("utf-8")
+    old = next((i for i, ln in enumerate(lines[:HEAD_LINES]) if "SPDX-License-Identifier:" in ln), None)
+    if old is not None:
+        # An older header: set the licence and add the terms line after it.
+        lines[old] = line(style, f"SPDX-License-Identifier: {LICENSE}")
+        if not (old + 1 < len(lines) and TERMS in lines[old + 1]):
+            lines.insert(old + 1, line(style, TERMS))
+    else:
+        at = 0
+        # Keep lines that must come first: shebang, Python coding line, HTML doctype.
+        if lines and lines[0].startswith("#!"):
+            at = 1
+        if style == HASH and len(lines) > at and re.match(r"#.*coding[:=]", lines[at]):
+            at += 1
+        if style == HTML and lines and re.match(r"(?i)<!doctype", lines[0]):
+            at = 1
+        lines = lines[:at] + header(style, date.today().year) + lines[at:]
     with open(path, "wb") as f:
-        f.write((b"\xef\xbb\xbf" if bom else b"") + data)
+        f.write((b"\xef\xbb\xbf" if bom else b"") + nl.join(lines).encode("utf-8"))
 
 
 def main():
@@ -105,13 +124,13 @@ def main():
             text = open(path, encoding="utf-8-sig").read()
         except (UnicodeDecodeError, FileNotFoundError):
             continue
-        if has_header(text):
+        if has_header(text.splitlines()):
             continue
         if fix:
-            add_header(path, style)
+            fix_file(path, style)
         missing.append(path)
     if fix:
-        print(f"added the header to {len(missing)} file(s)")
+        print(f"fixed the header of {len(missing)} file(s)")
         return 0
     if missing:
         print("These files lack the MyDM copyright header "

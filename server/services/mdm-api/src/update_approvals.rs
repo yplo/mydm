@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! `/api/v1/update-approvals`: which Windows updates and app versions go to which groups,
 //! required or optional, through WSUS or the agent (PLAN.md, "App and update management in the
 //! console"). The WSUS endpoint reads them (`mdm_db::update_approvals::active_for_groups`).

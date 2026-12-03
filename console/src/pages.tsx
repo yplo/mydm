@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
-import { Fragment, useEffect, useState } from "react";
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import {
   AppWindow,
   Pause,
@@ -49,7 +50,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { AppIcon } from "./appIcon";
-import { api, type Command, type Device, type Group, type Policy, type PolicyTemplate, type PolicyTemplateSummary, type Report, type Setting, type SettingType, type SigningKey } from "./api";
+import { api, type Command, type Device, type DeviceCounts, type Group, type Policy, type PolicyTemplate, type PolicyTemplateSummary, type Report, type Setting, type SettingType, type SigningKey } from "./api";
 import { initialValue, prune, SchemaField, type Json } from "./schemaForm";
 import { INSTALLER, MSI_SCOPE, type PkgInfo, withImportOptions } from "./desktopApps";
 import { Empty, nice, Note, PlatformIcon, Platforms, platformLabel, QrCode, Section, Stat, Status } from "./ui";
@@ -61,7 +62,7 @@ import { DeviceAdminRights } from "./adminAccess";
 import { DeviceAppControl } from "./appControl";
 import { DeviceOwner, DeviceSignin } from "./endUsers";
 import { keptFromDetail, UnenrollPanel } from "./unenroll";
-import { Inventory, JsonSwitch, JsonToggle, usePaged } from "./readable";
+import { CursorPager, Inventory, JsonSwitch, JsonToggle, usePageSize, usePaged } from "./readable";
 
 import { t, tn, tj } from "./i18n";
 import { ExportButtons } from "./exportButtons";
@@ -86,6 +87,43 @@ export function useLoad<T>(path: string | null, deps: unknown[] = []): [T | null
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, tick, ...deps]);
   return [data, err, () => setTick((t) => t + 1)];
+}
+
+/**
+ * One server page of a cursor-paged list (`{items, next_cursor}`), with the remembered page size
+ * of `list` and a pager. Going back reuses the cursors already seen; a new `path` (search,
+ * filter) starts again on the first page. `total` is shown when the page carries one.
+ */
+export function useCursorPage<T, P extends { items: T[]; next_cursor?: string | null } = { items: T[]; next_cursor?: string | null }>(
+  path: string,
+  list: string,
+  total?: (p: P) => number | undefined,
+): { data: P | null; rows: T[] | undefined; err: string | null; reload: () => void; pager: ReactNode } {
+  const [limit, setLimit] = usePageSize(list);
+  const [cursors, setCursors] = useState<string[]>([]);
+  useEffect(() => setCursors([]), [path, limit]);
+  const cursor = cursors[cursors.length - 1];
+  const sep = path.includes("?") ? "&" : "?";
+  const [data, err, reload] = useLoad<P>(`${path}${sep}limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+  const rows = data?.items;
+  const offset = cursors.length * limit;
+  const all = data ? total?.(data) : undefined;
+  const next = data?.next_cursor ?? null;
+  const hasNext = !!next && (all === undefined || offset + (rows?.length ?? 0) < all);
+  const pager = (
+    <CursorPager
+      offset={offset}
+      shown={rows?.length ?? 0}
+      limit={limit}
+      total={all}
+      hasPrev={cursors.length > 0}
+      hasNext={hasNext}
+      onPrev={() => setCursors((c) => c.slice(0, -1))}
+      onNext={() => next && setCursors((c) => [...c, next])}
+      onLimit={setLimit}
+    />
+  );
+  return { data, rows, err, reload, pager };
 }
 
 export function Err({ msg }: { msg: string | null }) {
@@ -127,21 +165,25 @@ export function Devices({ go }: { go: Go }) {
     const t = setTimeout(() => setSearch(q.trim()), 300);
     return () => clearTimeout(t);
   }, [q]);
-  const [page, err] = useLoad<{ items: Device[] }>(`/devices?limit=200&hide_retired=true${search ? `&q=${encodeURIComponent(search)}` : ""}${unassigned ? "&unassigned=true" : ""}`);
-  const rows = page?.items;
-  const paged = usePaged(rows, "devices");
+  // Server pages; the tiles count every device the filter matches, not just this page.
+  const paged = useCursorPage<Device, { items: Device[]; next_cursor?: string | null; counts?: DeviceCounts }>(
+    `/devices?hide_retired=true&counts=true${search ? `&q=${encodeURIComponent(search)}` : ""}${unassigned ? "&unassigned=true" : ""}`,
+    "devices",
+    (p) => p.counts?.total,
+  );
+  const { rows, err } = paged;
+  const counts = paged.data?.counts;
   const [groups] = useLoad<Group[]>("/device-groups");
   const gname = (id?: string) => groups?.find((g) => g.id === id)?.name ?? "—";
-  const day = Date.now() - 24 * 3600 * 1000;
-  const count = (f: (d: Device) => boolean) => (rows ? rows.filter(f).length : "…");
+  const count = (k: keyof DeviceCounts) => (counts ? counts[k] : "…");
   return (
     <>
       {!search && (
         <div className="stats">
-          <Stat icon={MonitorSmartphone} label={t("Devices")} value={count(() => true)} />
-          <Stat icon={CircleCheck} label={t("Compliant")} value={count((d) => d.compliance === "compliant")} tone="ok" />
-          <Stat icon={CircleX} label={t("Not compliant")} value={count((d) => d.compliance === "non_compliant")} tone="bad" />
-          <Stat icon={Clock} label={t("Not seen for a day")} value={count((d) => !d.last_seen || new Date(d.last_seen).getTime() < day)} tone="warn" />
+          <Stat icon={MonitorSmartphone} label={t("Devices")} value={count("total")} />
+          <Stat icon={CircleCheck} label={t("Compliant")} value={count("compliant")} tone="ok" />
+          <Stat icon={CircleX} label={t("Not compliant")} value={count("non_compliant")} tone="bad" />
+          <Stat icon={Clock} label={t("Not seen for a day")} value={count("not_seen_day")} tone="warn" />
         </div>
       )}
       <Section title={t("All devices")} icon={MonitorSmartphone}>
@@ -167,7 +209,7 @@ export function Devices({ go }: { go: Go }) {
               </tr>
             </thead>
             <tbody>
-              {paged.page.map((d) => (
+              {rows.map((d) => (
                 <tr key={d.id} className="click" onClick={() => go(`device/${d.id}`)}>
                   <td>
                     <div className="device-cell">
@@ -1062,6 +1104,16 @@ export function PolicyEditor({ id }: { id: string }) {
   const [loadedFrom, setLoadedFrom] = useState<number | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
   const [only, setOnly] = useState<string>("");
+  const removePolicy = async () => {
+    if (!detail) return;
+    if (!confirm(t("Delete the policy {name}? Only a policy that no device group has assigned can be deleted. Its published versions and history stay; its name can be used again.", { name: detail.name }))) return;
+    try {
+      await api.del(`/policies/${id}`);
+      location.hash = "#/policies";
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
 
   // Start from the latest version (editing always publishes the next one).
   useEffect(() => {
@@ -1143,7 +1195,22 @@ export function PolicyEditor({ id }: { id: string }) {
         </nav>
         <div className="policy-main">
           <div id="policy-info" className="anchor">
-            <Section title={detail.name} icon={FileSliders} actions={<span className="tag">{detail.latest_version ? t("latest v{version}", { version: String(detail.latest_version) }) : t("not published")}</span>}>
+            <Section
+              title={detail.name}
+              icon={FileSliders}
+              actions={
+                <>
+                  <span className="tag">{detail.latest_version ? t("latest v{version}", { version: String(detail.latest_version) }) : t("not published")}</span>
+                  {!detail.managed_group_id && !detail.deleted_at && (
+                    <button className="danger" onClick={removePolicy}>
+                      <Trash2 aria-hidden="true" />
+                      {t("Delete policy")}
+                    </button>
+                  )}
+                </>
+              }
+            >
+              {detail.deleted_at && <Note>{t("This policy was deleted. Its published versions stay readable, but it can't be changed or assigned.")}</Note>}
               <PolicyInfo id={id} name={detail.name} description={detail.description} platforms={policyPlatforms} onSaved={reload} />
             </Section>
           </div>

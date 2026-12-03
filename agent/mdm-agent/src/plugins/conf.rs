@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Editing configuration files the agent shares with the system: the agent's lines live in one
 //! marked block at the end, and lines it overrides are commented out with a marker, so removing
 //! the setting gives back the file exactly as it was.

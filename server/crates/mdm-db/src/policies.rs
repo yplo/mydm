@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Policies, immutable signed versions, group assignments and group
 //! manifests (PLAN.md, "Policy model"; docs/contracts/v1.md §5).
 
@@ -19,9 +20,11 @@ pub struct Policy {
     pub latest_version: Option<i64>,
     /// Kept by the Settings page for this device group (read-only on the Policies page).
     pub managed_group_id: Option<Uuid>,
+    /// Set when the policy was deleted (archived); its versions stay readable.
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
-const POLICY_COLS: &str = "p.id, p.name, p.description, p.created_by, p.created_at,
+const POLICY_COLS: &str = "p.id, p.name, p.description, p.created_by, p.created_at, p.deleted_at,
     (SELECT MAX(version) FROM policy_versions v WHERE v.tenant_id = p.tenant_id AND v.policy_id = p.id) AS latest_version,
     (SELECT m.device_group_id FROM settings_managed_policies m WHERE m.tenant_id = p.tenant_id AND m.policy_id = p.id) AS managed_group_id";
 
@@ -51,7 +54,7 @@ pub async fn create(
 
 pub async fn list(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Policy>> {
     sqlx::query_as(&format!(
-        "SELECT {POLICY_COLS} FROM policies p WHERE p.tenant_id = $1 ORDER BY p.name"
+        "SELECT {POLICY_COLS} FROM policies p WHERE p.tenant_id = $1 AND p.deleted_at IS NULL ORDER BY p.name"
     ))
     .bind(tenant_id)
     .fetch_all(pool)
@@ -75,7 +78,7 @@ pub async fn next_version(
     policy_id: Uuid,
 ) -> sqlx::Result<Option<i64>> {
     let exists: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM policies WHERE tenant_id = $1 AND id = $2 FOR UPDATE")
+        sqlx::query_scalar("SELECT id FROM policies WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE")
             .bind(tenant_id)
             .bind(policy_id)
             .fetch_optional(&mut *conn)
@@ -300,7 +303,7 @@ pub async fn update_info(
     name: Option<&str>,
     description: Option<&str>,
 ) -> sqlx::Result<u64> {
-    Ok(sqlx::query("UPDATE policies SET name = COALESCE($3, name), description = COALESCE($4, description) WHERE tenant_id = $1 AND id = $2")
+    Ok(sqlx::query("UPDATE policies SET name = COALESCE($3, name), description = COALESCE($4, description) WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL")
         .bind(tenant_id)
         .bind(id)
         .bind(name)
@@ -308,4 +311,86 @@ pub async fn update_info(
         .execute(conn)
         .await?
         .rows_affected())
+}
+
+/// Whether a policy exists and isn't deleted (archived).
+pub async fn is_live(conn: &mut PgConnection, tenant_id: Uuid, id: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM policies WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL)",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .fetch_one(conn)
+    .await
+}
+
+/// What deleting a policy did.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Archived {
+    pub name: String,
+    pub versions_kept: i64,
+}
+
+/// Why a policy can't be deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArchiveRefused {
+    NotFound,
+    /// Assigned to these device groups (names).
+    Assigned(Vec<String>),
+}
+
+/// Delete (archive) a policy (TODO "Test runs clean up after themselves"): refused while any
+/// device group has it assigned. Managed policies (Settings, Drivers) are refused by the caller.
+/// Renames it so the name can be used again and hides it from `list`; `next_version`,
+/// `update_info` and `is_live` treat it as gone. Signed versions and history stay.
+pub async fn archive(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    actor: &str,
+) -> sqlx::Result<Result<Archived, ArchiveRefused>> {
+    let name: Option<String> = sqlx::query_scalar(
+        "SELECT name FROM policies WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(name) = name else {
+        return Ok(Err(ArchiveRefused::NotFound));
+    };
+    let groups: Vec<String> = sqlx::query_scalar(
+        "SELECT g.name FROM group_policy_assignments a
+           JOIN device_groups g ON g.tenant_id = a.tenant_id AND g.id = a.group_id
+          WHERE a.tenant_id = $1 AND a.policy_id = $2 AND g.deleted_at IS NULL
+          ORDER BY g.name",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    if !groups.is_empty() {
+        return Ok(Err(ArchiveRefused::Assigned(groups)));
+    }
+    let versions_kept: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM policy_versions WHERE tenant_id = $1 AND policy_id = $2",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE policies SET deleted_at = now(), deleted_by = $3,
+                name = left(name, 150) || ' (deleted ' || to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') || ' ' || left(id::text, 8) || ')'
+          WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .bind(actor)
+    .execute(&mut *conn)
+    .await?;
+    Ok(Ok(Archived {
+        name,
+        versions_kept,
+    }))
 }

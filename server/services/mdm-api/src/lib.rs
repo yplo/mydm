@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Admin REST API, `/api/v1` (PLAN.md, REST API and webhooks).
 //!
 //! Scaffold scope: device groups, enrollment tokens, the device registry and
@@ -44,6 +45,8 @@ mod tokens;
 pub mod update_approvals;
 pub mod updates;
 pub mod vault;
+mod web_app_icons;
+pub mod web_apps;
 pub mod webauthn;
 
 use axum::{
@@ -403,13 +406,24 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/credential-requests/{rid}/approve", post(vault::approve))
         .route("/credential-requests/{rid}/deny", post(vault::deny))
         .route("/me/step-up", post(accounts::start_step_up))
+        .route("/web-apps", get(web_apps::list).post(web_apps::create))
+        .route(
+            "/web-apps/{id}",
+            get(web_apps::get)
+                .patch(web_apps::update)
+                .delete(web_apps::delete),
+        )
+        .route("/web-apps/{id}/icon", post(web_apps::upload_icon))
+        .route("/web-apps/{id}/manifest", get(web_apps::manifest))
         .route(
             "/policies",
             get(policy::list_policies).post(policy::create_policy),
         )
         .route(
             "/policies/{id}",
-            get(policy::get_policy).patch(policy::update_policy),
+            get(policy::get_policy)
+                .patch(policy::update_policy)
+                .delete(policy::delete_policy),
         )
         .route("/policies/{id}/versions", post(policy::publish_version))
         .route(
@@ -489,6 +503,10 @@ fn v1(state: AppState) -> Router<AppState> {
             "/app-updates/sources/{id}/rollout",
             post(app_updates::rollout_now),
         )
+        .route(
+            "/app-updates/sources/{id}/versions/{version}/scans",
+            get(app_updates::version_scans),
+        )
         .route("/app-updates/run", post(app_updates::run_now))
         .route("/app-updates/sources/{id}/pause", post(app_updates::pause))
         .route(
@@ -500,6 +518,7 @@ fn v1(state: AppState) -> Router<AppState> {
             post(app_updates::rollback),
         )
         .route("/app-updates/versions", get(app_updates::list_versions))
+        .route("/app-updates/versions/rescan", post(app_updates::rescan))
         .route(
             "/update-approvals",
             get(update_approvals::list).post(update_approvals::put),

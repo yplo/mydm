@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 """Lab only: show a device's escrowed admin password the way an admin does in the console, through
 /api/v1 with a TOTP step-up, and print it on stdout (for lab tests that check it on the VM).
 

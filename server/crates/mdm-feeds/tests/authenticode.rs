@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Driver signature check (mdm_feeds::authenticode; PLAN.md, "Driver updates from Windows
 //! Update"): cabinets signed with throwaway roots by `tests/fixtures/authenticode/make_fixture.sh`,
 //! and a live check of a real Microsoft-signed driver from the catalog

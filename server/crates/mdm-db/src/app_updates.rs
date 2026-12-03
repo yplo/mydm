@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Upstream app updates: feeds, tracked apps, versions in quarantine, per-group rules and the
 //! rollout history (PLAN.md, "Upstream updates: quarantine, then automatic or manual
 //! approval"). Staging writes feeds' versions; `mdm-api` approves and rolls out.
@@ -29,10 +30,14 @@ pub struct Feed {
     pub enabled: bool,
     pub created_by: String,
     pub created_at: DateTime<Utc>,
+    /// `public` or `private` as set by an admin; `None` = worked out from the feed (malware scan:
+    /// what may be sent to VirusTotal).
+    pub visibility: Option<String>,
 }
 
 const FEED_COLS: &str = "id, name, kind, url, options, credential_enc, credential_prev_enc,
-    credential_enc IS NOT NULL AS has_credential, poll_minutes, trust_dates, enabled, created_by, created_at";
+    credential_enc IS NOT NULL AS has_credential, poll_minutes, trust_dates, enabled, created_by, created_at,
+    visibility";
 
 pub struct NewFeed<'a> {
     pub name: &'a str,
@@ -163,6 +168,8 @@ pub struct Source {
     pub created_at: DateTime<Utc>,
     /// Newest approved version.
     pub approved_version: Option<String>,
+    /// Malware scan mode for this app (`off`, `warn`, `block`); `None` = the setting `scan.mode`.
+    pub scan_mode: Option<String>,
     /// Versions waiting: quarantined, ready or needing review.
     pub pending: i64,
 }
@@ -172,6 +179,7 @@ const SRC_SELECT: &str = "SELECT s.id, s.feed_id, f.name AS feed_name, f.kind AS
     s.baseline_done, s.halted_reason, s.halted_at, s.last_poll_at, s.last_error, f.trust_dates, s.created_at,
     (SELECT v.version FROM app_upstream_versions v WHERE v.tenant_id = s.tenant_id AND v.source_id = s.id
        AND v.status = 'approved' ORDER BY v.approved_at DESC LIMIT 1) AS approved_version,
+    s.scan_mode,
     (SELECT COUNT(*) FROM app_upstream_versions v WHERE v.tenant_id = s.tenant_id AND v.source_id = s.id
        AND v.status IN ('quarantined', 'ready', 'needs_review')) AS pending
     FROM app_sources s JOIN app_feeds f ON f.tenant_id = s.tenant_id AND f.id = s.feed_id
@@ -265,6 +273,38 @@ pub async fn set_keep_previous_approved(
     .bind(keep)
     .execute(conn)
     .await?;
+    Ok(())
+}
+
+/// A tracked app's own malware scan mode (`None` = the setting `scan.mode`).
+pub async fn set_scan_mode(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    mode: Option<&str>,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE app_sources SET scan_mode = $3 WHERE tenant_id = $1 AND id = $2")
+        .bind(tenant_id)
+        .bind(id)
+        .bind(mode)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// A feed's visibility for the malware scan (`None` = worked out from the feed).
+pub async fn set_feed_visibility(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    visibility: Option<&str>,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE app_feeds SET visibility = $3 WHERE tenant_id = $1 AND id = $2")
+        .bind(tenant_id)
+        .bind(id)
+        .bind(visibility)
+        .execute(conn)
+        .await?;
     Ok(())
 }
 
@@ -1090,7 +1130,11 @@ pub async fn catalog(
 // ---------- staging's copy of secret settings ----------
 
 /// Settings whose secret staging needs: stored a second time, sealed to the feed-credential key.
-pub const STAGING_SECRET_SETTINGS: &[&str] = &["network.proxy_password"];
+pub const STAGING_SECRET_SETTINGS: &[&str] = &[
+    "network.proxy_password",
+    "scan.virustotal_api_key",
+    "scan.virustotal_api_key_next",
+];
 
 fn staging_secret_aad(tenant_id: Uuid, key: &str) -> String {
     format!("staging_secret:{tenant_id}:{key}")

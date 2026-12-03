@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! `windows.driver_updates@1`: install the driver updates approved for the device's group from the
 //! MDM's content store, and roll them back (PLAN.md, "Driver updates from Windows Update").
 //!
@@ -33,7 +34,7 @@ pub struct DriverUpdates;
 pub const NAME: &str = "windows.driver_updates";
 
 const WU: &str = r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate";
-const WORK: &str = r"C:\ProgramData\MDM\drivers";
+const WORK: &str = r"C:\ProgramData\MyDM\drivers";
 const INF_DIR: &str = r"C:\Windows\INF";
 
 /// One approved driver from the setting.
@@ -508,7 +509,7 @@ mod tests {
         sys.answer(
             "powershell.exe -NoProfile -NonInteractive -Command $ErrorActionPreference = 'Stop'; $c",
             0,
-            r#"{"infs":["C:\\ProgramData\\MDM\\drivers\\x\\e1d.inf"]}"#,
+            r#"{"infs":["C:\\ProgramData\\MyDM\\drivers\\x\\e1d.inf"]}"#,
         );
         sys.answer(
             "powershell.exe -NoProfile -NonInteractive -Command $ErrorActionPreference = 'Stop'; $id",
@@ -522,12 +523,9 @@ mod tests {
         let rec = a.record.unwrap();
         assert_eq!(rec["installed"][ID]["inf"], "oem45.inf");
         assert_eq!(rec["installed"][ID]["before_inf"], "oem12.inf");
-        assert!(
-            sys.ran()
-                .iter()
-                .any(|c| c
-                    == r"pnputil.exe /add-driver C:\ProgramData\MDM\drivers\x\e1d.inf /install")
-        );
+        assert!(sys.ran().iter().any(
+            |c| c == r"pnputil.exe /add-driver C:\ProgramData\MyDM\drivers\x\e1d.inf /install"
+        ));
 
         // Now in use: compliant, nothing run again.
         sys.answer(INVENTORY, 0, &hardware("12.19.2.68"));
@@ -598,7 +596,7 @@ mod tests {
         sys.answer(
             "powershell.exe -NoProfile -NonInteractive -Command $ErrorActionPreference = 'Stop'; $c",
             0,
-            r#"{"infs":["C:\\ProgramData\\MDM\\drivers\\x\\e1d.inf"]}"#,
+            r#"{"infs":["C:\\ProgramData\\MyDM\\drivers\\x\\e1d.inf"]}"#,
         );
         let mut v = setting("optional", true);
         // Offered, not installed, and not downloaded.

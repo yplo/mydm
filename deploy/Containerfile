@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # One image for every role (PLAN.md, "Server deployment (Docker)"): mdm-supervisor plus the Rust
 # services and the built web console. Keys and secrets never go in the image.
 #   podman build -f deploy/Containerfile -t mydm/mdm:dev .
@@ -13,7 +14,7 @@ COPY server server
 COPY agent/mdm-agent agent/mdm-agent
 COPY agent/pam-mydm agent/pam-mydm
 COPY ui ui
-COPY LICENSE LICENSE
+COPY LICENSE LICENSE.GPL-3.0 NOTICE ./
 # CARGO_BUILD_JOBS (build arg, unset = every CPU) limits parallel rustc; lab-container.sh passes
 # MDM_BUILD_JOBS (default 4) so a lab build leaves the dev PC usable (AGENTS.md "Build limits").
 ARG CARGO_BUILD_JOBS
@@ -28,6 +29,7 @@ COPY console console
 RUN cd console && npm run build
 
 FROM docker.io/library/debian:bookworm-slim
+LABEL org.opencontainers.image.title="MyDM"       org.opencontainers.image.description="Self-hosted, offline-first device management for Windows, Linux and Android"       org.opencontainers.image.licenses="LGPL-3.0-only"       org.opencontainers.image.source="https://github.com/yplo/mydm"       org.opencontainers.image.url="https://github.com/yplo/mydm"
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --home /var/lib/mdm --create-home mdm
@@ -35,6 +37,8 @@ COPY --from=server /src/server/target/release/mdm-api /src/server/target/release
      /src/server/target/release/mdm-broker /src/server/target/release/mdm-staging /src/server/target/release/mdm-supervisor \
      /src/server/target/release/mdm-keytool /usr/local/bin/
 COPY --from=console /src/console/dist /usr/share/mdm/console
+# Licence, the GPL it incorporates and NOTICE (its section 7(b) terms ask for NOTICE in every copy).
+COPY LICENSE LICENSE.GPL-3.0 NOTICE /usr/share/doc/mydm/
 # The publisher's agent index (agent-index.json) and the keys it is signed with, for agent packages
 # downloaded when first needed (PLAN.md, "Agent and server updates from the console"). The release
 # pipeline sets them for the published image; the settings agent_source.url and .keys override them.

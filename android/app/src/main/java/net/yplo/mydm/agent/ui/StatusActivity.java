@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 package net.yplo.mydm.agent.ui;
 
 import android.app.admin.DevicePolicyManager;
@@ -217,6 +218,12 @@ public final class StatusActivity extends AgentActivity {
             }
         }
         dev.addView(Ui.keyValue(this, R.drawable.ic_info, getString(R.string.key_agent_version), BuildConfig.VERSION_NAME));
+        // Attribution and licence: NOTICE's GPL-3.0 section 7(b) terms ask legal notices to say
+        // "Based on MyDM" with the project's link.
+        dev.addView(action(Ui.keyValue(this, R.drawable.ic_open_in_new, getString(R.string.key_based_on), getString(R.string.project_attribution)),
+                getString(R.string.based_on_open), new Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.project_url)))));
+        LinearLayout lic = Ui.keyValue(this, R.drawable.ic_info, getString(R.string.key_licence), getString(R.string.licence_value));
+        dev.addView(tappable(lic, getString(R.string.licence_title), v -> showNotices()));
         LinearLayout lang = Ui.keyValue(this, R.drawable.ic_language, getString(R.string.key_language), languageName(Lang.choice(this)));
         dev.addView(tappable(lang, getString(R.string.language_title), v -> pickLanguage()));
 
@@ -340,6 +347,35 @@ public final class StatusActivity extends AgentActivity {
                     d.dismiss();
                     Lang.choose(this, tags[which]);
                 })
+                .show();
+    }
+
+    /** NOTICE and the licence texts, packaged as assets from the repository root (build.gradle). */
+    private void showNotices() {
+        StringBuilder text = new StringBuilder();
+        for (String f : new String[]{"NOTICE", "LICENSE", "LICENSE.GPL-3.0"}) {
+            try (java.io.InputStream in = getAssets().open("legal/" + f)) {
+                if (text.length() > 0) text.append("\n\n");
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                text.append(new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+            } catch (java.io.IOException e) {
+                // Not packaged (a build without the copy step): the attribution row still shows.
+            }
+        }
+        TextView body = Ui.text(this, text, true);
+        body.setTextIsSelectable(true);
+        body.setTypeface(android.graphics.Typeface.MONOSPACE);
+        body.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11);
+        int pad = Ui.dp(this, 24);
+        body.setPadding(pad, Ui.dp(this, 8), pad, 0);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(body);
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.licence_title)
+                .setView(scroll)
+                .setPositiveButton(R.string.licence_close, null)
                 .show();
     }
 

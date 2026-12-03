@@ -3,6 +3,7 @@ name = "mdm-pki"
 description = "Built-in certificate authority: intermediates under an offline root, device identity certificates from CSRs"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

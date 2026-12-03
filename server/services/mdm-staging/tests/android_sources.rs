@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Android apps from F-Droid and Google Play into the app catalog (PLAN.md, "App catalog import
 //! from Google Play and F-Droid"), end to end:
 //! an F-Droid repository (the signed fixture from mdm-feeds, served locally) is added as a feed →

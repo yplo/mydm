@@ -3,6 +3,7 @@ name = "mdm-agent"
 description = "MyDM agent for Windows and Linux: enrollment, signed policy sync, plugins, commands"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 # Member of the server workspace (one lockfile, shared versions) though it lives in agent/.
 workspace = "../../server"
@@ -46,6 +47,8 @@ md-5.workspace = true
 winreg.workspace = true
 windows-service.workspace = true
 windows-sys.workspace = true
+# Shortcuts for web apps (IShellLinkW and its property store).
+windows.workspace = true
 
 [dev-dependencies]
 mdm-pkginfo.workspace = true

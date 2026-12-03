@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! App feed clients for the staging role, and the rules that hold new upstream versions in
 //! quarantine before they may reach devices (PLAN.md, "Upstream updates: quarantine, then
 //! automatic or manual approval").
@@ -32,6 +33,7 @@ pub mod nuget_v2;
 pub mod nuget_v3;
 pub mod presets;
 pub mod rpm;
+pub mod scan;
 pub mod sqlite;
 pub mod version;
 pub mod winget;

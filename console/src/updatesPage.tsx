@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Agent and server updates (PLAN.md, "Agent and server updates from the console"): the server's
 // own container image (approved here, carried out by the host updater), signed agent releases and
 // how they roll out (automatic, manual with Update now, paused, per group), and the agent packages

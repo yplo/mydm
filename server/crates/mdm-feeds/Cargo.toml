@@ -3,6 +3,7 @@ name = "mdm-feeds"
 description = "App feed clients for staging (Chocolatey/NuGet v2 and v3, winget), Chocolatey script parsing and the quarantine rules for upstream app updates"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

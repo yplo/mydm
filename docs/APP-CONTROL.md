@@ -189,13 +189,13 @@ Agents from before app control report the setting **unsupported**, which counts 
 
 ## From the command line
 
-`mdmctl` (see [Admin command line](ADMIN-CLI.md)) has these commands, among others:
+`mydmctl` (see [Admin command line](ADMIN-CLI.md)) has these commands, among others:
 
 ```sh
-mdmctl app-lists list
-mdmctl app-lists add-from-inventory <list> --app <app key>
-mdmctl app-control suggest <list> --days 14
-mdmctl app-control replay <list> --days 14
-mdmctl app-control train <device> --for 7d
-mdmctl app-control train <device> --stop
+mydmctl app-lists list
+mydmctl app-lists add-from-inventory <list> --app <app key>
+mydmctl app-control suggest <list> --days 14
+mydmctl app-control replay <list> --days 14
+mydmctl app-control train <device> --for 7d
+mydmctl app-control train <device> --stop
 ```

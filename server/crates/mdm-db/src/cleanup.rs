@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Nightly cleanup (PLAN.md, "One place for apps and updates": retention): what to revoke,
 //! retire and delete. The server decides with these queries; `mdm-api::cleanup` runs them,
 //! writes the audit entries and deletes files.
@@ -150,6 +151,15 @@ pub async fn referenced_blobs(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<BT
     .fetch_all(pool)
     .await?;
     out.extend(apps);
+    // Icon sets of web apps that aren't deleted (§28.3); the source image is a `…sha256` column.
+    let icons: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT i->>'sha256' FROM web_apps w, jsonb_array_elements(w.icons) i
+          WHERE w.tenant_id = $1 AND w.deleted_at IS NULL AND i->>'sha256' IS NOT NULL",
+    )
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await?;
+    out.extend(icons);
     Ok(out)
 }
 

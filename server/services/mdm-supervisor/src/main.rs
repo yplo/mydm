@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! `mdm-supervisor`: PID 1 of the `mdm` container (PLAN.md, "Server deployment (Docker)";
 //! ARCHITECTURE.md §4). Starts the services of `MDM_ROLE`, restarts any that exit with a growing
 //! delay, reports health, and on SIGTERM/Ctrl-C stops them all.

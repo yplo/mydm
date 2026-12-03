@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! A sequential cabinet (MS-CAB) reader. The `cab` crate decompresses a solid folder from its start
 //! for every file it opens, which makes reading many files of `wsusscn2.cab` (one LZX folder of
 //! ~700 MB) quadratic. This reads each folder once, front to back, and keeps only the files asked

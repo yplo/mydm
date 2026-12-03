@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Lab check of the recovery path on an enrolled emulator (PLAN.md, Expired certificates and
 # reconnecting): mark the device's certificate expired in the database, trigger a sync, and expect a
 # new certificate issued through /device/v1/recover/renew.

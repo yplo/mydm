@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! PKI end to end: offline root → intermediates signed offline → device certificate from the
 //! device's CSR at enrollment → the device authenticates over TLS with that certificate, no bearer
 //! → revocation stops it at once (PLAN.md, "Built-in certificate authority"; ARCHITECTURE.md §6).

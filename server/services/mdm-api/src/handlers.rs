@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 use crate::AppState;
 use axum::{
     extract::{Path, Query, State},
@@ -349,36 +350,53 @@ pub struct DeviceQuery {
     /// Only devices assigned to nobody.
     #[serde(default)]
     unassigned: bool,
+    /// Also return `counts` for the whole filter (every page), for summary tiles.
+    #[serde(default)]
+    counts: bool,
+}
+
+/// A page of devices; `counts` only when asked for (`?counts=true`).
+#[derive(Serialize)]
+pub struct DevicePage {
+    items: Vec<devices::Device>,
+    next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    counts: Option<devices::DeviceCounts>,
 }
 
 pub async fn list_devices(
     State(st): State<AppState>,
     Query(q): Query<DeviceQuery>,
-) -> ApiResult<Json<Page<devices::Device>>> {
+) -> ApiResult<Json<DevicePage>> {
     let limit = page_limit(q.limit);
-    let items = devices::list(
-        &st.pool,
-        st.tenant_id,
-        &devices::DeviceFilter {
-            platform: q.platform.map(Platform::as_str),
-            status: q.status.map(DeviceStatus::as_str),
-            device_group_id: q.device_group_id,
-            after: q.cursor,
-            limit,
-            hide_retired: q.hide_retired,
-            q: q.q
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && s.len() <= 100),
-            primary_user_id: q.primary_user_id,
-            unassigned: q.unassigned,
-        },
-    )
-    .await?;
+    let filter = devices::DeviceFilter {
+        platform: q.platform.map(Platform::as_str),
+        status: q.status.map(DeviceStatus::as_str),
+        device_group_id: q.device_group_id,
+        after: q.cursor,
+        limit,
+        hide_retired: q.hide_retired,
+        q: q.q
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 100),
+        primary_user_id: q.primary_user_id,
+        unassigned: q.unassigned,
+    };
+    let items = devices::list(&st.pool, st.tenant_id, &filter).await?;
+    let counts = if q.counts {
+        Some(devices::counts(&st.pool, st.tenant_id, &filter).await?)
+    } else {
+        None
+    };
     let next_cursor = (items.len() as i64 == limit)
         .then(|| items.last().map(|d| d.id.to_string()))
         .flatten();
-    Ok(Json(Page { items, next_cursor }))
+    Ok(Json(DevicePage {
+        items,
+        next_cursor,
+        counts,
+    }))
 }
 
 async fn load_device(st: &AppState, id: Uuid) -> ApiResult<devices::Device> {

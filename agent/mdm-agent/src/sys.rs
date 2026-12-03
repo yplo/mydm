@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! The operating system as plugins see it: files, commands and (on Windows) the registry. Plugins
 //! never touch the OS directly, so their logic runs in unit tests against [`FakeSys`] on any
 //! platform, and the real [`OsSys`] stays small.
@@ -45,6 +46,19 @@ impl Output {
     }
 }
 
+/// A Windows shortcut (`.lnk`) the agent makes (web apps, contract §28.4): `arguments` is one
+/// string already quoted by the caller; `app_user_model_id` groups the window under its own
+/// taskbar icon.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Shortcut {
+    pub path: PathBuf,
+    pub target: String,
+    pub arguments: String,
+    pub icon: PathBuf,
+    pub app_user_model_id: String,
+    pub description: String,
+}
+
 pub trait Sys: Send + Sync {
     fn platform(&self) -> mdm_core::Platform;
     /// When the OS last started (Unix seconds), to tell a reboot happened.
@@ -80,6 +94,21 @@ pub trait Sys: Send + Sync {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "no registry on this platform",
+        ))
+    }
+
+    /// Delete a registry key with its values (only keys the agent made).
+    fn reg_delete_key(&self, _key: &str) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "no registry on this platform",
+        ))
+    }
+    /// Write a Windows shortcut, replacing one at the same path.
+    fn write_shortcut(&self, _s: &Shortcut) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "shortcuts are Windows only",
         ))
     }
 
@@ -321,6 +350,14 @@ impl Sys for OsSys {
     fn reg_key_exists(&self, key: &str) -> io::Result<bool> {
         winreg_impl::key_exists(key)
     }
+    #[cfg(windows)]
+    fn reg_delete_key(&self, key: &str) -> io::Result<()> {
+        winreg_impl::delete_key(key)
+    }
+    #[cfg(windows)]
+    fn write_shortcut(&self, s: &Shortcut) -> io::Result<()> {
+        crate::shortcut::write(s)
+    }
     #[cfg(not(windows))]
     fn reg_get(&self, _: &str, _: &str) -> io::Result<Option<RegValue>> {
         Err(io::Error::new(
@@ -411,6 +448,14 @@ mod winreg_impl {
             Ok(_) => Ok(true),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(e),
+        }
+    }
+
+    pub fn delete_key(key: &str) -> io::Result<()> {
+        let (hive, path) = split(key)?;
+        match hive.delete_subkey_all(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            r => r,
         }
     }
 
@@ -620,6 +665,17 @@ impl Sys for FakeSys {
             .lock()
             .unwrap()
             .remove(&(key.to_ascii_uppercase(), name.to_ascii_lowercase()));
+        Ok(())
+    }
+    fn reg_delete_key(&self, key: &str) -> io::Result<()> {
+        let key = key.to_ascii_uppercase();
+        self.registry.lock().unwrap().retain(|(k, _), _| *k != key);
+        Ok(())
+    }
+    /// The shortcut as JSON at its path, so tests can read what was asked for.
+    fn write_shortcut(&self, s: &Shortcut) -> io::Result<()> {
+        let json = serde_json::to_vec(s).map_err(io::Error::other)?;
+        self.files.lock().unwrap().insert(s.path.clone(), json);
         Ok(())
     }
     /// Directories are implied by the files below them.

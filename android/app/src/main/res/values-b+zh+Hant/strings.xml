@@ -165,4 +165,10 @@
     <string name="store_update_available">有可用更新</string>
     <!-- Material top app bar -->
     <string name="navigate_up">返回</string>
+    <string name="key_based_on">基於</string>
+    <string name="based_on_open">開啟 MyDM 專案頁面</string>
+    <string name="key_licence">授權條款</string>
+    <string name="licence_value">LGPL 3.0，附署名條款</string>
+    <string name="licence_title">授權條款與聲明</string>
+    <string name="licence_close">關閉</string>
 </resources>

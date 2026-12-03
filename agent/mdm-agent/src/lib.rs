@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! MyDM agent for Windows and Linux (README phase 5; PLAN.md, "Agent core").
 //!
 //! One binary: `mdm-agent enroll` (called by the hash-checked `/mdm/install.*` scripts), `run`
@@ -10,6 +11,10 @@
 //! Interim (replaced later in phase 5): the device key is a file readable only by the service
 //! account (TPM next); Windows lock disconnects the
 //! console session.
+
+/// The repository's NOTICE (copyright, LGPL-3.0-only, the GPL-3.0 section 7(b) attribution
+/// terms), built into the binary so every copy carries it; printed by `mydm-agent notices`.
+pub const NOTICE: &str = include_str!("../../../NOTICE");
 
 pub mod admin_access;
 pub mod agent;
@@ -40,6 +45,8 @@ pub mod push;
 pub mod security_tools;
 pub mod selfremove;
 pub mod service;
+#[cfg(windows)]
+pub mod shortcut;
 pub mod signin;
 pub mod state;
 pub mod sync;

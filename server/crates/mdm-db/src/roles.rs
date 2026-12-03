@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Restricted PostgreSQL roles for services that don't own the schema (staging hardening, 30 Nov
 //! 2026 security review; PLAN.md, per-service DB roles). `mdm-staging` talks to the internet, so
 //! it gets only what it uses: its feed and version tables, new content and audit rows, and
@@ -19,10 +20,11 @@ const STAGING_WRITE: &[&str] = &[
     "driver_lookups",
     "driver_updates",
     "driver_catalog_status",
+    "package_scan_requests",
 ];
 
 /// Insert-only for staging (new content, audit rows).
-const STAGING_APPEND: &[&str] = &["content_blobs", "audit_log"];
+const STAGING_APPEND: &[&str] = &["content_blobs", "audit_log", "package_scans"];
 
 /// Read-only for staging.
 const STAGING_READ: &[&str] = &[

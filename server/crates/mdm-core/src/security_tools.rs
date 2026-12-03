@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Security tools inventory (PLAN.md, Device inventory and change history: "Security tools"):
 //! the anti-malware, EDR, SIEM/log agents, vulnerability scanners and NAC clients a device runs,
 //! whether each is running, and how fresh its signatures are.

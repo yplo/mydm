@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
-//! `mdm-keytool`: compatibility alias of `mdmctl keytool` for scripts written before the
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! `mdm-keytool`: compatibility alias of `mydmctl keytool` for scripts written before the
 //! offline commands moved into the admin command line.
 
 fn main() -> std::process::ExitCode {

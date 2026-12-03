@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Automatic approval rules for Windows updates (PLAN.md, "App and update management in the
 //! console"). The matching is pure ([`decide`]) so the engine and tests share it; the facts about
 //! each update come from the update catalog (`os_updates`, owned by the WSUS endpoint work).

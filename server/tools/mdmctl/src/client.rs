@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! HTTP client for the admin API (`/api/v1`). Uses only the public API, like the web console
 //! (PLAN.md, "Versioned APIs and backward compatibility"): every request goes to `/api/v1/…`, and
 //! answers are read leniently (unknown fields are kept and shown, never refused).
@@ -37,7 +38,7 @@ impl std::fmt::Display for ApiError {
             self.message
         )?;
         if self.status == StatusCode::UNAUTHORIZED {
-            write!(f, "\nsign in with `mdmctl login` (or check MDMCTL_TOKEN)")?;
+            write!(f, "\nsign in with `mydmctl login` (or check MYDMCTL_TOKEN)")?;
         }
         Ok(())
     }
@@ -62,7 +63,7 @@ pub fn parse_server(s: &str) -> Result<url::Url> {
         bail!("server address has no host name");
     }
     if !u.username().is_empty() || u.password().is_some() {
-        bail!("put the token in `mdmctl login`, not in the server address");
+        bail!("put the token in `mydmctl login`, not in the server address");
     }
     u.set_query(None);
     u.set_fragment(None);
@@ -78,7 +79,7 @@ impl Client {
         // reqwest is built without a default provider (workspace setting); a second install is a no-op.
         let _ = rustls::crypto::ring::default_provider().install_default();
         let mut b = reqwest::Client::builder()
-            .user_agent(concat!("mdmctl/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("mydmctl/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(std::time::Duration::from_secs(15));
         if let Some(p) = ca_cert {
             let pem = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;

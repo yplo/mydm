@@ -194,6 +194,15 @@
     <string name="store_note_from_it">Note from IT: %1$s</string>
     <string name="store_catalog_failed">Unapproved apps can\'t be listed right now: %1$s</string>
     <string name="store_update_available">Update available</string>
+    <!-- Attribution and licence (status screen, "This device") -->
+    <string name="project_attribution" translatable="false">MyDM, github.com/yplo/mydm</string>
+    <string name="project_url" translatable="false">https://github.com/yplo/mydm</string>
+    <string name="key_based_on">Based on</string>
+    <string name="based_on_open">Open the MyDM project page</string>
+    <string name="key_licence">License</string>
+    <string name="licence_value">LGPL 3.0 with attribution terms</string>
+    <string name="licence_title">License and notices</string>
+    <string name="licence_close">Close</string>
     <!-- Material top app bar -->
     <string name="navigate_up">Back</string>
 </resources>

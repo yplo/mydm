@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # MyDM enrollment bootstrap for Windows. Served at /mdm/install.ps1 (current release) and
 # /mdm/v1/install.ps1 (pinned). The console's one-liner downloads it,
 # checks its SHA-256, then runs it with -From, -Server, -Token and optional -CaSha256.
@@ -20,7 +21,7 @@ $ProgressPreference = 'SilentlyContinue'
 $Packages = @{}
 
 if (-not $From) { $From = $Server }
-$logDir = Join-Path $env:ProgramData 'MDM'
+$logDir = Join-Path $env:ProgramData 'MyDM'
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $log = Join-Path $logDir 'enroll.log'
 function Log([string]$m) { Write-Host "mydm: $m"; Add-Content -Path $log -Value "$((Get-Date).ToUniversalTime().ToString('s'))Z $m" }

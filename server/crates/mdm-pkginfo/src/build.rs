@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Small but valid packages for tests and lab tools: a `.deb` with only its control file, an
 //! `.rpm` with only its lead and headers, and an MSI with only its Property table and summary
 //! information. `inspect` reads them like real ones.

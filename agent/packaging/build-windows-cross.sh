@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Cross-build the Windows agent and tray on Linux and wrap them in an unsigned MSI, for each
 # architecture in ARCHES (default: x86_64 i686 aarch64). Runs in a rust:1-bookworm container
 # (build.sh windows) and in the GitLab agent-packages jobs. Release MSIs are built from MSVC

@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Build (and optionally Authenticode-sign) the Windows agent MSI inside a debian:bookworm-slim
 # container with msitools' wixl and osslsigncode (see build.sh). No Windows tools involved.
 #   EXE=<mdm-agent.exe as cargo builds it>  ARCH=x86_64|i686|aarch64 (default x86_64)
@@ -39,6 +40,7 @@ rm -f "$msi" "$msi.unsigned"
 stage=$(mktemp -d)
 cp "$EXE" "$stage/mydm-agent.exe"
 cp "$SRC/agent/packaging/mdm-agent.wxs" "$stage/"
+for f in LICENSE LICENSE.GPL-3.0 NOTICE; do cp "$SRC/$f" "$stage/$f.txt"; done
 # The tray goes in when mdm-tray.exe (or mydm-tray.exe) sits next to the agent, or TRAY_EXE names it.
 if [ -z "${TRAY_EXE:-}" ]; then
   TRAY_EXE=$(dirname "$EXE")/mydm-tray.exe

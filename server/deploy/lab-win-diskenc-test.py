@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 """Lab only: disk encryption and the startup PIN (mdm.disk_encryption@1, contract §22) on a Windows
 VM with a virtual TPM, against a branch test server (its own database and ports).
 

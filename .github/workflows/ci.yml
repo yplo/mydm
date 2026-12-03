@@ -79,7 +79,7 @@ jobs:
       - run: powershell -NoProfile -File ui/mdm-store/build.ps1 -Platform ${{ matrix.platform }} -Out server/target/${{ matrix.target }}/release/store
       - uses: actions/upload-artifact@v4
         with:
-          name: mdm-agent-windows-exe-${{ matrix.arch }}
+          name: mydm-agent-windows-exe-${{ matrix.arch }}
           path: |
             server/target/${{ matrix.target }}/release/mdm-agent.exe
             server/target/${{ matrix.target }}/release/mdm-tray.exe
@@ -135,7 +135,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
-          name: mdm-agent-windows-exe-${{ matrix.arch }}
+          name: mydm-agent-windows-exe-${{ matrix.arch }}
           path: agent/dist/win-${{ matrix.arch }}
       # Release tags are dates, yy.m.d without leading zeros (v26.12.2; AGENTS.md "Releases"): the
       # agent, its packages and the index all carry that version.

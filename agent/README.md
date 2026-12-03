@@ -30,7 +30,8 @@ trait; tests use `FakeSys`, so nothing on the test machine changes.
 | `mydm-agent admin status` / `request [--minutes N] [--reason "…"]` / `end` | Temporary admin rights for the signed-in user, through the running service's local socket (`src/admin_access.rs`; docs/contracts/v1.md §18). `mydm-agent admin list` (administrator or root) lists every request on the device |
 | `mydm-agent install-service` / `uninstall-service` | Install (idempotent, also a repair) or remove the service: systemd unit `mydm-agent.service`, or the Windows service `MyDMAgent` (LocalSystem, automatic, restarted on failure, logs to `agent.log` in the state directory). Before enrollment the service waits |
 
-State lives in `%ProgramData%\MDM` or `/var/lib/mdm` (`--dir` or `MDM_AGENT_DIR` to change it):
+State lives in `%ProgramData%\MyDM` or `/var/lib/mydm` (`--dir` or `MDM_AGENT_DIR` to change it;
+`%ProgramData%\MDM` and `/var/lib/mdm` before 2 Dec 2026, moved by the service and left as links):
 `state.json` (owner-only) and `device-key.pem`. `MDM_LOG` sets the log filter (default `info`).
 `MDM_AGENT_ROOT` prefixes every path plugins write, for lab runs against a scratch directory.
 
@@ -361,9 +362,14 @@ rollback copies the old binary back to `mdm-agent` / `mdm-agent.exe`; the new ag
 (`names::hand_over_after_rollback`: the old name is a regular file and the script's result is
 `rolled-back <its version>`) and hands the service over to it, so rollback still works across the
 rename. Static installs updated by an older agent keep `/usr/local/bin/mdm-agent` and the old unit
-until the next `install.sh`. State and log folders (`/var/lib/mdm`, `C:\ProgramData\MDM`,
-`/var/log/mdm`), the local sockets and every wire name keep `mdm`, so a rolled-back agent finds its
-state. The agent, the server (`/api/v1/agent-releases/desktop`), the agent index (`mdmctl keytool
+until the next `install.sh`. The state and log folders moved too (`/var/lib/mydm`, `/var/log/mydm`,
+`C:\ProgramData\MyDM`): the service moves the old ones at start (`names::migrate_dirs`; entry by
+entry when the new folder already exists, e.g. made by systemd's `StateDirectory`) and leaves a
+link (a junction on Windows) under the old name, so a rolled-back agent, an older update script
+and paths written into settings still find everything. A move that fails (a file open on Windows)
+is tried again at the next start, and until then `state::machine_dir` keeps using the old folder.
+Not for lab copies (`--dir`, `MDM_AGENT_DIR`) or a static install still named `mdm-agent`. The
+local sockets (`/run/mdm`) and every wire name keep `mdm`. The agent, the server (`/api/v1/agent-releases/desktop`), the agent index (`mydmctl keytool
 index-make`) and the install scripts accept both names.
 Binaries are built without symbols (`CARGO_PROFILE_RELEASE_STRIP=symbols` in the build scripts). The MSI (msitools `wixl`, `packaging/mdm-agent.wxs`) installs
 `C:\Program Files\MyDM\mydm-agent.exe` and the `MyDMAgent` service, and `mydm-tray.exe` with an

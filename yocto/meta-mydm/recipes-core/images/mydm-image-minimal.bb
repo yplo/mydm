@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 SUMMARY = "Minimal image with the MyDM agent (lab and reference image)"
 DESCRIPTION = "core-image-minimal plus mydm-agent, an SSH server for the lab test \
 (server/deploy/lab-yocto-test.sh) and the build information the agent reports. Product images \

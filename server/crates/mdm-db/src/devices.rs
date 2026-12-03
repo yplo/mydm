@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Device registry.
 
 use chrono::{DateTime, Utc};
@@ -92,18 +93,12 @@ pub struct DeviceFilter<'a> {
     pub unassigned: bool,
 }
 
-pub async fn list(
-    pool: &PgPool,
-    tenant_id: Uuid,
-    f: &DeviceFilter<'_>,
-) -> sqlx::Result<Vec<Device>> {
-    sqlx::query_as(&format!(
-        "SELECT {COLS} FROM devices
-          WHERE tenant_id = $1
+/// The filter of [`list`] and [`counts`]: `$2`–`$10` bound by [`bind_filter`] (`$5` cursor and
+/// `$6` limit are used by `list` only).
+const FILTER: &str = "tenant_id = $1
             AND ($2::text IS NULL OR platform = $2)
             AND ($3::text IS NULL OR status = $3)
             AND ($4::uuid IS NULL OR device_group_id = $4)
-            AND ($5::uuid IS NULL OR id > $5)
             AND (NOT $7 OR status <> 'retired')
             AND ($8::text IS NULL OR hostname ILIKE '%' || $8 || '%' OR serial ILIKE '%' || $8 || '%'
                  OR asset_tag ILIKE '%' || $8 || '%' OR EXISTS (SELECT 1 FROM unnest(imeis) i WHERE i LIKE '%' || $8 || '%')
@@ -111,22 +106,65 @@ pub async fn list(
                             AND (u.username ILIKE '%' || $8 || '%' OR u.display_name ILIKE '%' || $8 || '%'
                                  OR u.email ILIKE '%' || $8 || '%')))
             AND ($9::uuid IS NULL OR primary_user_id = $9)
-            AND (NOT $10 OR primary_user_id IS NULL)
-          ORDER BY id
-          LIMIT $6"
-    ))
-    .bind(tenant_id)
-    .bind(f.platform)
-    .bind(f.status)
-    .bind(f.device_group_id)
-    .bind(f.after)
-    .bind(f.limit)
-    .bind(f.hide_retired)
-    .bind(f.q)
-    .bind(f.primary_user_id)
-    .bind(f.unassigned)
-    .fetch_all(pool)
-    .await
+            AND (NOT $10 OR primary_user_id IS NULL)";
+
+fn bind_filter<'q, O>(
+    q: sqlx::query::QueryAs<'q, sqlx::Postgres, O, sqlx::postgres::PgArguments>,
+    tenant_id: Uuid,
+    f: &'q DeviceFilter<'_>,
+) -> sqlx::query::QueryAs<'q, sqlx::Postgres, O, sqlx::postgres::PgArguments> {
+    q.bind(tenant_id)
+        .bind(f.platform)
+        .bind(f.status)
+        .bind(f.device_group_id)
+        .bind(f.after)
+        .bind(f.limit)
+        .bind(f.hide_retired)
+        .bind(f.q)
+        .bind(f.primary_user_id)
+        .bind(f.unassigned)
+}
+
+pub async fn list(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    f: &DeviceFilter<'_>,
+) -> sqlx::Result<Vec<Device>> {
+    let sql = format!(
+        "SELECT {COLS} FROM devices WHERE {FILTER} AND ($5::uuid IS NULL OR id > $5) ORDER BY id LIMIT $6"
+    );
+    bind_filter(sqlx::query_as(&sql), tenant_id, f)
+        .fetch_all(pool)
+        .await
+}
+
+/// How many devices match a filter (cursor and limit ignored), for the console's summary tiles
+/// above a paged device list.
+#[derive(Debug, Clone, Default, Serialize, FromRow, PartialEq, Eq)]
+pub struct DeviceCounts {
+    pub total: i64,
+    pub compliant: i64,
+    pub non_compliant: i64,
+    /// Not seen in the last 24 hours (or never).
+    pub not_seen_day: i64,
+}
+
+pub async fn counts(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    f: &DeviceFilter<'_>,
+) -> sqlx::Result<DeviceCounts> {
+    let sql = format!(
+        "SELECT count(*) AS total,
+                count(*) FILTER (WHERE compliance = 'compliant') AS compliant,
+                count(*) FILTER (WHERE compliance = 'non_compliant') AS non_compliant,
+                count(*) FILTER (WHERE last_seen IS NULL OR last_seen < now() - interval '1 day') AS not_seen_day
+           FROM devices
+          WHERE {FILTER} AND ($5::uuid IS NULL OR TRUE) AND ($6::bigint IS NULL OR TRUE)"
+    );
+    bind_filter(sqlx::query_as(&sql), tenant_id, f)
+        .fetch_one(pool)
+        .await
 }
 
 pub async fn get(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> sqlx::Result<Option<Device>> {

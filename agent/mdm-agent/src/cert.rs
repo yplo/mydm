@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Device certificate lifecycle on the agent (PLAN.md, "Expired certificates and reconnecting"):
 //! renew at 70 % of the lifetime with a new key, and when the server no longer accepts the
 //! certificate (expired while the device was away), use the recovery path: renew within the grace

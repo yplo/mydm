@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // CSV import of device users (PLAN.md, Device users). The console reads the file and sends the rows
 // as JSON to POST /api/v1/end-users/import; the server checks every row again.
 

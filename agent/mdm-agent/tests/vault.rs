@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Credential vault end to end: the agent against the real server code (FakeSys OS). First
 //! rotation with escrow before change, a view with a fresh second factor, rotation after a view,
 //! rotation on request, a VM snapshot rollback detected and answered with a rotation (the old

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Branding images (PLAN.md, "Branding images"): the wallpapers, lock screens, screensaver and
 //! logos of `desktop.branding@1` and `android.branding@1`. Policy authors upload them here (only
 //! PNG, JPEG and BMP, checked by their first bytes) and the console shows them back; they land in

@@ -3,6 +3,7 @@ name = "mdm-pkginfo"
 description = "Read name, version and identity from desktop packages (MSI, .deb, .rpm, EXE) on the server, pure Rust"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

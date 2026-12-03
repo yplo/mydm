@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Compliance checks on this device: the agent's [`Probe`] for the shared compliance engine
 //! (`mdm_core::compliance`), and a local audit of a profile file (PLAN.md, Compliance
 //! configuration: "Check types the agent understands").
@@ -742,7 +743,7 @@ mod tests {
         std::path::PathBuf::from(
             std::env::var("ProgramData").unwrap_or_else(|_| "C:\\ProgramData".into()),
         )
-        .join("MDM")
+        .join("MyDM")
     }
 
     #[test]

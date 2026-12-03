@@ -3,6 +3,7 @@ name = "mdm-ui-core"
 description = "Client core for the MyDM user apps: talks agent_local@1 to the agent service"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 workspace = "../../server"
 

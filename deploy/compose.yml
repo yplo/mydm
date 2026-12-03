@@ -47,6 +47,10 @@ services:
       MDM_NO_PROXY: ${MDM_NO_PROXY:-}
       MDM_PROXY_USER: ${MDM_PROXY_USER:-}
       MDM_PROXY_PASSWORD: ${MDM_PROXY_PASSWORD:-}
+      # Malware scan of staged packages: clamd's address, e.g. tcp://clamav:3310 with the scan
+      # profile below (podman compose --profile scan up -d). Then pick Warn or Block on the
+      # Settings page, Malware scan.
+      MDM_CLAMD: ${MDM_CLAMD:-}
       # Names on the server TLS certificate (device HTTPS and MQTT), issued from the server TLS CA.
       MDM_TLS_NAMES: ${MDM_TLS_NAMES:-}
       MDM_DEVICE_TLS_LISTEN: ${MDM_DEVICE_TLS_LISTEN:-0.0.0.0:8443}
@@ -58,6 +62,15 @@ services:
     volumes:
       - mdmdata:/var/lib/mdm
     restart: unless-stopped
+  # Optional (profile "scan"): ClamAV for the malware scan. Needs 1.5 to 3 GB of memory and
+  # internet access for freshclam's signature updates.
+  clamav:
+    image: docker.io/clamav/clamav:1.4.3
+    profiles: ["scan"]
+    volumes:
+      - clamdb:/var/lib/clamav
+    restart: unless-stopped
 volumes:
+  clamdb:
   pgdata:
   mdmdata:

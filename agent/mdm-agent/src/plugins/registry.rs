@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! `windows.registry@1`: machine-wide registry values. The value found before the agent first
 //! changed each one is kept, so dropping the setting (or an item from it) restores it, or deletes
 //! the value when there was none.

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Serving a router so that a response marked [`Silence`] is never sent: the connection is
 //! closed without a byte instead (PLAN.md, "Quiet answers to unrecognised traffic";
 //! `protection.answer` = `drop`). Use [`serve`] instead of `axum::serve`; TLS listeners wrap

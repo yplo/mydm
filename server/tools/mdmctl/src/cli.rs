@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Command definitions and what each one sends. Every command maps to one or a few `/api/v1`
-//! calls; anything not covered here is reachable through `mdmctl api`.
+//! calls; anything not covered here is reachable through `mydmctl api`.
 
 use crate::client::{ApiError, Client};
 use crate::config::{self, Config, Profile};
@@ -15,26 +16,26 @@ use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
 #[command(
-    name = "mdmctl",
+    name = "mydmctl",
     version,
     about = "Manage a MyDM server from the command line (admin API /api/v1)",
-    after_help = "Sign in first: `mdmctl login --server https://mdm.example.com`.\n\
-                  Environment: MDMCTL_SERVER, MDMCTL_TOKEN, MDMCTL_PROFILE, MDMCTL_CA_CERT, MDMCTL_CONFIG.\n\
+    after_help = "Sign in first: `mydmctl login --server https://mdm.example.com`.\n\
+                  Environment: MYDMCTL_SERVER, MYDMCTL_TOKEN, MYDMCTL_PROFILE, MYDMCTL_CA_CERT, MYDMCTL_CONFIG.\n\
                   Exit codes: 0 done, 1 failed, 2 wrong usage, 3 not signed in or not allowed, 4 not found."
 )]
 pub struct Cli {
-    /// Saved sign-in to use (default: the current one, see `mdmctl profiles`).
-    #[arg(long, global = true, env = "MDMCTL_PROFILE")]
+    /// Saved sign-in to use (default: the current one, see `mydmctl profiles`).
+    #[arg(long, global = true, env = "MYDMCTL_PROFILE")]
     profile: Option<String>,
     /// Server address, overriding the profile's (e.g. https://mdm.example.com).
-    #[arg(long, global = true, env = "MDMCTL_SERVER")]
+    #[arg(long, global = true, env = "MYDMCTL_SERVER")]
     server: Option<String>,
     /// Read the bearer token from this file (or `-` for stdin) instead of the profile.
-    /// MDMCTL_TOKEN works too. Tokens are never taken as an argument.
+    /// MYDMCTL_TOKEN works too. Tokens are never taken as an argument.
     #[arg(long, global = true, value_name = "FILE")]
     token_file: Option<PathBuf>,
     /// Extra root certificate (PEM) to trust for the server's TLS certificate.
-    #[arg(long, global = true, value_name = "PEM", env = "MDMCTL_CA_CERT")]
+    #[arg(long, global = true, value_name = "PEM", env = "MYDMCTL_CA_CERT")]
     ca_cert: Option<PathBuf>,
     /// Output: table (default), wide (no truncation) or json (the server's answer as is).
     #[arg(short = 'o', long, global = true, value_enum, default_value = "table")]
@@ -111,15 +112,18 @@ enum Cmd {
     /// Requests from devices for apps the store doesn't offer (unapproved apps).
     #[command(subcommand, name = "store-requests", alias = "store-request")]
     StoreRequests(StoreRequestsCmd),
+    /// Web sites installed on devices as apps (docs/contracts/v1.md §28).
+    #[command(subcommand, name = "web-apps", alias = "web-app")]
+    WebApps(WebAppsCmd),
     /// Recent audit log entries and whether the hash chain is intact.
     Audit {
         #[arg(long)]
         limit: Option<u32>,
     },
-    /// Call any admin API endpoint: `mdmctl api GET devices`, `mdmctl api POST device-groups -d '{"name":"x"}'`.
+    /// Call any admin API endpoint: `mydmctl api GET devices`, `mydmctl api POST device-groups -d '{"name":"x"}'`.
     Api(ApiArgs),
     /// Offline keys, run away from the server: trust roots and key manifests, release keys and
-    /// signed agent releases, the agent index, the X.509 root CA. `mdmctl keytool help` lists
+    /// signed agent releases, the agent index, the X.509 root CA. `mydmctl keytool help` lists
     /// the commands. Needs no sign-in and sends nothing.
     #[command(disable_help_flag = true)]
     Keytool {
@@ -156,7 +160,7 @@ enum ProfilesCmd {
     List,
     /// Make a profile the default.
     Use { name: String },
-    /// Forget a profile (does not end its session; use `mdmctl logout` for that).
+    /// Forget a profile (does not end its session; use `mydmctl logout` for that).
     Remove { name: String },
 }
 
@@ -357,8 +361,14 @@ enum PoliciesCmd {
         #[arg(long)]
         description: Option<String>,
     },
+    /// Delete (archive) a policy no group has assigned (its signed versions and history stay).
+    Delete {
+        policy: String,
+        #[arg(long)]
+        yes: bool,
+    },
     /// Publish a new signed version from a JSON file: `{"settings":[…]}` or a bare array
-    /// (`-` reads stdin). Get a starting point with `mdmctl policies version <p> -o json`.
+    /// (`-` reads stdin). Get a starting point with `mydmctl policies version <p> -o json`.
     Publish {
         policy: String,
         #[arg(long, short = 'f')]
@@ -513,6 +523,15 @@ enum AppsCmd {
         #[arg(long)]
         reason: Option<String>,
     },
+    /// Malware scan results of an upstream version, newest first.
+    Scans { source: String, version: String },
+    /// Scan stored versions again with the current signatures (staging does it shortly).
+    Rescan {
+        source: String,
+        /// One or more versions of that app.
+        #[arg(required = true)]
+        versions: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -563,7 +582,7 @@ enum UpdatesCmd {
 enum BootCmd {
     /// Installation images (ISOs).
     Images,
-    /// Register an ISO already in the content store (`mdmctl apps upload <iso>`).
+    /// Register an ISO already in the content store (`mydmctl apps upload <iso>`).
     AddImage {
         name: String,
         /// SHA-256 of the uploaded ISO.
@@ -810,6 +829,197 @@ enum BansCmd {
     Unban { address: String },
 }
 
+/// Fields of a web app; on `update` only the ones given change.
+#[derive(clap::Args)]
+struct WebAppFields {
+    /// Start address (https://; http:// only for hosts in the setting web_apps.http_hosts).
+    #[arg(long)]
+    url: Option<String>,
+    #[arg(long)]
+    short_name: Option<String>,
+    #[arg(long)]
+    description: Option<String>,
+    #[arg(long)]
+    publisher: Option<String>,
+    #[arg(long)]
+    category: Option<String>,
+    /// Address prefix that stays in the app window (default: the start address's folder).
+    #[arg(long)]
+    scope: Option<String>,
+    /// standalone, minimal-ui or browser.
+    #[arg(long)]
+    display: Option<String>,
+    /// #rrggbb
+    #[arg(long)]
+    theme_color: Option<String>,
+    /// #rrggbb
+    #[arg(long)]
+    background_color: Option<String>,
+}
+
+impl WebAppFields {
+    fn body(&self, name: Option<&str>) -> Value {
+        let mut o = serde_json::Map::new();
+        let mut put = |k: &str, v: Option<&str>| {
+            if let Some(v) = v {
+                o.insert(k.into(), Value::String(v.into()));
+            }
+        };
+        put("name", name);
+        put("start_url", self.url.as_deref());
+        put("short_name", self.short_name.as_deref());
+        put("description", self.description.as_deref());
+        put("publisher", self.publisher.as_deref());
+        put("category", self.category.as_deref());
+        put("scope", self.scope.as_deref());
+        put("display", self.display.as_deref());
+        put("theme_color", self.theme_color.as_deref());
+        put("background_color", self.background_color.as_deref());
+        Value::Object(o)
+    }
+}
+
+#[derive(Subcommand)]
+enum WebAppsCmd {
+    /// Web apps in the catalogue.
+    List {
+        /// Part of the name, publisher or address.
+        #[arg(long)]
+        search: Option<String>,
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    /// Show a web app (ID or exact name).
+    Get { web_app: String },
+    /// Add a web app (it gets a drawn icon until one is uploaded).
+    Create {
+        name: String,
+        #[command(flatten)]
+        fields: WebAppFields,
+    },
+    /// Change a web app; devices get it with the next published policy version.
+    Update {
+        web_app: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[command(flatten)]
+        fields: WebAppFields,
+    },
+    /// Upload its icon: a square PNG of at least 512 pixels or an SVG.
+    Icon {
+        web_app: String,
+        #[arg(long, short = 'f')]
+        file: PathBuf,
+    },
+    /// The W3C Web App Manifest made from it.
+    Manifest { web_app: String },
+    /// Delete (archive) a web app no current policy uses.
+    Delete {
+        web_app: String,
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+/// A web app's ID from an ID or an exact name.
+async fn web_app_id(c: &Client, x: &str) -> Result<String> {
+    if is_uuid(x) {
+        return Ok(x.to_string());
+    }
+    let v = c
+        .get(
+            "web-apps",
+            &params(&[("q", Some(x.to_string())), ("limit", Some("200".into()))]),
+        )
+        .await?;
+    let hits: Vec<&Value> = v["items"]
+        .as_array()
+        .map(|a| a.iter().filter(|w| w["name"] == json!(x)).collect())
+        .unwrap_or_default();
+    match hits.as_slice() {
+        [one] => Ok(one["id"].as_str().unwrap_or_default().to_string()),
+        [] => Err(anyhow!("no web app named {x}")),
+        _ => Err(anyhow!("several web apps are named {x}: use the ID")),
+    }
+}
+
+async fn web_apps(ctx: &Ctx, cmd: WebAppsCmd) -> Result<()> {
+    let c = ctx.client()?;
+    match cmd {
+        WebAppsCmd::List { search, limit } => {
+            let v = c
+                .get(
+                    "web-apps",
+                    &params(&[("q", search), ("limit", limit.map(|l| l.to_string()))]),
+                )
+                .await?;
+            ctx.out.list(
+                &v,
+                Some("items"),
+                &["id", "name", "start_url", "category", "version"],
+            );
+        }
+        WebAppsCmd::Get { web_app } => {
+            let id = web_app_id(&c, &web_app).await?;
+            ctx.out
+                .object(&c.get(&format!("web-apps/{}", seg(&id)), &[]).await?);
+        }
+        WebAppsCmd::Create { name, fields } => {
+            if fields.url.is_none() {
+                return Err(anyhow!("--url is required"));
+            }
+            let v = c.post("web-apps", &fields.body(Some(&name))).await?;
+            ctx.out.object(&v);
+        }
+        WebAppsCmd::Update {
+            web_app,
+            name,
+            fields,
+        } => {
+            let id = web_app_id(&c, &web_app).await?;
+            let v = c
+                .call(
+                    Method::PATCH,
+                    &format!("web-apps/{}", seg(&id)),
+                    &[],
+                    Some(&fields.body(name.as_deref())),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
+        WebAppsCmd::Icon { web_app, file } => {
+            let id = web_app_id(&c, &web_app).await?;
+            let svg = file
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+            let v = c
+                .upload(
+                    &format!("web-apps/{}/icon", seg(&id)),
+                    &[],
+                    &file,
+                    if svg { "image/svg+xml" } else { "image/png" },
+                    &[],
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
+        WebAppsCmd::Manifest { web_app } => {
+            let id = web_app_id(&c, &web_app).await?;
+            let v = c
+                .get(&format!("web-apps/{}/manifest", seg(&id)), &[])
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        WebAppsCmd::Delete { web_app, yes } => {
+            let id = web_app_id(&c, &web_app).await?;
+            confirm(yes, &format!("Delete web app {web_app}"), "delete")?;
+            let v = c.delete(&format!("web-apps/{}", seg(&id))).await?;
+            ctx.out.object(&v);
+        }
+    }
+    Ok(())
+}
+
 #[derive(Subcommand)]
 enum StoreRequestsCmd {
     /// Requests, newest first (pending only unless --state says otherwise).
@@ -855,7 +1065,7 @@ enum AppListsCmd {
         #[arg(long)]
         kind: String,
     },
-    /// Add an installed app from inventory (its app key, as `mdmctl app-control catalog` shows).
+    /// Add an installed app from inventory (its app key, as `mydmctl app-control catalog` shows).
     AddFromInventory {
         list: String,
         #[arg(long)]
@@ -874,7 +1084,7 @@ enum AppListsCmd {
         list: String,
         entry: String,
     },
-    /// Approve, block or ignore suggested programs by their key (`mdmctl app-control suggest`).
+    /// Approve, block or ignore suggested programs by their key (`mydmctl app-control suggest`).
     Decide {
         list: String,
         #[arg(long)]
@@ -1058,14 +1268,14 @@ impl Ctx {
             .clone()
             .or_else(|| self.profile.as_ref().map(|p| p.server.clone()))
             .ok_or_else(|| {
-                anyhow!("no server: sign in with `mdmctl login --server <address>` or set MDMCTL_SERVER")
+                anyhow!("no server: sign in with `mydmctl login --server <address>` or set MYDMCTL_SERVER")
             })?;
         let token = self
             .token
             .clone()
             .or_else(|| self.profile.as_ref().and_then(|p| p.token.clone()));
         if token.is_none() {
-            bail!("not signed in: run `mdmctl login` (or set MDMCTL_TOKEN)");
+            bail!("not signed in: run `mydmctl login` (or set MYDMCTL_TOKEN)");
         }
         let ca = self.ca_cert.clone().or_else(|| {
             self.profile
@@ -1090,7 +1300,7 @@ pub async fn run(cli: Cli) -> Result<()> {
         .unwrap_or_else(|| config::DEFAULT_PROFILE.to_string());
     let token = match &cli.token_file {
         Some(p) => Some(read_secret_file(p)?),
-        None => std::env::var("MDMCTL_TOKEN")
+        None => std::env::var("MYDMCTL_TOKEN")
             .ok()
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty()),
@@ -1131,6 +1341,7 @@ pub async fn run(cli: Cli) -> Result<()> {
         Cmd::AppControl(c) => app_control(&ctx, c).await,
         Cmd::Settings(c) => settings(&ctx, c).await,
         Cmd::Compliance(c) => compliance(&ctx, c).await,
+        Cmd::WebApps(c) => web_apps(&ctx, c).await,
         Cmd::Bans(b) => {
             let c = ctx.client()?;
             match b {
@@ -1407,7 +1618,7 @@ async fn login(ctx: &Ctx, a: LoginArgs) -> Result<()> {
         .server
         .clone()
         .or_else(|| ctx.profile.as_ref().map(|p| p.server.clone()))
-        .ok_or_else(|| anyhow!("give the server: mdmctl login --server <address>"))?;
+        .ok_or_else(|| anyhow!("give the server: mydmctl login --server <address>"))?;
     let ca_cert = ctx
         .ca_cert
         .as_ref()
@@ -1484,8 +1695,8 @@ async fn login(ctx: &Ctx, a: LoginArgs) -> Result<()> {
                     .map(str::to_string)
                     .ok_or_else(|| {
                         anyhow!(
-                            "this account signs in only with a security key, which mdmctl can't use; \
-                             create an API token in the console and run `mdmctl login --token-stdin`"
+                            "this account signs in only with a security key, which mydmctl can't use; \
+                             create an API token in the console and run `mydmctl login --token-stdin`"
                         )
                     })?,
             };
@@ -1797,7 +2008,7 @@ async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
             ttl,
         } => {
             if command_type == "wipe" || command_type == "unenroll" {
-                bail!("use `mdmctl devices {command_type}`, which asks for confirmation");
+                bail!("use `mydmctl devices {command_type}`, which asks for confirmation");
             }
             let p = params.as_deref().map(json_arg).transpose()?;
             command(&c, ctx, &id, &command_type, p, ttl).await?;
@@ -2062,6 +2273,12 @@ async fn policies(ctx: &Ctx, cmd: PoliciesCmd) -> Result<()> {
                 .await?;
             ctx.out.object(&v);
         }
+        PoliciesCmd::Delete { policy, yes } => {
+            let id = policy_id(&c, &policy).await?;
+            confirm(yes, &format!("Delete policy {policy}"), "delete")?;
+            let v = c.delete(&format!("policies/{}", seg(&id))).await?;
+            ctx.out.object(&v);
+        }
         PoliciesCmd::Publish { policy, file } => {
             let id = policy_id(&c, &policy).await?;
             let doc = json_file(&file)?;
@@ -2092,7 +2309,7 @@ async fn policies(ctx: &Ctx, cmd: PoliciesCmd) -> Result<()> {
                 .and_then(|r| r.iter().find(|t| t["id"] == json!(template)))
                 .cloned()
                 .ok_or_else(|| {
-                    anyhow!("no template {template:?} (see `mdmctl policies templates`)")
+                    anyhow!("no template {template:?} (see `mydmctl policies templates`)")
                 })?;
             let p = c
                 .post(
@@ -2189,7 +2406,7 @@ async fn enroll(ctx: &Ctx, cmd: EnrollCmd) -> Result<()> {
                     v["commands"]["windows_powershell"].as_str().unwrap_or("-")
                 );
                 if let Some(id) = v["enrollment_token"]["id"].as_str() {
-                    eprintln!("\nToken {id}; revoke it with `mdmctl enroll revoke-token {id}`.");
+                    eprintln!("\nToken {id}; revoke it with `mydmctl enroll revoke-token {id}`.");
                 }
             }
         }
@@ -2378,6 +2595,40 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
                 )
                 .await?;
             ctx.out.object(&v);
+        }
+        AppsCmd::Rescan { source, versions } => {
+            let items: Vec<Value> = versions
+                .iter()
+                .map(|v| json!({"source_id": source, "version": v}))
+                .collect();
+            let v = c
+                .post("app-updates/versions/rescan", &json!({ "items": items }))
+                .await?;
+            ctx.out.object(&v);
+        }
+        AppsCmd::Scans { source, version } => {
+            let v = c
+                .get(
+                    &format!(
+                        "app-updates/sources/{}/versions/{}/scans",
+                        seg(&source),
+                        seg(&version)
+                    ),
+                    &[],
+                )
+                .await?;
+            ctx.out.list(
+                &v,
+                None,
+                &[
+                    "scanner",
+                    "verdict",
+                    "names",
+                    "detections",
+                    "engines",
+                    "scanned_at",
+                ],
+            );
         }
         AppsCmd::Reject {
             source,
@@ -3345,7 +3596,7 @@ mod tests {
         use clap::CommandFactory;
         Cli::command().debug_assert();
         let c = Cli::try_parse_from([
-            "mdmctl",
+            "mydmctl",
             "-o",
             "json",
             "groups",

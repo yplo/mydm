@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! A feed (or GitHub's raw host) that answers 429: a short Retry-After is waited out and the
 //! request repeated; a long one, or one that keeps coming, is reported as rate limited so staging
 //! tries again at its next check instead of failing the conversion for good.

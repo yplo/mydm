@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Agents built into a device image: Yocto Project and other embedded Linux builds
 //! (`yocto/meta-mydm`, PLAN.md "Embedded Linux (Yocto Project)").
 //!
@@ -20,13 +21,17 @@ use serde_json::{json, Map, Value};
 use std::path::Path;
 
 /// Written by the image recipe: `key=value` lines (`build_system`, `machine`, `distro`, …).
-pub const MARKER: &str = "/usr/lib/mdm/built-in";
+/// `/usr/lib/mdm/built-in` in images built before 2 Dec 2026 ([`OLD_MARKER`]).
+pub const MARKER: &str = "/usr/lib/mydm/built-in";
+pub const OLD_MARKER: &str = "/usr/lib/mdm/built-in";
 pub const SECTION: &str = mdm_core::inventory::IMAGE_SECTION;
 
 /// What the image recipe recorded, or `None` for an agent installed from a package or the
 /// install script.
 pub fn built_in(sys: &dyn Sys) -> Option<Map<String, Value>> {
-    let text = sys.read_string(Path::new(MARKER)).ok().flatten()?;
+    let text = [MARKER, OLD_MARKER]
+        .iter()
+        .find_map(|m| sys.read_string(Path::new(m)).ok().flatten())?;
     let mut m = Map::new();
     for l in text.lines() {
         let l = l.trim();
@@ -283,6 +288,13 @@ meta-mydm         = feature/yocto:99ff
         assert_eq!(r["slots"][0]["bundle_version"], "2026.11");
         assert_eq!(r["slots"][1]["state"], "inactive");
         assert!(r["slots"][0].get("device").is_none());
+    }
+
+    #[test]
+    fn images_built_before_the_rename_still_count() {
+        let img = FakeSys::new(Platform::Linux);
+        img.put(OLD_MARKER, "build_system=yocto");
+        assert_eq!(built_in(&img).unwrap()["build_system"], "yocto");
     }
 
     #[test]

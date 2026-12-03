@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
-//! `mdmctl` end to end: the real binary against the real admin and device APIs (served on
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! `mydmctl` end to end: the real binary against the real admin and device APIs (served on
 //! loopback ports) and a test database. Needs PostgreSQL (`DATABASE_URL`), like the other flows.
 
 use mdm_core::DEFAULT_TENANT_ID;
@@ -38,29 +39,35 @@ struct Lab {
 }
 
 impl Lab {
-    /// Run mdmctl with `token` in MDMCTL_TOKEN (None = use the saved profile) and `stdin`.
+    /// Run mydmctl with `token` in MYDMCTL_TOKEN (None = use the saved profile) and `stdin`.
     async fn run(&self, token: Option<&str>, args: &[&str], stdin: Option<&str>) -> Run {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mdmctl"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mydmctl"));
         cmd.args(args)
-            .env("MDMCTL_CONFIG", &self.config)
+            .env("MYDMCTL_CONFIG", &self.config)
+            .env_remove("MYDMCTL_PROFILE")
+            .env_remove("MYDMCTL_CA_CERT")
+            // The names before 2 Dec 2026 still count when the new ones aren't set.
             .env_remove("MDMCTL_PROFILE")
             .env_remove("MDMCTL_CA_CERT")
+            .env_remove("MDMCTL_TOKEN")
+            .env_remove("MDMCTL_SERVER")
+            .env_remove("MDMCTL_CONFIG")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         match token {
             Some(t) => {
-                cmd.env("MDMCTL_TOKEN", t)
-                    .env("MDMCTL_SERVER", &self.server);
+                cmd.env("MYDMCTL_TOKEN", t)
+                    .env("MYDMCTL_SERVER", &self.server);
             }
             None => {
-                cmd.env_remove("MDMCTL_TOKEN").env_remove("MDMCTL_SERVER");
+                cmd.env_remove("MYDMCTL_TOKEN").env_remove("MYDMCTL_SERVER");
             }
         }
         let input = stdin.map(str::to_string);
         tokio::task::spawn_blocking(move || {
             use std::io::Write;
-            let mut child = cmd.spawn().expect("start mdmctl");
+            let mut child = cmd.spawn().expect("start mydmctl");
             if let Some(i) = input {
                 child.stdin.take().unwrap().write_all(i.as_bytes()).unwrap();
             }
@@ -81,7 +88,7 @@ impl Lab {
     }
 }
 
-/// The key ceremony of the device flows, driven through `mdmctl api`: register a trust root, make
+/// The key ceremony of the device flows, driven through `mydmctl api`: register a trust root, make
 /// a command key, sign the drafted manifest offline, publish it and activate the key.
 async fn setup_command_key(lab: &Lab) {
     use mdm_core::{
@@ -272,8 +279,14 @@ async fn manages_a_server_end_to_end(pool: PgPool) {
     assert_eq!(mine["items"][0]["primary_user_name"], "Alice A");
 
     // Policies and templates.
-    lab.admin(&["policies", "create", "Base", "--description", "from mdmctl"])
-        .await;
+    lab.admin(&[
+        "policies",
+        "create",
+        "Base",
+        "--description",
+        "from mydmctl",
+    ])
+    .await;
     let pols = lab.admin(&["-o", "json", "policies", "list"]).await.json();
     assert!(pols.as_array().unwrap().iter().any(|p| p["name"] == "Base"));
     let tpl = lab
@@ -287,7 +300,7 @@ async fn manages_a_server_end_to_end(pool: PgPool) {
         .json();
     assert!(!types.is_null());
 
-    // Signing keys for commands, set up through `mdmctl api` (the offline root signs the manifest).
+    // Signing keys for commands, set up through `mydmctl api` (the offline root signs the manifest).
     setup_command_key(&lab).await;
 
     // A command to the device.
@@ -473,4 +486,141 @@ async fn manages_a_server_end_to_end(pool: PgPool) {
         );
     }
     std::fs::remove_file(&config).ok();
+}
+
+/// Web apps (docs/contracts/v1.md §28): created, found by name, edited, given an SVG icon and
+/// deleted through `mdmctl web-apps`.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn manages_web_apps(pool: PgPool) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let dir = std::env::temp_dir().join(format!("mdmctl-webapps-{}", uuid::Uuid::new_v4()));
+    let api = serve(mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_content(mdm_content::ContentStore::new(&dir)),
+    ))
+    .await;
+    let config = std::env::temp_dir().join(format!("mdmctl-test-{}.json", uuid::Uuid::new_v4()));
+    let lab = Lab {
+        server: api,
+        config: config.clone(),
+    };
+    let w = lab
+        .admin(&[
+            "-o",
+            "json",
+            "web-apps",
+            "create",
+            "Intranet",
+            "--url",
+            "https://intra.example.com/home",
+            "--theme-color",
+            "#112233",
+        ])
+        .await
+        .json();
+    assert_eq!(w["scope"], "https://intra.example.com/");
+    let t = lab.admin(&["web-apps", "list"]).await;
+    assert!(t.stdout.contains("Intranet"), "{}", t.stdout);
+    // By name; only the fields given change.
+    let w = lab
+        .admin(&[
+            "-o",
+            "json",
+            "web-apps",
+            "update",
+            "Intranet",
+            "--category",
+            "Office",
+        ])
+        .await
+        .json();
+    assert_eq!(w["category"], "Office");
+    assert_eq!(w["theme_color"], "#112233");
+    let svg = dir.join("icon.svg");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        &svg,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#0a7"/></svg>"##,
+    )
+    .unwrap();
+    let svg_arg = svg.display().to_string();
+    let w = lab
+        .admin(&["-o", "json", "web-apps", "icon", "Intranet", "-f", &svg_arg])
+        .await
+        .json();
+    assert!(w["icon_source_sha256"].is_string(), "{w}");
+    let m = lab.admin(&["web-apps", "manifest", "Intranet"]).await;
+    assert!(m.stdout.contains("\"short_name\""), "{}", m.stdout);
+    // A plain http address is refused (exit code non-zero).
+    let r = lab
+        .run(
+            Some(ADMIN),
+            &["web-apps", "create", "Wiki", "--url", "http://wiki/"],
+            None,
+        )
+        .await;
+    assert_ne!(r.code, 0);
+    lab.admin(&["web-apps", "delete", "Intranet", "--yes"])
+        .await;
+    let t = lab.admin(&["web-apps", "list"]).await;
+    assert!(!t.stdout.contains("Intranet"), "{}", t.stdout);
+    let r = lab
+        .run(Some(ADMIN), &["web-apps", "get", "Intranet"], None)
+        .await;
+    assert_ne!(r.code, 0);
+    std::fs::remove_file(&config).ok();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Saved sign-ins of `mdmctl` (the name until 2 Dec 2026) carry over: the old file is read and
+/// copied to `mydmctl.json`, and the old `MDMCTL_*` variables still work.
+#[test]
+fn old_config_file_and_variables_carry_over() {
+    let home = std::env::temp_dir().join(format!("mydmctl-home-{}", uuid::Uuid::new_v4()));
+    let dir = if cfg!(windows) {
+        home.join("MyDM")
+    } else {
+        home.join("mydm")
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("mdmctl.json"),
+        r#"{"current":"lab","profiles":{"lab":{"server":"http://127.0.0.1:9","username":"ops"}}}"#,
+    )
+    .unwrap();
+    let run = |envs: &[(&str, &str)]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mydmctl"));
+        cmd.args(["-o", "json", "profiles", "list"])
+            .env("APPDATA", &home)
+            .env("XDG_CONFIG_HOME", &home);
+        for v in [
+            "MYDMCTL_CONFIG",
+            "MDMCTL_CONFIG",
+            "MYDMCTL_PROFILE",
+            "MDMCTL_PROFILE",
+        ] {
+            cmd.env_remove(v);
+        }
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
+        let o = cmd.output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        serde_json::from_slice::<Value>(&o.stdout).unwrap()
+    };
+    let v = run(&[]);
+    assert_eq!(v[0]["name"], "lab");
+    assert_eq!(v[0]["server"], "http://127.0.0.1:9");
+    assert!(dir.join("mydmctl.json").exists(), "copied to the new name");
+    assert!(dir.join("mdmctl.json").exists(), "the old file stays");
+    // MDMCTL_CONFIG (old name) still picks the file.
+    let other = home.join("other.json");
+    std::fs::write(
+        &other,
+        r#"{"profiles":{"x":{"server":"http://127.0.0.1:8"}}}"#,
+    )
+    .unwrap();
+    let v = run(&[("MDMCTL_CONFIG", other.to_str().unwrap())]);
+    assert_eq!(v[0]["name"], "x");
+    let _ = std::fs::remove_dir_all(&home);
 }

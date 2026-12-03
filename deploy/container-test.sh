@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Deploy the MDM as containers and test it end to end (PLAN.md, "Server deployment (Docker)"):
 #
 #   sh deploy/container-test.sh            build, deploy, bootstrap, test with agent containers
@@ -73,7 +74,7 @@ pm logs mdmtest-mdm 2>&1 | grep -q "MQTT over TLS" && ok "broker listening with 
 
 api() { curl -s -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' "$@"; }
 json() { python3 -c "import sys,json; d=json.load(sys.stdin); print($1)"; }
-for f in "deb mdm-agent_0.1.0_amd64.deb" "rpm mdm-agent-0.1.0-1.x86_64.rpm"; do
+for f in "deb mydm-agent_0.1.0_amd64.deb" "rpm mydm-agent-0.1.0-1.x86_64.rpm"; do
   set -- $f
   curl -s -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/octet-stream' --data-binary "@$ROOT/agent/dist/$2" \
     "$API/api/v1/agent-releases/desktop?package=$1&arch=x86_64&version=0.1.0" | grep -q '"is_current":true' && ok "uploaded $1 package" || bad "upload $1"
@@ -96,10 +97,10 @@ for agent in deb rocky; do
   else
     bad "$agent: one-line install"; tail -5 "/tmp/mdmtest-$agent.log"; continue
   fi
-  [ "$(pm exec "$ctr" systemctl is-active mdm-agent)" = active ] && ok "$agent: service running" || bad "$agent: service"
-  dev=$(pm exec "$ctr" mdm-agent status | sed -n 's/^device: *//p' | tr -d '\r')
-  pm exec "$ctr" mdm-agent status | grep -q "login:        certificate" && ok "$agent: certificate login" || bad "$agent: no certificate"
-  pm exec "$ctr" mdm-agent sync >/dev/null 2>&1
+  [ "$(pm exec "$ctr" systemctl is-active mydm-agent)" = active ] && ok "$agent: service running" || bad "$agent: service"
+  dev=$(pm exec "$ctr" mydm-agent status | sed -n 's/^device: *//p' | tr -d '\r')
+  pm exec "$ctr" mydm-agent status | grep -q "login:        certificate" && ok "$agent: certificate login" || bad "$agent: no certificate"
+  pm exec "$ctr" mydm-agent sync >/dev/null 2>&1
   pm exec "$ctr" grep -q "minlen = 12" /etc/security/pwquality.conf.d/90-mydm.conf && ok "$agent: policy applied" || bad "$agent: policy"
   # Push: a command reaches the running service over MQTT within seconds (give the service a
   # moment to pick up the new enrollment and connect).

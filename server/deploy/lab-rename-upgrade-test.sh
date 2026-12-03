@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Lab only: upgrade from an agent with the old names (mdm-agent, v26.12.2) to one with the new
 # names (mydm-agent) by the old agent's own self-update, against the branch server of
 # server/deploy/lab-rename-run.sh (AGENTS.md "Names on devices", docs/WINDOWS-LINUX.md
@@ -89,7 +90,7 @@ linux() {
          installed() { echo "rpm -q $1"; } ;;
   esac
   # Wipe whatever agent the VM had (old or new names), then BASE with the desktop add-on.
-  vm 'for a in mydm-agent mdm-agent; do sudo $a uninstall-service; done; for p in mydm-agent-desktop mdm-agent-desktop mydm-agent mdm-agent; do (command -v apt-get && sudo apt-get -y -qq purge $p); (command -v dnf && sudo dnf -y -q remove $p); done; sudo rm -rf /var/lib/mdm /usr/local/bin/mdm-agent /usr/local/bin/mydm-agent /etc/systemd/system/mdm-agent.service /etc/systemd/system/mydm-agent.service; sudo systemctl daemon-reload; true' >/dev/null 2>&1
+  vm 'for a in mydm-agent mdm-agent; do sudo $a uninstall-service; done; for p in mydm-agent-desktop mdm-agent-desktop mydm-agent mdm-agent; do (command -v apt-get && sudo apt-get -y -qq purge $p); (command -v dnf && sudo dnf -y -q remove $p); done; sudo rm -rf /var/lib/mdm /var/lib/mydm /var/log/mdm /var/log/mydm /usr/local/bin/mdm-agent /usr/local/bin/mydm-agent /etc/systemd/system/mdm-agent.service /etc/systemd/system/mydm-agent.service; sudo systemctl daemon-reload; true' >/dev/null 2>&1
   put "$b" /tmp/base.$kind && put "$bd" /tmp/base-desktop.$kind
   # Right after boot the package database may be busy (unattended upgrades): retry.
   if [ "$kind" = deb ]; then inst='sudo apt-get install -y -qq /tmp/base.deb /tmp/base-desktop.deb'
@@ -120,6 +121,8 @@ linux() {
     check "tray is /usr/bin/mydm-tray, autostart mydm-tray.desktop" "test -x /usr/bin/mydm-tray && test ! -e /usr/bin/mdm-tray && test -f /etc/xdg/autostart/mydm-tray.desktop && test ! -e /etc/xdg/autostart/mdm-tray.desktop"
     check "mydm-agent.service active and enabled" "systemctl is-active -q mydm-agent.service && systemctl is-enabled -q mydm-agent.service"
     check "mdm-agent.service removed" "test ! -e /etc/systemd/system/mdm-agent.service && ! systemctl is-active -q mdm-agent.service"
+    check "state moved to /var/lib/mydm, /var/lib/mdm links to it" "sudo test -f /var/lib/mydm/state.json && test -L /var/lib/mdm && test \"\$(readlink /var/lib/mdm)\" = /var/lib/mydm"
+    check "logs moved to /var/log/mydm, /var/log/mdm links to it" "test -d /var/log/mydm && test ! -L /var/log/mydm && test -L /var/log/mdm"
     check "exactly one agent running, the new binary" "test \$(ps -C mydm-agent,mdm-agent -o pid= | wc -l) = 1 && sudo readlink /proc/\$(systemctl show -p MainPID --value mydm-agent.service)/exe | grep -q /usr/bin/mydm-agent"
     check "same enrollment ($dev) and a sync works" "sudo mydm-agent status | grep -q '$dev' && sudo mydm-agent sync"
     # Removal under the new names leaves nothing behind.
@@ -137,6 +140,8 @@ linux() {
     check "/usr/bin/mdm-agent is $BASE again" "/usr/bin/mdm-agent --version | grep -q ' $BASE'"
     check "exactly one agent running" "test \$(ps -C mydm-agent,mdm-agent -o pid= | wc -l) = 1"
     check "the old agent syncs with the same enrollment" "sudo /usr/bin/mdm-agent sync && sudo /usr/bin/mdm-agent status | grep -q '$dev'"
+    check "after the rollback, state still in /var/lib/mydm, /var/lib/mdm links to it" "sudo test -f /var/lib/mydm/state.json && test -L /var/lib/mdm && test \"\$(readlink /var/lib/mdm)\" = /var/lib/mydm"
+    check "after the rollback, logs still in to /var/log/mydm, /var/log/mdm links to it" "test -d /var/log/mydm && test ! -L /var/log/mydm && test -L /var/log/mdm"
   fi
 }
 
@@ -146,7 +151,7 @@ windows() {
   O='& "C:\Program Files\MyDM\mdm-agent.exe"'
   echo "== $name ($ip, msi, $mode)"
   # Remove every MyDM Agent MSI and the state, then install BASE.
-  vm '$c = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue | Where-Object DisplayName -eq "MyDM Agent" | ForEach-Object { $_.PSChildName }; foreach ($x in $c) { Start-Process msiexec.exe -ArgumentList "/x",$x,"/qn","/norestart" -Wait }; Remove-Item C:\ProgramData\MDM -Recurse -Force -ErrorAction SilentlyContinue' >/dev/null 2>&1
+  vm '$c = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue | Where-Object DisplayName -eq "MyDM Agent" | ForEach-Object { $_.PSChildName }; foreach ($x in $c) { Start-Process msiexec.exe -ArgumentList "/x",$x,"/qn","/norestart" -Wait }; foreach ($d in "C:\ProgramData\MDM","C:\ProgramData\MyDM") { $i = Get-Item $d -Force -ErrorAction SilentlyContinue; if ($i.LinkType) { $i.Delete() } elseif ($i) { Remove-Item $d -Recurse -Force } }' >/dev/null 2>&1
   put "$OLD/mdm-agent-$BASE-x86_64.msi" "C:/Users/lab/base.msi"
   vm 'Start-Process msiexec.exe -ArgumentList "/i","C:\Users\lab\base.msi","/qn","/norestart" -Wait' >/dev/null 2>&1
   check "BASE $BASE installed (mdm-agent.exe, MyDMAgent running)" "if ((Test-Path 'C:\Program Files\MyDM\mdm-agent.exe') -and (Get-Service MyDMAgent).Status -eq 'Running') { exit 0 } else { exit 1 }"
@@ -167,6 +172,15 @@ windows() {
     check "service MyDMAgent runs mydm-agent.exe" "if ((Get-CimInstance Win32_Service -Filter \"Name='MyDMAgent'\").PathName -match 'mydm-agent.exe' -and (Get-Service MyDMAgent).Status -eq 'Running') { exit 0 } else { exit 1 }"
     check "one MSI registration, version $GOOD" "\$r = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -eq 'MyDM Agent'); if (\$r.Count -eq 1 -and \$r[0].DisplayVersion -eq '$GOOD') { exit 0 } else { exit 1 }"
     check "same enrollment ($dev) and a sync works" "$A sync | Out-Null; if (($A status) -match '$dev') { exit 0 } else { exit 1 }"
+    # The folder moves at a service start; the start during the update may find a file open (the
+    # older agent's update script is still running), and the move then waits for the next start.
+    if vm "if ((Test-Path 'C:\\ProgramData\\MyDM\\state.json') -and ((Get-Item 'C:\\ProgramData\\MDM' -Force).LinkType -eq 'Junction')) { exit 0 } else { exit 1 }" >/dev/null 2>&1; then echo "   state folder moved during the update"
+    else
+      echo "   state folder not moved during the update: $(vm 'Select-String -Path C:\\ProgramData\\MDM\\agent.log -Pattern \"move\" | Select-Object -Last 2 | ForEach-Object Line')"
+      vm 'Restart-Service MyDMAgent' >/dev/null 2>&1
+    fi
+    check "state in C:\\ProgramData\\MyDM (at the latest after a service restart), MDM is a junction to it" "if ((Test-Path 'C:\\ProgramData\\MyDM\\state.json') -and ((Get-Item 'C:\\ProgramData\\MDM' -Force).LinkType -eq 'Junction')) { exit 0 } else { exit 1 }"
+    check "the agent syncs from the moved folder" "$A sync | Out-Null; if (($A status) -match '$dev') { exit 0 } else { exit 1 }"
   else
     wait_for 300 "if (($A --version) -match ' $BAD') { exit 0 } else { exit 1 }" && ok "$BAD installed (new names)" || bad "$BAD not installed"
     echo "   waiting for the old agent's 10-minute health window..."
@@ -176,6 +190,7 @@ windows() {
       ok "the service runs the restored old agent" || bad "service: $(vm "(Get-CimInstance Win32_Service -Filter \"Name='MyDMAgent'\").PathName")"
     check "mdm-agent.exe is $BASE" "if (($O --version) -match ' $BASE') { exit 0 } else { exit 1 }"
     check "the old agent syncs with the same enrollment" "$O sync | Out-Null; if (($O status) -match '$dev') { exit 0 } else { exit 1 }"
+    check "after the rollback, state still in C:\\ProgramData\\MyDM, MDM is a junction to it" "if ((Test-Path 'C:\\ProgramData\\MyDM\\state.json') -and ((Get-Item 'C:\\ProgramData\\MDM' -Force).LinkType -eq 'Junction')) { exit 0 } else { exit 1 }"
   fi
 }
 

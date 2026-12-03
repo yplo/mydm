@@ -1,5 +1,6 @@
 /* SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm> */
-/* SPDX-License-Identifier: LGPL-2.1-only */
+/* SPDX-License-Identifier: LGPL-3.0-only */
+/* Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE. */
 /* MyDM console. Colours are variables so light and dark themes share one stylesheet; the theme is
    set on <html data-theme> by ui.tsx (follows the system unless the user picks one). */
 
@@ -2632,4 +2633,37 @@ label.field-label input {
 .industry-tile.selected {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* Web apps (webApps.tsx): icon previews at several sizes and the picker in the policy editor. */
+.web-app-icons {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.web-app-icon {
+  image-rendering: auto;
+  border-radius: 4px;
+  flex: none;
+}
+.web-app-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+  margin-top: 8px;
+}
+.web-app-pick label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.web-app-pick .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // App updates: feeds (Chocolatey/NuGet, winget, apt repositories), tracked apps, versions in quarantine, approval and
 // rollout per group (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval").
 import { DurationInput } from "./duration";
@@ -23,6 +24,8 @@ export interface Feed {
   poll_minutes: number;
   trust_dates: boolean;
   enabled: boolean;
+  /** Malware scan: what may go to VirusTotal beyond the hash; null = worked out from the feed. */
+  visibility?: "public" | "private" | null;
 }
 
 interface Source {
@@ -49,6 +52,8 @@ interface Source {
   pending: number;
   /** Approved versions the nightly cleanup keeps besides the current one; null = server setting. */
   keep_previous_approved?: number | null;
+  /** Malware scan mode for this app; null = the setting scan.mode. */
+  scan_mode?: "off" | "warn" | "block" | null;
 }
 
 interface Upstream {
@@ -66,6 +71,39 @@ interface Upstream {
   setting?: Record<string, unknown>;
   approved_by?: string;
   approval_rule?: string;
+  /** Newest malware scan result per scanner. */
+  scans?: ScanResult[];
+}
+
+export interface ScanResult {
+  scanner: string;
+  verdict: "clean" | "detected" | "unknown" | "error" | "pending";
+  names: string[];
+  detections?: number | null;
+  engines?: number | null;
+  signature_version?: string | null;
+  report_url?: string | null;
+  detail?: string | null;
+  scanned_at: string;
+}
+
+const SCANNER: Record<string, string> = { clamav: "ClamAV", virustotal: "VirusTotal" }; // i18n-ignore
+
+/** One line per scanner: verdict, what was found, and the VirusTotal report. */
+export function scanLine(r: ScanResult): string {
+  const who = SCANNER[r.scanner] ?? r.scanner;
+  const verdict =
+    r.verdict === "clean"
+      ? t("clean")
+      : r.verdict === "detected"
+        ? t("detected: {names}", { names: r.names.join(", ") || "?" })
+        : r.verdict === "unknown"
+          ? t("not known to the scanner")
+          : r.verdict === "pending"
+            ? t("waiting for a result")
+            : t("scan failed");
+  const engines = r.scanner === "virustotal" && r.engines ? ` (${r.detections ?? 0}/${r.engines})` : "";
+  return `${who}: ${verdict}${engines}`;
 }
 
 interface GroupState {
@@ -196,6 +234,14 @@ function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) 
       setMsg(fail(e));
     }
   };
+  const visibility = async (f: Feed, v: string) => {
+    try {
+      await api.patch(`/app-feeds/${f.id}`, { visibility: v });
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
   const toggle = async (f: Feed) => {
     try {
       await api.patch(`/app-feeds/${f.id}`, { enabled: !f.enabled });
@@ -217,6 +263,7 @@ function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) 
               <th>{t("Type")}</th>
               <th>{t("Address")}</th>
               <th>{t("Checked every")}</th>
+              <th>{t("Malware scan")}</th>
               <th />
             </tr>
           </thead>
@@ -246,6 +293,18 @@ function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) 
                   {typeof f.options?.proxy === "string" && <div className="muted">{t("Proxy: {proxy}", { proxy: f.options.proxy })}</div>}
                 </td>
                 <td>{f.poll_minutes >= 60 ? `${Math.round(f.poll_minutes / 60)} h` : `${f.poll_minutes} min`}</td>
+                <td>
+                  <select
+                    aria-label={t("What the malware scan may send VirusTotal")}
+                    title={t("What the malware scan may send VirusTotal: private feeds only ever send a file's hash")}
+                    value={f.visibility ?? "auto"}
+                    onChange={(e) => visibility(f, e.target.value)}
+                  >
+                    <option value="auto">{t("Public or private: worked out")}</option>
+                    <option value="public">{t("Public feed")}</option>
+                    <option value="private">{t("Private feed")}</option>
+                  </select>
+                </td>
                 <td>
                   <button onClick={() => toggle(f)}>{f.enabled ? t("Pause") : t("Resume")}</button>
                 </td>
@@ -626,6 +685,17 @@ function VersionRow({ sid, v, onDone, kind }: { sid: string; v: Upstream; onDone
     }
   };
   const open = ["quarantined", "ready", "needs_review"].includes(v.status);
+  const detected = v.status === "rejected" && (v.status_reason ?? "").startsWith("malware:");
+  const approveAnyway = async () => {
+    const reason = window.prompt(t("The malware scan detected {version}. Only an Owner can approve it. Why approve it anyway?", { version: v.version }));
+    if (!reason) return;
+    try {
+      await api.post(`/app-updates/sources/${sid}/versions/${encodeURIComponent(v.version)}/approve`, { reason });
+      onDone(t("{version} approved despite the detection.", { version: v.version }));
+    } catch (e) {
+      onDone(fail(e));
+    }
+  };
   const rollback = async () => {
     const reason = window.prompt(t("Roll back {version}: every group on it returns to the previous approved version, {version} is rejected and automatic rollout pauses. Why?", { version: v.version }));
     if (reason === null) return;
@@ -662,6 +732,19 @@ function VersionRow({ sid, v, onDone, kind }: { sid: string; v: Upstream; onDone
             </div>
           ))}
           {v.convert_error && <div className="small-text bad-text">{t("Retrying:")} {v.convert_error}</div>}
+          {(v.scans ?? []).map((r) => (
+            <div key={r.scanner} className={`small-text ${r.verdict === "clean" ? "muted" : "bad-text"}`} title={r.detail ?? undefined}>
+              {scanLine(r)}
+              {r.report_url && (
+                <>
+                  {" "}
+                  <a href={r.report_url} target="_blank" rel="noreferrer noopener">
+                    {t("report")}
+                  </a>
+                </>
+              )}
+            </div>
+          ))}
           {v.resolved?.dropped && v.resolved.dropped.length > 0 && (
             <div className="small-text muted" title={v.resolved.dropped.join(" · ")}>
               {tn(v.resolved.dropped.length, "{n} script step left out (shims, messages, checks)", "{n} script steps left out (shims, messages, checks)")}
@@ -688,6 +771,11 @@ function VersionRow({ sid, v, onDone, kind }: { sid: string; v: Upstream; onDone
             </button>
           )}
           {open && <button onClick={() => decide("reject")}>{t("Reject")}</button>}
+          {detected && (
+            <button className="danger" title={t("Only an Owner can approve a version the malware scan detected")} onClick={approveAnyway}>
+              {t("Approve anyway")}
+            </button>
+          )}
           {v.status === "approved" && (
             <button title={t("Move every group on this version back to the previous approved one, and pause")} onClick={rollback}>
               <Undo2 size={16} aria-hidden="true" /> {t("Roll back")}
@@ -844,6 +932,7 @@ export function AppUpdateDetail({ id }: { id: string }) {
         prefs,
         resume,
         keep_previous_approved: e.keep_previous_approved ?? -1,
+        scan_mode: e.scan_mode ?? "default",
       });
       setEdit(null);
       done(resume ? t("Automatic rollout resumed.") : t("Saved."));
@@ -945,6 +1034,15 @@ export function AppUpdateDetail({ id }: { id: string }) {
               placeholder={t("server setting")}
               onChange={(x) => setEdit({ ...e, keep_previous_approved: x.target.value === "" ? null : Number(x.target.value) })}
             />
+          </label>
+          <label className="field">
+            <span className="label">{t("Malware scan")}</span>
+            <select value={e.scan_mode ?? ""} onChange={(x) => setEdit({ ...e, scan_mode: (x.target.value || null) as Source["scan_mode"] })}>
+              <option value="">{t("Server setting")}</option>
+              <option value="off">{t("Off")}</option>
+              <option value="warn">{t("Warn: a detection needs review")}</option>
+              <option value="block">{t("Block: reject what is detected")}</option>
+            </select>
           </label>
         </div>
         {s.feed_kind === "fdroid" && (
@@ -1094,6 +1192,28 @@ interface CatalogRow {
   approval_rule?: string;
   pinned_by: string[];
   rolled_out_to: number;
+  /** Newest malware scan result per scanner. */
+  scans?: ScanResult[];
+}
+
+/**
+ * Versions worth scanning again: converted ones never scanned, and those whose newest ClamAV scan
+ * used older signatures than the newest any of them was scanned with (or whose VirusTotal answer
+ * is older than a day). Returns their keys.
+ */
+export function needsRescan<T extends { source_id: string; version: string; format?: string; scans?: ScanResult[] }>(rows: T[], now = Date.now()): string[] {
+  const sig = (r: T) => Number(r.scans?.find((x) => x.scanner === "clamav")?.signature_version ?? NaN);
+  const newest = Math.max(...rows.map(sig).filter((n) => !Number.isNaN(n)), -Infinity);
+  return rows
+    .filter((r) => {
+      if (!r.format) return false;
+      if (!r.scans?.length) return true;
+      const s = sig(r);
+      if (!Number.isNaN(s) && s < newest) return true;
+      const vt = r.scans.find((x) => x.scanner === "virustotal");
+      return !!vt && now - Date.parse(vt.scanned_at) > 24 * 3600 * 1000;
+    })
+    .map((r) => `${r.source_id} ${r.version}`);
 }
 
 const PAGE_SIZES = [10, 25, 50, 100];
@@ -1144,6 +1264,21 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
       setMsg(fail(e));
     }
   };
+  const rescan = async () => {
+    const items = data?.items.filter((r) => picked.has(key(r))).map((r) => ({ source_id: r.source_id, version: r.version })) ?? [];
+    if (!items.length) return;
+    try {
+      const r = await api.post<{ queued: number; skipped: number }>("/app-updates/versions/rescan", { items });
+      setMsg(
+        r.skipped
+          ? t("{queued} queued for a new malware scan; {skipped} have no package yet.", { queued: r.queued, skipped: r.skipped })
+          : t("{queued} queued for a new malware scan. Results show here when staging has scanned them.", { queued: r.queued }),
+      );
+      setPicked(new Set());
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
   const rows = data?.items ?? [];
   const total = data?.total ?? 0;
   const statusTone = (st: string) => (st === "quarantined" ? "pending" : st === "needs_review" ? "unsupported" : st === "withdrawn" ? "failed" : st);
@@ -1158,6 +1293,16 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
           </button>
           <button disabled={!picked.size} onClick={() => decide("reject")}>
             {t("Reject")} {picked.size || ""}
+          </button>
+          <button
+            title={t("Select the versions on this page never scanned, scanned with older signatures, or looked up on VirusTotal more than a day ago")}
+            disabled={!rows.length}
+            onClick={() => setPicked(new Set(needsRescan(rows)))}
+          >
+            {t("Select older scans")}
+          </button>
+          <button disabled={!picked.size} onClick={rescan}>
+            {t("Rescan")} {picked.size || ""}
           </button>
         </>
       }
@@ -1291,6 +1436,11 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
                     </div>
                   )}
                   {r.approval_rule && <div className="small-text muted">{r.approval_rule}</div>}
+                  {(r.scans ?? []).map((x) => (
+                    <div key={x.scanner} className={`small-text ${x.verdict === "clean" ? "muted" : "bad-text"}`} title={x.signature_version ? t("Signatures {v}", { v: x.signature_version }) : undefined}>
+                      {scanLine(x)}
+                    </div>
+                  ))}
                 </td>
                 <td>{r.architecture ?? "—"}</td>
                 <td>{r.installer_type ? `${r.installer_type.toUpperCase()}${r.format ? ` → ${r.format.toUpperCase()}` : ""}` : "—"}</td>

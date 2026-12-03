@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Network boot installs and recovery end to end against PostgreSQL (PLAN.md, Network boot
 //! installs and recovery (PXE)): an unknown machine pairs and installs, its first boot enrolls
 //! with the session's hardware-bound token, a known device boots its disk until a reinstall is

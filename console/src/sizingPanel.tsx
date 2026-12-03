@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Server sizing panel (PLAN.md, "Server sizing and feature recommendations"): a vertical stacked
 // memory bar with one segment per feature that is on, the memory target and the headroom, and a
 // list of features with toggles that update the estimate live, each with its disk, network and
@@ -76,6 +77,8 @@ function issueText(i: Issue): string {
       return t("The disk writes {have} MB/s, below the {need} MB/s it needs: imports and the database will be slow.", p);
     case "disk_full":
       return t("Needs {need} GB of disk; only {free} GB are left for it.", p);
+    case "disk_low_auto":
+      return t("Only {free} GB are free on the content volume, below {below} GB: the server turns this on by itself to save disk.", p);
     case "memory_short":
       return t("Needs about {need} MB; only {left} MB are left under the memory target.", p);
   }

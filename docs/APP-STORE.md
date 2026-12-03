@@ -21,6 +21,7 @@ and what users see on each platform while an app installs.
   - [Adding Google Play apps](#adding-google-play-apps)
   - [Pasting a list](#pasting-a-list)
 - [Tracking, approving and offering](#tracking-approving-and-offering)
+  - [Malware scan of new versions](#malware-scan-of-new-versions)
 - [What users see](#what-users-see)
 - [More detail](#more-detail)
 
@@ -270,6 +271,38 @@ the content store and checks it. Then approve a version and offer it in the app 
 [the web admin guide](WEB-ADMIN.md#from-a-feed-to-the-app-store-step-by-step). Later versions follow
 the app's approval setting and each group's rollout rules (automatic or manual, extra days, pinned
 versions), and replace the offered version in the policy.
+
+### Malware scan of new versions
+
+Staging can scan every package it converts before a version can be approved: with **ClamAV** (a
+clamd you run, for example the `scan` profile of `deploy/compose.yml`) and/or **VirusTotal** (an API
+key). It is off until you set it up on the **Settings** page under **Malware scan**:
+
+1. Run clamd and give its address (`tcp://clamav:3310` with the compose profile, or set
+   `MDM_CLAMD`), and/or enter a VirusTotal API key.
+2. Pick **Warn** (a detection is a review note; the version can still be approved by hand) or
+   **Block** (a detected version is rejected). Each tracked app can override this under its
+   settings (**Malware scan**).
+
+Each version's row on the tracked app's page shows the newest result of each scanner (with a link to
+the VirusTotal report). A scan that fails, times out or has no answer yet never counts as clean: with
+**Wait for every scanner** on (the default) the version waits for review, and approving it by hand
+needs a reason. Only an Owner can approve a version the scan rejected (**Approve anyway**, with a
+reason); it is recorded in the audit log.
+
+What goes to VirusTotal depends on the feed, shown in the **Malware scan** column of the feed list:
+a **private** feed (one with a credential, an intranet address, or marked private) only ever sends a
+file's SHA-256. A **public** feed may also send the package's public download address when
+VirusTotal doesn't know the file yet. Marking a feed public that looks private needs an Owner.
+ClamAV needs 1.5 to 3 GB of memory for its signatures (see **Server sizing** on the Settings page).
+
+**Scanning again with newer signatures:** on the App updates page, in **All versions**, tick the
+versions to check (or click **Select older scans**: versions never scanned, scanned with older ClamAV
+signatures than the newest on the page, or looked up on VirusTotal more than a day ago) and click
+**Rescan**. Staging scans the stored packages again within a few minutes; every result is kept. A
+version still waiting for approval is noted or rejected as on its first scan. An approved version
+that is now detected halts its app's automatic rollout: roll it back, or resume once you're sure
+(**App updates**, the app's page).
 
 ## What users see
 

@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Lab only: the Windows twin of tray-fake-agent.py. Answers agent_local@1 on a named pipe with a
 # fixed, enrolled status, so mdm-tray can be shown and screenshotted on a Windows desktop without an
 # enrolled agent. Start the tray with MDM_AGENT_SOCKET set to the same pipe name (the client then

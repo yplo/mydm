@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Lab: run the one mdm image on this PC in place of lab-run.sh, on the same ports (console and
 # /api/v1 on 8080, device API 8081, device HTTPS 8443, MQTT 8883), with the lab database (`mdm` in
 # the mdm-db container from dev-db.sh) and the lab secrets and content store in $LAB, so enrolled

@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Yocto Project lab run (yocto/README.md): the agent built into a poky image, booted in QEMU,
 # against the lab server (the mydm-lab container on 8080/8443).
 #   sh server/deploy/lab-yocto-test.sh build   static agent + mydm-image-minimal (kas, in podman)
@@ -116,7 +117,7 @@ test_run() {
   token=$(echo "$tok" | json "d['token']")
   tok_id=$(echo "$tok" | json "d['enrollment_token']['id']")
 
-  # Provisioning file in the state directory, then a service restart (starts mdm-provision).
+  # Provisioning file in the state directory, then a service restart (starts mydm-provision).
   printf 'server=https://10.0.2.2:8443\ntoken=%s\nca_sha256=%s\n' "$token" "$PIN" | dev_sh 'umask 077; cat > /var/lib/mdm/enroll.conf'
   dev_sh '/etc/init.d/mydm-agent restart' >/dev/null
   for i in $(seq 1 30); do dev_sh 'test -e /var/lib/mdm/provisioned' && break; sleep 3; done

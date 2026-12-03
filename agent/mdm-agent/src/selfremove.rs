@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Unenroll with self-uninstall (README phase 5, Remote actions): after the unenroll command has
 //! undone every setting, cleared the state and been acknowledged, the agent removes its own
 //! package. The removal runs outside the agent's service, because removing the package stops
@@ -113,9 +114,9 @@ fn windows(sys: &dyn Sys) -> Result<String, String> {
     // removal stops). Each removal is retried for up to an hour while another installation runs
     // (1618: Windows Update or another MSI); the task deletes itself at the end.
     let dir = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into());
-    let file = format!(r"{dir}\MDM\remove-agent.ps1");
+    let file = format!(r"{dir}\MyDM\remove-agent.ps1");
     let script = format!(
-        "$log = Join-Path $env:ProgramData 'MDM\\agent-uninstall.log'\r\n\
+        "$log = Join-Path $env:ProgramData 'MyDM\\agent-uninstall.log'\r\n\
          Get-Process mydm-tray, mdm-tray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\r\n\
          foreach ($c in @({list})) {{\r\n\
          \x20 for ($i = 0; $i -lt 120; $i++) {{\r\n\

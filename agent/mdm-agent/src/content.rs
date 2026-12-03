@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Content cache (README phase 5, Core: content cache): packages that desktop, Windows and Linux
 //! settings reference
 //! by SHA-256 (`value.mdm.sha256`) are downloaded once from `/device/v1/content/{sha256}`, checked
@@ -54,16 +55,22 @@ fn setting_file(type_name: &str, value: &Value) -> Option<(String, String)> {
 /// `about.logo`, …), cached like a listed file.
 const IMAGE_KEYS: &[&str] = &["image", "logo"];
 
+/// Keys whose value is a list of `{sha256, name}` (or `{sha256, format}`) files: `files` (e.g.
+/// `windows.updates@1`), and `icons` (the server-made icon set of `desktop.web_app@1`).
+const LIST_KEYS: &[&str] = &["files", "icons"];
+
 /// One `{sha256, name}` entry: its hash and cache name `<sha256>.<extension of name>`.
 fn file_entry(f: &Value) -> Option<(String, String)> {
     let sha = f["sha256"].as_str()?.to_ascii_lowercase();
     if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
+    // The extension of `name`, or `format` for entries without a name (web app icons).
     let ext = f["name"]
         .as_str()
         .and_then(|n| n.rsplit_once('.'))
         .map(|(_, e)| e)
+        .or_else(|| f["format"].as_str())
         .filter(|e| !e.is_empty() && e.len() <= 8 && e.bytes().all(|b| b.is_ascii_alphanumeric()));
     let name = match ext {
         Some(e) => format!("{sha}.{}", e.to_ascii_lowercase()),
@@ -78,8 +85,10 @@ fn file_entry(f: &Value) -> Option<(String, String)> {
 fn listed_files(value: &Value, out: &mut Vec<(String, String)>) {
     match value {
         Value::Object(o) => {
-            if let Some(Value::Array(files)) = o.get("files") {
-                out.extend(files.iter().filter_map(file_entry));
+            for list in LIST_KEYS {
+                if let Some(Value::Array(files)) = o.get(*list) {
+                    out.extend(files.iter().filter_map(file_entry));
+                }
             }
             for k in IMAGE_KEYS {
                 if let Some(f) = o.get(*k).filter(|v| v.is_object()).and_then(file_entry) {
@@ -87,7 +96,7 @@ fn listed_files(value: &Value, out: &mut Vec<(String, String)>) {
                 }
             }
             for (k, v) in o {
-                if k != "files" && !IMAGE_KEYS.contains(&k.as_str()) {
+                if !LIST_KEYS.contains(&k.as_str()) && !IMAGE_KEYS.contains(&k.as_str()) {
                     listed_files(v, out);
                 }
             }
@@ -158,13 +167,15 @@ fn attach_listed(state_dir: &Path, value: &mut Value) {
                     }
                 }
             };
-            if let Some(Value::Array(files)) = o.get_mut("files") {
-                files.iter_mut().for_each(&mark);
+            for list in LIST_KEYS {
+                if let Some(Value::Array(files)) = o.get_mut(*list) {
+                    files.iter_mut().for_each(&mark);
+                }
             }
             for (k, v) in o.iter_mut() {
                 if IMAGE_KEYS.contains(&k.as_str()) && v.is_object() {
                     mark(v);
-                } else if k != "files" {
+                } else if !LIST_KEYS.contains(&k.as_str()) {
                     attach_listed(state_dir, v);
                 }
             }
@@ -434,5 +445,29 @@ mod tests {
             .ends_with(".png"));
         assert!(v["about"]["logo"].get("local_path").is_none());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn web_app_icon_sets_are_cached_by_format() {
+        let sha = "c".repeat(64);
+        let v = json!({"install_type": "required", "mdm": {"icons": [
+            {"sha256": sha, "size": 9, "px": 256, "format": "ico", "purpose": "any"},
+            {"sha256": "not-a-hash", "size": 9, "px": 16, "format": "png", "purpose": "any"}
+        ]}});
+        let mut out = vec![];
+        listed_files(&v, &mut out);
+        assert_eq!(out, vec![(sha.clone(), format!("{sha}.ico"))]);
+        let dir = std::env::temp_dir().join(format!("mdm-content-icons-{}", std::process::id()));
+        std::fs::create_dir_all(super::dir(&dir)).unwrap();
+        std::fs::write(super::dir(&dir).join(format!("{sha}.ico")), b"ico").unwrap();
+        let mut v2 = v.clone();
+        attach_listed(&dir, &mut v2);
+        assert!(v2
+            .pointer("/mdm/icons/0/local_path")
+            .and_then(Value::as_str)
+            .unwrap()
+            .ends_with(".ico"));
+        assert!(v2.pointer("/mdm/icons/1/local_path").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

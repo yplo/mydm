@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Running as a system service: a systemd unit on Linux, a Windows service (LocalSystem, automatic
 //! start, restarted on failure) on Windows. `install-service` is idempotent, so the install
 //! scripts and packages can call it on every install or repair.
@@ -27,9 +28,9 @@ ExecStart={exe} run\n\
 Restart=on-failure\n\
 RestartSec=30\n\
 Environment=MDM_LOG=info\n\
-StateDirectory=mdm\n\
+StateDirectory=mydm\n\
 StateDirectoryMode=0700\n\
-LogsDirectory=mdm\n\
+LogsDirectory=mydm\n\
 UMask=0077\n\
 \n\
 [Install]\n\

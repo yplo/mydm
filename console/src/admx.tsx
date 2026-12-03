@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Administrative Templates (docs/contracts/v1.md §16): import ADMX/ADML files, browse and search the
 // policies they define, and the editor for windows.admin_templates@1 settings (a searchable policy
 // picker with a folder tree like the Group Policy editor's and the template's own options, instead of the generated form). The server resolves each

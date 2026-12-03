@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 plugins {
     id "com.android.application"
 }
@@ -69,6 +70,18 @@ android {
         unitTests.returnDefaultValues = true
     }
 }
+
+// NOTICE and the licence texts from the repository root go into the APK as assets/legal/, shown
+// on the status screen (NOTICE's GPL-3.0 section 7(b) terms; AGENTS.md "Licence and copyright headers").
+def legalDir = layout.buildDirectory.dir("generated/legal")
+def copyLegal = tasks.register("copyLegal", Copy) {
+    from(rootProject.file("..")) {
+        include "LICENSE", "LICENSE.GPL-3.0", "NOTICE"
+    }
+    into legalDir.map { it.dir("legal") }
+}
+android.sourceSets.main.assets.srcDir(legalDir)
+tasks.named("preBuild") { dependsOn copyLegal }
 
 dependencies {
     implementation project(":core")

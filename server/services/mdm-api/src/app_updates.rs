@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Upstream app updates on the server: feeds, tracked apps, approval and rollout (PLAN.md,
 //! "Upstream updates: quarantine, then automatic or manual approval").
 //!
@@ -263,6 +264,10 @@ pub struct FeedPatch {
     trust_dates: Option<bool>,
     #[serde(default)]
     enabled: Option<bool>,
+    /// Malware scan: `public`, `private`, or `auto` (worked out from the feed). Making a feed
+    /// that looks private public needs an Owner.
+    #[serde(default)]
+    visibility: Option<String>,
 }
 
 pub async fn update_feed(
@@ -282,6 +287,24 @@ pub async fn update_feed(
         .ok_or(ApiError::NotFound)?;
     if let Some(o) = &b.options {
         check_feed_options(FeedKind::parse(&before.kind), o)?;
+    }
+    if let Some(v) = b.visibility.as_deref() {
+        if !matches!(v, "public" | "private" | "auto") {
+            return Err(ApiError::BadRequest(
+                "visibility is public, private or auto".into(),
+            ));
+        }
+        let url = b.url.as_deref().unwrap_or(&before.url);
+        if v == "public"
+            && mdm_feeds::scan::looks_private(url, before.has_credential)
+            && !crate::rbac::grants("setting.edit_security")
+        {
+            return Err(ApiError::Forbidden {
+                code: "forbidden",
+                message:
+                    "only an Owner can mark a feed with a credential or an intranet address public",
+            });
+        }
     }
     let api_host = |o: &Value| o["api_url"].as_str().and_then(origin);
     let moved = b
@@ -313,6 +336,27 @@ pub async fn update_feed(
     )
     .await?
     .ok_or(ApiError::NotFound)?;
+    let feed = match b.visibility.as_deref() {
+        Some(v) => {
+            let v = (v != "auto").then_some(v);
+            db::set_feed_visibility(&mut tx, st.tenant_id, id, v).await?;
+            audit::append(
+                &mut tx,
+                st.tenant_id,
+                &audit_actor(),
+                "app_feed.visibility",
+                &format!("app_feed:{id}"),
+                json!({"from": before.visibility, "to": v,
+                       "looks_private": mdm_feeds::scan::looks_private(&feed.url, feed.has_credential)}),
+            )
+            .await?;
+            db::Feed {
+                visibility: v.map(String::from),
+                ..feed
+            }
+        }
+        None => feed,
+    };
     if readdressed {
         let reason = format!(
             "the feed's address changed (by {}): check the new feed, then resume",
@@ -543,6 +587,9 @@ pub struct SourcePatch {
     /// the server setting `updates.keep_previous_approved`).
     #[serde(default)]
     keep_previous_approved: Option<i32>,
+    /// Malware scan mode for this app: `off`, `warn`, `block`, or `default` (the setting).
+    #[serde(default)]
+    scan_mode: Option<String>,
 }
 
 pub async fn update_source(
@@ -557,6 +604,14 @@ pub async fn update_source(
     check_history_min(b.history_min_approvals)?;
     if let Some(p) = &b.prefs {
         check_prefs(p)?;
+    }
+    if b.scan_mode
+        .as_deref()
+        .is_some_and(|m| !matches!(m, "off" | "warn" | "block" | "default"))
+    {
+        return Err(ApiError::BadRequest(
+            "scan_mode is off, warn, block or default".into(),
+        ));
     }
     if b.keep_previous_approved
         .is_some_and(|k| !(-1..=50).contains(&k))
@@ -590,6 +645,9 @@ pub async fn update_source(
     if let Some(k) = b.keep_previous_approved {
         db::set_keep_previous_approved(&mut tx, st.tenant_id, id, (k >= 0).then_some(k)).await?;
     }
+    if let Some(m) = b.scan_mode.as_deref() {
+        db::set_scan_mode(&mut tx, st.tenant_id, id, (m != "default").then_some(m)).await?;
+    }
     audit::append(
         &mut tx,
         st.tenant_id,
@@ -599,7 +657,7 @@ pub async fn update_source(
         json!({"approval": b.approval, "quarantine_days": b.quarantine_days, "min_watch_hours": b.min_watch_hours,
                "include_prerelease": b.include_prerelease, "prefs": b.prefs, "resume": b.resume,
                "history_min_approvals": b.history_min_approvals, "sync_details": b.sync_details,
-               "keep_previous_approved": b.keep_previous_approved}),
+               "keep_previous_approved": b.keep_previous_approved, "scan_mode": b.scan_mode}),
     )
     .await?;
     tx.commit().await?;
@@ -639,6 +697,7 @@ pub async fn get_source(
         .await?
         .ok_or(ApiError::NotFound)?;
     let versions = db::upstream_versions(&st.pool, st.tenant_id, id).await?;
+    let scans = mdm_db::scans::latest_of_source(&st.pool, st.tenant_id, id).await?;
     let hold = hold_of(&src);
     let versions: Vec<Value> = versions
         .into_iter()
@@ -653,6 +712,12 @@ pub async fn get_source(
             );
             let mut j = serde_json::to_value(&v).unwrap_or(Value::Null);
             j["ready_at"] = json!(v.ready_at.unwrap_or(ready));
+            // The newest result of each scanner (malware scan), when the version was scanned.
+            let mine: Vec<&mdm_db::scans::Scan> =
+                scans.iter().filter(|x| x.version == v.version).collect();
+            if !mine.is_empty() {
+                j["scans"] = json!(mine);
+            }
             j
         })
         .collect();
@@ -747,6 +812,25 @@ async fn approve_in(
                 "approving a version affects every group: not for a caller scoped to some groups",
         });
     }
+    // A version the malware scan rejected (`scan.mode` block) can only be approved by an Owner,
+    // with a reason (PLAN.md "Malware scan of staged packages before approval").
+    let detected = matches!(status, Status::Rejected)
+        && v.status_reason
+            .as_deref()
+            .is_some_and(|r| r.starts_with("malware:"));
+    if detected {
+        if !crate::rbac::grants("setting.edit_security") {
+            return Err(ApiError::Forbidden {
+                code: "forbidden",
+                message: "only an Owner can approve a version the malware scan detected",
+            });
+        }
+        if reason.is_none() {
+            return Err(ApiError::BadRequest(format!(
+                "the malware scan detected {ver}: give a reason to approve it anyway"
+            )));
+        }
+    }
     if matches!(status, Status::Quarantined | Status::NeedsReview)
         && !crate::rbac::grants("policy.publish")
     {
@@ -765,6 +849,7 @@ async fn approve_in(
             )))
         }
         Status::Approved => return Ok(()),
+        Status::Rejected if detected => {}
         _ => {
             return Err(ApiError::Conflict(format!(
                 "a {} version ({ver}) can't be approved",
@@ -802,6 +887,17 @@ async fn approve_in(
         json!({"version": ver, "from": v.status, "reason": reason, "sha256": v.sha256}),
     )
     .await?;
+    if detected {
+        audit::append(
+            &mut *tx,
+            st.tenant_id,
+            &audit_actor(),
+            "app_update.approved_despite_detection",
+            &format!("app_source:{id}"),
+            json!({"version": ver, "detection": v.status_reason, "reason": reason}),
+        )
+        .await?;
+    }
     Ok(())
 }
 
@@ -988,8 +1084,68 @@ pub async fn list_versions(
         offset: q.offset.unwrap_or(0).clamp(0, 1_000_000),
     };
     let (items, total) = db::catalog(&st.pool, st.tenant_id, &f).await?;
+    // The newest malware scan result per scanner of each version on the page.
+    let keys: Vec<(Uuid, String)> = items
+        .iter()
+        .map(|i| (i.source_id, i.version.clone()))
+        .collect();
+    let scans = mdm_db::scans::latest_for(&st.pool, st.tenant_id, &keys).await?;
+    let items: Vec<Value> = items
+        .into_iter()
+        .map(|i| {
+            let mut j = serde_json::to_value(&i).unwrap_or(Value::Null);
+            let mine: Vec<&mdm_db::scans::Scan> = scans
+                .iter()
+                .filter(|x| x.source_id == i.source_id && x.version == i.version)
+                .collect();
+            if !mine.is_empty() {
+                j["scans"] = json!(mine);
+            }
+            j
+        })
+        .collect();
     Ok(Json(
         json!({"items": items, "total": total, "limit": f.limit, "offset": f.offset}),
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct RescanRequest {
+    items: Vec<VersionRef>,
+}
+
+/// `POST /api/v1/app-updates/versions/rescan`: scan the selected versions' stored packages again
+/// with the current scanners and signatures (staging does it shortly; results show on the
+/// versions). Only converted versions are queued. PLAN.md "Malware scan of staged packages".
+pub async fn rescan(
+    State(st): State<AppState>,
+    Json(b): Json<RescanRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    if b.items.is_empty() || b.items.len() > 500 {
+        return Err(ApiError::BadRequest("items: 1 to 500 versions".into()));
+    }
+    let items: Vec<(Uuid, String)> = b
+        .items
+        .into_iter()
+        .map(|i| (i.source_id, i.version))
+        .collect();
+    let mut tx = st.pool.begin().await?;
+    let queued =
+        mdm_db::scans::request_rescan(&mut tx, st.tenant_id, &items, &audit_actor()).await?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &audit_actor(),
+        "app_update.rescan_requested",
+        "app_updates",
+        json!({"asked": items.len(), "queued": queued,
+               "versions": items.iter().take(50).map(|(s, v)| json!({"source_id": s, "version": v})).collect::<Vec<_>>()}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({"queued": queued, "skipped": items.len() as u64 - queued})),
     ))
 }
 
@@ -1920,6 +2076,20 @@ fn check_history_min(n: Option<i32>) -> ApiResult<()> {
         ));
     }
     Ok(())
+}
+
+/// `GET /api/v1/app-updates/sources/{id}/versions/{version}/scans`: every malware scan of a
+/// version, newest first (PLAN.md "Malware scan of staged packages before approval").
+pub async fn version_scans(
+    State(st): State<AppState>,
+    Path((id, ver)): Path<(Uuid, String)>,
+) -> ApiResult<Json<Vec<mdm_db::scans::Scan>>> {
+    db::source(&st.pool, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    Ok(Json(
+        mdm_db::scans::of_version(&st.pool, st.tenant_id, id, &ver).await?,
+    ))
 }
 
 #[cfg(test)]

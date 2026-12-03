@@ -179,4 +179,10 @@
     <string name="store_update_available">Update verfügbar</string>
     <!-- Material top app bar -->
     <string name="navigate_up">Zurück</string>
+    <string name="key_based_on">Basiert auf</string>
+    <string name="based_on_open">MyDM-Projektseite öffnen</string>
+    <string name="key_licence">Lizenz</string>
+    <string name="licence_value">LGPL 3.0 mit Namensnennungsbedingungen</string>
+    <string name="licence_title">Lizenz und Hinweise</string>
+    <string name="licence_close">Schließen</string>
 </resources>

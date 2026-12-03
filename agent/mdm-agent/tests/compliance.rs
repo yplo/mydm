@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Compliance profiles end to end (docs/contracts/v1.md §20): a profile published in a policy,
 //! tested by the agent in its sync round, results stored and shown by the admin API, a test on
 //! request, the profile checked at publish, and a device without results counted as "not

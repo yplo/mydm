@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! App control on Windows (PLAN.md, "Application allow and block lists (app control)"):
 //!
 //! - a **process watch** sees every program that starts (sysinfo, every [`TICK`]), identifies it
@@ -451,7 +452,7 @@ $out = foreach ($p in (Get-Content -LiteralPath $env:MYDM_PATHS)) {
 /// The work folder for files the agent hands to PowerShell and Windows' tools.
 fn work_dir() -> PathBuf {
     let base = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into());
-    PathBuf::from(base).join("MDM").join("app-control")
+    PathBuf::from(base).join("MyDM").join("app-control")
 }
 
 fn ps_infos(paths: &[String]) -> Vec<PsInfoPub> {

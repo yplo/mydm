@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // App control (PLAN.md, "Application allow and block lists (app control)"): allow and block lists
 // built from the apps devices reported, training and its suggested list, auto-approve rules,
 // linking entries to feed packages, publishing, the replay check, events, users' requests, and on

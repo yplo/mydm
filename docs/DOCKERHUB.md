@@ -33,7 +33,7 @@ cosign verify ghcr.io/yplo/mydm:26.12.2 \
 
 | Port | Protocol | Who connects | What it carries |
 | --- | --- | --- | --- |
-| 8080 | TCP (HTTP) | Admins' browsers, `mdmctl`, scripts | Web console and the admin API `/api/v1`; the status page while the server starts. Put a TLS reverse proxy in front outside a lab, and list it in `MDM_TRUSTED_PROXIES` |
+| 8080 | TCP (HTTP) | Admins' browsers, `mydmctl`, scripts | Web console and the admin API `/api/v1`; the status page while the server starts. Put a TLS reverse proxy in front outside a lab, and list it in `MDM_TRUSTED_PROXIES` |
 | 8081 | TCP (HTTP) | Devices, PXE clients, Windows Update | Enrollment scripts `/mdm/install.sh` and `install.ps1` (hash-checked), `/device/discovery`, agent and app downloads by SHA-256, network boot files `/boot/v1`, the built-in WSUS endpoint |
 | 8443 | TCP (HTTPS, client certificates) | Devices | The device API `/device/v1` over TLS pinned to your root CA: enrollment, sync, reports, recovery |
 | 8883 | TCP (MQTT over TLS) | Devices | Push nudges, so commands arrive in seconds; devices also poll, so this port is optional |

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Local console accounts with second factors (PLAN.md, "Console sign-in: local accounts and second
 //! factors"). Sign-in is two steps: username and password give a short-lived challenge
 //! (`mdmlch_…`, 5 minutes, 5 attempts); a second factor turns it into the same hashed 12-hour

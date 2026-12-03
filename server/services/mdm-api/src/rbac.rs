@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Role-based access control for admins (PLAN.md, "Role-based access control for admins").
 //!
 //! Every `/api/v1` route needs a permission (`area.action`); a request is allowed only when the
@@ -390,6 +391,17 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         "/api/v1/content/images" => "policy.edit",
         "/api/v1/content/images/{sha256}" => "policy.view",
         "/api/v1/apps" | "/api/v1/apps/{id}" | "/api/v1/apps/{id}/icon" => "app.view",
+        // Web app catalogue (docs/contracts/v1.md §28.7).
+        "/api/v1/web-apps"
+        | "/api/v1/web-apps/{id}"
+        | "/api/v1/web-apps/{id}/icon"
+        | "/api/v1/web-apps/{id}/manifest" => {
+            if get {
+                "app.view"
+            } else {
+                "app.upload"
+            }
+        }
         // The package browser: reading what staging stored; a refresh makes staging read the
         // repository again.
         "/api/v1/app-feeds/{id}/packages"
@@ -413,8 +425,10 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         "/api/v1/app-updates/sources/{id}/versions/{version}/approve"
         | "/api/v1/app-updates/sources/{id}/versions/{version}/reject"
         | "/api/v1/app-updates/run"
-        | "/api/v1/app-updates/versions/decide" => "app.update.approve",
+        | "/api/v1/app-updates/versions/decide"
+        | "/api/v1/app-updates/versions/rescan" => "app.update.approve",
         "/api/v1/app-updates/versions" => "app.view",
+        "/api/v1/app-updates/sources/{id}/versions/{version}/scans" => "app.view",
         "/api/v1/store-requests" => "app.view",
         "/api/v1/store-requests/{id}/approve" | "/api/v1/store-requests/{id}/deny" => {
             "app.feed.manage"

@@ -165,4 +165,10 @@
     <string name="store_update_available">업데이트 있음</string>
     <!-- Material top app bar -->
     <string name="navigate_up">뒤로</string>
+    <string name="key_based_on">기반</string>
+    <string name="based_on_open">MyDM 프로젝트 페이지 열기</string>
+    <string name="key_licence">라이선스</string>
+    <string name="licence_value">LGPL 3.0 및 저작자 표시 조항</string>
+    <string name="licence_title">라이선스 및 고지</string>
+    <string name="licence_close">닫기</string>
 </resources>

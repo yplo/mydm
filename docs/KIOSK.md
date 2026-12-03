@@ -332,11 +332,11 @@ and on the device in the tray's status window (Windows, Linux) or the MyDM app's
 
 ## From the command line
 
-`mdmctl` (see [The admin command line](ADMIN-CLI.md)) does the same:
+`mydmctl` (see [The admin command line](ADMIN-CLI.md)) does the same:
 
 ```sh
-mdmctl devices command <device> pause_kiosk --params '{"minutes": 30}'
-mdmctl devices command <device> pause_kiosk --params '{"minutes": 0}'      # end the pause
-mdmctl devices unlock-code <device> --action exit_kiosk --challenge 12345678
-mdmctl policies templates                                                  # lists the kiosk templates
+mydmctl devices command <device> pause_kiosk --params '{"minutes": 30}'
+mydmctl devices command <device> pause_kiosk --params '{"minutes": 0}'      # end the pause
+mydmctl devices unlock-code <device> --action exit_kiosk --challenge 12345678
+mydmctl policies templates                                                  # lists the kiosk templates
 ```

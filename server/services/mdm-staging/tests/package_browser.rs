@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Package browser end to end (PLAN.md, "Upstream updates", package browser and apt sources):
 //! an apt repository (the signed fixture from mdm-feeds, served locally) is added as a feed →
 //! staging reads its index → the console lists and suggests its packages → packages picked from

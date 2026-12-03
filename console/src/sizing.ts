@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Server sizing (PLAN.md, "Server sizing and feature recommendations"): what each optional feature
 // costs in memory, disk and network, and which to turn on or off so the server stays within its
 // memory target and fits its disk and links. Pure logic, used by the sizing panel on the Settings
@@ -69,6 +70,9 @@ export interface Feature {
   how: string;
   /** Higher stays on longer when memory is short. */
   priority: number;
+  /** Recommended on (and switched on by the server itself) when the content volume has less than
+   * this many GB free: pass-through downloads save disk instead of using it. */
+  autoBelowFreeGb?: number;
 }
 
 export const FEATURES: Feature[] = [
@@ -119,6 +123,23 @@ export const FEATURES: Feature[] = [
     switch: "service",
     how: t("MDM_STAGING=connected"),
     priority: 60,
+  },
+  {
+    id: "pass_through",
+    name: t("Pass-through downloads"),
+    what: t("Devices get feed packages, Windows updates and drivers streamed from the internet through the MDM instead of from copies kept on its disk. Saves disk space; installs then need the internet link and are as fast as it."),
+    availability: "planned",
+    defaultOn: false,
+    needs: "staging",
+    services: ["mdm-staging"],
+    inContainer: true,
+    memMb: 64,
+    diskGb: 0,
+    internetMbps: 20,
+    switch: "restart",
+    how: t("Planned: setting content.pass_through (turned on by itself below 50 GB free)"),
+    priority: 55,
+    autoBelowFreeGb: 50,
   },
   {
     id: "apt",
@@ -182,15 +203,15 @@ export const FEATURES: Feature[] = [
   {
     id: "clamav",
     name: t("Malware scanning (ClamAV)"),
-    what: t("Scans uploaded installers and downloaded packages. Its signature database alone needs 1 to 1.5 GB of memory."),
-    availability: "planned",
+    what: t("Scans the packages staging downloads before they can be approved. Its signature database alone needs 1 to 1.5 GB of memory."),
+    availability: "built",
     defaultOn: false,
     inContainer: false,
     memMb: 1280,
     diskGb: 1,
     internetMbps: 1,
     switch: "external",
-    how: t("Planned"),
+    how: t("The scan profile of deploy/compose.yml with MDM_CLAMD=tcp://clamav:3310, then Settings, Malware scan"),
     priority: 20,
   },
   {
@@ -267,6 +288,7 @@ export type IssueCode =
   | "lan_slow" // params: need, have
   | "disk_slow" // params: need, have
   | "disk_full" // params: need, free
+  | "disk_low_auto" // params: free, below
   | "memory_short"; // params: need, left
 
 export interface Issue {
@@ -426,6 +448,15 @@ export function plan(i: Inputs, on: Record<string, boolean>, r?: Resources | nul
     if (row.advice === "keep" && row.issues.some((x) => x.tone === "bad")) row.advice = "turn_off";
   }
 
+  // Features that save disk: recommended once free space drops below their threshold (the server
+  // turns them on by itself then, PLAN.md "Pass-through downloads").
+  if (free !== undefined) {
+    for (const row of rows) {
+      const below = row.feature.autoBelowFreeGb;
+      if (below !== undefined && free < below) row.issues.push({ code: "disk_low_auto", tone: "info", params: { free: Math.round(free), below } });
+    }
+  }
+
   // Features off: suggest those that fit in what's left, defaults first.
   let left = budget - kept;
   let leftContainer = containerBudget - keptContainer;
@@ -439,7 +470,8 @@ export function plan(i: Inputs, on: Record<string, boolean>, r?: Resources | nul
     } else if (blocked) {
       row.advice = "leave_off";
     } else {
-      row.advice = row.feature.defaultOn && row.feature.availability === "built" ? "turn_on" : "can_turn_on";
+      const lowDisk = row.issues.some((x) => x.code === "disk_low_auto");
+      row.advice = (row.feature.defaultOn || lowDisk) && row.feature.availability === "built" ? "turn_on" : "can_turn_on";
       if (row.advice === "turn_on") {
         left -= row.memMb;
         if (row.feature.inContainer) leftContainer -= row.memMb;

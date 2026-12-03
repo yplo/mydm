@@ -105,6 +105,9 @@ rust:
     POSTGRES_USER: mdm
     POSTGRES_PASSWORD: mdm
     POSTGRES_DB: mdm
+    # The service shares the job's pod on the Kubernetes runner and is reached over loopback,
+    # which the image otherwise trusts without a password (staging_role test checks passwords).
+    POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
     DATABASE_URL: postgres://mdm:mdm@postgres:5432/mdm
   script:
     - rustup component add rustfmt clippy

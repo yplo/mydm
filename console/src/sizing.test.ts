@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { describe, expect, it } from "vitest";
 import { defaultsOn, detectOn, effectiveTarget, FEATURES, MINIMUM_TARGET_MB, plan, type Inputs, type Resources } from "./sizing";
 
@@ -75,6 +76,16 @@ describe("server sizing", () => {
     // Unknown internet speed is a hint, not a problem.
     const q = plan(inputs(), defaultsOn(), lab());
     expect(row(q, "staging").issues).toEqual([{ code: "internet_unknown", tone: "info", params: { need: 2 } }]);
+  });
+
+  it("flags pass-through downloads once less than 50 GB are free", () => {
+    const low = plan(inputs({ internetMbps: 100 }), defaultsOn(), lab({ disk: { volume: "content", total_gb: 100, free_gb: 30, write_mbps: 400 } }));
+    expect(row(low, "pass_through").issues).toContainEqual({ code: "disk_low_auto", tone: "info", params: { free: 30, below: 50 } });
+    // Planned for now: offered, not pushed.
+    expect(row(low, "pass_through").advice).toBe("can_turn_on");
+    const roomy = plan(inputs({ internetMbps: 100 }), defaultsOn(), lab());
+    expect(row(roomy, "pass_through").issues.map((i) => i.code)).not.toContain("disk_low_auto");
+    expect(defaultsOn().pass_through).toBe(false);
   });
 
   it("admin overrides win over measured speeds", () => {

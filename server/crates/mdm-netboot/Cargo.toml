@@ -3,6 +3,7 @@ name = "mdm-netboot"
 description = "Network boot: TFTP for netboot.xyz loaders, ISO file access, iPXE scripts and installer answer files"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

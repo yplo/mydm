@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! `/api/v1/os-updates`: the Windows update catalog (PLAN.md, "One place for apps and updates";
 //! build plan phase 14). An admin imports a wsusscn2.cab from the content store; its updates are
 //! listed for approval (`/api/v1/update-approvals`, item_kind `os_update`), the automatic

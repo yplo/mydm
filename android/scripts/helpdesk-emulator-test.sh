@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Lab only: mdm.helpdesk@1 on the emulator (the status screen's Help card).
 # Wipes and boots the AVD headless, makes the agent device owner, publishes helpdesk details and an
 # mdm.agent_ui@1 support contact, enrolls, and checks that the setting is reported compliant, that the

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Built-in certificate authority (PLAN.md, "Built-in certificate authority").
 //!
 //! - **Root CA**: created and kept offline (`mdm-keytool ca-root-new`); it only signs intermediates.

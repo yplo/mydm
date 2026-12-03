@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Client core shared by the MyDM user apps (tray now; the company portal apps later): connects to
 //! the agent service's local socket and speaks `agent_local@1` (`mdm_core::local`), plus the
 //! plain-language text every front end shows (PLAN.md, "Optional settings view and app store",

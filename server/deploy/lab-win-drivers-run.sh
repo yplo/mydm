@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Lab only: a branch test server for driver updates (PLAN.md, "Driver updates from Windows Update"):
 # mdm-api, mdm-device and mdm-staging with their own database and ports, for
 # server/deploy/lab-win-drivers-test.py. Staging talks to the real Microsoft Update Catalog.

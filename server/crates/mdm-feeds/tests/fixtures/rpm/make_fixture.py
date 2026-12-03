@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 """Write the unsigned part of the rpm test repository (make_fixture.sh signs it).
 
 One package, hello-1.0-1.el9.x86_64.rpm: a lead, a signature header with an OpenPGP

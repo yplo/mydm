@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Lab only: an Ubuntu 24.04 desktop on a virtual screen (Xvfb) for trying and screenshotting mdm-tray on
 # Linux without a desktop VM. DESKTOP picks it: xfce (panel status tray), kde (Plasma), gnome (GNOME
 # Shell, with the AppIndicator extension installed but switched on only when asked; GNOME Shell needs

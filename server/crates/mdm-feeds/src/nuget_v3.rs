@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! NuGet v3 feeds (`index.json`): Azure Artifacts, GitHub Packages, BaGet, nuget.org.
 //! Versions from the registration resource, search from `SearchQueryService`.
 

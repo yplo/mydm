@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Ranking feed packages against an app found on devices (PLAN.md, "Installed apps linked to
 //! feed packages"). Installed names carry versions, architectures and editions ("7-Zip 24.08
 //! (x64)", "Mozilla Firefox (x64 en-US)"); package names don't, so both are reduced to words first.

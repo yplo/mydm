@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Build the Linux agent packages inside a rust:1-bookworm container (see build.sh), for every
 # architecture in ARCHES (default: x86_64 aarch64 i686), cross-compiled from an x86_64 host:
 #   dist/mydm-agent-<version>-<arch>            static (musl) binary
@@ -42,6 +43,9 @@ cd "$SRC/server"
 # MDM_AGENT_VERSION (lab builds) sets the package and agent version instead of Cargo.toml's.
 VERSION=${MDM_AGENT_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
 mkdir -p "$OUT"
+# Licence texts and NOTICE go into every package: NOTICE's GPL-3.0 section 7(b) terms ask for it
+# in every copy in object code form.
+LEGAL="LICENSE LICENSE.GPL-3.0 NOTICE"
 
 # The tray (StatusNotifierItem, pure Rust, no GTK) starts in every graphical session through XDG
 # autostart; on a server without a desktop nothing reads the autostart file.
@@ -110,6 +114,7 @@ D=$(mktemp -d)
 install -D -m 0755 "$BIN" "$D/usr/bin/mydm-agent"
 ln -s mydm-agent "$D/usr/bin/mdm-agent"
 install -D -m 0644 "$PAM" "$D/usr/lib/$MULTIARCH/security/pam_mydm.so"
+for f in $LEGAL; do install -D -m 0644 "$SRC/$f" "$D/usr/share/doc/mydm-agent/$f"; done
 mkdir -p "$D/DEBIAN"
 cat > "$D/DEBIAN/control" <<EOF
 Package: mydm-agent
@@ -150,6 +155,7 @@ D=$(mktemp -d)
 install -D -m 0755 "$TRAY" "$D/usr/bin/mydm-tray"
 install -D -m 0644 "$AUTOSTART" "$D/etc/xdg/autostart/mydm-tray.desktop"
 install -D -m 0644 "$APPENTRY" "$D/usr/share/applications/mydm-tray.desktop"
+for f in $LEGAL; do install -D -m 0644 "$SRC/$f" "$D/usr/share/doc/mydm-agent-desktop/$f"; done
 mkdir -p "$D/DEBIAN"
 # mdm-agent (<< $VERSION): up to 1 Dec 2026 the tray was in mdm-agent itself; mdm-agent-desktop:
 # this package's name up to 2 Dec 2026.
@@ -181,6 +187,7 @@ cp "$TRAY" "$R/SOURCES/mydm-tray"
 cp "$PAM" "$R/SOURCES/pam_mydm.so"
 cp "$AUTOSTART" "$R/SOURCES/mydm-tray.desktop"
 cp "$APPENTRY" "$R/SOURCES/mydm-tray-app.desktop"
+for f in $LEGAL; do cp "$SRC/$f" "$R/SOURCES/$f"; done
 # The mdm-agent link is made in %posttrans, not packaged: when mydm-agent replaces mdm-agent, rpm
 # runs the old package's %preun (which calls /usr/bin/mdm-agent) after this package's %post, and
 # that must still be the old binary taking out its own service.
@@ -189,7 +196,7 @@ Name: mydm-agent
 Version: $VERSION
 Release: 1
 Summary: MyDM device management agent
-License: LGPL-2.1-only
+License: LGPL-3.0-only
 Requires: systemd
 Provides: mdm-agent = %{version}-%{release}
 Obsoletes: mdm-agent < %{version}-%{release}
@@ -217,11 +224,21 @@ install -D -m 0755 %{_sourcedir}/mydm-tray %{buildroot}/usr/bin/mydm-tray
 install -D -m 0644 %{_sourcedir}/pam_mydm.so %{buildroot}$RPMLIB/security/pam_mydm.so
 install -D -m 0644 %{_sourcedir}/mydm-tray.desktop %{buildroot}/etc/xdg/autostart/mydm-tray.desktop
 install -D -m 0644 %{_sourcedir}/mydm-tray-app.desktop %{buildroot}/usr/share/applications/mydm-tray.desktop
+for f in $LEGAL; do
+  install -D -m 0644 %{_sourcedir}/\$f %{buildroot}/usr/share/licenses/mydm-agent/\$f
+  install -D -m 0644 %{_sourcedir}/\$f %{buildroot}/usr/share/licenses/mydm-agent-desktop/\$f
+done
 %files
 /usr/bin/mydm-agent
+%license /usr/share/licenses/mydm-agent/LICENSE
+%license /usr/share/licenses/mydm-agent/LICENSE.GPL-3.0
+%license /usr/share/licenses/mydm-agent/NOTICE
 $RPMLIB/security/pam_mydm.so
 %files desktop
 /usr/bin/mydm-tray
+%license /usr/share/licenses/mydm-agent-desktop/LICENSE
+%license /usr/share/licenses/mydm-agent-desktop/LICENSE.GPL-3.0
+%license /usr/share/licenses/mydm-agent-desktop/NOTICE
 %config(noreplace) /etc/xdg/autostart/mydm-tray.desktop
 /usr/share/applications/mydm-tray.desktop
 %post

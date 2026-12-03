@@ -1,4 +1,4 @@
-# meta-mydm: enroll once from a provisioning file (see /usr/sbin/mdm-provision).
+# meta-mydm: enroll once from a provisioning file (see /usr/sbin/mydm-provision).
 [Unit]
 Description=MyDM enrollment from a provisioning file
 Wants=network-online.target
@@ -7,7 +7,7 @@ After=network-online.target
 [Service]
 Type=simple
 EnvironmentFile=-/etc/mydm/agent.conf
-ExecStart=/usr/sbin/mdm-provision
+ExecStart=/usr/sbin/mydm-provision
 Restart=on-failure
 RestartSec=60
 

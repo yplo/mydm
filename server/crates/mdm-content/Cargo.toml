@@ -3,6 +3,7 @@ name = "mdm-content"
 description = "Content store: files by SHA-256 on disk (interim library until the mdm-content service)"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

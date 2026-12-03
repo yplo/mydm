@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Lab bootstrap of signing against a running mdm-api (README test lab; server/README.md "Setting up signing").
 # Creates an offline trust root in $LAB/root-1.json (lab only: a real root lives on offline media),
 # registers it, generates policy and command keys, signs key manifest v1 and activates the keys;

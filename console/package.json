@@ -1,6 +1,7 @@
 {
   "name": "mydm-console",
   "private": true,
+  "license": "LGPL-3.0-only",
   "version": "0.1.0",
   "type": "module",
   "scripts": {

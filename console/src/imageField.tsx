@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // The image fields of the branding settings (`x-editor: "image"` in desktop.branding@1 and
 // android.branding@1; PLAN.md, "Branding images"): pick a file, or create a corporate image here
 // (rolling hills with the organization's name, or a text logo). Either way the image is uploaded

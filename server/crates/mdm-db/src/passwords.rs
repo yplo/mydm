@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Argon2id password hashes with a scheme prefix (`a2id$<PHC string>`), so the parameters can be
 //! raised later and old hashes still verify. The same format as local console accounts
 //! (`mdm-api/src/accounts.rs`); here for device users (PLAN.md, "User sign-in on enrolled devices

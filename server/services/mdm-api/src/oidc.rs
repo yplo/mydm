@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! OIDC sign-in for the console (PLAN.md, "Role-based access control for admins": roles bound to
 //! identity-provider groups). Authorization code flow with PKCE, state and nonce; the ID token is
 //! checked against the provider's JWKS (RS256 or ES256), audience and issuer. The admin's groups map

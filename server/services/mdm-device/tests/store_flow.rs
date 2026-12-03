@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! The full-screen app store's server side (PLAN.md, "App lifecycle and internal app store":
 //! full-screen store, unapproved apps; `mdm_core::store`): devices list unapproved apps from the
 //! cached feed catalogues only where a policy allows it, only for their platform and never

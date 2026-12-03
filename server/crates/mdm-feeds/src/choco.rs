@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Chocolatey packages: read a `.nupkg`, and turn its `tools/chocolateyInstall.ps1` into one
 //! silent installer (PLAN.md, "Chocolatey stays invisible to devices and users").
 //!

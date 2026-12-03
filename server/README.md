@@ -62,6 +62,8 @@ DATABASE_URL=$MDM_DATABASE_URL cargo test --workspace
 | `MDM_PROXY_USER` / `MDM_PROXY_PASSWORD` | staging | Override `network.proxy_username`, and stand in for `network.proxy_password` (set on the Settings page, sealed under the KEK and, for staging, again to the feed-credential key in `staging_secrets`; setting it needs `MDM_FEED_SEAL_KEY` on `mdm-api`). Sent only to the default proxy |
 | `MDM_PROXY_CA` | staging | PEM file of extra trusted roots for a proxy that inspects TLS; certificate checks are never turned off |
 | `MDM_STAGING_TICK_SECS` | staging | How often `mdm-staging` looks for feeds due for a check (default 300; each feed has its own interval) |
+| `MDM_CLAMD` | staging | clamd address for the malware scan (`unix:/run/clamav/clamd.sock` or `tcp://host:3310`); locks the setting `scan.clamd` |
+| `MDM_VIRUSTOTAL_URL` | staging | VirusTotal's address (default `https://www.virustotal.com/`); a loopback `http://` mock in lab runs and tests |
 | `MDM_DRIVER_CATALOG_URL` | staging | Microsoft Update Catalog address for driver lookups (default `https://www.catalog.update.microsoft.com`); a loopback `http://` catalog in lab runs and tests |
 | `MDM_APP_UPDATES_TICK_SECS` | api | How often the app-update engine runs (quarantine, approval, rollout; default 300, `0` = off, e.g. on all but one `mdm-api` process) |
 | `MDM_KEK` | both | Key-encryption keys `kid:<base64url 32 bytes>`, newest first, comma-separated so the KEK rolls (old ones stay listed until everything is re-wrapped). Wraps online signing keys and device offline secrets. Without it, publishing, commands and offline unlock are off. Interim until `mdm-supervisor` unlocks the KEK from a TPM or passphrase |
@@ -77,7 +79,7 @@ Global settings (`src/settings.rs`, registry in `mdm-db/src/settings.rs`; PLAN.m
 **Admin, `/api/v1`** (bearer admin token): `GET|POST /device-groups`, `DELETE /device-groups/{id}` (archives the group: refused with 409 while devices that aren't retired are in it; revokes its enrollment tokens and group approvals, removes its assignments, app rollout rules, approval rules and setting overrides, frees its name; history stays),
 `GET|POST /enrollment-tokens`, `DELETE /enrollment-tokens/{id}`,
 `POST /enrollment/one-liners`, `GET /devices` (filters `platform`, `status`,
-`device_group_id`, cursor paging), `GET /devices/{id}`,
+`device_group_id`, `q`, `hide_retired`, `primary_user_id`, `unassigned`, cursor paging; `counts=true` adds `counts` for the whole filter), `GET /devices/{id}`,
 `GET /devices/{id}/inventory`, `GET /devices/{id}/apps`,
 `GET /devices/{id}/inventory/changes` (`section`, cursor paging).
 Device users (`src/end_users.rs`; PLAN.md "Device users"): `GET|POST /end-users` (`q`, `hide_disabled`, cursor paging),
@@ -89,7 +91,7 @@ Device users (`src/end_users.rs`; PLAN.md "Device users"): `GET|POST /end-users`
 report security tools but run no active product of that category; agents that don't report the
 section are never listed). Inventory reports skip sections the server doesn't know and name them in
 `ignored`.
-Policies: `GET|POST /policies`, `GET /policies/{id}`, `POST /policies/{id}/versions`
+Policies: `GET|POST /policies`, `GET /policies/{id}`, `DELETE /policies/{id}` (archives a policy no group has assigned: 409 naming the groups otherwise, refused for managed policies; versions stay readable, name freed; audited `policy.delete`), `POST /policies/{id}/versions`
 (validated against `schema/settings`, signed once), `GET /policies/{id}/versions/{v}`,
 `GET|PUT /device-groups/{id}/policies` (assign, unassign, roll back; signs the next
 group manifest). Devices: `GET|POST /devices/{id}/commands`, `GET /devices/{id}/reports`,
@@ -97,6 +99,8 @@ group manifest). Devices: `GET|POST /devices/{id}/commands`, `GET /devices/{id}/
 `POST /keys/{kid}/activate|retire|revoke`, `POST /key-manifests/trust-roots`,
 `GET /key-manifests/draft`, `GET|POST /key-manifests`.
 Content and apps: `GET|POST /content` (raw body; `X-Content-SHA256`, `X-Filename`), `GET /apps`, `POST /apps/android` (raw APK; returns a ready `android.applications@1` value), `POST /apps/desktop?scope=machine|package&remove_desktop_shortcuts=true|false` (raw MSI, EXE, .deb or .rpm; read by `mdm-pkginfo`: MSI install scope, EXE version resource and installer kind (NSIS, Inno Setup, WiX bundle) with its silent switches; returns `info` and a ready `desktop.applications@1` value, all users by default), `GET /apps/{id}`, `GET /agent-releases`, `POST /agent-releases/android?flavour=offline|gms`, `POST /enrollment/android-qr` (token + provisioning JSON + QR SVG; needs `MDM_PUBLIC_URL` and an agent release), `GET /setting-types` (every setting JSON Schema as written, for the console's forms), `GET /policy-templates` (ready-made policies from `schema/templates`, permission `setting.view`; the console creates and publishes a normal policy from one; `?summary=true` leaves out the settings and adds `setting_count`, `rule_count` and the compliance profile's `benchmark`), `GET /policy-templates/{id}` (one template as written). Publishing a policy version fills an empty `platforms` on each setting from its schema's `x-platforms` (types for every platform stay empty = all).
+Web apps (`src/web_apps.rs`, `src/web_app_icons.rs`; docs/contracts/v1.md §28): `GET|POST /web-apps` (`app.view` / `app.upload`; `q`, cursor paging; fields checked by `mdm_core::web_apps::validate`, plain `http://` only for hosts in the setting `web_apps.http_hosts`), `GET|PATCH|DELETE /web-apps/{id}` (`ETag` = the entry's version, `If-Match` on `PATCH` answers `412` when stale; `DELETE` archives and is refused with `409` naming the policies whose latest or assigned version uses it), `POST /web-apps/{id}/icon` (square PNG ≥ 512 px or SVG ≤ 1 MB without scripts, text, images or outside references; resvg makes 8 PNG sizes, 2 maskable and an `.ico` in the content store), `GET /web-apps/{id}/manifest` (W3C manifest). At publish `desktop.web_app@1` and `android.web_app@1` get every catalogue field from the entry named by `mdm.app_id` (the setting id must be that id); audited `web_app.create|update|icon|delete`.
+
 Administrative Templates (`src/admx.rs`, `mdm-admx`; docs/contracts/v1.md §16): `PUT /admx/{file}` (`admx`, `adml` by language tag; parsed and checked, one file per namespace, replaces the same file name; audited `admx.import`), `GET /admx`, `DELETE /admx/{file}`, `GET /admx/policies?q=&class=&category=&direct=&lang=&offset=&limit=` (`category` includes its subcategories; `direct=true` only the category itself), `GET /admx/policies/{id}` (texts, elements, labels, defaults), `GET /admx/categories` (parent and direct policy counts per class, for the console's folder tree), `POST /admx/resolve` (preview). At publish every `windows.admin_templates@1` policy gets `title` and `values` (its registry values) from the imported templates; an unknown policy or an out-of-range option refuses the publish. `windows.updates@1` approvals get `approved_at` at publish, kept from the policy's previous version for an update already approved there (`src/updates.rs`; deferral, §17). `server/deploy/admx-import.py` imports a PolicyDefinitions folder (default: the templates of the Windows PC it runs on) through the same endpoint.
 Access: `GET /me` (role, permissions and `preferences`: the person's console language), `PUT /me/preferences` (`{"locale": "de" | "system" | null}`, any role, audited as `preferences.update`), `GET|POST /api-tokens`, `DELETE /api-tokens/{id}` (role, optional `device_group_ids` scope, `ttl_days`; secret shown once), `GET /audit` (newest entries and whether the hash chain verifies). Every route needs a permission (`src/rbac.rs`); bootstrap tokens act as Owner.
 
@@ -300,7 +304,7 @@ install scripts, CRLs, network boot, WSUS, `/healthz`) answer as before, under p
 (settings `protection.*`). Going over the sign-in, enrollment or probe limit bans the address for
 15 minutes, doubling with each repeat up to a day; `GET /api/v1/blocked-addresses` lists bans,
 `DELETE /api/v1/blocked-addresses/{address}` lifts one (Settings page: **Banned clients**;
-`mdmctl bans`). Each ban logs `MDM-BAN client=… reason=… strikes=… until=…`; `deploy/fail2ban/`
+`mydmctl bans`). Each ban logs `MDM-BAN client=… reason=… strikes=… until=…`; `deploy/fail2ban/`
 has a filter and an example jail for a host fail2ban.
 
 A request carrying a proxy header (`X-Forwarded-For`, `Forwarded`, `X-Real-IP` and similar) from
@@ -308,8 +312,8 @@ an address that isn't a trusted proxy gets the same quiet answer and counts as p
 reverse proxy or load balancer in front of the server in `MDM_TRUSTED_PROXIES`.
 
 Testing the API by hand. Any admin credential works as a bearer token: a bootstrap token from
-`MDM_ADMIN_TOKENS`, an API token made on the console's Access page, or `mdmctl login` (which keeps
-it for you; `mdmctl api GET devices` calls any endpoint):
+`MDM_ADMIN_TOKENS`, an API token made on the console's Access page, or `mydmctl login` (which keeps
+it for you; `mydmctl api GET devices` calls any endpoint):
 
 ```sh
 curl -sS -H "Authorization: Bearer $MDM_TOKEN" http://127.0.0.1:8080/api/v1/me

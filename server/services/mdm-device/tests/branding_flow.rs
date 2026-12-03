@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Branding images (PLAN.md, "Branding images"): policy authors upload images (and only images)
 //! for desktop.branding@1 / android.branding@1, the console reads them back, a policy may only
 //! reference images the content store holds, and devices download them like any content.

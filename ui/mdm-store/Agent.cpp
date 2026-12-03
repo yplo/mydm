@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Client of the agent's local pipe (agent_local@1, mdm_core::local): one JSON object per line each
 // way. Only the store's requests are sent: store_list, store_icon, install_app, store_catalog and
 // store_request. The pipe server must run in session 0 (the agent service), as mdm-ui-core checks
@@ -120,8 +121,8 @@ namespace MyDMStore
         wchar_t exe[MAX_PATH];
         DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
         std::wstring dir(exe, n);
-        // <agent dir>\store\MyDM.Store.exe -> <agent dir>\mydm-tray.exe (mdm-tray.exe in installs from
-        // before 3 Dec 2026 and in lab runs, which copy cargo's name).
+        // <agent dir>\store\MyDM.Store.exe -> <agent dir>\mydm-tray.exe (mdm-tray.exe in installs
+        // from before the rename of 2 Dec 2026; AGENTS.md "Names on devices").
         for (int i = 0; i < 2; i++)
             dir = dir.substr(0, dir.find_last_of(L'\\'));
         std::wstring tray = dir + L"\\mydm-tray.exe";

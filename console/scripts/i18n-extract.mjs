@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Collects every translatable string from the console's sources: the first literal argument of t() and
 // tj(), and both literal arguments of tn(n, one, other). Used by i18n.test.ts (every key must be in
 // every catalog) and, with --write, to add missing keys to src/locales/*.json as "" for a translator and

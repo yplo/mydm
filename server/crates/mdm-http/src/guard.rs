@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Quiet answers for unrecognised traffic, per-address rate limits and fail2ban-style bans
 //! (PLAN.md, "Quiet answers to unrecognised traffic").
 //!

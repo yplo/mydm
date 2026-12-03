@@ -47,7 +47,7 @@ Each name links to its description below. Everything listed is built and on `mai
 | Guide | What it covers |
 | --- | --- |
 | [The web admin console](docs/WEB-ADMIN.md) | Signing in (single sign-on, local accounts with TOTP or security keys), every console page: devices, policies, groups, apps, enrollment, keys, access, audit |
-| [The admin command line](docs/ADMIN-CLI.md) | `mdmctl`: sign in, manage devices, groups, policies and templates, enrollment, apps, updates, network boot, users and settings from a terminal or script |
+| [The admin command line](docs/ADMIN-CLI.md) | `mydmctl`: sign in, manage devices, groups, policies and templates, enrollment, apps, updates, network boot, users and settings from a terminal or script |
 | [Enrolling Android devices](docs/ANDROID-ENROLLMENT.md) | QR code on a factory-reset phone, adb for the lab, what happens after enrollment, troubleshooting |
 | [Managing Android devices](docs/ANDROID-MANAGEMENT.md) | Policies, groups and rollback, apps, kiosk, remote actions, offline unlock codes, compliance and inventory |
 | [Windows and Linux devices](docs/WINDOWS-LINUX.md) | One-line install and enrollment, the tray, the settings the desktop agent applies, temporary admin rights, the vault and BitLocker keys |
@@ -206,12 +206,14 @@ Every setting a policy can carry, and where the agents carry it out. Taken from 
 | `desktop.applications@1` application | ✓ | ✓ | ✓ | ✓ | ✓ | — | ◐ | — | MSI and silent EXE on Windows; .deb with apt, .rpm with dnf, yum or zypper. Yocto: only images with dpkg or rpm (not ipk). Alpine uses `linux.apk_package@1` |
 | `desktop.store_app@1` app store app | ✓ | ✓ | ✓ | ✓ | ✓ | — | ◐ | — | Same packages as above, installed when a user asks. Store window: WinUI 3 on Windows 10 1809 and later, the tray's web store elsewhere |
 | `desktop.app_upgrade@1` upgrade where installed | ✓ | ✓ | ✓ | ✓ | ✓ | — | ◐ | — | Same packages as above; never installs fresh |
+| `desktop.web_app@1` web app | ✓ | — | ◐ | ◐ | ◐ | ◐ | ◐ | — | A web site as an app: Start menu shortcut and Installed apps entry on Windows, `.desktop` file and icons on Linux; needs Edge, Chrome or Chromium (Firefox opens a normal window). Required apps only so far; available ones aren't in the store yet |
 | `linux.apk_package@1` Alpine package | — | — | — | — | — | ✓ | — | — | `apk add` of a package from an Alpine feed |
 | `desktop.app_control@1` allow and block lists | ✓ | — | ✓ | ✓ | ◐ | ◐ | ◐ | — | Windows: App Control for Business (several policies need 10 1903), or AppLocker (Enterprise, Education, Server and every Windows 11 edition). Linux: fanotify everywhere; package pins only with apt or dnf |
 | `windows.remove_apps@1` remove apps | ✓ | — | — | — | — | — | — | — | Store apps and desktop programs |
 | `windows.pinned_apps@1` taskbar pins | ✓ | — | — | — | — | — | — | — | |
 | `android.applications@1` managed app (APK) | — | — | — | — | — | — | — | ◐ | Silent installs need device owner |
 | `android.play_app@1` app from Google Play | — | — | — | — | — | — | — | ◐ | Needs device owner |
+| `android.web_app@1` web app | — | — | — | — | — | — | — | — | Not built yet in the Android agent (reported `unsupported`) |
 | `android.app_control@1` allow and block lists | — | — | — | — | — | — | — | ✓ | Suspends, hides or removes apps |
 | **Updates** | | | | | | | | | |
 | `windows.updates@1` Windows updates | ✓ | ✓ | — | — | — | — | — | — | Offline scan against wsusscn2.cab, approved updates installed through Windows Update |
@@ -261,6 +263,8 @@ Required applications on Windows and Linux (MSI, silent EXE, .deb, .rpm) from th
 #### Upstream app updates
 
 Upstream app updates from Chocolatey, NuGet, winget, apt and yum/dnf repositories and F-Droid with a quarantine delay, manual or automatic approval (also from past approvals) and staged rollout per group, which can be paused, resumed or rolled back; apps found installed on PCs are linked to feed packages; an "Apps & updates" page lists every version with filters; feeds can go through a proxy.
+
+Optional malware scan of every converted package before approval, with ClamAV (a clamd you run, e.g. the `scan` compose profile) and/or VirusTotal (private feeds only ever send a file's hash): **Warn** turns a detection into a review note, **Block** rejects the version; failed or missing scans never count as clean, and only an Owner can approve a detected version ([guide](docs/APP-STORE.md#malware-scan-of-new-versions)).
 
 #### Package browser
 
@@ -350,7 +354,7 @@ Compliance profiles on Windows and Linux (audit or enforce) with baselines mappe
 
 #### Admin command line
 
-`mdmctl` for Windows, Linux and macOS over the same public API as the console: sign in with a console account or API token, devices and remote actions, groups, policies and templates, enrollment one-liners and QR codes, apps, Windows updates, network boot, device users, settings and audit, as tables or JSON. Guide: [docs/ADMIN-CLI.md](docs/ADMIN-CLI.md).
+`mydmctl` for Windows, Linux and macOS over the same public API as the console: sign in with a console account or API token, devices and remote actions, groups, policies and templates, enrollment one-liners and QR codes, apps, Windows updates, network boot, device users, settings and audit, as tables or JSON. Guide: [docs/ADMIN-CLI.md](docs/ADMIN-CLI.md).
 
 #### Web console
 
@@ -396,7 +400,7 @@ cosign verify ghcr.io/yplo/mydm:26.12.2 \
 
 | Port | Protocol | Who connects | What it carries |
 | --- | --- | --- | --- |
-| 8080 | TCP (HTTP) | Admins' browsers, `mdmctl`, scripts | Web console and the admin API `/api/v1`; the status page while the server starts. Put a TLS reverse proxy in front outside a lab, and list it in `MDM_TRUSTED_PROXIES` |
+| 8080 | TCP (HTTP) | Admins' browsers, `mydmctl`, scripts | Web console and the admin API `/api/v1`; the status page while the server starts. Put a TLS reverse proxy in front outside a lab, and list it in `MDM_TRUSTED_PROXIES` |
 | 8081 | TCP (HTTP) | Devices, PXE clients, Windows Update | Enrollment scripts `/mdm/install.sh` and `install.ps1` (hash-checked), `/device/discovery`, agent and app downloads by SHA-256, network boot files `/boot/v1`, the built-in WSUS endpoint |
 | 8443 | TCP (HTTPS, client certificates) | Devices | The device API `/device/v1` over TLS pinned to your root CA: enrollment, sync, reports, recovery |
 | 8883 | TCP (MQTT over TLS) | Devices | Push nudges, so commands arrive in seconds; devices also poll, so this port is optional |
@@ -525,5 +529,6 @@ First release: **26.12.2** (2 Dec 2026), on the [GitHub releases page](https://g
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Components, trust boundaries, flows, resolved and open decisions |
 | [`TODO.md`](TODO.md) | All outstanding work |
 | [`AGENTS.md`](AGENTS.md) | Rules and conventions for the AI agents that build MyDM |
-| [`LICENSE`](LICENSE) | Licence: GNU LGPL 2.1 only |
-| [`NOTICE`](NOTICE) | Copyright, the attribution copies must keep, third-party material |
+| [`LICENSE`](LICENSE) | Licence: GNU LGPL version 3 only |
+| [`LICENSE.GPL-3.0`](LICENSE.GPL-3.0) | The GNU GPL version 3, which the LGPL version 3 builds on |
+| [`NOTICE`](NOTICE) | Copyright, the additional attribution terms (GPL v3 section 7(b)) every copy must keep, third-party material |

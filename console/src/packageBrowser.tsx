@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Package browser: what the feeds offer (Chocolatey, NuGet, winget, apt and F-Droid repositories),
 // Google Play apps added by package name and the Windows Update products of the imported catalog;
 // pick packages, from several feeds, and track them as apps (PLAN.md, "Upstream updates", package

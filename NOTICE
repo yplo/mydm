@@ -4,30 +4,46 @@ https://github.com/yplo/mydm
 Copyright (C) 2026 MyDM contributors <https://github.com/yplo/mydm>
 
 MyDM is free software: you can redistribute it and/or modify it under the terms of the
-GNU Lesser General Public License, version 2.1 only (SPDX: LGPL-2.1-only), as published by
-the Free Software Foundation. See the file LICENSE for the full text. It is distributed
-WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
-PARTICULAR PURPOSE.
+GNU Lesser General Public License, version 3 only (SPDX: LGPL-3.0-only), as published by
+the Free Software Foundation, together with the additional terms below. The LGPL version 3
+incorporates the terms of the GNU General Public License version 3: the file LICENSE holds
+the LGPL and LICENSE.GPL-3.0 the GPL. MyDM is distributed WITHOUT ANY WARRANTY; without even
+the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 
-Copyright notices and attribution
----------------------------------
+Until 3 December 2026 MyDM was published under the LGPL version 2.1 only. Copies obtained
+under that licence keep it; everything published from that date on is under the LGPL
+version 3 with the terms below.
 
-Every MyDM source file starts with a header of this form, in the file's comment style:
+Additional terms under section 7 of the GNU GPL version 3
+---------------------------------------------------------
 
-    SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-    SPDX-License-Identifier: LGPL-2.1-only
+As permitted by section 7(b) of the GNU General Public License version 3 (which the GNU
+Lesser General Public License version 3 incorporates), the following additional terms apply
+to MyDM and to every work based on it. They require the preservation of reasonable legal
+notices and author attributions:
 
-The copyright notice itself names the project and its repository. The LGPL requires every
-copy, modified or not, to carry an appropriate copyright notice and to keep intact the notices
-that refer to the License (sections 1 and 2), and copyright law in many countries forbids
-removing copyright management information. Copies and derivative works must therefore keep
-these headers, this NOTICE file and the LICENSE file. Modified files must in addition carry
-prominent notices stating that they were changed and the date of the change (section 2(b)
-of the LGPL), added beside the existing header, never in place of it.
+1. The copyright and licence notice at the top of each source file, in the form
 
-The project also asks (as a request, not as a further restriction of the LGPL) that products
-and services built on MyDM say so in their documentation or "About" information, with a link
-to https://github.com/yplo/mydm.
+       SPDX-FileCopyrightText: <year> MyDM contributors <https://github.com/yplo/mydm>
+       SPDX-License-Identifier: LGPL-3.0-only
+       Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+
+   must be kept intact in every copy of that file, modified or not. A modified file may add
+   its own notices beside them, but must not remove or alter these lines.
+
+2. This NOTICE file, with the attribution "MyDM (My Device Management),
+   https://github.com/yplo/mydm", must be kept in every copy of the source code and must be
+   distributed with every copy in object code form (for example installers, packages and
+   container images).
+
+3. Where a work based on MyDM displays Appropriate Legal Notices (as defined in section 0 of
+   the GNU GPL version 3), for example in an "About", "Legal" or licence screen, those
+   notices must include the attribution "Based on MyDM, https://github.com/yplo/mydm".
+
+These terms do not restrict any other right the licence grants. Modified versions must in
+addition carry prominent notices stating that they were changed and the relevant date
+(section 5(a) of the GNU GPL version 3), added beside the existing notices, never in place
+of them.
 
 Third-party material
 --------------------
@@ -37,5 +53,5 @@ example the Material Symbols icons (android/app/NOTICE-material-symbols.txt, Apa
 the empty Start layout from Win11Debloat (agent/mdm-agent/assets/, MIT), the publishers'
 signing keys in schema/feeds/keys/, Microsoft's root certificates in schema/drivers/roots/
 and the test fixtures copied from upstream sources under server/crates/*/tests/fixtures/.
-Libraries MyDM depends on are covered by their own licences, listed by their package
-managers (Cargo, npm, Gradle).
+These terms do not apply to them. Libraries MyDM depends on are covered by their own
+licences, listed by their package managers (Cargo, npm, Gradle).

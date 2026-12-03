@@ -3,6 +3,7 @@ name = "mdm-credprov"
 description = "MyDM Ask IT tile: a credential provider for the Windows administrator prompt (desktop.temporary_admin@1 uac_tile)"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 workspace = "../../server"
 

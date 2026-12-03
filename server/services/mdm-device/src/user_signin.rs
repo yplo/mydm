@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Device users signing in on enrolled devices: `POST /device/v1/user-signin` and
 //! `POST /device/v1/user-password` (PLAN.md, "User sign-in on enrolled devices and kiosk
 //! hardening"; docs/contracts/v1.md §22, proposed; types in `mdm_core::user_signin`).

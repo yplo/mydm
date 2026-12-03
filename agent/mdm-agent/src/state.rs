@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! What the agent keeps between runs (PLAN.md, "Agent core": local state). One JSON file, written
 //! atomically and readable only by the service account. Interim: the device key and secrets sit in
 //! files protected by permissions; phase 5 moves the key into the TPM where present.
@@ -14,17 +15,74 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-/// Where state lives: `MDM_AGENT_DIR`, else `%ProgramData%\MDM` or `/var/lib/mdm`.
+/// Where state lives: `MDM_AGENT_DIR`, else the machine's own folder ([`machine_dir`]).
 pub fn default_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("MDM_AGENT_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(d);
     }
+    machine_dir()
+}
+
+/// The machine's state folder and the name it had up to 2 Dec 2026 (AGENTS.md "Names on
+/// devices"): `%ProgramData%\MyDM` (was `%ProgramData%\MDM`) or `/var/lib/mydm` (was
+/// `/var/lib/mdm`). The service moves the old one over at start and leaves a link under the old
+/// name (`crate::names::migrate_dirs`).
+pub fn machine_dirs() -> (PathBuf, PathBuf) {
     if cfg!(windows) {
-        let base = std::env::var_os("ProgramData").unwrap_or_else(|| "C:\\ProgramData".into());
-        PathBuf::from(base).join("MDM")
+        let base = PathBuf::from(
+            std::env::var_os("ProgramData").unwrap_or_else(|| "C:\\ProgramData".into()),
+        );
+        (base.join("MyDM"), base.join("MDM"))
     } else {
-        PathBuf::from("/var/lib/mdm")
+        (
+            PathBuf::from("/var/lib/mydm"),
+            PathBuf::from("/var/lib/mdm"),
+        )
     }
+}
+
+/// The log folder (Linux) and its old name: `/var/log/mydm` (was `/var/log/mdm`). On Windows the
+/// logs sit in the state folder.
+pub fn machine_log_dirs() -> (PathBuf, PathBuf) {
+    if cfg!(windows) {
+        machine_dirs()
+    } else {
+        (
+            PathBuf::from("/var/log/mydm"),
+            PathBuf::from("/var/log/mdm"),
+        )
+    }
+}
+
+/// The machine's state folder in use: the new name, or the old one while that is still a real
+/// folder holding the enrollment (not moved yet, e.g. because a file in it was open).
+pub fn machine_dir() -> PathBuf {
+    let (new, old) = machine_dirs();
+    pick_dir(new, old)
+}
+
+/// The log folder (Linux `/var/log/mydm`; the service moves the old one's files in).
+pub fn log_dir() -> PathBuf {
+    machine_log_dirs().0
+}
+
+/// `old` while it is a real folder with the enrollment (`state.json`) and `new` has none;
+/// otherwise `new`. Other files in `new` (a log the install script wrote, a plugin's work
+/// folder) don't count.
+pub fn pick_dir(new: PathBuf, old: PathBuf) -> PathBuf {
+    if is_real_dir(&old) && old.join(STATE_FILE).exists() && !new.join(STATE_FILE).exists() {
+        old
+    } else {
+        new
+    }
+}
+
+/// The enrollment file in the state folder.
+pub const STATE_FILE: &str = "state.json";
+
+/// A folder that is not a link (a symbolic link or, on Windows, a junction).
+pub fn is_real_dir(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -157,7 +215,7 @@ impl Store {
         Store { dir: dir.into() }
     }
     pub fn state_path(&self) -> PathBuf {
-        self.dir.join("state.json")
+        self.dir.join(STATE_FILE)
     }
     pub fn key_path(&self) -> PathBuf {
         self.dir.join("device-key.pem")
@@ -274,7 +332,7 @@ fn restrict_dir(dir: &Path) {
     let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
 }
 
-/// `%ProgramData%\MDM` gets its ACL from the MSI (SYSTEM and Administrators only); nothing to do
-/// here, and a developer run under a user account keeps the inherited ACL.
+/// `%ProgramData%\MyDM` keeps the ACL it inherits; nothing to do here, and a developer run under
+/// a user account keeps the inherited ACL.
 #[cfg(not(unix))]
 fn restrict_dir(_dir: &Path) {}

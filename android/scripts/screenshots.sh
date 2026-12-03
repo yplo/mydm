@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Lab: the Android agent's screenshots for docs/images, on the running emulator (never a real
 # phone: always -s $SERIAL). Status, app store and admin unlock in light and dark, as a phone
 # (portrait and landscape) and as a tablet (the emulator's display resized to 1600x2560 at 320 dpi,

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Agent and server updates from the console (PLAN.md, "Agent and server updates from the
 //! console"): the publisher's agent index and its packages (downloaded only when first needed),
 //! per-group rollout rules, Update now targets, halted releases and server update requests.

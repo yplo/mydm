@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # Lab only: app control on Android (android.app_control@1; PLAN.md "Application allow and block
 # lists (app control)") on a wiped emulator against the branch test server of
 # server/deploy/lab-appctl-run.sh.

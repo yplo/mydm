@@ -165,4 +165,10 @@
     <string name="store_update_available">Pembaruan tersedia</string>
     <!-- Material top app bar -->
     <string name="navigate_up">Kembali</string>
+    <string name="key_based_on">Berbasis</string>
+    <string name="based_on_open">Buka halaman proyek MyDM</string>
+    <string name="key_licence">Lisensi</string>
+    <string name="licence_value">LGPL 3.0 dengan ketentuan atribusi</string>
+    <string name="licence_title">Lisensi dan pemberitahuan</string>
+    <string name="licence_close">Tutup</string>
 </resources>

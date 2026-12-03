@@ -1,13 +1,14 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 SUMMARY = "MyDM device management agent"
 DESCRIPTION = "Enrolls the device with a MyDM server, applies signed policies, runs signed \
 commands and reports inventory. The same static (musl) binary the MDM ships for every Linux \
 distribution, with a service for systemd or SysV init and enrollment from a provisioning file."
 HOMEPAGE = "https://github.com/yplo/mydm"
 SECTION = "admin"
-LICENSE = "LGPL-2.1-only"
-LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/LGPL-2.1-only;md5=1a6d268fd218675ffea8be556788b780"
+LICENSE = "LGPL-3.0-only"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/LGPL-3.0-only;md5=bfccfe952269fff2b407dd11f2f3083b"
 
 # ---- Which agent goes into the image (yocto/README.md) ----
 # The static binary from `sh agent/packaging/build.sh linux` (agent/dist/mydm-agent-<version>-<arch>; mdm-agent-<version>-<arch> before 2 Dec 2026, set
@@ -23,8 +24,8 @@ MDM_AGENT_URI ??= "file://${MDM_AGENT_FILE}"
 
 # ---- Device settings ----
 # The agent's state (enrollment, device key, held policy). On a read-only root file system
-# this must be a persistent, writable partition, e.g. "/data/mdm".
-MDM_STATE_DIR ??= "${localstatedir}/lib/mdm"
+# this must be a persistent, writable partition, e.g. "/data/mydm".
+MDM_STATE_DIR ??= "${localstatedir}/lib/mydm"
 # Optional enrollment baked into the image, in the separate package ${PN}-enroll. The token is
 # a secret: it ends up in the build's logs, sstate and package feeds. Prefer a token per batch
 # with a short expiry, or put mydm-enroll.conf on the boot partition at the factory instead.
@@ -35,10 +36,10 @@ MDM_ENROLL_TOKEN ??= ""
 PV = "${MDM_AGENT_VERSION}"
 FILESEXTRAPATHS:prepend = "${MDM_AGENT_DIST}:"
 SRC_URI = "${MDM_AGENT_URI} \
-           file://mdm-provision \
+           file://mydm-provision \
            file://mydm-agent.init \
            file://mydm-agent.service \
-           file://mdm-provision.service \
+           file://mydm-provision.service \
            file://agent.conf \
 "
 SRC_URI[sha256sum] = "${MDM_AGENT_SHA256}"
@@ -53,7 +54,7 @@ inherit update-rc.d systemd
 
 INITSCRIPT_NAME = "mydm-agent"
 INITSCRIPT_PARAMS = "defaults 95 05"
-SYSTEMD_SERVICE:${PN} = "mydm-agent.service mdm-provision.service"
+SYSTEMD_SERVICE:${PN} = "mydm-agent.service mydm-provision.service"
 
 do_configure[noexec] = "1"
 do_compile[noexec] = "1"
@@ -68,14 +69,14 @@ do_install() {
     install -D -m 0755 "$bin" ${D}${bindir}/mydm-agent
     # The name up to 2 Dec 2026, for scripts and habits (AGENTS.md "Names on devices").
     ln -s mydm-agent ${D}${bindir}/mdm-agent
-    install -D -m 0755 ${MDM_UNPACK}/mdm-provision ${D}${sbindir}/mdm-provision
+    install -D -m 0755 ${MDM_UNPACK}/mydm-provision ${D}${sbindir}/mydm-provision
     install -d -m 0755 ${D}${sysconfdir}/mydm
     sed -e 's#@STATE_DIR@#${MDM_STATE_DIR}#' ${MDM_UNPACK}/agent.conf > ${D}${sysconfdir}/mydm/agent.conf
     chmod 0644 ${D}${sysconfdir}/mydm/agent.conf
 
     # The marker that tells the agent it is part of the image: no self-update (the image's OTA
     # updates it), no self-removal on unenroll, and the `image` inventory section.
-    install -d -m 0755 ${D}${nonarch_libdir}/mdm
+    install -d -m 0755 ${D}${nonarch_libdir}/mydm
     {
         echo "# Written by meta-mydm (mydm-agent recipe); read by mydm-agent."
         echo "build_system=yocto"
@@ -83,20 +84,26 @@ do_install() {
         echo "distro_id=${DISTRO}"
         echo "layer=meta-mydm ${LAYERVERSION_mydm}"
         echo "state_dir=${MDM_STATE_DIR}"
-    } > ${D}${nonarch_libdir}/mdm/built-in
+    } > ${D}${nonarch_libdir}/mydm/built-in
 
-    # `mydm-agent status` and the other commands use /var/lib/mdm unless told otherwise:
-    # point it at the state directory when that is somewhere else.
-    if [ "${MDM_STATE_DIR}" != "${localstatedir}/lib/mdm" ]; then
-        install -d ${D}${localstatedir}/lib
-        ln -s ${MDM_STATE_DIR} ${D}${localstatedir}/lib/mdm
-    else
+    # `mydm-agent status` and the other commands use /var/lib/mydm unless told otherwise: point
+    # it at the state directory when that is somewhere else. /var/lib/mdm (the name up to 2 Dec
+    # 2026) is a link too, or the real folder when an image keeps MDM_STATE_DIR there.
+    if [ "${MDM_STATE_DIR}" = "${localstatedir}/lib/mydm" ]; then
+        install -d -m 0700 ${D}${localstatedir}/lib/mydm
+        ln -s mydm ${D}${localstatedir}/lib/mdm
+    elif [ "${MDM_STATE_DIR}" = "${localstatedir}/lib/mdm" ]; then
         install -d -m 0700 ${D}${localstatedir}/lib/mdm
+        ln -s mdm ${D}${localstatedir}/lib/mydm
+    else
+        install -d ${D}${localstatedir}/lib
+        ln -s ${MDM_STATE_DIR} ${D}${localstatedir}/lib/mydm
+        ln -s ${MDM_STATE_DIR} ${D}${localstatedir}/lib/mdm
     fi
 
     if ${@bb.utils.contains('DISTRO_FEATURES', 'systemd', 'true', 'false', d)}; then
         install -D -m 0644 ${MDM_UNPACK}/mydm-agent.service ${D}${systemd_system_unitdir}/mydm-agent.service
-        install -D -m 0644 ${MDM_UNPACK}/mdm-provision.service ${D}${systemd_system_unitdir}/mdm-provision.service
+        install -D -m 0644 ${MDM_UNPACK}/mydm-provision.service ${D}${systemd_system_unitdir}/mydm-provision.service
     fi
     if ${@bb.utils.contains('DISTRO_FEATURES', 'sysvinit', 'true', 'false', d)}; then
         install -D -m 0755 ${MDM_UNPACK}/mydm-agent.init ${D}${sysconfdir}/init.d/mydm-agent
@@ -126,7 +133,7 @@ FILES:${PN}-enroll = "${sysconfdir}/mydm/enroll.conf"
 ALLOW_EMPTY:${PN}-enroll = "1"
 RDEPENDS:${PN}-enroll = "${PN}"
 
-FILES:${PN} += "${nonarch_libdir}/mdm ${localstatedir}/lib/mdm ${systemd_system_unitdir}"
+FILES:${PN} += "${nonarch_libdir}/mydm ${localstatedir}/lib/mydm ${localstatedir}/lib/mdm ${systemd_system_unitdir}"
 CONFFILES:${PN} = "${sysconfdir}/mydm/agent.conf"
 RRECOMMENDS:${PN} = "os-release"
 

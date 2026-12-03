@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
-//! Offline key tool, run as `mdmctl keytool <command>` (the `mdm-keytool` binary is a
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! Offline key tool, run as `mydmctl keytool <command>` (the `mdm-keytool` binary is a
 //! compatibility alias for scripts). Offline trust-root tool (PLAN.md, "Key inventory and rotation";
 //! docs/contracts/v1.md §4).
 //!
@@ -52,14 +53,14 @@ fn need(args: &[String], name: &str) -> Result<String> {
     arg(args, name).with_context(|| format!("missing {name}"))
 }
 
-pub const USAGE: &str = "usage: mdmctl keytool root-new --version N --out FILE | manifest-show --in DRAFT | manifest-sign --key ROOT --in DRAFT --out FILE
-       mdmctl keytool release-key-new --version N --out FILE | release-sign --key RELEASE --tenant UUID --version X.Y.Z --package FLAVOUR=FILE... [--os FLAVOUR=ID[:MIN[:MAX]]...] [--days 90] [--notes TEXT] [--headless-only] --out FILE
-       mdmctl keytool release-sign --key RELEASE --tenant UUID --version X.Y.Z --from-index agent-index.json [--index-keys KID:PUB] --out FILE
-       mdmctl keytool index-key-new --kid index-1 --out FILE | index-make --version X.Y.Z --dir DIR --base-url URL --serial N [--prev OLD-INDEX] [--keep 5] [--image REPO --digest sha256:HEX] [--min-from X.Y.Z] [--days 120] --out agent-index.json
-       mdmctl keytool index-sign (--key FILE | --key-env VAR) --in agent-index.json [--out agent-index.json.sig]
-       mdmctl keytool ca-root-new --out ROOT-CA.json [--name NAME] [--years 15] | ca-sign-intermediate --key ROOT-CA.json --csr CSR.pem --out CERT.pem [--years 5]";
+pub const USAGE: &str = "usage: mydmctl keytool root-new --version N --out FILE | manifest-show --in DRAFT | manifest-sign --key ROOT --in DRAFT --out FILE
+       mydmctl keytool release-key-new --version N --out FILE | release-sign --key RELEASE --tenant UUID --version X.Y.Z --package FLAVOUR=FILE... [--os FLAVOUR=ID[:MIN[:MAX]]...] [--days 90] [--notes TEXT] [--headless-only] --out FILE
+       mydmctl keytool release-sign --key RELEASE --tenant UUID --version X.Y.Z --from-index agent-index.json [--index-keys KID:PUB] --out FILE
+       mydmctl keytool index-key-new --kid index-1 --out FILE | index-make --version X.Y.Z --dir DIR --base-url URL --serial N [--prev OLD-INDEX] [--keep 5] [--image REPO --digest sha256:HEX] [--min-from X.Y.Z] [--days 120] --out agent-index.json
+       mydmctl keytool index-sign (--key FILE | --key-env VAR) --in agent-index.json [--out agent-index.json.sig]
+       mydmctl keytool ca-root-new --out ROOT-CA.json [--name NAME] [--years 15] | ca-sign-intermediate --key ROOT-CA.json --csr CSR.pem --out CERT.pem [--years 5]";
 
-/// Wrong usage: the command line was not understood (`mdmctl keytool` and `mdm-keytool` exit 2).
+/// Wrong usage: the command line was not understood (`mydmctl keytool` and `mdm-keytool` exit 2).
 #[derive(Debug)]
 pub struct Usage;
 

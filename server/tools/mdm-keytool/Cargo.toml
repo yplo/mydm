@@ -1,8 +1,9 @@
 [package]
 name = "mdm-keytool"
-description = "Offline keys: trust roots, key manifests, release and index signing, X.509 root CA (mdmctl keytool)"
+description = "Offline keys: trust roots, key manifests, release and index signing, X.509 root CA (mydmctl keytool)"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

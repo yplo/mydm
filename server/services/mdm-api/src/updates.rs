@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Windows update deferral at publish (docs/contracts/v1.md §17): every approved update in a
 //! `windows.updates@1` install list gets `approved_at`, kept from the policy's previous version
 //! when the same update was approved there, so republishing never restarts a deferral.

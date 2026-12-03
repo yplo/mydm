@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Readable views of JSON the API returns: device inventory, audit details, setting values.
 //
 // Objects become key-value lists, lists of objects become tables (searched and paged when long),
@@ -261,6 +262,33 @@ export function Pager({ offset, limit, total, onOffset, onLimit }: { offset: num
             onOffset(0);
           }}
         >
+          {PAGE_SIZES.map((n) => (
+            <option key={n}>{n}</option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}
+
+/** Previous / Next over server pages (cursor paging): `total`, when the server counted, shows "of N". */
+export function CursorPager({ offset, shown, limit, total, hasPrev, hasNext, onPrev, onNext, onLimit }: { offset: number; shown: number; limit: number; total?: number; hasPrev: boolean; hasNext: boolean; onPrev: () => void; onNext: () => void; onLimit: (n: number) => void }) {
+  if (!hasPrev && !hasNext && shown <= PAGE_SIZES[0]) return null;
+  const to = offset + shown;
+  return (
+    <div className="row pager">
+      <span className="muted">
+        {total === undefined ? t("{from}–{to}", { from: shown ? offset + 1 : 0, to }) : t("{from}–{to} of {total}", { from: shown ? offset + 1 : 0, to, total })}
+      </span>
+      <button disabled={!hasPrev} onClick={onPrev}>
+        {t("Previous")}
+      </button>
+      <button disabled={!hasNext} onClick={onNext}>
+        {t("Next")}
+      </button>
+      <label className="field">
+        <span className="label">{t("Rows")}</span>
+        <select value={limit} onChange={(e) => onLimit(Number(e.target.value))}>
           {PAGE_SIZES.map((n) => (
             <option key={n}>{n}</option>
           ))}

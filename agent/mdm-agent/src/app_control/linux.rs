@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! App control on Linux (PLAN.md, "Application allow and block lists (app control)", "Linux
 //! enforcement with eBPF"):
 //!
@@ -383,6 +384,7 @@ const DEB_ORIGINS: &[&str] = &[
 const OWN_PREFIXES: &[&str] = &[
     "/usr/lib/mdm/",
     "/usr/libexec/mdm/",
+    "/usr/libexec/mydm/",
     "/opt/mydm/",
     "/usr/lib/mydm/",
 ];
@@ -391,6 +393,7 @@ const OWN_FILES: &[&str] = &[
     "/usr/bin/mydm-agent",
     "/usr/bin/mydm-tray",
     "/usr/local/bin/mydm-agent",
+    "/usr/sbin/mydm-provision",
     "/usr/bin/mdm-agent",
     "/usr/bin/mdm-tray",
     "/usr/sbin/mdm-agent",

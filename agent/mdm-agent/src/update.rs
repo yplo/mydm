@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Signed self-update with rollback (README phase 5; docs/contracts/v1.md §14).
 //!
 //! At most once an hour the agent fetches `GET /device/v1/agent-release`. It acts only on an

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! `desktop.password@1`: local account password and lockout rules.
 //!
 //! Windows: the local security policy through `secedit` (export, compare, configure only what
@@ -222,7 +223,7 @@ fn linux_apply(sys: &dyn Sys, v: &Value, prev: Option<&Value>) -> Applied {
 fn mdm_dir() -> PathBuf {
     let dir =
         PathBuf::from(std::env::var("ProgramData").unwrap_or_else(|_| "C:\\ProgramData".into()))
-            .join("MDM");
+            .join("MyDM");
     #[cfg(all(windows, not(test)))]
     let _ = std::fs::create_dir_all(&dir);
     dir

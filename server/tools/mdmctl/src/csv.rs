@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! A small CSV reader (RFC 4180: commas, double-quoted fields, `""` for a quote, CRLF or LF) for
-//! `mdmctl users import`, which takes the same file as the console's import.
+//! `mydmctl users import`, which takes the same file as the console's import.
 
 /// Rows of fields. A leading UTF-8 byte order mark is dropped (Excel writes one).
 pub fn parse(text: &str) -> Result<Vec<Vec<String>>, String> {

@@ -3,6 +3,7 @@ name = "mdm-apk"
 description = "Read package name, version, SDK levels and signing certificates from an APK (server-side, pure Rust)"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

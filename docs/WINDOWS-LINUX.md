@@ -33,7 +33,7 @@ hash mismatch; generate new ones.
 3. The token is passed only as an argument, never in a URL, and only sent over TLS pinned to your
    root CA (`--ca-sha256`).
 
-Logs: `%ProgramData%\MDM\enroll.log` on Windows, `/var/log/mdm/enroll.log` on Linux.
+Logs: `%ProgramData%\MyDM\enroll.log` on Windows, `/var/log/mydm/enroll.log` on Linux.
 
 
 ## What users see: the MyDM tray icon
@@ -223,7 +223,7 @@ in the prompt.
 **Linux: sudo on demand.** `mydm-agent admin sudo -- apt install htop` runs the command with sudo
 straight away when you have the rights. Otherwise it asks, waits up to a minute, and runs it if IT
 approves. If not, the command is queued with your request: IT sees it, and once approved it runs
-once as root (its output is kept in `/var/log/mdm/` and shown to IT). Only programs that are part of
+once as root (its output is kept in `/var/log/mydm/` and shown to IT). Only programs that are part of
 the system (owned by root) can be queued this way. If your IT department turned on **plain sudo
 asks for rights**, typing `sudo <command>` does the same by itself; `sudo -i` and other options,
 and scripts that call `/usr/bin/sudo` directly, behave as usual.
@@ -516,10 +516,21 @@ by themselves; this section says what changes and what (little) an admin may wan
 | Linux release files | `mdm-agent_<v>_<arch>.deb`, `mdm-agent-<v>-1.<arch>.rpm`, `mdm-agent-<v>-<arch>` | the same with `mydm-agent` |
 | Yocto recipe | `mdm-agent`, `mdm-agent-enroll` | `mydm-agent`, `mydm-agent-enroll` (they provide and replace the old names) |
 | Android APK file | `app-offline-debug.apk` | `mydm-agent-offline-debug.apk` (same app, `net.yplo.mydm.agent`) |
+| State and logs | `C:\ProgramData\MDM`, `/var/lib/mdm`, `/var/log/mdm` | `C:\ProgramData\MyDM`, `/var/lib/mydm`, `/var/log/mydm` (the old names stay as links) |
+| Install log | `%ProgramData%\MDM\enroll.log`, `/var/log/mdm/enroll.log` | `%ProgramData%\MyDM\enroll.log`, `/var/log/mydm/enroll.log` |
+| Admin command line | `mdmctl`, `mdmctl.json`, `MDMCTL_*` | `mydmctl`, `mydmctl.json`, `MYDMCTL_*` ([details](ADMIN-CLI.md#upgrading-from-mdmctl)) |
+| Yocto provisioning | `mdm-provision`, `/usr/lib/mdm/built-in` | `mydm-provision`, `/usr/lib/mydm/built-in` |
 
-Not renamed: the state and log folders (`/var/lib/mdm`, `/var/log/mdm`, `C:\ProgramData\MDM`),
-enrollment, certificates, policies, the local socket and everything on the server. A device keeps
-its identity, its held policy and its vault history through the upgrade.
+Not renamed: enrollment, certificates, policies, the local socket (`/run/mdm`) and everything on
+the server. A device keeps its identity, its held policy and its vault history through the
+upgrade.
+
+**State folder move.** When the new agent's service starts, it moves the state folder (and on Linux
+the log folder) to the new name and leaves a link under the old one (a junction on Windows), so an
+older agent restored by a rollback, your scripts and paths saved in settings keep working. If
+Windows refuses the move because a file in the folder is open, the agent keeps using the old folder
+and tries again at its next start. Lab copies run with `--dir` and static Linux installs still named
+`mdm-agent` keep their folders.
 
 ### How existing agents move over
 
@@ -546,7 +557,7 @@ its identity, its held policy and its vault history through the upgrade.
   v26.12.2 packages can enroll devices with them.
 - **Agent releases you upload by hand** (Apps, Agent releases) may use either name; the server
   accepts `mydm-agent`/`mydm-agent-desktop` and `mdm-agent`/`mdm-agent-desktop` packages, and
-  `mdmctl keytool index-make` recognises both file names.
+  `mydmctl keytool index-make` recognises both file names.
 - **Android** is not affected on devices: only the APK's file name changes.
 - **Yocto images** pick the new recipe up at their next build: change `IMAGE_INSTALL` to
   ` mydm-agent` (the old name still works through `RPROVIDES`), and point `MDM_AGENT_FILE` at

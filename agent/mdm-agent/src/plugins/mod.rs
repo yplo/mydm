@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Setting plugins (PLAN.md, "Everything is a plugin"). Each plugin owns one setting type, knows
 //! which majors and platforms it handles, applies a value idempotently (so re-applying is also the
 //! drift check), and records what it changed so the setting can be undone when a later policy
@@ -34,6 +35,7 @@ pub mod sysctl;
 pub mod time;
 pub mod update_source;
 pub mod user_signin;
+pub mod web_apps;
 pub mod windows_updates;
 
 pub struct Applied {
@@ -102,6 +104,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(remove_apps::RemoveApps),
         Box::new(pinned_apps::PinnedApps),
         Box::new(branding::Branding),
+        Box::new(web_apps::WebApps),
         Box::new(user_signin::UserSignin),
         Box::new(kiosk::WindowsKiosk),
         Box::new(kiosk::LinuxKiosk),

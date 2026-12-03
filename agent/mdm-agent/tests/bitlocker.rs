@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! BitLocker recovery keys end to end (docs/contracts/v1.md §15): the Windows agent against the
 //! real server code, with WMI answered by FakeSys. The existing key escrowed as it is, a key added
 //! where there was none (escrow first), the key found by its ID, viewed with a second factor and

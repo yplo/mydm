@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Windows: a notification-area icon through the Win32 notification-icon API (WinUI 3 has none,
 //! PLAN.md "Windows: a native WinUI 3 app": tray icon), a popup menu, balloon notifications, and
 //! a task dialog for the details. Menus follow the dark or light app mode.

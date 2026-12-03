@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-// SPDX-License-Identifier: LGPL-2.1-only
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // CIS controls for Linux: Ubuntu (CIS Ubuntu Linux 24.04 LTS Benchmark v1.0.0) and the Red Hat
 // family (CIS Red Hat Enterprise Linux 9 Benchmark v2.0.0; also Rocky Linux 9 and AlmaLinux 9).
 //

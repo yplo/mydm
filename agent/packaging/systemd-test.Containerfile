@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
-# SPDX-License-Identifier: LGPL-2.1-only
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # A throwaway Linux "machine" with systemd as PID 1, for testing the one-line install and the
 # agent service without a VM:
 #   podman build -f agent/packaging/systemd-test.Containerfile -t mydm/systemd-debian .
