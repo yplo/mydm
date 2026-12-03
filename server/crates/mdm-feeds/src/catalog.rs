@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Whole-catalog reads of feeds that have no signed index of their own (Chocolatey and other
 //! NuGet v2 feeds, the winget community repository), so the console can search and suggest
 //! their packages offline and fast (PLAN.md, "Upstream updates", package browser and offline

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The sign-in tile's wording and its conversation with the agent (plain Rust, tested on every
 //! platform). PLAN.md, "User sign-in on enrolled devices and kiosk hardening".
 

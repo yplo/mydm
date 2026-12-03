@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! A real yum/dnf repository (network): Rocky Linux 9 AppStream, its repomd.xml checked against
 //! Rocky's published key. `cargo test -p mdm-feeds --test rpm_live -- --ignored`.
 

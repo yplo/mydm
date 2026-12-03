@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The feed credential goes only to the configured host and port: not through a redirect to
 //! another port, and not to download links the feed hands out (PLAN.md, "Upstream updates",
 //! Security).

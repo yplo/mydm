@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `mdm.agent_config@1`: the agent's own numbers (poll interval, backoff). The run loop reads the
 //! merged value; the plugin only reports it as compliant so it shows in the console.
 

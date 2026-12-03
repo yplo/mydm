@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Staging hardening (30 Nov 2026 review): pruning keeps decided versions as tombstones, and a
 //! conversion never swaps the installer of an approved version.
 

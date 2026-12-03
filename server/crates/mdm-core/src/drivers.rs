@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Driver updates (PLAN.md, "Driver updates from Windows Update"): the hardware a Windows device
 //! has, which drivers it uses, and the rules the agent and the server share to decide whether an
 //! approved driver package applies.

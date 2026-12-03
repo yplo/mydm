@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 package net.yplo.mydm.core;
 
 /** Signing-key roles and which payload types each may sign (mirrors mdm_core::keys). */

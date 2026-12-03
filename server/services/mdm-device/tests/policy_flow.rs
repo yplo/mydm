@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! End-to-end: offline trust root → key manifest → signed policy and group
 //! manifest → device sync and verification → commands and acks → offline
 //! unlock → key rotation and revocation (docs/contracts/v1.md).

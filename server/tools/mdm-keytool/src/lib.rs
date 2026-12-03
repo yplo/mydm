@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Offline key tool, run as `mdmctl keytool <command>` (the `mdm-keytool` binary is a
 //! compatibility alias for scripts). Offline trust-root tool (PLAN.md, "Key inventory and rotation";
 //! docs/contracts/v1.md §4).

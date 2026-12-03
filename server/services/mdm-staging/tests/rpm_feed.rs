@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! RPM (yum/dnf) repositories as a feed end to end (PLAN.md, "Upstream updates", rpm sources):
 //! the signed fixture repository from mdm-feeds, served locally, is added as a feed → staging
 //! reads its package list once repomd.xml's signature checks out → the browser and the

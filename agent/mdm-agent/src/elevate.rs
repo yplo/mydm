@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Windows: the program a pending administrator prompt is for, and starting a program elevated
 //! as a user without their password (`desktop.temporary_admin@1` `uac_tile`, the Ask IT tile;
 //! docs/contracts/v1.md §18, PLAN.md "Temporary admin rights").

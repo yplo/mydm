@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab: load the network-boot test server (lab-netboot-run.sh) with what a PXE test needs.
 
 Idempotent. Uploads the Linux agent .deb as the current desktop release (and an agent MSI when

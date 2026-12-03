@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Unenroll that keeps the hardening (docs/contracts/v1.md §21; PLAN.md, Unenrollment, mode
 //! "Release"): the `unenroll` command with `params.settings: "keep"` leaves the security settings
 //! in place and removes only what works while the device is managed. The undo records of the kept

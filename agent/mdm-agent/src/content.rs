@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Content cache (README phase 5, Core: content cache): packages that desktop, Windows and Linux
 //! settings reference
 //! by SHA-256 (`value.mdm.sha256`) are downloaded once from `/device/v1/content/{sha256}`, checked

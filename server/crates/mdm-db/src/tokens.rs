@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! One-time, expiring enrollment tokens tied to a device group (PLAN.md, Security design).
 
 use chrono::{DateTime, Utc};

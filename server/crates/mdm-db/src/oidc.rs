@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! OIDC provider settings, login state and admin sessions (PLAN.md, "Role-based access control for
 //! admins": "OIDC and LDAP groups map to admin roles").
 

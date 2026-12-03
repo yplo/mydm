@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab only: an Alpine (apk) repository feed end to end on an Alpine container (PLAN.md, "Upstream
 updates", Alpine sources), against the branch test server of lab-apk-run.sh.
 

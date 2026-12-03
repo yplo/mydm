@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Hardware for driver updates (PLAN.md, "Driver updates from Windows Update"): present Plug and
 //! Play devices on Windows with their hardware and compatible IDs and the driver each uses,
 //! reported as the inventory section `pnp_devices`. Read-only (CIM through PowerShell); nothing

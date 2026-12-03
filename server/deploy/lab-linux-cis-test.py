@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab only: a Linux CIS hardening template (docs/CIS-HARDENING.md) on a Linux lab VM.
 
 Same pattern as lab-compliance-test.sh: a second agent copy (binary in /usr/local/lib/mdm-cis,

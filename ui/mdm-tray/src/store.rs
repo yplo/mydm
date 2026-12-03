@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Opening the full-screen app store from the tray (PLAN.md, "Optional settings view and app
 //! store (Windows and Linux)"; `mdm_core::store`).
 //!

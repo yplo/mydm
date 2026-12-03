@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Nightly cleanup (PLAN.md, "One place for apps and updates": retention): what to revoke,
 //! retire and delete. The server decides with these queries; `mdm-api::cleanup` runs them,
 //! writes the audit entries and deletes files.

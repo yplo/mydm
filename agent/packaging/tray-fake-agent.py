@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab only: answers agent_local@1 on a Unix socket with a fixed, enrolled status, so the tray can be
 shown on a desktop container without an enrolled agent (agent/packaging/tray-desktop.sh). The tray
 talks to it through MDM_AGENT_SOCKET. install_app turns the offered app into "installing" with download progress, then

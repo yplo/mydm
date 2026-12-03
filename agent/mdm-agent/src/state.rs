@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! What the agent keeps between runs (PLAN.md, "Agent core": local state). One JSON file, written
 //! atomically and readable only by the service account. Interim: the device key and secrets sit in
 //! files protected by permissions; phase 5 moves the key into the TPM where present.

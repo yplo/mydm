@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `mdm-keytool`: compatibility alias of `mdmctl keytool` for scripts written before the
 //! offline commands moved into the admin command line.
 

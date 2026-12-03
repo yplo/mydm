@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Command definitions and what each one sends. Every command maps to one or a few `/api/v1`
 //! calls; anything not covered here is reachable through `mdmctl api`.
 

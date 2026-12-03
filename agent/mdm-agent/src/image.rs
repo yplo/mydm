@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Agents built into a device image: Yocto Project and other embedded Linux builds
 //! (`yocto/meta-mydm`, PLAN.md "Embedded Linux (Yocto Project)").
 //!

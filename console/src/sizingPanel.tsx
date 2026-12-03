@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Server sizing panel (PLAN.md, "Server sizing and feature recommendations"): a vertical stacked
 // memory bar with one segment per feature that is on, the memory target and the headroom, and a
 // list of features with toggles that update the estimate live, each with its disk, network and

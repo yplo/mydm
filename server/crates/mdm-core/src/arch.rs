@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Which processor architectures an app package runs on (PLAN.md, "App catalog": packages for
 //! another CPU). Shared by the server, which writes each package's architectures into the setting
 //! when it publishes a policy, and the agents, which skip a package that isn't for their CPU.

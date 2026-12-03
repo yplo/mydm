@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Compare two sets of settings (policy versions or policy templates) and merge them, one choice per
 // setting (PLAN.md, "Compare and merge policies"). Pure functions: the page is policyCompare.tsx.
 

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `desktop.branding@1`: the organisation's images on Windows and Linux (PLAN.md, "Branding
 //! images"): desktop wallpaper, lock screen, a Windows screensaver, a Linux boot splash and the
 //! Windows "About" logo and support details. Images come from the content store by SHA-256

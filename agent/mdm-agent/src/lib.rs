@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! MyDM agent for Windows and Linux (README phase 5; PLAN.md, "Agent core").
 //!
 //! One binary: `mdm-agent enroll` (called by the hash-checked `/mdm/install.*` scripts), `run`

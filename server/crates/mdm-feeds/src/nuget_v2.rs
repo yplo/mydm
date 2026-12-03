@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! NuGet v2 OData feeds: the Chocolatey community repository and company Chocolatey feeds
 //! (Nexus, ProGet, Artifactory). Atom XML; versions from `FindPackagesById()`, search from
 //! `Search()`, following `rel="next"` links.

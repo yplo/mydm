@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Evaluation of a profile against one device, and the remediation plan for
 //! enforce mode (PLAN.md, Compliance configuration: "Two modes per assignment").
 

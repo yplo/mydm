@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Shared types for the MDM server and agents: platforms, device states,
 //! secrets, inventory normalisation and diffing, and the device API contract.
 //!

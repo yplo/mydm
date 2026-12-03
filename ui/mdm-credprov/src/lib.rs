@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The Ask IT tile in the Windows administrator prompt (`desktop.temporary_admin@1` `uac_tile`,
 //! docs/contracts/v1.md §18, PLAN.md "Temporary admin rights"): a credential provider that
 //! Windows loads into `consent.exe` (SYSTEM, secure desktop) for the credentials prompt a

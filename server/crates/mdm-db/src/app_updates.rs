@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Upstream app updates: feeds, tracked apps, versions in quarantine, per-group rules and the
 //! rollout history (PLAN.md, "Upstream updates: quarantine, then automatic or manual
 //! approval"). Staging writes feeds' versions; `mdm-api` approves and rolls out.

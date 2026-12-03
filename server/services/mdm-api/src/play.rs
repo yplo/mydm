@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Google Play apps in the app catalog (PLAN.md, "App catalog import from Google Play and
 //! F-Droid"): by package name only. The server never contacts Google Play: there is no public
 //! Play API to search or download from, and redistributing Play APKs is not allowed. The admin

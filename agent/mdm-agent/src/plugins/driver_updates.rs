@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `windows.driver_updates@1`: install the driver updates approved for the device's group from the
 //! MDM's content store, and roll them back (PLAN.md, "Driver updates from Windows Update").
 //!

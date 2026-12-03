@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! One-time passwords for console second factors (PLAN.md, "Console sign-in"): HOTP (RFC 4226)
 //! and TOTP (RFC 6238, SHA-1, 6 digits, 30 s steps), plus the base32 that authenticator apps use.
 

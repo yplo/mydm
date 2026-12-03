@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! A real Alpine repository (network): Alpine 3.23 main for x86_64 from its preset, the index
 //! checked against Alpine's keys, and a small package downloaded and checked against the index
 //! and its own signature. `cargo test -p mdm-feeds --test alpine_live -- --ignored`.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Per-admin console preferences (PLAN.md, "Languages and translations"): today only the console
 //! language. One row per tenant and person, updated by upsert.
 

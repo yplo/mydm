@@ -1199,7 +1199,7 @@ No Windows Server or Active Directory is needed. Every Windows PC has local grou
 
 ## Windows service hardening
 
-(Owner, 3 Dec 2026: plan asked for, not built yet. Security path: service permissions, agent self-protection, a new setting type that can stop parts of Windows; the owner reviews the spec and the code. Builds on the CIS hardening templates, the compliance engine's `service` check, the app allow and block lists, and the unenroll that keeps the hardening.)
+(Owner, 3 Dec 2026: plan asked for; the owner approved the plan and all seven decisions below as recommended the same day. Wire spec: contract §26 (`docs/contracts/v1.md`), awaiting the owner's approval; not built yet. Security path: service permissions, agent self-protection, a new setting type that can stop parts of Windows; the owner reviews the spec and the code. Builds on the CIS hardening templates, the compliance engine's `service` check, the app allow and block lists, and the unenroll that keeps the hardening.)
 
 Two parts: **(A)** a setting type that hardens Windows services on managed PCs (start type, state, recovery, service SID, permissions), with ready-made baselines and per-service overrides, and **(B)** hardening of MyDM's own Windows service against being stopped, reconfigured or removed by anyone but the agent itself or a signed update. Linux systemd units are out of scope here (follow-up: `linux.systemd_unit@1` and sandboxing options for `mydm-agent.service`).
 
@@ -1304,7 +1304,7 @@ Applied by the agent itself, at install and at every start, and checked every ro
 
 **Exit (lab):** Windows 11 VM: the workstation template turns off its services immediately (no reboot), a service started by hand is stopped again next round, Print Spooler stays on for a group with an override, a protected service reports `pending_reboot` then compliant after a restart, dropping the policy restores every start type, recovery and DACL; disabling `Dnscache` is refused at publish, and a policy that cuts the PC off (a test service set the lab makes critical to networking) is rolled back by safe apply; as a standard admin, `sc stop MyDMAgent` and `sc config MyDMAgent start= disabled` are refused with the lock on, a killed agent process is back within a minute, and the change log shows each attempt. Windows Server 2022/2025 VM with the server template. Windows 7 VM with the legacy template (SMB 1 off, HomeGroup off) once `feature/win7-agent` is on main. An older agent with the template assigned stays compliant (`unsupported`).
 
-### Decisions (open for the owner; recommendations in bold)
+### Decisions (approved by the owner on 3 Dec 2026 as recommended, in bold)
 
 1. **Scope:** services on managed PCs plus MyDM's own service, Windows only; Linux units later. **As written.**
 2. **Shape:** **one setting per service (overrides through the existing merge)** vs one list setting with its own merge rule.

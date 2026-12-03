@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // MyDM App Store (web version): served by the tray on a loopback port (ui/mdm-tray/src/store.rs).
 // Every call goes to that server, which turns it into one request to the agent.
 "use strict";

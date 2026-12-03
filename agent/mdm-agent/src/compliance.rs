@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Compliance checks on this device: the agent's [`Probe`] for the shared compliance engine
 //! (`mdm_core::compliance`), and a local audit of a profile file (PLAN.md, Compliance
 //! configuration: "Check types the agent understands").

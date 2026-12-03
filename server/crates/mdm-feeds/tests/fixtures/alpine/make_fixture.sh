@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Make the Alpine test repositories with the real tools (abuild-sign, apk-tools 3), in an Alpine
 # container, from the repository root:
 #

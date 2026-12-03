@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `/boot/v1`: the network boot API that PXE clients reach through netboot.xyz
 //! (PLAN.md, Network boot installs and recovery (PXE)).
 //!

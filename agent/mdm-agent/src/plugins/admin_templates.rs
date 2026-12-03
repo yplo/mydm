@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `windows.admin_templates@1`: Administrative Template policies by name (docs/contracts/v1.md
 //! §16; PLAN.md, "Windows group policy without a domain"). The server resolved each policy into
 //! registry values from the imported ADMX files; the agent never reads templates. It writes the

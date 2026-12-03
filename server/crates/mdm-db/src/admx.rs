@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Imported Administrative Templates (docs/contracts/v1.md §16). One row per file and tenant,
 //! replaced when the same file is imported again.
 

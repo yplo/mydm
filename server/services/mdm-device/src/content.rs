@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Downloads from the content store (PLAN.md "Offline content"). Devices fetch blobs by SHA-256
 //! and check the hash themselves; the server only serves blobs registered to the device's tenant.
 //! Agent APKs named in a QR code are public by hash: before enrollment the phone has no

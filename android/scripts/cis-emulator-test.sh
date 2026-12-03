@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab only: the Android CIS hardening templates (docs/CIS-HARDENING.md) on the emulator.
 # Wipes and boots the AVD headless, makes the agent device owner, publishes the template the way
 # the console does (summary, then the template by id), enrolls, and checks that every setting is

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Capture console screenshots for docs/ with a headless Chromium-family browser over the DevTools
 // protocol (no extra packages). Signs in by putting the admin token in sessionStorage, the same place
 // the sign-in form puts it; the token never appears in a screenshot.

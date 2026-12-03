@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use mdm_agent::{agent, net, plugins, state, sys::OsSys};

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Built-in WSUS endpoint: Windows Update clients and their reports (PLAN.md, "Distribution
 //! through the WSUS channel"; build plan phase 14). Approvals live in policies, not here.
 

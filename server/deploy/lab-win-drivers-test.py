@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab only: driver updates from the MDM's cache (PLAN.md, "Driver updates from Windows Update") on
 a Windows VM, against the branch test server of lab-win-drivers-run.sh (staging reads the real
 Microsoft Update Catalog; the VM never contacts Microsoft for drivers).

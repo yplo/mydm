@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! HTTP client for the admin API (`/api/v1`). Uses only the public API, like the web console
 //! (PLAN.md, "Versioned APIs and backward compatibility"): every request goes to `/api/v1/…`, and
 //! answers are read leniently (unknown fields are kept and shown, never refused).

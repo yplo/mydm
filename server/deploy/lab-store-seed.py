@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab only: fill the app store branch test server (lab-store-run.sh) with a store worth
 screenshotting (PLAN.md, "App lifecycle and internal app store": full-screen store).
 

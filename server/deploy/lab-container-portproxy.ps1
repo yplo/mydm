@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab, run once as administrator: lets lab VMs on VMnet8 reach the mdm container
 # (lab-container.sh), which WSL publishes on 127.0.0.1 only. Forwards 192.168.243.1:8081, :8443
 # and :8883 to 127.0.0.1 and allows them from the VMnet8 subnet only. -Remove undoes both.

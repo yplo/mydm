@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Signing-key roles, statuses and key ids (PLAN.md, "Key inventory and rotation").
 //!
 //! Agents trust one per-tenant **trust root** and learn every other signing

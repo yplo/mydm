@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! An F-Droid feed is read only when its entry.jar is signed by the key whose fingerprint the
 //! admin configured, and its index and APKs are tied to that signature by SHA-256 (PLAN.md, "App
 //! catalog import from Google Play and F-Droid"). The fixture comes from

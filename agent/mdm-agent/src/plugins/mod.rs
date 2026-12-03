@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Setting plugins (PLAN.md, "Everything is a plugin"). Each plugin owns one setting type, knows
 //! which majors and platforms it handles, applies a value idempotently (so re-applying is also the
 //! drift check), and records what it changed so the setting can be undone when a later policy

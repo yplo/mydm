@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Test cabinets for the driver signature check (mdm_feeds::authenticode), signed with throwaway
 # roots (no Microsoft file is kept in the repository). Run from this folder:
 #

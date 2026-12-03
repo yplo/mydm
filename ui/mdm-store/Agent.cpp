@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Client of the agent's local pipe (agent_local@1, mdm_core::local): one JSON object per line each
 // way. Only the store's requests are sent: store_list, store_icon, install_app, store_catalog and
 // store_request. The pipe server must run in session 0 (the agent service), as mdm-ui-core checks

@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab only: temporary admin rights on a Linux lab VM (docs/contracts/v1.md §18): the grant as a
 # sudo rule, a queued command run once as root after an approval that names it, the optional
 # sudo wrapper (`sudo_wrapper`), and removal when the setting goes. The VM's own agent is stopped

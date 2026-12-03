@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Authenticode signatures of cabinet files, for driver packages from the Microsoft Update Catalog
 //! (PLAN.md, "Driver updates from Windows Update"; spec approved by the owner on 2 Dec 2026).
 //!

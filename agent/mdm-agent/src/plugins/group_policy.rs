@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `windows.group_policy@1`: local group policy without a domain (PLAN.md, "Windows group policy
 //! without a domain"): the agent writes the local `Registry.pol` (machine, or the one for all
 //! users) natively, bumps `gpt.ini` so Windows sees a new version, and runs `gpupdate`. Settings

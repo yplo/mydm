@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab only: receives progress lines that lab VMs POST while they set themselves up, so a VM
 without SSH can still be diagnosed. Appends each request body to the given file.
 

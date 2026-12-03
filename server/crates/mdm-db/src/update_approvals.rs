@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Approvals with delivery (required or optional, WSUS or agent) for Windows updates and app
 //! versions (PLAN.md, "App and update management in the console"). Insert-only history: a change
 //! revokes the active row and inserts a new one. Read by the WSUS endpoint (`wsus::offers`).

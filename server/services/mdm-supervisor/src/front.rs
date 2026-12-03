@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The public console port (`MDM_PUBLIC_LISTEN`, 8080 in the image): the supervisor answers it so
 //! the web admin can show boot and upgrade progress while `mdm-api` isn't running (PLAN.md,
 //! "First-run setup, recovery and system status in the web admin").

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Lists English text in the console's sources that isn't wrapped in t()/tn() yet: JSX text, string
 // attributes people read (title, placeholder, label, aria-label, alt) and sentence-like string literals.
 // Usage: node scripts/i18n-check.mjs [files...]   (default: every source file in src/). Exit code 1 if it

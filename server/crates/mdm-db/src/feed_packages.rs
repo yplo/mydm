@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Package lists of feeds, for the console's package browser and name suggestions (PLAN.md,
 //! "Upstream updates", package browser and offline search cache): the full index of apt and
 //! F-Droid repositories (checked against their signature), and the catalog of Chocolatey and

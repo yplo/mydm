@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Runs inside the container started by lab-test-packages.sh (a separate file, because wsl.exe
 # expands $variables in its arguments before podman sees them).
 set -eu

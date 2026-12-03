@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Server side of the Windows Update client protocol (MS-WUSP), the part that needs no database:
 //! which catalog revisions to offer, reading the client's SOAP requests and writing the answers
 //! (PLAN.md, "Distribution through the WSUS channel"; build plan phase 14).

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Network boot: machines waiting at the boot menu, running installs, boot profiles and images,
 // registered hardware and enrollment codes; and the Reinstall section of a device page
 // (PLAN.md, Network boot installs and recovery (PXE)). Everything goes through /api/v1/boot.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! APT repositories as a feed (`FeedKind::Apt`; PLAN.md, "Upstream updates", apt sources).
 //!
 //! A feed is one repository suite as `sources.list` would name it: the base URL, a suite

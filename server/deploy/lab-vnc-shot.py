@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab: take a screenshot of a VMware VM over its built-in VNC server (no password, lab only).
 
 Enable in the .vmx while the VM is off: RemoteDisplay.vnc.enabled = "TRUE" and

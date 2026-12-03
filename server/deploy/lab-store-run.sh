@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab only: a branch test server for the full-screen app store (PLAN.md, "App lifecycle and internal app store"):
 # mdm-api and mdm-device with their own database and ports, for
 # the app store lab runs (lab-store-test.py, android/scripts/store-emulator-test.sh).

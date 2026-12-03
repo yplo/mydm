@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Nightly cleanup (PLAN.md, "One place for apps and updates": retention): replaced Windows
 //! update approvals are revoked after the grace, old approved app versions are retired beyond
 //! what each app keeps, and unused content-store files are listed, then deleted only once the

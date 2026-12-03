@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Agent and server updates (PLAN.md, "Agent and server updates from the console").
 //!
 //! Two parts that devices never see:

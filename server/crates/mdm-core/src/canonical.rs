@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! RFC 8785 JSON Canonicalization Scheme (docs/contracts/v1.md §2).
 //!
 //! Signers serialise every payload with [`to_canonical`], so a document has

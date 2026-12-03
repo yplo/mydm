@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab only: rebuild a Windows lab VM's config ISO (setup.ps1, key, certificate, answer file) and
 # restart the VM, so changes to server/deploy/lab-win-setup.ps1 apply without reinstalling Windows
 # (the setup runs as a startup task from that ISO at every boot).

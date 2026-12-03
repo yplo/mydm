@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! System status for the web admin (PLAN.md, "First-run setup, recovery and system status in the
 //! web admin"): the supervisor's state, the step it is on with its progress, a short log and the
 //! services, served at `/system/v1/status` and streamed at `/system/v1/events` even while the

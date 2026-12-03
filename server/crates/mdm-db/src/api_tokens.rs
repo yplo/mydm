@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! API tokens with a role and scope (PLAN.md, "Role-based access control for admins").
 
 use chrono::{DateTime, Utc};

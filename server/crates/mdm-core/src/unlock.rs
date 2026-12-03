@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Offline unlock codes `unlock@1` (docs/contracts/v1.md §10; PLAN.md,
 //! "Android kiosk mode and QR provisioning" → offline unlock).
 //!

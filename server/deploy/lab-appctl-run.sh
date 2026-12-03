@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab only: a branch test server for app control (PLAN.md, "Application allow and block lists (app control)"):
 # mdm-api and mdm-device with their own database and ports, for
 # server/deploy/lab-win-appctl-test.py and lab-linux-appctl-test.py.

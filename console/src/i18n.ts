@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Console translations (PLAN.md "Languages and translations").
 //
 // Strings are written in English in the source and wrapped in t("…"); the English text is the key, so

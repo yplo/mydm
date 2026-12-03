@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Quiet answers to unrecognised traffic, rate limits and bans (PLAN.md, "Quiet answers to
 //! unrecognised traffic"), against PostgreSQL (`sqlx::test`, needs `DATABASE_URL`).
 

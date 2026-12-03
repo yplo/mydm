@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! BitLocker recovery keys in the credential vault (docs/contracts/v1.md §15; PLAN.md, "Remote
 //! unlock and password reset", disk recovery key). Setting `windows.bitlocker@1`.
 //!

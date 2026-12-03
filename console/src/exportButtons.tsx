@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 import { FileSpreadsheet, FileText } from "lucide-react";
 import { t } from "./i18n";
 

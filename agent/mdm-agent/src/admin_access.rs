@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Temporary admin rights on the device (PLAN.md, "Temporary admin rights";
 //! docs/contracts/v1.md §18; setting `desktop.temporary_admin@1`).
 //!

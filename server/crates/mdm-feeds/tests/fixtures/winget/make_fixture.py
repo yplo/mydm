@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Make a small winget source package (source2.msix) for tests/winget_catalog.rs.
 
 Same tables as the real `Public/index.db` (schema 2.1), but 600 made-up packages and

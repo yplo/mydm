@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Windows: app store installs as toast notifications with the built-in progress bar, updated in
 //! place (PLAN.md, "Progress and notifications on devices"). The notification-area balloons can't
 //! carry a bar, so these go through WinRT's `ToastNotificationManager` under the tray's own app ID

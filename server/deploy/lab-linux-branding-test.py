@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab only: desktop.branding@1 (PLAN.md, "Branding images") on a Linux lab VM.
 
 A second agent copy (binary in /usr/local/lib/mdm-branding, state in /var/lib/mdm-branding) runs

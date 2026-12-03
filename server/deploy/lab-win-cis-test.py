@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab only: a CIS hardening template (docs/CIS-HARDENING.md) on the Windows 11 lab VM.
 
 Uses its own test server (default API http://127.0.0.1:8180, device API :8181; e.g. lab-run.sh

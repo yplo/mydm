@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `desktop.firewall@1`: the host firewall on, a default for incoming connections, and allow and
 //! block rules (PLAN.md, Plugins: firewall).
 //!

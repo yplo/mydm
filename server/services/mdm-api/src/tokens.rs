@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `/api/v1/me`, API tokens and the audit view (PLAN.md, "Role-based access control for admins").
 
 use crate::rbac::{self, Role};

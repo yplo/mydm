@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! What a catalog import would store: `cargo run --release -p mdm-wsus --example catalog_rows -- <wsusscn2.cab> [KB]`
 //! Prints the number of updates, how many are current, the classifications, and one KB's row.
 

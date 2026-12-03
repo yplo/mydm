@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Shared pieces of the CIS template builder: control definitions and how a control list becomes a
 // policy template (template_format 1, the same shape as every file in schema/templates).
 

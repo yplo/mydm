@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Banned client addresses (PLAN.md, "Quiet answers to unrecognised traffic").
 //!
 //! An address earns a strike when it goes over a failure limit (sign-in, enrollment) or keeps

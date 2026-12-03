@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Server sizing (PLAN.md, "Server sizing and feature recommendations"): what each optional feature
 // costs in memory, disk and network, and which to turn on or off so the server stays within its
 // memory target and fits its disk and links. Pure logic, used by the sizing panel on the Settings

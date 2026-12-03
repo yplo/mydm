@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Installed apps linked to feed packages, and the package searches staging runs for them
 //! (PLAN.md, "Installed apps linked to feed packages").
 

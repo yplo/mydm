@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Driver updates on staging (PLAN.md, "Driver updates from Windows Update"), as the restricted
 //! staging role, against a local catalog serving the same hand-written pages as
 //! `mdm-feeds/tests/msucatalog.rs`: the fleet's hardware ID is looked up (metadata only, nothing

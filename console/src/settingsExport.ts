@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Rows for exporting a policy's or template's settings, and a comparison, to CSV or Excel for review
 // (PLAN.md, "Compare and merge policies": export for review).
 

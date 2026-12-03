@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # MyDM enrollment bootstrap for Windows. Served at /mdm/install.ps1 (current release) and
 # /mdm/v1/install.ps1 (pinned). The console's one-liner downloads it,
 # checks its SHA-256, then runs it with -From, -Server, -Token and optional -CaSha256.

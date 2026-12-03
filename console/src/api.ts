@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 import { t } from "./i18n";
 // Thin client for the public admin API (/api/v1). The console uses nothing else (AGENTS.md §3).
 // Auth: an OIDC session (mdmses_), an API token or the bootstrap token, kept in sessionStorage for

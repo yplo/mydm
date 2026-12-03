@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Agent and server updates from the console (PLAN.md, "Agent and server updates from the
 //! console") against the real server code: agent packages listed in the publisher's signed index
 //! and bundled in the image, copied into the content store only when an install script asks for

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Rotating local admin passwords with the credential vault (PLAN.md, "Credential vault: rotating
 //! device admin accounts"; docs/contracts/v1.md §13). Setting `desktop.credential_rotation@1`.
 //!

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Microsoft's offline update catalog, `wsusscn2.cab`, read in Rust on the Linux server (PLAN.md,
 //! "Windows updates from the WSUS catalog"; README phase 7 spike; AGENTS.md: no Windows tools on
 //! the server).

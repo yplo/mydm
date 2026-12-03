@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Forms generated from setting JSON Schemas (README phase 2: "policy forms from schemas"). The same
 // schema files the server validates against arrive through GET /api/v1/setting-types, so a new
 // setting type gets a form with no console change. Anything the generator can't render is edited as

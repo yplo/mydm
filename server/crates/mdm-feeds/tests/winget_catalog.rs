@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The winget source index read for the offline search cache (`catalog::winget_index`), against
 //! a fixture made with real SQLite (`tests/fixtures/winget/make_fixture.py`): interior pages, a
 //! WITHOUT ROWID tag map and an overflow chain.

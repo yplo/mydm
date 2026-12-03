@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Export what a WSUS server needs to offer one update to Windows Update:
 //! `cargo run --release -p mdm-wsus --example export -- <wsusscn2.cab> <update id> [lang] > out.json`
 //!

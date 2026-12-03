@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Offline release keys and signed agent releases (README phase 5, "signed self-update with
 //! rollback"; docs/contracts/v1.md §14). The server never holds a release key: it registers the
 //! public half (`POST /api/v1/key-manifests/offline-keys`) and stores releases signed with

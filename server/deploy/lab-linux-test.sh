@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # End-to-end test of the Linux agent on one lab VM (README "Test lab"; phase 5 exit test):
 #   sh server/deploy/lab-linux-test.sh <vm name> <vm ip>
 # Starts the VM, removes any old agent, enrolls by pasting the console's bash one-liner, applies a

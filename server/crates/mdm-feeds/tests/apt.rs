@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! An apt feed is read only when its Release is signed by a configured key, and its index and
 //! packages are tied to that signature by SHA-256 (PLAN.md, "Upstream updates", apt sources).
 

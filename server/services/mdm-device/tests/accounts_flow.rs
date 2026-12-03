@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Local console accounts with second factors (PLAN.md, "Console sign-in"): password + first-time
 //! TOTP enrolment with recovery codes, sign-in with TOTP, HOTP and a recovery code, replay refusal,
 //! lockout, and that only Owners manage accounts.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Built-in WSUS endpoint, end to end against the real routes: a Windows Update client
 //! registers, walks the prerequisite chain, gets the approved update's metadata and file
 //! location, downloads the file in ranges and reports back (PLAN.md, "Distribution through the

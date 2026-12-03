@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! App feed clients for the staging role, and the rules that hold new upstream versions in
 //! quarantine before they may reach devices (PLAN.md, "Upstream updates: quarantine, then
 //! automatic or manual approval").

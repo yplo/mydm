@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Nightly cleanup (PLAN.md, "One place for apps and updates": retention). Once a day at
 //! `cleanup.hour_utc`, and on request:
 //!

@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab only: show mdm-tray on an Ubuntu 24.04 desktop in a container and take screenshots, without a
 # desktop VM. DESKTOP=xfce (default) | kde | gnome | gnome-plain (GNOME without the AppIndicator
 # extension). The tray talks to tray-fake-agent.py (a fixed, enrolled status) over MDM_AGENT_SOCKET.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Device identity certificates (PLAN.md, "Built-in certificate authority"; ARCHITECTURE.md §6.3):
 //! issued at enrollment from the device's own CSR, renewed over the existing identity, and checked
 //! when a device connects with a client certificate.

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab only: app control on a Linux VM (PLAN.md, "Application allow and block lists (app control)"),
 against the branch test server of lab-appctl-run.sh.
 

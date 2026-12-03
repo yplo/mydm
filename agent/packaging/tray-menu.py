@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab only: list the tray's dbusmenu items, or click one by label (python3 menu.py [label])."""
 import re, subprocess, sys
 

@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab only: android.branding@1 (PLAN.md, "Branding images") on the emulator.
 # Wipes and boots the AVD headless, makes the agent device owner, publishes a home screen and a lock
 # screen wallpaper with "users can't change them", enrolls, and checks that the setting is applied,

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! PKI administration (PLAN.md, "Built-in certificate authority"): register the offline root,
 //! create intermediates (key wrapped under the KEK, CSR signed offline by the root), list the CAs.
 

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `windows.updates@1`: offline update scan against Microsoft's catalog and installs of approved
 //! updates **through the Windows Update channel** (PLAN.md, "Windows updates from the WSUS
 //! catalog"; README phase 7 spikes "offline scan and install").

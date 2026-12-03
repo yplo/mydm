@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Restricted PostgreSQL roles for services that don't own the schema (staging hardening, 30 Nov
 //! 2026 security review; PLAN.md, per-service DB roles). `mdm-staging` talks to the internet, so
 //! it gets only what it uses: its feed and version tables, new content and audit rows, and

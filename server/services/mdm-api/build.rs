@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Embed every setting schema from ../../../schema/settings and every policy template from
 //! ../../../schema/templates so the single server binary validates policies and offers templates
 //! without reading files at run time.

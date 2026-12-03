@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Signed JAR files (JAR signing as `jarsigner` and `apksigner` write it, the "v1 scheme"), for
 //! F-Droid's `entry.jar` ([`crate::fdroid`]).
 //!

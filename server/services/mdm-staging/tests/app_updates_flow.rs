@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! End-to-end: a Chocolatey-style NuGet v2 feed (served locally) → staging polls and converts →
 //! quarantine → automatic approval → rollout to an automatic group, manual rollout to a manual
 //! group → withdrawal during quarantine → halt when an approved version is pulled →

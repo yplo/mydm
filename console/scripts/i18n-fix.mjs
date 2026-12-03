@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Wraps the English text i18n-check.mjs finds in t(): JSX text -> {t("…")}, attributes -> attr={t("…")},
 // string literals -> t("…"), template literals -> t("… {name} …", { name: expr }).
 // Usage: node scripts/i18n-fix.mjs [files...]   (default: every source file in src/). Rewrites files in

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Deleting device groups (TODO "Test runs clean up after themselves"): refused while active
 //! devices are in the group; afterwards the group is gone from lists, its name free, its tokens
 //! revoked, and nothing can be assigned to it. Needs `DATABASE_URL`; each test gets a fresh database.

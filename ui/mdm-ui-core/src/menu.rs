@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The tray menu as data, built once here so every desktop shows the same entries in the same order:
 //! Windows (notification area), KDE Plasma, GNOME (AppIndicator), Xfce and the others that host a
 //! StatusNotifierItem. Each front end only draws it (PLAN.md, "Optional settings view and app store

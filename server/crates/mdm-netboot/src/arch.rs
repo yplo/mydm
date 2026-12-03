@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Processor architectures in network boot (PLAN.md, "Network boot installs and recovery":
 //! architectures). A boot image is for one architecture, read from the EFI boot files on its ISO
 //! when it is added; a machine reports its own at the boot menu. An install starts only when the

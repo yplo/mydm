@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `agent_local@1`: what the desktop agent service tells the user's apps (tray, company portal,
 //! `mdm-agent status`) over its local socket (PLAN.md, "Optional settings view and app store",
 //! "How it works"; ARCHITECTURE.md, privilege split).

@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Build the Linux agent packages inside a rust:1-bookworm container (see build.sh), for every
 # architecture in ARCHES (default: x86_64 aarch64 i686), cross-compiled from an x86_64 host:
 #   dist/mydm-agent-<version>-<arch>            static (musl) binary
@@ -187,7 +189,7 @@ Name: mydm-agent
 Version: $VERSION
 Release: 1
 Summary: MyDM device management agent
-License: Proprietary
+License: LGPL-2.1-only
 Requires: systemd
 Provides: mdm-agent = %{version}-%{release}
 Obsoletes: mdm-agent < %{version}-%{release}

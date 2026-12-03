@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Build (and optionally Authenticode-sign) the Windows agent MSI inside a debian:bookworm-slim
 # container with msitools' wixl and osslsigncode (see build.sh). No Windows tools involved.
 #   EXE=<mdm-agent.exe as cargo builds it>  ARCH=x86_64|i686|aarch64 (default x86_64)

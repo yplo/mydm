@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The catalog as a list of updates an admin can approve (PLAN.md, "One place for apps and
 //! updates"): one row per top-level update (a bundle, or a leaf no bundle contains) that has a
 //! classification, with its title, KB, severity, products, supersedence and payload files.

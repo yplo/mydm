@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Run mdm-api (:8080) and mdm-device (:8081) for the lab, with secrets from $LAB
 # (kek.txt, admin.txt; created on first run) and content in $LAB/content.
 # Foreground; Ctrl-C stops both. PostgreSQL must be up (deploy/dev-db.sh).

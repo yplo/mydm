@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Live check of a feed (metadata only, nothing is downloaded):
 //! `cargo run -p mdm-feeds --example check -- <kind> <url> <package> [version]`
 //! e.g. `nuget_v2 https://community.chocolatey.org/api/v2/ 7zip.install` or

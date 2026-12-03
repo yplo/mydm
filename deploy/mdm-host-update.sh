@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Host updater for the MyDM container (PLAN.md, "Agent and server updates from the console").
 #
 # The server never updates itself: it has no access to the container engine. This script runs

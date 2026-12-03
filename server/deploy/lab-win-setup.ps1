@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Boot-time setup (scheduled task, SYSTEM; idempotent) for a lab Windows VM (lab-win-vm.sh):
 # VMware Tools, OpenSSH server reachable only with the lab key, PowerShell as its shell, and the lab
 # code-signing certificate trusted so signed lab MSIs pass Authenticode. Logs to

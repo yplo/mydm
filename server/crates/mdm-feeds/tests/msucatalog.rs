@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Microsoft Update Catalog reader (PLAN.md, "Driver updates from Windows Update"): search,
 //! detail and download pages against a local server serving hand-written pages shaped like the
 //! catalog's, and one live check (`cargo test -p mdm-feeds --test msucatalog -- --ignored`).

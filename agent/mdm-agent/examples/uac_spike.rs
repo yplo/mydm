@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Lab only (Windows, run as SYSTEM): check the two Windows pieces of the Ask IT tile on a lab VM
 //! without the tile (docs/contracts/v1.md §18).
 //!

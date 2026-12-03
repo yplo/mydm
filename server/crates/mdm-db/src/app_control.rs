@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Application allow and block lists (PLAN.md, "Application allow and block lists (app control)").
 //!
 //! - `app_lists` with their editable draft (`app_list_entries`), immutable published versions

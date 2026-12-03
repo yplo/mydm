@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The tray icon, drawn in code at any size: a coloured disc with a white mark. Green with a
 //! check (meets policy), amber with "!" (needs attention), blue with dots (syncing or checking),
 //! grey with a dash (not enrolled, agent not running).

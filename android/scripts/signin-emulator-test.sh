@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab only: the Android sign-in screen (android.user_signin@1; PLAN.md "User sign-in on enrolled
 # devices and kiosk hardening") on a wiped emulator against a branch test server.
 #

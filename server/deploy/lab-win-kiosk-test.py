@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab only: a Windows kiosk (windows.kiosk@1, template windows-kiosk-autologon) with its offline
 and remote exits, against a branch test server.
 

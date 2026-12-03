@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! API versions, discovery and fallback (PLAN.md, "Versioned APIs and backward compatibility").
 //!
 //! - Each API lives under a versioned path: `/api/v<N>`, `/device/v<N>`.

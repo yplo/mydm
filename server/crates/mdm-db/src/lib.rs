@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! PostgreSQL access for the MDM server: migrations and one module per area.
 //!
 //! Queries take `&mut PgConnection` when they must run inside the caller's

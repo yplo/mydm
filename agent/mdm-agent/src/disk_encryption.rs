@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Disk encryption and pre-boot authentication (docs/contracts/v1.md §22; setting
 //! `mdm.disk_encryption@1`, rules in `mdm_core::disk_encryption`).
 //!

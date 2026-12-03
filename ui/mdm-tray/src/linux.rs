@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Linux: a StatusNotifierItem over D-Bus (ksni, pure Rust, no GTK), shown by KDE Plasma, Xfce,
 //! Cinnamon, MATE, Budgie, and by GNOME with the AppIndicator extension (Ubuntu turns it on; the
 //! packages recommend it elsewhere). Desktop notifications go through

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The staging login role mdm-api provisions (MDM_STAGING_DB_PASSWORD): created, password
 //! changed on a later start, and limited to staging's grants.
 

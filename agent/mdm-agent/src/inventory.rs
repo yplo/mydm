@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Inventory for Windows and Linux (PLAN.md, "Device inventory"): the same sections as Android
 //! (`hardware`, `os`, `apps`, `security`, `network`, `mdm`), plus `security_tools`,
 //! `containers` and (Windows) `pnp_devices`, sent only when their hash changed.

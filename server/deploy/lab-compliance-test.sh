@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Compliance profiles on a Linux lab VM (docs/contracts/v1.md §20; PLAN.md "Build plan", phase 6):
 #   sh server/deploy/lab-compliance-test.sh <vm ip>
 # Needs a test server built from this branch: admin API on $API (default http://127.0.0.1:18780)

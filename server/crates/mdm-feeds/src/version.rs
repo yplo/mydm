@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Ordering of upstream version strings: NuGet/SemVer (`1.2.3-beta.1+build`), Chocolatey
 //! four-part dates (`2024.11.29`), winget free-form versions (`23.01`, `1.0.0.0`, `v2.1`).
 //!

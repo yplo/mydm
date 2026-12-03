@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `desktop.ca_certificates@1`: CA certificates in the machine trust store (PLAN.md, Plugins:
 //! certificates with Windows system and user scopes; this is the machine scope).
 //!

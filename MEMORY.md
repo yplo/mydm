@@ -53,8 +53,6 @@ Each feature branch has its own folder and cargo target dir (D: filled up on 27 
 | `mydm-apk-feeds` (removed after push, 2 Dec 2026) | `feature/apk-feeds` | Alpine feeds. Test server `server/deploy/lab-apk-run.sh up|down` (API 18990, device 18991, DB `mdm_apk_lab`, secrets `.lab-apk/`), device = podman container `mydm-apk-lab` (alpine, sshd on 127.0.0.1:2223, reverse tunnel to 18991), run `python server/deploy/lab-alpine-apk-test.py <static agent> [pkg] [3.23|3.22]`; static agent from `ARCHES=x86_64 MDM_AGENT_TARGET_VOLUME=mydm-apk-agent-target sh agent/packaging/build.sh linux`. To resume: `git worktree add ../mydm-apk-feeds feature/apk-feeds` |
 | `mydm-win7` | `feature/win7-agent` | `C:/Users/yplo/.cache/mydm-win7-target`, DB `mdm_win7_lab`; Windows 7 Ultimate lab VM. Ready, waits for the owner's approval in the merge thread |
 | `mydm-names2` | `feature/mydm-names-more` | `C:/Users/yplo/.cache/mydm-names2-target`; waits for an upgrade lab run |
-| `mydm-android-helpdesk` | `feature/android-helpdesk` (local, not pushed) | Android Help card; its thread is working on it |
-| `mydm-android-material` | `feature/android-material` | Material Design 3 screens, 1 Dec 2026; needs rework on top of main (TODO.md section 1) |
 | `mydm-diskenc`, `mydm-policy-merge` | none | Empty leftovers some process keeps open; delete them when nothing holds them |
 
 Every other branch folder was merged and removed (last pass 3 Dec 2026), with its target dir and test database (rule: AGENTS.md §2 rule 3).

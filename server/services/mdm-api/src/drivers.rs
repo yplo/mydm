@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `/api/v1/drivers`: driver updates delivered from the MDM's cache (PLAN.md, "Driver updates
 //! from Windows Update").
 //!

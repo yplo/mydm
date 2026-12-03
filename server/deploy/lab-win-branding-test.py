@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab only: desktop.branding@1 (PLAN.md, "Branding images") on the Windows 11 lab VM.
 
 Uses its own test server (default API http://127.0.0.1:18780, device API :18781, e.g. lab-run.sh

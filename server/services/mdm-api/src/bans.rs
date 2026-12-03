@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Banned client addresses (PLAN.md, "Quiet answers to unrecognised traffic"): the list on the
 //! Settings page and unbanning. Bans are made by `mdm_http::guard::shield`.
 

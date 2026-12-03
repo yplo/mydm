@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The names the agent's packages, files and service carry on a device (AGENTS.md "Names on
 //! devices"): everything a person sees is `mydm-…`. Up to 2 Dec 2026 they were `mdm-…`; the new
 //! packages replace the old ones, and this agent still recognises the old names wherever an

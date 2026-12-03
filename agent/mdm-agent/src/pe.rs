@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `mdm-agent pe-install`: the Windows half of a network install, run inside Windows PE
 //! (PLAN.md, Network boot installs and recovery (PXE): Answer files per OS).
 //!

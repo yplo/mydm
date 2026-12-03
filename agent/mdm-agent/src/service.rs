@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Running as a system service: a systemd unit on Linux, a Windows service (LocalSystem, automatic
 //! start, restarted on failure) on Windows. `install-service` is idempotent, so the install
 //! scripts and packages can call it on every install or repair.

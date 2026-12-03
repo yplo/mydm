@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The `Registry.pol` file format (Microsoft, "Registry Policy File Format"): the signature
 //! `PReg`, version 1 (little-endian u32), then entries `[key;value;type;size;data]` where the
 //! brackets, semicolons, key and value name are UTF-16LE (names NUL-terminated), `type` and `size`

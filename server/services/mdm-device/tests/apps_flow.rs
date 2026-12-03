@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Content store, app catalog, agent releases and QR provisioning end to end.
 //! The APK steps use the Android agent's debug build when it exists
 //! (android/app/build/outputs/apk/offline/debug); without it they are skipped.

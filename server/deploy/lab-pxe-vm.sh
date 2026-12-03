@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab: an empty VMware VM that boots from the network (UEFI PXE on VMnet8), for network-install
 # tests. The MAC is fixed so lab-pxe-dhcp.ps1's VMware DHCP entry points it at the MDM's TFTP.
 #

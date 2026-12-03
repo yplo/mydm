@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Builds the CIS hardening templates (schema/templates/cis-*.json) from the control lists in this
 // folder (PLAN.md, "CIS hardening templates").
 //

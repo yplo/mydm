@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Create and start a Linux lab VM in VMware Workstation from a cloud image (README "Test lab").
 #
 #   sh server/deploy/lab-vm.sh <name> <image.qcow2|.img> [ubuntu|rocky]

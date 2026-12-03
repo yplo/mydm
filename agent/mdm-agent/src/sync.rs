@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! One sync round (docs/contracts/v1.md §5–7), the Rust twin of the Android `SyncEngine`: verify
 //! every envelope against the trust store, refuse downgrades and replays, keep only policies an
 //! accepted group manifest references by hash, merge, and hand back the commands to run.

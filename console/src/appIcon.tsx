@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // An app's icon from the catalog (GET /api/v1/apps/{id}/icon, copied from its feed by staging).
 // Fetched with the session's token (an <img src> can't send it) and shown from a blob URL.
 

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The "Admin unlock" tile on the Windows sign-in screen of a kiosk (`windows.kiosk@1`
 //! `offline_exit_minutes`; `mdm_agent::kiosk_unlock`). A third COM class in `mdm-credprov.dll`,
 //! loaded by LogonUI for the sign-in scenario only.

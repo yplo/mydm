@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Trial, A/B and gradual deployment of Windows updates and app versions (PLAN.md, "Agent and
 //! server updates from the console"): with no option set nothing is held back; with a trial group
 //! and Promote by hand, an approved update reaches only the trial group, then waits for Promote,

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Shared test vectors (schema/test-vectors/). The Java agent's tests read
 //! the same files, so both implementations agree byte for byte.
 //!

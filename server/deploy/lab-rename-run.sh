@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab only: a branch test server for the mdm -> mydm agent rename (AGENTS.md "Names on devices"):
 # mdm-api and mdm-device with their own database and ports, an offline release key, for
 # server/deploy/lab-rename-upgrade-test.sh.

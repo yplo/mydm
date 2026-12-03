@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 import { describe, expect, it } from "vitest";
 import type { Setting } from "./api";
 import { canonical, defaultChoices, diffSettings, effectiveChoice, flatten, formatRef, mergeSettings, parseRef, summarize } from "./policyMerge";

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `desktop.applications@1`: install, update or remove one application from a package in the
 //! content store (PLAN.md, Plugins: apps; README phase 5 exit test "install a catalog app").
 //!

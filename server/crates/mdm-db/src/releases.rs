@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Signed desktop agent releases (`agent_release@1`, signed offline with the release key;
 //! README phase 5, "signed self-update with rollback"). Insert-only.
 

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Fleet views of the security tools inventory (PLAN.md, Device inventory and change history:
 //! security tools). `device_security_tools` is filled by `inventory::apply_report`.
 //!

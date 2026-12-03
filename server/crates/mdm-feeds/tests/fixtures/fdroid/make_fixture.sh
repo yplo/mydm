@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Regenerate the F-Droid test repository: a tiny APK (org.example.hello 1.2, version code 3)
 # signed with a throwaway key, an index-v2.json naming it, and entry.jar signed with another
 # throwaway repository key (plus entry-other.jar, signed with a third key, for the refusal test).

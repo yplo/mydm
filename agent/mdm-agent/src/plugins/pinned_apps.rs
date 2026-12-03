@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `windows.pinned_apps@1`: the apps pinned to the taskbar (policy template "Remove preinstalled
 //! apps", so removed apps don't stay pinned there).
 //!

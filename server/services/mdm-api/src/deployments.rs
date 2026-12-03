@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Trial, A/B and gradual deployment of approved app versions and Windows updates (PLAN.md,
 //! "Agent and server updates from the console"). The same phases as agent releases
 //! (`mdm_core::updates::next_phase`): waiting -> trial -> A/B test -> waiting for Promote ->

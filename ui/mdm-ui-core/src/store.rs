@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Text of the full-screen app store (PLAN.md, "Optional settings view and app store (Windows and
 //! Linux)"; `mdm_core::store`). The store is drawn by the WinUI 3 app on Windows (`ui/mdm-store`)
 //! and by the web store the tray serves on Linux and older Windows (`ui/mdm-tray/src/store.html`);

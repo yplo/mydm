@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! What the user apps say, the same on every desktop: headlines, states, times. Every string goes
 //! through the catalog in `crate::i18n` (English text is the key).
 

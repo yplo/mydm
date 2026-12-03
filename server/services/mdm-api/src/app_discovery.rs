@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Apps found on devices, linked to Chocolatey, NuGet or winget packages so they become tracked
 //! apps (PLAN.md, "Installed apps linked to feed packages").
 //!

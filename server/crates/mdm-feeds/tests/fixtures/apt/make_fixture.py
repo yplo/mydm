@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Write the unsigned part of the apt test repository: a real .deb (`hello` 1.0-1), the
 Packages index (plain and .gz) and Release. `make_fixture.sh` runs this, then signs.
 """

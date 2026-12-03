@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! What the tile says, and what it tells the user after asking (plain Rust, tested on every
 //! platform). Wording goes through `mdm_ui_core::i18n` like the tray's; the catalogs live in
 //! `ui/mdm-ui-core/locales`.

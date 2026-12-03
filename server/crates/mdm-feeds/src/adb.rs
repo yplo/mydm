@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! apk-tools v3 "ADB" containers: the `packages.adb` index and v3 `.apk` packages (PLAN.md,
 //! "Upstream updates", Alpine sources). Read here without apk-tools, from the format as
 //! apk-tools 3 writes it:

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Alpine (apk) repositories as a feed end to end (PLAN.md, "Upstream updates", Alpine
 //! sources): the signed fixture repositories from mdm-feeds (made with abuild-sign and
 //! apk-tools 3), served locally, are added as feeds → staging reads their package lists once the

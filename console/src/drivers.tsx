@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Driver updates (PLAN.md, "Driver updates from Windows Update"; mdm-api/src/drivers.rs): drivers
 // staging found in the Microsoft Update Catalog for the hardware Windows devices report, how many
 // devices each is an update for, and approving or rolling them back per group. Devices get

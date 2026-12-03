@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Local console accounts, their second factors and pending sign-ins (PLAN.md, "Console sign-in:
 //! local accounts and second factors").
 

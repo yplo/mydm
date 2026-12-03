@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! List a directory of an ISO (ISO 9660 or UDF), or print where a file is: `isols <iso> [path]`.
 fn main() {
     let a: Vec<String> = std::env::args().collect();

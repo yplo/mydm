@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Install progress of app store apps as notifications (PLAN.md, "Progress and notifications on
 //! devices"): which apps are being installed and what changed since the last status, so each
 //! desktop only shows, updates and removes its own kind of progress notification.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Downloads for staging: size-capped, hashed while they stream, checked against the checksum
 //! the feed or manifest published.
 

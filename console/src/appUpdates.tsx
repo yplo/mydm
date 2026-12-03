@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // App updates: feeds (Chocolatey/NuGet, winget, apt repositories), tracked apps, versions in quarantine, approval and
 // rollout per group (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval").
 import { DurationInput } from "./duration";

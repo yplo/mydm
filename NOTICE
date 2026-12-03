@@ -1,0 +1,41 @@
+MyDM (My Device Management)
+https://github.com/yplo/mydm
+
+Copyright (C) 2026 MyDM contributors <https://github.com/yplo/mydm>
+
+MyDM is free software: you can redistribute it and/or modify it under the terms of the
+GNU Lesser General Public License, version 2.1 only (SPDX: LGPL-2.1-only), as published by
+the Free Software Foundation. See the file LICENSE for the full text. It is distributed
+WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE.
+
+Copyright notices and attribution
+---------------------------------
+
+Every MyDM source file starts with a header of this form, in the file's comment style:
+
+    SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+    SPDX-License-Identifier: LGPL-2.1-only
+
+The copyright notice itself names the project and its repository. The LGPL requires every
+copy, modified or not, to carry an appropriate copyright notice and to keep intact the notices
+that refer to the License (sections 1 and 2), and copyright law in many countries forbids
+removing copyright management information. Copies and derivative works must therefore keep
+these headers, this NOTICE file and the LICENSE file. Modified files must in addition carry
+prominent notices stating that they were changed and the date of the change (section 2(b)
+of the LGPL), added beside the existing header, never in place of it.
+
+The project also asks (as a request, not as a further restriction of the LGPL) that products
+and services built on MyDM say so in their documentation or "About" information, with a link
+to https://github.com/yplo/mydm.
+
+Third-party material
+--------------------
+
+Some files in this repository are not MyDM's own work and keep their own licences, for
+example the Material Symbols icons (android/app/NOTICE-material-symbols.txt, Apache-2.0),
+the empty Start layout from Win11Debloat (agent/mdm-agent/assets/, MIT), the publishers'
+signing keys in schema/feeds/keys/, Microsoft's root certificates in schema/drivers/roots/
+and the test fixtures copied from upstream sources under server/crates/*/tests/fixtures/.
+Libraries MyDM depends on are covered by their own licences, listed by their package
+managers (Cargo, npm, Gradle).

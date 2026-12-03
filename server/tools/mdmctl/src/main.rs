@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `mdmctl`: manage a MyDM server from the command line through the admin API (`/api/v1`).
 //!
 //! It is a client of the public API only, exactly like the web console (PLAN.md, "Web console":

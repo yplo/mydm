@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab: a separate server for network-boot tests, beside the shared lab server (which stays on
 # 8080/8081). Own database (mdm_netboot), own secrets in $LAB, TFTP on UDP 69 and the boot API on
 # the VMnet8 address, so PXE clients on VMware NAT reach it.

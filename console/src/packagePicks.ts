@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Packages picked in the package browser, across feeds (PLAN.md, "Upstream updates", package browser).
 
 export interface Pick {

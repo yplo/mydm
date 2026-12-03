@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Content store (PLAN.md, "Offline content"): every binary is a file named by its SHA-256, and
 //! policies reference hashes, never URLs. The same blob serves the agent path, the WSUS channel,
 //! edge caches and bundles.

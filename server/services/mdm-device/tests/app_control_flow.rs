@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! App control end to end through the admin and device APIs (PLAN.md, "Application allow and block
 //! lists (app control)"): lists, training data, suggestions and decisions, publishing into a signed
 //! policy (entries filled in and training stamped by the server), block entries that would stop

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Container engines inventory (PLAN.md, Device inventory and change history: "Container
 //! engines"): the Docker and Podman engines on a Windows or Linux device, how each runs (native
 //! service, rootless per user, Docker Desktop, Podman machine, WSL or Hyper-V), and the

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // CIS controls for Windows 11 (CIS Microsoft Windows 11 Enterprise Benchmark v3.0.0) and Windows
 // Server (CIS Microsoft Windows Server 2022 Benchmark v3.0.0, Member Server profile).
 //

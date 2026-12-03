@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Network rules for staging's feed traffic (PLAN.md, "Upstream updates", Security).
 //!
 //! - Only `https://` URLs, except a **lab feed**: a feed configured on the loopback address over

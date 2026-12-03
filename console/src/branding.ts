@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Branding and helpdesk contact from the public settings (GET /api/v1/auth/branding), applied to
 // the whole console: product name in the header and tab title, accent colour, sign-in message.
 // (PLAN.md, Configurable settings -> Global server settings page.)

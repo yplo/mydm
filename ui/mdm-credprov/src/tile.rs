@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The COM side: class factory, `ICredentialProvider` and one `ICredentialProviderCredential`
 //! (the tile). Windows calls these on the prompt's UI thread; the only other thread is the
 //! one that waits up to a minute for IT's answer and then asks Windows to look again

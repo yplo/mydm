@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Read what the console needs from a desktop package when it is uploaded, so an admin never types
 //! a product code or package name by hand (PLAN.md, App catalog; README phase 5): the MSI
 //! Property table (ProductCode, ProductName, ProductVersion, Manufacturer, UpgradeCode), a .deb's

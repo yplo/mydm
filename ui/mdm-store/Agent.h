@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Client of the agent's local pipe (agent_local@1, mdm_core::local) and the store's words.
 #pragma once
 #include "pch.h"

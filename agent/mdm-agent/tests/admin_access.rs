@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Temporary admin rights end to end: the agent against the real server code (FakeSys Linux,
 //! so the grant is a sudoers rule). A user's request reaches the console's queue, an admin
 //! approves it, the signed grant_admin command adds the rule, a revoke takes it away; a denial

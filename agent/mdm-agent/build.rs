@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Windows targets: embed the application manifest (`mdm-agent.exe.manifest`: asInvoker,
 //! supported OS, long paths, UTF-8) and version information (product, company, file and product
 //! version from `MDM_AGENT_VERSION` or the crate version) into mdm-agent.exe. Works with MSVC

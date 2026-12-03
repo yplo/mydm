@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The Ask IT tile in the Windows administrator prompt end to end (`desktop.temporary_admin@1`
 //! `uac_tile`, docs/contracts/v1.md §18): the agent (FakeSys Windows, with an Administrators
 //! group it keeps in memory) against the real server code. The policy turns the tile on and the

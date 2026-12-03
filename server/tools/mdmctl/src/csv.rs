@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! A small CSV reader (RFC 4180: commas, double-quoted fields, `""` for a quote, CRLF or LF) for
 //! `mdmctl users import`, which takes the same file as the console's import.
 

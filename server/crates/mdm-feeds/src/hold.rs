@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Quarantine and rollout rules for upstream versions (PLAN.md, "Upstream updates:
 //! quarantine, then automatic or manual approval"). Pure functions, so the server, staging and
 //! tests share one definition.

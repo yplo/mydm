@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Disk encryption and the startup PIN end to end (docs/contracts/v1.md §22): the Windows agent
 //! against the real server code, with WMI answered by FakeSys. An unencrypted system drive gets
 //! its recovery key escrowed and added first, then the TPM protector, then encryption; the user is

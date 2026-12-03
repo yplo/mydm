@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Java only: no Kotlin sources or Kotlin-only libraries (AGENTS.md, Android conventions).
 plugins {
     id "com.android.application" version "8.5.0" apply false

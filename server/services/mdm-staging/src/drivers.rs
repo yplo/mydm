@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Driver updates on staging (PLAN.md, "Driver updates from Windows Update"): the only place that
 //! talks to the Microsoft Update Catalog.
 //!

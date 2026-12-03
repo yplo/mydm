@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! One-line enrollment for Windows and Linux (PLAN.md, "One-line enrollment
 //! scripts for Windows and Linux").
 //!

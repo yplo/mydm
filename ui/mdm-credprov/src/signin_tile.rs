@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The "Sign in with your work account" tile on the Windows sign-in screen (PLAN.md, "User
 //! sign-in on enrolled devices and kiosk hardening"; `desktop.user_signin@1`). A second COM class
 //! in the same DLL as the Ask IT tile, loaded by LogonUI (SYSTEM, secure desktop) for the sign-in

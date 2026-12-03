@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Regenerate the signed rpm (yum/dnf) test repository in this directory (needs python and gpg).
 # Two throwaway keys: key.asc signs repodata/repomd.xml and the package, other.asc doesn't. The private keys
 # live only in a temporary GNUPGHOME, removed at the end.

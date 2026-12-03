@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab only: sign in with a MyDM account at the Linux text console (desktop.user_signin@1 and
 pam_mydm.so, PLAN.md "User sign-in on enrolled devices and kiosk hardening") against a branch
 test server.

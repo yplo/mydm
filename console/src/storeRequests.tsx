@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // App store requests: people asked on their device for an app the store doesn't offer (only where
 // a policy's "Agent app on the device" setting lets the store list unapproved apps). Approving
 // tracks the package, so it goes through quarantine and version approval, then Add to a policy.

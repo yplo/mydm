@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Read-only TFTP server for network boot (RFC 1350, with the blksize, tsize and timeout options of
 //! RFC 2347–2349): sends netboot.xyz loaders and the generated iPXE files
 //! (PLAN.md, Network boot installs and recovery: Boot chain).

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Durations: a number with a unit picker (minutes, hours, days, weeks, months, years) for every
 // time field, so admins don't convert by hand. The value sent to the API stays in the field's own
 // unit (a schema's `x-unit`, or the unit a hand-written form passes), so nothing on the wire

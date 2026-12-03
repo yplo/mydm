@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # End-to-end lab test on the Android emulator (README test lab; month-1 checklist items 2 and 5).
 # Needs: mdm-api on $API and mdm-device on 127.0.0.1:8081 with MDM_KEK set, signing bootstrapped
 # (server/deploy/lab-setup.sh), and a booted emulator. A fresh emulator (-wipe-data) is cleanest;

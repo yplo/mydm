@@ -121,6 +121,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: python3 docs/check-links.py
+      # Every source file carries the MyDM copyright header (AGENTS.md, Copyright headers).
+      - run: python3 scripts/check-copyright.py
 
   packages:
     if: github.event_name == 'push'

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `mdmctl` end to end: the real binary against the real admin and device APIs (served on
 //! loopback ports) and a test database. Needs PostgreSQL (`DATABASE_URL`), like the other flows.
 

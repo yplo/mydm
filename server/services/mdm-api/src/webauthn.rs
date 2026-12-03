@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! WebAuthn / FIDO2 security keys and passkeys for console sign-in (PLAN.md, "Console sign-in":
 //! phishing-resistant factor; older U2F keys work through WebAuthn). A small verifier that does
 //! exactly what the server needs, with no outside service:

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Built-in WSUS endpoint: Windows Update on enrolled PCs uses the MDM as its update server
 //! (PLAN.md, "Distribution through the WSUS channel"; build plan phase 14; protocol details in
 //! `mdm_wsus::wusp`).

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Small shared UI pieces: platform glyphs and badges, status badges, page and section frames, empty
 // states and the light/dark theme. Icons come from lucide-react (ISC), bundled at build time, so the
 // console needs no network for them (offline first, AGENTS.md §3).

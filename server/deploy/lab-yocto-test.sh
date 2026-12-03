@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Yocto Project lab run (yocto/README.md): the agent built into a poky image, booted in QEMU,
 # against the lab server (the mydm-lab container on 8080/8443).
 #   sh server/deploy/lab-yocto-test.sh build   static agent + mydm-image-minimal (kas, in podman)

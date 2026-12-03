@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab only: point the PXE test VMs at the MDM's netboot TFTP server through VMware's NAT DHCP
 # (VMnet8). Adds one host entry per test VM MAC to vmnetdhcp.conf, keeps a backup, and restarts
 # the VMware DHCP service. Other VMs are not affected: the entries match only these MACs.

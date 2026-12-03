@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `desktop.network@1`: Wi-Fi and wired 802.1X networks in the ONC shape (PLAN.md, Plugins:
 //! Wi-Fi and wired 802.1X).
 //!

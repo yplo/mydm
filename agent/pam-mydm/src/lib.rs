@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `pam_mydm.so`: sign in on a Linux device with a MyDM account (PLAN.md, "User sign-in on enrolled
 //! devices and kiosk hardening").
 //!

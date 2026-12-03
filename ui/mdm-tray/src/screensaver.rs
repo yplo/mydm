@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The MyDM screensaver (PLAN.md, "Branding images"): `desktop.branding@1` copies this program as
 //! `MyDM.scr` into `C:\Windows\Web\MyDM` beside `screensaver.<png|jpg|bmp>` and points the
 //! screensaver policy at it. Windows starts it with `/s` (show), `/p <hwnd>` (preview in the

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The device's own processor architecture, for packages built for another CPU
 //! (`mdm_core::arch`). Not the agent's: an x64 agent under Windows on Arm's emulation, or a
 //! 32-bit agent on 64-bit Windows, must still answer for the machine.

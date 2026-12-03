@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Nightly cleanup on the Settings page: recent runs, a preview of what a run would do now and
 // Run now (mdm-api/src/cleanup.rs; GET /api/v1/cleanup, GET /cleanup/preview, POST /cleanup/run).
 

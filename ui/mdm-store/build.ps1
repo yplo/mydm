@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Build the WinUI 3 App Store (C++/WinRT) and collect what it needs to run into one folder, which
 # build-msi.sh installs as <agent dir>\store\ (STORE_DIR).
 #   powershell -File ui/mdm-store/build.ps1 [-Platform x64|Win32|ARM64] [-Out <folder>]

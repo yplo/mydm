@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `windows.update_source@1`: point Windows Update at the MDM's built-in WSUS endpoint (PLAN.md,
 //! "Distribution through the WSUS channel"; build plan phase 14). It writes the Windows Update
 //! policy values Group Policy would write for a WSUS server, through the same undo records as

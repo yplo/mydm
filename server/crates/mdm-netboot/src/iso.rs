@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Read single files out of an ISO 9660 image (with Rock Ridge and Joliet names), so a vendor
 //! ISO uploaded once to the content store serves its kernel, initrd and package tree by path
 //! (PLAN.md, Network boot installs and recovery: Boot images).

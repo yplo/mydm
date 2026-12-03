@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Inventory sections: validation, normalisation, hashing and diffing.
 //!
 //! The agent and server both hash each section the same way, so the agent

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Device side of compliance profiles: `POST /device/v1/compliance/results` (PLAN.md,
 //! Compliance configuration; docs/contracts/v1.md §20).
 //!

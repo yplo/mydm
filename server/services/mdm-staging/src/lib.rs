@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Staging: the only process that talks to app feeds (PLAN.md, "Upstream updates: quarantine,
 //! then automatic or manual approval"; ARCHITECTURE.md §5.2).
 //!

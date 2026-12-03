@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # MyDM enrollment bootstrap for Linux. Served at /mdm/install.sh (current release) and
 # /mdm/v1/install.sh (pinned). The console's one-liner downloads it,
 # checks its SHA-256, then runs:

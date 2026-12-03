@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab only: temporary admin rights (desktop.temporary_admin@1, docs/contracts/v1.md §18) on a
 # Windows 11 lab VM with the branch agent installed as the MyDMAgent service, enrolled over plain
 # HTTP to a branch server on this PC through an ssh reverse tunnel (kept open for the whole run).

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Agent packages from the publisher's signed index (PLAN.md, "Agent and server updates from
 //! the console"). Staging reads `agent_source.url` (and its `.sig`) every
 //! `agent_source.check_hours`, or at once when an admin asks; checks the signature with the

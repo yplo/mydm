@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The operating system as plugins see it: files, commands and (on Windows) the registry. Plugins
 //! never touch the OS directly, so their logic runs in unit tests against [`FakeSys`] on any
 //! platform, and the real [`OsSys`] stays small.

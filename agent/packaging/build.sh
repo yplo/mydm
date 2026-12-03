@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Build the agent packages in containers, from the repository root:
 #   sh agent/packaging/build.sh linux             .deb, .rpm and static binaries (x86_64, aarch64, i686)
 #   sh agent/packaging/build.sh windows           MinGW/llvm-mingw cross-built exes and unsigned MSIs

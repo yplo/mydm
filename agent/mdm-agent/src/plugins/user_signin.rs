@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `desktop.user_signin@1`: sign in with a MyDM account (PLAN.md, "User sign-in on enrolled
 //! devices and kiosk hardening"; the sign-in itself is `crate::signin`).
 //!

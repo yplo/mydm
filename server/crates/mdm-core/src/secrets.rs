@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! High-entropy bearer secrets (enrollment tokens, interim device credentials).
 //!
 //! Secrets are 256 random bits, so a plain SHA-256 is enough for storage:

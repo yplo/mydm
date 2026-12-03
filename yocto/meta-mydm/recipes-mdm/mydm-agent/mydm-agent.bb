@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 SUMMARY = "MyDM device management agent"
 DESCRIPTION = "Enrolls the device with a MyDM server, applies signed policies, runs signed \
 commands and reports inventory. The same static (musl) binary the MDM ships for every Linux \

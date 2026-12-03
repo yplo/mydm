@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `/api/v1/end-users`: device users, the people who use managed devices (PLAN.md, "Device
 //! users"). Not console accounts (`/api/v1/users`). Devices enroll without a user; an admin creates
 //! the user here (one by one or as a CSV import the console parses) and assigns devices with

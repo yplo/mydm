@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Shared rules for i18n-check.mjs and i18n-fix.mjs: which files to scan, what counts as code rather than text.
 import { readdirSync } from "node:fs";
 import { join } from "node:path";

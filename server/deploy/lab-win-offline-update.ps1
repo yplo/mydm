@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab: prove that approved Windows updates come from the MDM server, not from Microsoft.
 # Copy it to the Windows lab VM and run it there as an administrator over SSH, one step at a time
 # (cut, check, remove, restart the VM, wait for the agent to scan and install, restart, history).

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // The store window: search, state filters with counts, categories, one page of apps at a time,
 // and, where the admin allows it, unapproved apps to request. Mirrors the web store
 // (ui/mdm-tray/src/store/store.js) so both look and behave the same.

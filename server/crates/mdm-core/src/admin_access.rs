@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Temporary admin rights: users of a Windows or Linux device ask for local administrator rights
 //! for a limited time, an admin approves (or the policy approves chosen accounts at once), the
 //! agent adds the account to the local Administrators group (Linux: a sudo rule for the account) and takes

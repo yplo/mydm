@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Signed envelope `envelope@1` and key manifest `key_manifest@1`
 //! (docs/contracts/v1.md §3–4; PLAN.md, "Key inventory and rotation").
 //!

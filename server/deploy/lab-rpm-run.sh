@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab only: a branch test server for yum/dnf (rpm) repository feeds (PLAN.md, "Upstream updates",
 # rpm sources): mdm-api with the console, mdm-device and mdm-staging with their own database and
 # ports, for server/deploy/lab-linux-rpm-test.py.

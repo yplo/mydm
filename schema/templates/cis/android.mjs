@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Android hardening aligned with the device-management recommendations of the CIS Google Android
 // Benchmark. Android devices have no compliance profile (desktop.compliance_profile@1 is Windows
 // and Linux only): every item here is a setting the Android agent enforces itself and reports per

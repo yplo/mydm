@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Policies, group assignments, commands, offline unlock codes and signing
 //! keys (PLAN.md "Policy model", "Key inventory and rotation"; contracts v1).
 //!

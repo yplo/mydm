@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab only: upgrade from an agent with the old names (mdm-agent, v26.12.2) to one with the new
 # names (mydm-agent) by the old agent's own self-update, against the branch server of
 # server/deploy/lab-rename-run.sh (AGENTS.md "Names on devices", docs/WINDOWS-LINUX.md

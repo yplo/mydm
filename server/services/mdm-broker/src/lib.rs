@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `mdm-broker`: MQTT push for devices (PLAN.md, "Messaging and push (MQTT)"; contract §11).
 //!
 //! MQTT only carries small nudges and signed commands; policies and files are still pulled over

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Device side of app control (PLAN.md, "Application allow and block lists (app control)"):
 //!
 //! - `POST /device/v1/app-control/observations`: what training and audit saw, counts per program

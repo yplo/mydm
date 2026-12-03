@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Spreadsheet export for review: CSV and Excel (.xlsx), written in the browser without a library.
 // The .xlsx is a minimal Office Open XML workbook in a stored (uncompressed) zip: one or more sheets,
 // a bold, frozen header row with filters, and column widths fitted to the text.

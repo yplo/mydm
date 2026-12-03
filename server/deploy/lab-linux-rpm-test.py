@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab only: a yum/dnf repository feed end to end on a Rocky VM (PLAN.md, "Upstream updates", rpm
 sources), against the branch test server of lab-rpm-run.sh.
 

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Offline exit from a Windows or Linux kiosk (owner, 1 Dec 2026: "allow an offline way to exit
 //! from the kiosk"), with the same `unlock@1` codes as Android kiosks (docs/contracts/v1.md §10):
 //! the device shows its ID and a fresh 8-digit challenge, IT reads back the code the console makes

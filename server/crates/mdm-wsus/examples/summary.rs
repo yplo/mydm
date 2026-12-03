@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Summarise a wsusscn2.cab: `cargo run --release -p mdm-wsus --example summary -- <wsusscn2.cab> [KB]`
 //! Prints the catalog date, update counts and the newest non-superseded security bundles for
 //! Windows 11 (titles from the localized files), or the details of one KB.

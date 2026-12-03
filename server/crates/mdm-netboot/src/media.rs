@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! One reader for installation media: ISO 9660 (Linux media) or UDF (Windows media), picked by
 //! what the image holds. Files come back as a list of extents, so callers can stream them
 //! (PLAN.md, Network boot installs and recovery: Boot images).

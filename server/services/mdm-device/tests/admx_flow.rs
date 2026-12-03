@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Administrative Templates and update deferral through the admin API (docs/contracts/v1.md
 //! §16, §17): import a template, search it, publish `windows.admin_templates@1` and see the server
 //! fill in the registry values; `windows.updates@1` approvals keep their first `approved_at`.

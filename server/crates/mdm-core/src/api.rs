@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Wire contract for `/device/v1` (enrollment, check-in, inventory).
 //!
 //! Compatibility rules within a version (see `versions`): fields are only ever

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Device API, `/device/v1` (PLAN.md, REST API: "Devices use a separate path").
 //!
 //! Scaffold scope: enrollment with a one-time token, check-in, and inventory

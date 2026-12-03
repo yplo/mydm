@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm> */
+/* SPDX-License-Identifier: LGPL-2.1-only */
 /* MyDM console. Colours are variables so light and dark themes share one stylesheet; the theme is
    set on <html data-theme> by ui.tsx (follows the system unless the user picks one). */
 

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 import { t } from "./i18n";
 // Browser side of security-key sign-in (WebAuthn): turns the server's JSON options into the
 // browser's binary form and the results back into base64url for the server.

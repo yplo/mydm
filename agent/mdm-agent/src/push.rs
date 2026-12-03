@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! MQTT push (PLAN.md, "MQTT push"): a TLS connection to the broker with the device certificate,
 //! subscribed to the device's own `cmd` and `msg` topics and its groups' `notify` topics. A message
 //! is only a nudge: the agent then runs a normal sync round, which fetches and verifies everything,

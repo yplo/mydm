@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Readable views of JSON the API returns: device inventory, audit details, setting values.
 //
 // Objects become key-value lists, lists of objects become tables (searched and paged when long),

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Ready-made feeds (`schema/feeds/presets.json`): Chocolatey, winget, Debian and Ubuntu
 //! releases with their updates and security suites, Rocky, Alma, EPEL and Fedora, Alpine, vendor repositories
 //! (Microsoft, Docker, Google) and F-Droid, each with its publisher's signing keys

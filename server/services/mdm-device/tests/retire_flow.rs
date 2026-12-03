@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Devices don't show twice: re-enrolling the same hardware retires the old record, and a completed
 //! unenroll retires the device (PLAN.md, Unenrollment; Device registry).
 

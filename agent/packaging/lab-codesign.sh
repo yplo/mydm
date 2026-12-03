@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab only: a self-signed Authenticode code-signing certificate for test MSIs, in $LAB (default
 # /src/.lab, git-ignored): codesign.p12, codesign.pass, codesign.cer. A lab VM trusts it with
 #   Import-Certificate codesign.cer -CertStoreLocation Cert:\LocalMachine\Root

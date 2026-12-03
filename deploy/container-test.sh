@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Deploy the MDM as containers and test it end to end (PLAN.md, "Server deployment (Docker)"):
 #
 #   sh deploy/container-test.sh            build, deploy, bootstrap, test with agent containers

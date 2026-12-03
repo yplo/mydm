@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Per-device command outbox and compliance reports (docs/contracts/v1.md
 //! §6-7; ARCHITECTURE.md §8.2).
 //!

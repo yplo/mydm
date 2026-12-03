@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 import { describe, expect, it } from "vitest";
 import { check, type Setting } from "./settings";
 import { luminance } from "./branding";

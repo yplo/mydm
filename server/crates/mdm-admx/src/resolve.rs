@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! A policy choice (Enabled or Disabled, element values) → the registry values the Group Policy
 //! editor would write into Registry.pol (docs/contracts/v1.md §16).
 

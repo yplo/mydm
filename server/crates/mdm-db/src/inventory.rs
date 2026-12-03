@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Device inventory: current copy per section, current app list, and the
 //! append-only change log (PLAN.md, Device inventory and change history).
 

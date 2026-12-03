@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! HTTPS with optional client certificates for the device API (ARCHITECTURE.md §6: "mTLS from here on").
 //!
 //! Interim (phase 1): `mdm-device` terminates TLS itself until `mdm-gateway` exists. The server

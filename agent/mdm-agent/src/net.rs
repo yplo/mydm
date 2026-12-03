@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! HTTPS to the device API (PLAN.md, "Agent core": pinning, mTLS). The server is trusted only
 //! through the tenant root CA: before enrollment by the SHA-256 pin from the one-liner, afterwards
 //! by the root certificates stored at enrollment. Once the device has a certificate it logs in

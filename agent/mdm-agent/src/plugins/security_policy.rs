@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `windows.security_policy@1`: the Security Settings part of local group policy
 //! (docs/contracts/v1.md §16; PLAN.md, "Windows group policy without a domain"):
 //! account policies and local account options (`secedit`, `[System Access]`), user rights

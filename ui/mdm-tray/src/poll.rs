@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Keeps the status current: asks the agent every few seconds (every second while a round or an
 //! app install runs),
 //! carries out the menu's actions, and says when something worth a notification happened.

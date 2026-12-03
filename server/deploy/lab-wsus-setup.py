@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 r"""Lab run of the built-in WSUS endpoint against a branch test server (build plan phase 14).
 
 Server: lab-run.sh with LAB=.lab/wsus, MDM_DATABASE_URL=.../mdm_wsus, MDM_API_LISTEN=127.0.0.1:18680,

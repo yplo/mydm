@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The user's lock screen picture for `desktop.branding@1` (PLAN.md, "Branding images").
 //!
 //! Windows 11 Pro refuses the Personalization CSP's lock screen outside a real MDM enrollment

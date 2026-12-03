@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab only: agent self-update and rollback on the Windows lab VM (contract §14), like
 # lab-update-test.sh for Linux. Needs the agent exe and a signed MSI in agent/dist for BASE, GOOD
 # and BAD (BAD built with MDM_AGENT_LAB_FAIL_SYNC=1), e.g.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Printing answers: `table` (default, readable columns), `wide` (no truncation) or `json`
 //! (the server's answer exactly as received, for scripts and `jq`).
 //!

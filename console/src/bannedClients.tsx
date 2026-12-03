@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Banned clients on the Settings page, under "Unrecognised traffic and bans" (PLAN.md, "Quiet
 // answers to unrecognised traffic"; mdm-api/src/bans.rs: GET /api/v1/blocked-addresses,
 // DELETE /api/v1/blocked-addresses/{address}).

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab spike for the built-in WSUS endpoint (README phase 14, spec milestone 1).
 
 A throwaway MS-WUSP responder that logs every request a real Windows Update client makes, so

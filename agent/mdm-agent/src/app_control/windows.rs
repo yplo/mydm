@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! App control on Windows (PLAN.md, "Application allow and block lists (app control)"):
 //!
 //! - a **process watch** sees every program that starts (sysinfo, every [`TICK`]), identifies it

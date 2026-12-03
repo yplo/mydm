@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! XCCDF/OVAL import (stub): converts the rules of an XCCDF benchmark whose
 //! OVAL checks map one-to-one onto MDM check types, and flags everything else
 //! for manual review (PLAN.md, Compliance configuration: "Imported XCCDF/OVAL

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `desktop.password@1`: local account password and lockout rules.
 //!
 //! Windows: the local security policy through `secedit` (export, compare, configure only what

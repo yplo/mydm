@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The CIS hardening templates (schema/templates/cis-*.json, built by
 //! schema/templates/cis/build.mjs; PLAN.md, "CIS hardening templates") are consistent:
 //!

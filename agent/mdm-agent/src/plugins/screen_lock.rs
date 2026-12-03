@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `desktop.screen_lock@1`: lock after the session is idle.
 //!
 //! Windows: the machine inactivity limit (`InactivityTimeoutSecs`), the value found first kept for

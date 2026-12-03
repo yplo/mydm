@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Server status in the console (PLAN.md, "First-run setup, recovery and system status in the web
 // admin"). When an API call finds the server starting, restarting or unreachable, the console
 // shows this overlay with live progress from the supervisor's /system/v1/status (served even while

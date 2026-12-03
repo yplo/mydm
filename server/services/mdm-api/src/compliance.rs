@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Compliance profiles in the admin API (PLAN.md, Compliance configuration; docs/contracts/v1.md
 //! §20): XCCDF/OVAL import into a draft profile, the fleet summary and per-device results.
 //!

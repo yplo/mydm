@@ -525,4 +525,5 @@ First release: **26.12.2** (2 Dec 2026), on the [GitHub releases page](https://g
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Components, trust boundaries, flows, resolved and open decisions |
 | [`TODO.md`](TODO.md) | All outstanding work |
 | [`AGENTS.md`](AGENTS.md) | Rules and conventions for the AI agents that build MyDM |
-| [`LICENSE`](LICENSE) | Licence |
+| [`LICENSE`](LICENSE) | Licence: GNU LGPL 2.1 only |
+| [`NOTICE`](NOTICE) | Copyright, the attribution copies must keep, third-party material |

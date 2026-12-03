@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The local socket for the user's apps (`agent_local@1`, `mdm_core::local`; PLAN.md, "Optional
 //! settings view and app store", "How it works").
 //!

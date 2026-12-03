@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Compliance engine core: the rule model, tailoring, exceptions, evaluation
 //! against a device and the remediation plan for enforce mode
 //! (PLAN.md, Compliance configuration; README phase 6).

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Credential vault on the device page (PLAN.md, "Credential vault"): managed admin accounts, their
 // password history (no secrets), rollback warnings, "Show password" with a reason and a fresh
 // second factor, and "Rotate now". BitLocker recovery keys (docs/contracts/v1.md §15) are vault

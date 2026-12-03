@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! HTTPS sync, command acknowledgements, compliance reports and key
 //! manifests (docs/contracts/v1.md §7; PLAN.md "HTTPS fallback polling").
 //!

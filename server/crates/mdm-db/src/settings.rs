@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Global server settings: the registry, validation, storage and a short per-process cache
 //! (PLAN.md, Configurable settings -> Global server settings page).
 //!

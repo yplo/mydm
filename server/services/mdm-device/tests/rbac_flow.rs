@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! RBAC on /api/v1: built-in roles, device-group scope, revocation, audit actor
 //! (PLAN.md, "Role-based access control for admins"; README phase 1 exit: "a Read-only token can't publish").
 

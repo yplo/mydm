@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Create and start a Windows 11 lab VM in VMware Workstation with an unattended install:
 #
 #   sh server/deploy/lab-win-vm.sh <name> <Windows 11 ISO>

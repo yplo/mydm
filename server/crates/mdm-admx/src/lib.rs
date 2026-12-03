@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Administrative Templates (ADMX/ADML) on the server, in pure Rust (docs/contracts/v1.md §16;
 //! PLAN.md, "Windows group policy without a domain"). The server never needs Windows: admins import
 //! the template files, this crate reads them into a searchable [`Catalog`] and turns a policy

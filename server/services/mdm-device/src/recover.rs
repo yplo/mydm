@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! The recovery path for expired device certificates and the CRLs (PLAN.md, "Expired certificates
 //! and reconnecting" and "Built-in certificate authority").
 //!

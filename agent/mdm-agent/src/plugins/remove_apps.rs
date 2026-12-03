@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! `windows.remove_apps@1`: removes preinstalled or unwanted apps (PLAN.md, "Apps"; policy
 //! templates "Remove preinstalled apps" and "Remove OneDrive, Office and Copilot").
 //!

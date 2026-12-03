@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # Lab only: official third-party installers through desktop.applications@1 on the Windows lab VM.
 # Uploads Notepad++ (NSIS EXE and MSI) and WinMerge (Inno Setup EXE) through
 # POST /api/v1/apps/desktop, puts the suggested settings in a policy and checks on the VM that

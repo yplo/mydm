@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Policies, immutable signed versions, group assignments and group
 //! manifests (PLAN.md, "Policy model"; docs/contracts/v1.md §5).
 

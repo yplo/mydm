@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 # One image for every role (PLAN.md, "Server deployment (Docker)"): mdm-supervisor plus the Rust
 # services and the built web console. Keys and secrets never go in the image.
 #   podman build -f deploy/Containerfile -t mydm/mdm:dev .

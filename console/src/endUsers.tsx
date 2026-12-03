@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 // Device users (PLAN.md, Device users): the people who use the devices, not console accounts.
 // Devices enroll without one; here an admin creates users (or imports a CSV) and assigns devices.
 import { useEffect, useState } from "react";

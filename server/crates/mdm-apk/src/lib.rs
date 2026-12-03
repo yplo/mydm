@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Read an APK's identity on the server (PLAN.md, "App lifecycle and internal app store": "the
 //! server reads name, version, publisher… from the package").
 //!

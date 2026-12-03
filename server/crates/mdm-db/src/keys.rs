@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Signing-key inventory and key manifests (see `mdm_core::keys`).
 //!
 //! Routine roll of a signing key, each step its own transaction:

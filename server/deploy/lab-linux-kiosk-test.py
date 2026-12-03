@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-2.1-only
 """Lab only: a Linux kiosk (linux.kiosk@1, template linux-kiosk-autologon) and its offline exit on
 the tty6 unlock console, against a branch test server.
 

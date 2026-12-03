@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! What the container has to work with, for the sizing page in the web admin and the sizing step
 //! of first-run setup (PLAN.md, "Server sizing and feature recommendations"). Served at
 //! `GET /system/v1/resources` on the console port, also before the admin API runs.

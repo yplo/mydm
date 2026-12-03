@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-2.1-only
 //! Unenroll with self-uninstall (README phase 5, Remote actions): after the unenroll command has
 //! undone every setting, cleared the state and been acknowledged, the agent removes its own
 //! package. The removal runs outside the agent's service, because removing the package stops
