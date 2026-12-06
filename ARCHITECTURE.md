@@ -661,21 +661,21 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 <!-- plugins:begin -->
 | Setting type | Platforms | Applied by | Server side (`mdm-api`) |
 | --- | --- | --- | --- |
-| `android.app_control@1` | Android | Android `DpcBackend` | `app_control` |
+| `android.app_control@1` | Android | Android `DpcBackend`, `Labels` | `app_control` |
 | `android.applications@1` | Android | Android `DpcBackend`, `Labels`, `StoreActivity` | `app_arch`, `app_updates`, `store_requests` |
 | `android.branding@1` | Android | Android `DpcBackend`, `Labels` | `policy`, `setup` |
 | `android.ca_certificate@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `android.kiosk@1` | Android | Android `DpcBackend`, `Labels`, `SigninActivity` | schema validation only |
 | `android.password@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
-| `android.play_app@1` | Android | Android `DpcBackend`, `StoreActivity` | `play` |
+| `android.play_app@1` | Android | Android `DpcBackend`, `Labels`, `StoreActivity` | `play` |
 | `android.restrictions@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `android.screen_lock@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `android.system_update@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
-| `android.user_signin@1` | Android | Android `DpcBackend`, `SigninActivity`, `StatusActivity` | schema validation only |
+| `android.user_signin@1` | Android | Android `DpcBackend`, `Labels`, `SigninActivity`, `StatusActivity` | schema validation only |
 | `android.user_sync@1` | Android | Android `DpcBackend`, `Labels`, `SyncActivity` | schema validation only |
-| `android.web_app@1` | Android | no agent yet | `web_apps` |
+| `android.web_app@1` | Android | Android `Labels` | `web_apps` |
 | `android.wifi@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
-| `android.work_profile@1` | Android | Android `DpcBackend` | schema validation only |
+| `android.work_profile@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `desktop.app_control@1` | Windows, Linux | Rust agent `app_control/mod.rs` (`AppControl`) | `app_control` |
 | `desktop.app_upgrade@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`AppUpgrade`) | `app_arch`, `app_discovery`, `app_updates` |
 | `desktop.applications@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`Applications`) | `app_arch`, `app_discovery`, `app_updates` |
@@ -708,12 +708,12 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `mdm.content_sources@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`ContentSources`); Android `DpcBackend`, `Labels` | `sites` |
 | `mdm.disk_encryption@1` | Windows, Linux, Android | Rust agent `disk_encryption.rs` (`DiskEncryption`); Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.helpdesk@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`Helpdesk`); Android `DpcBackend`, `Labels`, `StatusActivity` | schema validation only |
-| `mdm.install_plan@1` | Windows, Linux, Freebsd, Android | Rust agent `install_plan.rs` (`Setting`); Android `DpcBackend` | schema validation only |
+| `mdm.install_plan@1` | Windows, Linux, Freebsd, Android | Rust agent `install_plan.rs` (`Setting`); Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.kiosk_unlock@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
-| `mdm.offline_codes@1` | Windows, Linux, Android | Rust agent `kiosk_unlock.rs` (`OfflineCodes`); Android `DpcBackend` | schema validation only |
+| `mdm.offline_codes@1` | Windows, Linux, Android | Rust agent `kiosk_unlock.rs` (`OfflineCodes`); Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.script@1` | Windows, Linux, Freebsd | Rust agent `scripts.rs` (`ScriptPlugin`) | `scripts` |
-| `mdm.signed_time@1` | Windows, Linux, Freebsd, Android | Rust agent `clock.rs` (`SignedTime`); Android `DpcBackend` | schema validation only |
-| `mdm.update_schedule@1` | Windows, Linux, Android | Rust agent `schedule.rs` (`UpdateSchedulePlugin`); Android `DpcBackend` | schema validation only |
+| `mdm.signed_time@1` | Windows, Linux, Freebsd, Android | Rust agent `clock.rs` (`SignedTime`); Android `DpcBackend`, `Labels` | schema validation only |
+| `mdm.update_schedule@1` | Windows, Linux, Android | Rust agent `schedule.rs` (`UpdateSchedulePlugin`); Android `DpcBackend`, `Labels` | schema validation only |
 | `windows.admin_templates@1` | Windows | Rust agent `plugins/admin_templates.rs` (`AdminTemplates`) | `admx` |
 | `windows.bitlocker@1` | Windows | Rust agent `bitlocker.rs` (`BitLocker`) | schema validation only |
 | `windows.driver_updates@1` | Windows | Rust agent `plugins/driver_updates.rs` (`DriverUpdates`) | `drivers` |
