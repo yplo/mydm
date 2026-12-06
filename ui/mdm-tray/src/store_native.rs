@@ -16,6 +16,9 @@
 //! The text and paging rules below are plain functions, tested on every platform; the window
 //! itself is Windows only.
 
+// Only the Windows window calls these; elsewhere they are compiled for their tests alone.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use mdm_core::local::{StoreApp, StoreState};
 use mdm_core::store::{CatalogApp, RequestState};
 use mdm_ui_core::i18n::tr;
