@@ -226,6 +226,15 @@
     <string name="password_not_allowed">このデバイスではパスワードを変更できません。</string>
     <!-- Settings sync: My settings (ui/SyncActivity) -->
     <string name="setting_android_user_sync">設定の同期</string>
+    <string name="setting_android_app_control">アプリの制御</string>
+    <string name="setting_android_play_app">Google Play のアプリ</string>
+    <string name="setting_android_user_signin">MyDM アカウントでサインイン</string>
+    <string name="setting_android_web_app">Web アプリ</string>
+    <string name="setting_android_work_profile">仕事用プロファイル</string>
+    <string name="setting_mdm_install_plan">インストール計画の確認</string>
+    <string name="setting_mdm_offline_codes">オフライン コード</string>
+    <string name="setting_mdm_signed_time">デバイスの時計</string>
+    <string name="setting_mdm_update_schedule">業務時間と更新のタイミング</string>
     <string name="usersync_title">マイ設定</string>
     <string name="usersync_intro">ほかのデバイスから同期されたログイン情報、トークン、変数を表示・コピーできます。同期パスワードでこのスマートフォン上で開かれ、MyDM サーバーは読み取れません。</string>
     <string name="usersync_off">このデバイスでは設定の同期がオンになっていません。</string>

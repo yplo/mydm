@@ -37,6 +37,15 @@ final class Labels {
             case "mdm.content_sources": id = R.string.setting_mdm_content_sources; break;
             case "android.user_sync": id = R.string.setting_android_user_sync; break;
             case "mdm.disk_encryption": id = R.string.setting_mdm_disk_encryption; break;
+            case "android.app_control": id = R.string.setting_android_app_control; break;
+            case "android.play_app": id = R.string.setting_android_play_app; break;
+            case "android.user_signin": id = R.string.setting_android_user_signin; break;
+            case "android.web_app": id = R.string.setting_android_web_app; break;
+            case "android.work_profile": id = R.string.setting_android_work_profile; break;
+            case "mdm.install_plan": id = R.string.setting_mdm_install_plan; break;
+            case "mdm.offline_codes": id = R.string.setting_mdm_offline_codes; break;
+            case "mdm.signed_time": id = R.string.setting_mdm_signed_time; break;
+            case "mdm.update_schedule": id = R.string.setting_mdm_update_schedule; break;
             default: return type;
         }
         return c.getString(id);

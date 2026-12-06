@@ -226,6 +226,15 @@
     <string name="password_not_allowed">無法在此裝置上變更您的密碼。</string>
     <!-- Settings sync: My settings (ui/SyncActivity) -->
     <string name="setting_android_user_sync">設定同步</string>
+    <string name="setting_android_app_control">應用程式控制</string>
+    <string name="setting_android_play_app">Google Play 應用程式</string>
+    <string name="setting_android_user_signin">使用 MyDM 帳戶登入</string>
+    <string name="setting_android_web_app">Web 應用程式</string>
+    <string name="setting_android_work_profile">工作資料夾</string>
+    <string name="setting_mdm_install_plan">安裝計畫檢查</string>
+    <string name="setting_mdm_offline_codes">離線代碼</string>
+    <string name="setting_mdm_signed_time">裝置時鐘</string>
+    <string name="setting_mdm_update_schedule">上班時間與更新時機</string>
     <string name="usersync_title">我的設定</string>
     <string name="usersync_intro">來自您其他裝置的已同步登入資訊、權杖和變數，可檢視和複製。它們在此手機上以您的同步密碼開啟；MyDM 伺服器無法讀取。</string>
     <string name="usersync_off">此裝置未開啟設定同步。</string>

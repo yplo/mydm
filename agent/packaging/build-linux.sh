@@ -24,17 +24,36 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/target}
 export CARGO_PROFILE_RELEASE_STRIP=${CARGO_PROFILE_RELEASE_STRIP:-symbols}
 HOST=$(uname -m)
 
-# C compilers for ring (the only C in the agent and tray) and linkers: musl-gcc for the host,
-# Debian's GNU cross compilers for the others (Rust brings its own musl crt and libc).
+# C compilers for ring and SQLite (mydm-sync's local store) and linkers: musl-gcc for the host,
+# Debian's GNU cross compilers for the others (Rust brings its own musl crt and libc). C that
+# calls libc (SQLite) must see musl's headers, not glibc's: glibc's redirect open, stat and the
+# like to open64, stat64…, which musl doesn't have (and on i686 lay out struct stat
+# differently), so the cross compilers get the target's musl-dev (Debian multiarch) and its
+# specs file through a small wrapper, musl_cc below.
+musl_lib() { case "$1" in i686) echo i386-linux-musl ;; *) echo "$1-linux-musl" ;; esac; }
+deb_arch() { case "$1" in x86_64) echo amd64 ;; aarch64) echo arm64 ;; i686) echo i386 ;; esac; }
 need=""
 command -v rpmbuild >/dev/null || need="$need rpm"
 for a in $ARCHES; do
   if [ "$a" = "$HOST" ]; then command -v musl-gcc >/dev/null || need="$need musl-tools"
-  else command -v "$a-linux-gnu-gcc" >/dev/null || need="$need gcc-$(echo "$a" | tr _ -)-linux-gnu"; fi
+  else
+    command -v "$a-linux-gnu-gcc" >/dev/null || need="$need gcc-$(echo "$a" | tr _ -)-linux-gnu"
+    if [ ! -f "/usr/lib/$(musl_lib "$a")/musl-gcc.specs" ]; then
+      dpkg --add-architecture "$(deb_arch "$a")"
+      need="$need musl-dev:$(deb_arch "$a")"
+    fi
+  fi
 done
 if [ -n "$need" ]; then
   apt-get update -qq && apt-get install -y -qq $need >/dev/null
 fi
+# The cross C compiler for a musl target: GNU gcc with musl's headers.
+musl_cc() {
+  w="/usr/local/bin/$1-linux-musl-cc"
+  printf '#!/bin/sh\nexec %s-linux-gnu-gcc -specs /usr/lib/%s/musl-gcc.specs "$@"\n' "$1" "$(musl_lib "$1")" > "$w"
+  chmod 755 "$w"
+  echo "$w"
+}
 
 cd "$SRC/server"
 # MDM_AGENT_VERSION (lab builds) sets the package and agent version instead of Cargo.toml's.
@@ -97,6 +116,7 @@ if [ "$ARCH" != "$HOST" ]; then
     eval "export CC_$(echo "$t" | tr - _)=$ARCH-linux-gnu-gcc"
     eval "export AR_$(echo "$t" | tr - _)=$ARCH-linux-gnu-ar"
   done
+  eval "export CC_$(echo "$TARGET" | tr - _)=$(musl_cc "$ARCH")"
 fi
 cargo build --release --locked -p mdm-agent -p mdm-tray -p mdm-user-sync --target "$TARGET"
 cargo build --release --locked -p pam-mydm --target "$GNU"
