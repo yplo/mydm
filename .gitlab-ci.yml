@@ -125,6 +125,11 @@ rust:
     - cargo fmt --all -- --check
     - if [ -z "$PKGS" ]; then echo "no Rust package changed"; exit 0; fi
     - cargo clippy $PKGS --all-targets --locked -- -D warnings
+    # The tests migrate many databases at once and the row-level security migration creates the
+    # cluster-wide role mdm_app; made here first (each job has a new database server) so parallel
+    # migrations never race to create it.
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends postgresql-client >/dev/null
+    - psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE ROLE mdm_app NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE'
     - cargo test $PKGS --locked
 
 android:
