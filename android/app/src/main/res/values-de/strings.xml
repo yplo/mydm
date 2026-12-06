@@ -240,6 +240,15 @@
     <string name="password_not_allowed">Ihr Passwort kann auf diesem Gerät nicht geändert werden.</string>
     <!-- Settings sync: My settings (ui/SyncActivity) -->
     <string name="setting_android_user_sync">Einstellungen synchronisieren</string>
+    <string name="setting_android_app_control">App-Steuerung</string>
+    <string name="setting_android_play_app">App aus Google Play</string>
+    <string name="setting_android_user_signin">Anmeldung mit einem MyDM-Konto</string>
+    <string name="setting_android_web_app">Web-App</string>
+    <string name="setting_android_work_profile">Arbeitsprofil</string>
+    <string name="setting_mdm_install_plan">Prüfung vor Installationen</string>
+    <string name="setting_mdm_offline_codes">Offline-Codes</string>
+    <string name="setting_mdm_signed_time">Geräteuhr</string>
+    <string name="setting_mdm_update_schedule">Geschäftszeiten und Update-Zeitpunkt</string>
     <string name="usersync_title">Meine Einstellungen</string>
     <string name="usersync_intro">Ihre synchronisierten Anmeldungen, Token und Variablen von Ihren anderen Geräten zum Ansehen und Kopieren. Sie werden auf diesem Telefon mit Ihrem Sync-Passwort geöffnet; der MyDM-Server kann sie nicht lesen.</string>
     <string name="usersync_off">Die Synchronisierung von Einstellungen ist für dieses Gerät nicht eingeschaltet.</string>

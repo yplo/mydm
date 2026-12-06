@@ -226,6 +226,15 @@
     <string name="password_not_allowed">이 기기에서는 비밀번호를 변경할 수 없습니다.</string>
     <!-- Settings sync: My settings (ui/SyncActivity) -->
     <string name="setting_android_user_sync">설정 동기화</string>
+    <string name="setting_android_app_control">앱 제어</string>
+    <string name="setting_android_play_app">Google Play 앱</string>
+    <string name="setting_android_user_signin">MyDM 계정으로 로그인</string>
+    <string name="setting_android_web_app">웹 앱</string>
+    <string name="setting_android_work_profile">업무용 프로필</string>
+    <string name="setting_mdm_install_plan">설치 계획 확인</string>
+    <string name="setting_mdm_offline_codes">오프라인 코드</string>
+    <string name="setting_mdm_signed_time">장치 시계</string>
+    <string name="setting_mdm_update_schedule">업무 시간 및 업데이트 시점</string>
     <string name="usersync_title">내 설정</string>
     <string name="usersync_intro">다른 기기에서 동기화된 로그인 정보, 토큰, 변수를 보고 복사할 수 있습니다. 동기화 암호로 이 휴대폰에서 열리며 MyDM 서버는 읽을 수 없습니다.</string>
     <string name="usersync_off">이 기기에서는 설정 동기화가 켜져 있지 않습니다.</string>

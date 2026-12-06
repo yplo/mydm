@@ -112,6 +112,28 @@ public class StringsTest {
         }
     }
 
+    /**
+     * Every setting type that can reach an Android device (its schema's x-platforms lists android, or
+     * none) has a label on the status screen, so it never shows the raw type.
+     */
+    @Test
+    public void everyAndroidSettingTypeHasALabel() throws Exception {
+        String labels = new String(java.nio.file.Files.readAllBytes(
+                new File("src/main/java/net/yplo/mydm/agent/ui/Labels.java").toPath()), "UTF-8");
+        Pattern platforms = Pattern.compile("\"x-platforms\"\\s*:\\s*\\[([^\\]]*)\\]");
+        File[] schemas = new File("../../schema/settings").listFiles((d, n) -> n.endsWith(".schema.json"));
+        assertTrue("schemas found", schemas != null && schemas.length > 20);
+        List<String> missing = new ArrayList<>();
+        for (File f : schemas) {
+            String text = new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8");
+            Matcher m = platforms.matcher(text);
+            if (m.find() && !m.group(1).contains("\"android\"")) continue;
+            String base = f.getName().substring(0, f.getName().indexOf('@'));
+            if (!labels.contains("case \"" + base + "\":")) missing.add(base);
+        }
+        assertEquals("setting types without a label in Labels.settingTitle", new ArrayList<String>(), missing);
+    }
+
     @Test
     public void languagesAreListedForTheSystem() throws Exception {
         Document d = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(new File(RES, "xml/locales_config.xml"));
