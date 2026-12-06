@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.signed_time@1",
+  "title": "Wrong device clocks",
+  "description": "What the agent does when its clock is wrong. It asks the server for a signed timestamp when the clock is impossible (earlier than the agent's build date or than the last time it knew to be right), when a certificate looks expired or not yet valid, and once a day. Contract docs/contracts/v1.md §33.",
+  "x-category": "Agent",
+  "x-platforms": [
+    "windows",
+    "linux",
+    "freebsd",
+    "android"
+  ],
+  "x-impact": "A device whose clock reset (dead battery, VM restored from an old snapshot) sets its clock from the server's signed time and keeps syncing. With a working time source (NTP, Windows Time, network time) the agent never changes the clock, it only reports the difference.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "unsupported"
+  },
+  "type": "object",
+  "properties": {
+    "set_clock": {
+      "type": "string",
+      "enum": [
+        "impossible_only",
+        "when_no_time_source",
+        "never"
+      ],
+      "default": "impossible_only",
+      "title": "Set the system clock",
+      "x-enum-descriptions": {
+        "impossible_only": "Only when the clock is impossible (default)",
+        "when_no_time_source": "Also when it is more than the allowed difference off and the device has no working time source",
+        "never": "Never; only report the difference"
+      }
+    },
+    "max_skew_seconds": {
+      "type": "integer",
+      "minimum": 60,
+      "maximum": 86400,
+      "default": 300,
+      "title": "Allowed difference",
+      "description": "How far the clock may be from the server's signed time before the agent corrects it.",
+      "x-unit": "seconds"
+    }
+  }
+}

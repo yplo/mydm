@@ -1,0 +1,631 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! Driver updates from the MDM's cache (PLAN.md, "Driver updates from Windows Update"): a Windows
+//! device reports its hardware (`pnp_devices`), a candidate driver from the catalog counts it, an
+//! approval within the cache cap waits until staging kept the file, then the group's managed
+//! `Drivers: <group>` policy carries it to the device; rolling back sends `uninstall`. A device
+//! whose agent doesn't report `pnp_devices` is simply not counted.
+//! Needs `DATABASE_URL`; each test gets a fresh database.
+
+use axum::{
+    body::Body,
+    http::{header, Method, Request, StatusCode},
+    Router,
+};
+use chrono::Utc;
+use ed25519_dalek::SigningKey;
+use http_body_util::BodyExt;
+use mdm_core::{
+    api::{EnrollResponse, SyncResponse},
+    envelope::{Envelope, KeyManifest, TrustStore},
+    keys::PayloadType,
+    policy::{merge, GroupManifest, PolicyVersion},
+    Platform, DEFAULT_TENANT_ID,
+};
+use mdm_signer::Kek;
+use serde_json::{json, Value};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+const ADMIN: &str = "test-admin-token-0123456789abcdef0123456789";
+
+const FIXTURES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../crates/mdm-feeds/tests/fixtures/authenticode"
+);
+
+fn fixture(name: &str) -> Vec<u8> {
+    std::fs::read(format!("{FIXTURES}/{name}")).unwrap()
+}
+
+/// One content store per test process (files by SHA-256, so tests can share it).
+fn store() -> mdm_content::ContentStore {
+    mdm_content::ContentStore::new(std::env::temp_dir().join("mdm-drivers-flow-content"))
+}
+
+/// Put a file in the content store and register it to the tenant, as an upload would.
+async fn upload(pool: &PgPool, bytes: &[u8]) -> String {
+    let s = store().put_bytes(bytes, 1 << 20).await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    mdm_db::apps::register_blob(
+        &mut conn,
+        DEFAULT_TENANT_ID,
+        &s.sha256,
+        bytes.len() as i64,
+        "application/vnd.ms-cab-compressed",
+        Some("x.cab"),
+        "test",
+    )
+    .await
+    .unwrap();
+    s.sha256
+}
+
+struct Lab {
+    state: mdm_api::AppState,
+    admin: Router,
+    device: Router,
+    root: SigningKey,
+    root_kid: String,
+}
+
+async fn call(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    bearer: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, axum::http::HeaderMap, Value) {
+    call_h(app, method, uri, bearer, body, None).await
+}
+
+async fn call_h(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    bearer: Option<&str>,
+    body: Option<Value>,
+    if_none_match: Option<&str>,
+) -> (StatusCode, axum::http::HeaderMap, Value) {
+    let mut req = Request::builder().method(method).uri(uri);
+    if let Some(b) = bearer {
+        req = req.header(header::AUTHORIZATION, format!("Bearer {b}"));
+    }
+    if let Some(e) = if_none_match {
+        req = req.header(header::IF_NONE_MATCH, e);
+    }
+    let req = match body {
+        Some(b) => req
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(b.to_string()))
+            .unwrap(),
+        None => req.body(Body::empty()).unwrap(),
+    };
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let (status, headers) = (resp.status(), resp.headers().clone());
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        headers,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn admin(l: &Lab, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let (s, _, v) = call(&l.admin, method, uri, Some(ADMIN), body).await;
+    (s, v)
+}
+
+/// The offline ceremony: fetch the draft, sign it with the root, publish.
+async fn sign_and_publish_manifest(l: &Lab) -> i64 {
+    let (s, draft) = admin(l, Method::GET, "/api/v1/key-manifests/draft", None).await;
+    assert_eq!(s, StatusCode::OK, "{draft}");
+    let m: KeyManifest = serde_json::from_value(draft).unwrap();
+    let env = Envelope::sign(PayloadType::KeyManifest, &l.root_kid, &l.root, &m).unwrap();
+    let (s, v) = admin(
+        l,
+        Method::POST,
+        "/api/v1/key-manifests",
+        Some(json!({"envelope": env})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    v["version"].as_i64().unwrap()
+}
+
+async fn new_online_key(l: &Lab, role: &str) -> String {
+    let (s, v) = admin(l, Method::POST, "/api/v1/keys", Some(json!({"role": role}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["status"], "next");
+    v["kid"].as_str().unwrap().to_string()
+}
+
+async fn setup(pool: &PgPool) -> Lab {
+    let kek = Kek::parse(&Kek::generate_spec("kek-1")).unwrap();
+    // Driver files must be signed under the test root of mdm-feeds' signed test cabinets.
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(kek.clone())
+        .with_content(store())
+        .with_driver_roots(mdm_feeds::authenticode::Roots::from_der(vec![fixture(
+            "root.cer",
+        )]));
+    let admin_app = mdm_api::router(state.clone());
+    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let root = SigningKey::from_bytes(&[9; 32]);
+    let mut l = Lab {
+        state,
+        admin: admin_app,
+        device,
+        root,
+        root_kid: String::new(),
+    };
+    let pk = mdm_core::envelope::b64(l.root.verifying_key().as_bytes());
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/key-manifests/trust-roots",
+        Some(json!({"public_key": pk})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["status"], "active");
+    l.root_kid = v["kid"].as_str().unwrap().to_string();
+
+    let pk_kid = new_online_key(&l, "policy").await;
+    let ck_kid = new_online_key(&l, "command").await;
+    // A key can't be activated before a manifest announces it.
+    let (s, _) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/keys/{pk_kid}/activate"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(sign_and_publish_manifest(&l).await, 1);
+    for kid in [&pk_kid, &ck_kid] {
+        let (s, v) = admin(
+            &l,
+            Method::POST,
+            &format!("/api/v1/keys/{kid}/activate"),
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+    l
+}
+
+struct Agent {
+    credential: String,
+    trust: TrustStore,
+}
+
+async fn enroll_windows(l: &Lab, group: &Value, serial: &str) -> Agent {
+    let (s, tok) = admin(
+        l,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(json!({"platform": "windows", "device_group_id": group["id"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (s, _, v) = call(
+        &l.device,
+        Method::POST,
+        "/device/v1/enroll",
+        None,
+        Some(json!({"token": tok["token"], "platform": "windows", "serial": serial, "hostname": format!("pc-{serial}")})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let e: EnrollResponse = serde_json::from_value(v).unwrap();
+    let mut trust = TrustStore::new(e.tenant_id, e.trust_roots.clone());
+    assert!(trust
+        .accept_manifest(e.key_manifest.as_ref().unwrap())
+        .unwrap());
+    Agent {
+        credential: e.device_credential,
+        trust,
+    }
+}
+
+async fn sync(l: &Lab, a: &mut Agent) -> SyncResponse {
+    let uri = format!("/device/v1/sync?km={}", a.trust.manifest_version());
+    let (s, _, v) = call(&l.device, Method::GET, &uri, Some(&a.credential), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let r: SyncResponse = serde_json::from_value(v).unwrap();
+    for m in &r.key_manifests {
+        a.trust.accept_manifest(m).unwrap();
+    }
+    r
+}
+
+const NIC: &str = "PCI\\VEN_8086&DEV_15BB&SUBSYS_00008086";
+const DRIVER: &str = "11111111-aaaa-4bbb-8ccc-000000000001";
+const BIG: &str = "22222222-aaaa-4bbb-8ccc-000000000002";
+
+async fn report_hardware(l: &Lab, a: &Agent, version: &str) {
+    let (s, _, v) = call(
+        &l.device,
+        Method::POST,
+        "/device/v1/inventory",
+        Some(&a.credential),
+        Some(json!({"sections": {
+            "hardware": {"manufacturer": "Dell Inc.", "arch": "x86_64"},
+            "pnp_devices": {"devices": [
+                {"instance_id": "PCI\\VEN_8086&DEV_15BB&SUBSYS_00008086\\3&1&0&FE", "class": "Net",
+                 "hardware_ids": [format!("{NIC}&REV_10"), NIC, "PCI\\VEN_8086&DEV_15BB"],
+                 "compatible_ids": ["PCI\\CC_020000"], "problem": 0,
+                 "driver": {"inf": "oem12.inf", "provider": "Intel", "version": version}},
+                {"instance_id": "SWD\\MMDEVAPI\\X", "hardware_ids": ["SWD\\MMDEVAPI"]}
+            ]}
+        }})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(
+        v["changed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c == "pnp_devices"),
+        "{v}"
+    );
+}
+
+fn drivers_setting(r: &SyncResponse, a: &Agent) -> Option<Value> {
+    let now = Utc::now();
+    let gm: GroupManifest = a.trust.open(r.group_manifests.last()?, now).ok()?;
+    let ps: Vec<PolicyVersion> = r
+        .policies
+        .iter()
+        .map(|e| a.trust.open(e, now).unwrap())
+        .collect();
+    merge(&gm.policies, &ps, Platform::Windows)
+        .settings
+        .into_iter()
+        .find(|s| s.setting.type_name() == "windows.driver_updates")
+        .map(|s| s.setting.value)
+}
+
+fn candidate(id: &str, title: &str, version: &str, size: i64) -> mdm_db::drivers::Candidate {
+    mdm_db::drivers::Candidate {
+        update_id: id.into(),
+        title: title.into(),
+        driver_class: Some("Networking".into()),
+        provider: Some("Intel".into()),
+        version: Some(version.into()),
+        hardware_ids: vec!["pci\\ven_8086&dev_15bb".into()],
+        size: Some(size),
+        ..Default::default()
+    }
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn approved_driver_reaches_the_group_once_kept(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    // Row-level security on, as in the services (mdm_db::tenant_scope).
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let l = setup(&pool).await;
+    let (_, group) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Laptops"})),
+    )
+    .await;
+    let group_id = group["id"].as_str().unwrap().to_string();
+    let mut a = enroll_windows(&l, &group, "W1").await;
+    // An older agent: enrolled, never reports pnp_devices.
+    let _old = enroll_windows(&l, &group, "W2").await;
+    report_hardware(&l, &a, "12.19.2.66").await;
+
+    // Staging's work list is the fleet's NIC, and it found a candidate.
+    let fleet = mdm_db::drivers::fleet_hardware(&pool, DEFAULT_TENANT_ID, None)
+        .await
+        .unwrap();
+    let ids = mdm_db::drivers::lookup_ids(&fleet);
+    assert_eq!(ids.keys().collect::<Vec<_>>(), vec![NIC]);
+    let mut conn = pool.acquire().await.unwrap();
+    mdm_db::drivers::upsert(
+        &mut conn,
+        DEFAULT_TENANT_ID,
+        &candidate(
+            DRIVER,
+            "Intel Net Driver Update (12.19.2.68)",
+            "12.19.2.68",
+            295_657,
+        ),
+        NIC,
+    )
+    .await
+    .unwrap();
+
+    let (s, list) = admin(&l, Method::GET, "/api/v1/drivers", None).await;
+    assert_eq!(s, StatusCode::OK, "{list}");
+    assert_eq!(list["drivers"][0]["devices_needing"], 1, "{list}");
+    assert_eq!(list["devices"], json!({"windows": 2, "reporting": 1}));
+    let (s, one) = admin(&l, Method::GET, &format!("/api/v1/drivers/{DRIVER}"), None).await;
+    assert_eq!(s, StatusCode::OK, "{one}");
+    assert_eq!(
+        one["devices"][0]["hardware"]["driver"]["version"],
+        "12.19.2.66"
+    );
+
+    // Larger than the largest driver file allowed: refused.
+    let (s, v) = admin(
+        &l,
+        Method::PATCH,
+        "/api/v1/settings",
+        Some(json!({"values": {"drivers.cache_max_file_mb": 1}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    mdm_db::drivers::upsert(
+        &mut conn,
+        DEFAULT_TENANT_ID,
+        &candidate(BIG, "Big driver", "31.0.1", 800 << 20),
+        NIC,
+    )
+    .await
+    .unwrap();
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/drivers/{BIG}/approve"),
+        Some(json!({"group_id": group_id})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+
+    // Approved for the group: nothing for devices until staging kept the file.
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/drivers/{DRIVER}/approve"),
+        Some(json!({"group_id": group_id, "reason": "NIC drops"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let r = sync(&l, &mut a).await;
+    assert!(drivers_setting(&r, &a).is_none());
+    let fetch = mdm_db::drivers::to_fetch(&pool, DEFAULT_TENANT_ID)
+        .await
+        .unwrap();
+    assert_eq!(fetch.len(), 1);
+    assert_eq!(fetch[0].update_id, DRIVER);
+
+    let sha = "ab".repeat(32);
+    mdm_db::drivers::set_file(
+        &mut conn,
+        DEFAULT_TENANT_ID,
+        DRIVER,
+        "https://catalog.s.download.windowsupdate.com/x.cab",
+        None,
+        &sha,
+        295_657,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        mdm_api::drivers::sync_all(&l.state, "system")
+            .await
+            .unwrap(),
+        1
+    );
+    let r = sync(&l, &mut a).await;
+    let v = drivers_setting(&r, &a).expect("drivers delivered");
+    assert_eq!(v["exclude_from_windows_update"], true);
+    assert_eq!(v["drivers"][0]["update_id"], DRIVER);
+    assert_eq!(v["drivers"][0]["action"], "install");
+    assert_eq!(v["drivers"][0]["sha256"], sha);
+    assert_eq!(v["drivers"][0]["version"], "12.19.2.68");
+    // Nothing changed: no new version.
+    assert_eq!(
+        mdm_api::drivers::sync_all(&l.state, "system")
+            .await
+            .unwrap(),
+        0
+    );
+    let (_, list) = admin(&l, Method::GET, "/api/v1/drivers", None).await;
+    assert_eq!(list["cache"]["bytes"], 295_657);
+
+    // The managed policy can't be changed elsewhere.
+    let (_, asg) = admin(
+        &l,
+        Method::GET,
+        &format!("/api/v1/device-groups/{group_id}/policies"),
+        None,
+    )
+    .await;
+    let pid = asg["assignments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["priority"] == 0)
+        .unwrap()["policy_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (s, _) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({"settings": []})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    // Roll back: the device gets uninstall (no file needed).
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/drivers/{DRIVER}/approve"),
+        Some(json!({"group_id": group_id, "action": "uninstall"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let r = sync(&l, &mut a).await;
+    let v = drivers_setting(&r, &a).expect("rollback delivered");
+    assert_eq!(v["drivers"][0]["action"], "uninstall");
+    assert!(v["drivers"][0].get("sha256").is_none());
+
+    // With the new driver in use, the device no longer counts as needing it.
+    report_hardware(&l, &a, "12.19.2.68").await;
+    let (_, list) = admin(&l, Method::GET, "/api/v1/drivers", None).await;
+    let d = list["drivers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["driver"]["update_id"] == DRIVER)
+        .unwrap()
+        .clone();
+    assert_eq!(d["devices_needing"], 0);
+
+    // The catalog's pages changed: the list says so (staging stopped its lookups).
+    assert_eq!(list["catalog"]["changed"], false);
+    mdm_db::drivers::catalog_changed(
+        &mut conn,
+        DEFAULT_TENANT_ID,
+        "unexpected feed response: no results table",
+    )
+    .await
+    .unwrap();
+    let (_, list) = admin(&l, Method::GET, "/api/v1/drivers", None).await;
+    assert_eq!(list["catalog"]["changed"], true);
+    assert!(list["catalog"]["error"]
+        .as_str()
+        .unwrap()
+        .contains("no results table"));
+
+    // Meanwhile a driver can be added by hand from an uploaded .cab, only when signed under a
+    // trusted root.
+    let unsigned = upload(&pool, &fixture("unsigned.cab")).await;
+    let cab = upload(&pool, &fixture("good.cab")).await;
+    let manual = json!({"sha256": cab, "title": "Intel network driver (vendor download)",
+        "version": "12.19.2.70", "hardware_ids": ["PCI\\VEN_8086&DEV_15BB"], "driver_class": "Net", "provider": "Intel"});
+    let mut not_kept = manual.clone();
+    not_kept["sha256"] = json!("cd".repeat(32));
+    let (s, _) = admin(&l, Method::POST, "/api/v1/drivers/manual", Some(not_kept)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "not uploaded");
+    let mut unsigned_body = manual.clone();
+    unsigned_body["sha256"] = json!(unsigned);
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/drivers/manual",
+        Some(unsigned_body),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not signed"),
+        "{v}"
+    );
+    let mut bad = manual.clone();
+    bad["hardware_ids"] = json!(["not an id"]);
+    let (s, _) = admin(&l, Method::POST, "/api/v1/drivers/manual", Some(bad)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, v) = admin(&l, Method::POST, "/api/v1/drivers/manual", Some(manual)).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let id = v["driver"]["update_id"].as_str().unwrap().to_string();
+    assert_eq!(v["driver"]["file_sha256"], cab.as_str());
+    assert_eq!(v["driver"]["signer"], "MyDM Test Hardware Publisher");
+    let (_, list) = admin(&l, Method::GET, "/api/v1/drivers?needed=true", None).await;
+    let m = list["drivers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["driver"]["update_id"] == id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(m["devices_needing"], 1);
+    // Approved like any other: kept already, so it reaches the group at once.
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/drivers/{id}/approve"),
+        Some(json!({"group_id": group_id})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let r = sync(&l, &mut a).await;
+    let v = drivers_setting(&r, &a).expect("manual driver delivered");
+    assert!(
+        v["drivers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["update_id"] == id.as_str() && d["sha256"] == cab),
+        "{v}"
+    );
+
+    // Offered instead of required: users pick it in the App store; the file still goes along.
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/drivers/{id}/approve"),
+        Some(json!({"group_id": group_id, "action": "optional"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let r = sync(&l, &mut a).await;
+    let v = drivers_setting(&r, &a).expect("optional driver delivered");
+    let d = v["drivers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["update_id"] == id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(d["action"], "optional");
+    assert_eq!(d["sha256"], cab);
+    let (s, _) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/drivers/{id}/approve"),
+        Some(json!({"group_id": group_id, "action": "maybe"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Nightly cleanup: the rolled-back driver's file (downloaded long ago) is released, the
+    // offered one keeps its file.
+    sqlx::query("UPDATE driver_updates SET fetched_at = now() - interval '90 days' WHERE update_id = ANY($1)")
+        .bind(vec![DRIVER.to_string(), id.clone()])
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (s, plan) = admin(&l, Method::GET, "/api/v1/cleanup/preview", None).await;
+    assert_eq!(s, StatusCode::OK, "{plan}");
+    let ids: Vec<&str> = plan["drivers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["update_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec![DRIVER], "{plan}");
+    assert!(plan["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|b| b["sha256"] != cab));
+    let (s, run) = admin(&l, Method::POST, "/api/v1/cleanup/run", None).await;
+    assert_eq!(s, StatusCode::OK, "{run}");
+    assert_eq!(run["summary"]["driver_files_released"], 1, "{run}");
+    let (_, d) = admin(&l, Method::GET, &format!("/api/v1/drivers/{DRIVER}"), None).await;
+    assert!(d["driver"]["file_sha256"].is_null(), "{d}");
+    let (_, m) = admin(&l, Method::GET, &format!("/api/v1/drivers/{id}"), None).await;
+    assert_eq!(m["driver"]["file_sha256"], cab);
+}

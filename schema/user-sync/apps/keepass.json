@@ -1,0 +1,90 @@
+{
+  "format": "user_sync_app@1",
+  "id": "keepass",
+  "name": "KeePass and KeePassXC settings",
+  "version": 1,
+  "description": "Interface and security options of KeePass 2 and KeePassXC. The databases themselves sync through their own provider.",
+  "platforms": [
+    "windows",
+    "linux"
+  ],
+  "detect": {
+    "processes": [
+      "KeePass",
+      "KeePassXC",
+      "keepassxc"
+    ],
+    "installed_if": []
+  },
+  "stores": [
+    {
+      "kind": "xml",
+      "platform": "windows",
+      "location": "${APPDATA}/KeePass/KeePass.config.xml",
+      "allow": [
+        "Application/Start/CheckForUpdate",
+        "MainWindow/Layout",
+        "MainWindow/ToolBar",
+        "MainWindow/EntryView",
+        "UI/*",
+        "Security/WorkspaceLocking/*",
+        "Security/Policy/*",
+        "Security/MasterPassword/*",
+        "Integration/HotKeyGlobalAutoType",
+        "Integration/UrlSchemeOverrides",
+        "PasswordGenerator/*"
+      ],
+      "merge": "xml_element",
+      "deny": [
+        "Application/LastUsedFile",
+        "Application/MostRecentlyUsed",
+        "Defaults/KeySources"
+      ],
+      "apply_when_closed": true
+    },
+    {
+      "kind": "ini",
+      "platform": "windows",
+      "location": "${LOCALAPPDATA}/KeePassXC/keepassxc.ini",
+      "allow": [
+        "General/*",
+        "GUI/*",
+        "Security/*",
+        "PasswordGenerator/*",
+        "Browser/Enabled"
+      ],
+      "merge": "per_key",
+      "deny": [
+        "General/LastOpenedDatabases",
+        "General/LastDatabases",
+        "General/LastActiveDatabase",
+        "General/LastKeyFiles",
+        "General/LastChallengeResponse",
+        "General/LastDir"
+      ],
+      "apply_when_closed": true
+    },
+    {
+      "kind": "ini",
+      "platform": "linux",
+      "location": "${CONFIG}/keepassxc/keepassxc.ini",
+      "allow": [
+        "General/*",
+        "GUI/*",
+        "Security/*",
+        "PasswordGenerator/*",
+        "Browser/Enabled"
+      ],
+      "merge": "per_key",
+      "deny": [
+        "General/LastOpenedDatabases",
+        "General/LastDatabases",
+        "General/LastActiveDatabase",
+        "General/LastKeyFiles",
+        "General/LastChallengeResponse",
+        "General/LastDir"
+      ],
+      "apply_when_closed": true
+    }
+  ]
+}

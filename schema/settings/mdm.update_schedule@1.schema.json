@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.update_schedule@1",
+  "title": "Business hours (MDM quiet hours) and update timing (all platforms)",
+  "description": "When devices may install app, OS, driver and agent updates and restart: business hours, optional maintenance windows, and holding back while the person at the device is busy (typing, presenting, in a call, on battery). A maximum deferral, shorter for security updates, makes sure every update still lands. Times are the device's local time. Android OS updates are not covered: use System updates (Android) with a window.",
+  "x-category": "Updates",
+  "x-platforms": [
+    "windows",
+    "linux",
+    "android"
+  ],
+  "x-impact": "Updates that are due wait until business hours end, a maintenance window opens or the user is idle, at most for the maximum deferral. With restarts set to \"when allowed\" the agent restarts the device itself after updates that need it, with a warning first. Without this setting updates install as soon as they are due, as before.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "delivered to the extension app; app updates only"
+  },
+  "type": "object",
+  "properties": {
+    "business_hours": {
+      "type": "array",
+      "maxItems": 14,
+      "title": "Business hours (MDM quiet hours)",
+      "description": "Nothing chosen under \"Applies to\" installs or restarts during these times, e.g. Monday to Friday 08:00 to 18:00.",
+      "items": {
+        "type": "object",
+        "required": [
+          "days",
+          "start",
+          "end"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 7,
+            "uniqueItems": true,
+            "title": "Days",
+            "items": {
+              "type": "string",
+              "enum": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri",
+                "sat",
+                "sun"
+              ],
+              "x-enum-descriptions": {
+                "mon": "Monday",
+                "tue": "Tuesday",
+                "wed": "Wednesday",
+                "thu": "Thursday",
+                "fri": "Friday",
+                "sat": "Saturday",
+                "sun": "Sunday"
+              }
+            }
+          },
+          "start": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "title": "From",
+            "description": "Local time, e.g. 08:00."
+          },
+          "end": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "title": "Until",
+            "description": "Local time. Earlier than the start runs past midnight (22:00 to 06:00); the same as the start means the whole day."
+          }
+        }
+      }
+    },
+    "maintenance_windows": {
+      "type": "array",
+      "maxItems": 14,
+      "title": "Maintenance windows",
+      "description": "Optional. When set, updates install only inside one of these windows (and never in business hours). Leave empty to allow any time outside business hours.",
+      "items": {
+        "type": "object",
+        "required": [
+          "days",
+          "start",
+          "end"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 7,
+            "uniqueItems": true,
+            "title": "Days",
+            "items": {
+              "type": "string",
+              "enum": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri",
+                "sat",
+                "sun"
+              ],
+              "x-enum-descriptions": {
+                "mon": "Monday",
+                "tue": "Tuesday",
+                "wed": "Wednesday",
+                "thu": "Thursday",
+                "fri": "Friday",
+                "sat": "Saturday",
+                "sun": "Sunday"
+              }
+            }
+          },
+          "start": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "title": "From",
+            "description": "Local time, e.g. 08:00."
+          },
+          "end": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "title": "Until",
+            "description": "Local time. Earlier than the start runs past midnight (22:00 to 06:00); the same as the start means the whole day."
+          }
+        }
+      }
+    },
+    "applies_to": {
+      "type": "object",
+      "title": "Applies to",
+      "properties": {
+        "app_updates": {
+          "type": "boolean",
+          "default": true,
+          "title": "App updates",
+          "description": "A newer version of an app that is already installed. First installs and app store installs a user asks for are never held."
+        },
+        "os_updates": {
+          "type": "boolean",
+          "default": true,
+          "title": "OS updates",
+          "description": "Approved Windows updates."
+        },
+        "driver_updates": {
+          "type": "boolean",
+          "default": true,
+          "title": "Driver updates"
+        },
+        "agent_updates": {
+          "type": "boolean",
+          "default": true,
+          "title": "MyDM agent updates"
+        },
+        "restarts": {
+          "type": "boolean",
+          "default": true,
+          "title": "Restarts",
+          "description": "Restarts the agent starts itself, and restart commands sent as \"when allowed\"."
+        }
+      }
+    },
+    "hold_while": {
+      "type": "object",
+      "title": "Also hold while",
+      "properties": {
+        "user_active_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 240,
+          "default": 10,
+          "title": "Someone used the device within",
+          "x-unit": "minutes",
+          "description": "Keyboard or mouse input (Windows, Linux) or the screen on and unlocked (Android). 0 turns this off."
+        },
+        "fullscreen": {
+          "type": "boolean",
+          "default": true,
+          "title": "A full-screen app or presentation is on",
+          "description": "Windows: full-screen apps, presentation mode, do not disturb. Linux: apps that keep the screen awake (video, presentations)."
+        },
+        "call": {
+          "type": "boolean",
+          "default": true,
+          "title": "A call or meeting is on",
+          "description": "Microphone or camera in use (Windows), an app keeping the screen awake (Linux), a phone or VoIP call (Android)."
+        },
+        "on_battery": {
+          "type": "boolean",
+          "default": true,
+          "title": "Running on battery"
+        }
+      }
+    },
+    "max_deferral_hours": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 720,
+      "default": 72,
+      "title": "Install anyway after",
+      "x-unit": "hours",
+      "description": "An update held back this long installs at the next chance, whatever the schedule and activity say."
+    },
+    "security_max_deferral_hours": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 168,
+      "default": 24,
+      "title": "Install security updates anyway after",
+      "x-unit": "hours",
+      "description": "The same for security and critical Windows updates and updates approved without deferral. 0 never holds them."
+    },
+    "restart": {
+      "type": "string",
+      "enum": [
+        "never",
+        "when_allowed"
+      ],
+      "default": "never",
+      "title": "Restart after updates",
+      "x-enum-descriptions": {
+        "never": "Never: the user restarts when they choose",
+        "when_allowed": "When the schedule allows, or once the deferral limit has passed"
+      }
+    },
+    "restart_warning_minutes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 120,
+      "default": 15,
+      "title": "Warn before restarting",
+      "x-unit": "minutes"
+    }
+  }
+}

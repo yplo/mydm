@@ -1,0 +1,31 @@
+[package]
+name = "mdm-tray"
+description = "MyDM tray icon for Windows (notification area) and Linux (StatusNotifierItem)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+workspace = "../../server"
+
+[dependencies]
+mdm-core.workspace = true
+mdm-ui-core.workspace = true
+mdm-user-sync.workspace = true
+anyhow.workspace = true
+base64.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+windows.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+ksni.workspace = true
+zbus.workspace = true
+tokio.workspace = true
+
+[build-dependencies]
+winresource.workspace = true

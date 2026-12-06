@@ -1,0 +1,230 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/windows.service@1",
+  "title": "Windows service",
+  "description": "Hardens one Windows service: start type, running or stopped, recovery actions, service SID and permissions. Use one setting per service, with the service's short name in lower case as the setting's id, so a group can override a single service with a higher-priority policy. Anything left out stays as it is. Contract §26.",
+  "x-category": "Security",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-editor": "services",
+  "x-impact": "Takes effect at once: a service turned off is stopped now, not at the next restart (services Windows protects change at the next restart). Turning off the wrong service can break printing, sharing or remote access, so try it on a test group first. Critical services can't be turned off. If a change cuts the PC off from the server, the agent undoes it after 30 minutes. Removing the setting puts back what the service had before.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "required": [
+    "name"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[A-Za-z0-9_.$ -]+$",
+      "title": "Service name",
+      "description": "The service's short name as Windows knows it, for example Spooler or RemoteRegistry (not the display name)."
+    },
+    "startup": {
+      "type": "string",
+      "enum": [
+        "disabled",
+        "manual",
+        "automatic",
+        "automatic_delayed"
+      ],
+      "title": "Start type",
+      "x-enum-descriptions": {
+        "disabled": "Disabled: never starts",
+        "manual": "Manual: starts only when something asks for it",
+        "automatic": "Automatic: starts with Windows",
+        "automatic_delayed": "Automatic (delayed start)"
+      }
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "stopped",
+        "running"
+      ],
+      "title": "Keep it",
+      "description": "Checked at every sync: a service started or stopped by hand is put back.",
+      "x-enum-descriptions": {
+        "stopped": "Stopped",
+        "running": "Running"
+      }
+    },
+    "stop_dependents": {
+      "type": "boolean",
+      "default": false,
+      "title": "Also stop services that depend on it",
+      "description": "Without this, a service other running services depend on is not stopped and the setting reports which ones."
+    },
+    "absent": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "report"
+      ],
+      "default": "ok",
+      "title": "If the service isn't installed",
+      "x-enum-descriptions": {
+        "ok": "That's fine (compliant)",
+        "report": "Report the PC as not compliant"
+      }
+    },
+    "recovery": {
+      "type": "object",
+      "title": "When the service fails",
+      "properties": {
+        "first": {
+          "$ref": "#/$defs/action",
+          "title": "First failure"
+        },
+        "second": {
+          "$ref": "#/$defs/action",
+          "title": "Second failure"
+        },
+        "subsequent": {
+          "$ref": "#/$defs/action",
+          "title": "Later failures"
+        },
+        "reset_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 365,
+          "default": 0,
+          "title": "Reset the failure count after",
+          "x-unit": "days"
+        },
+        "restart_delay_secs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400,
+          "default": 60,
+          "title": "Wait before restarting",
+          "x-unit": "seconds"
+        },
+        "on_non_crash_exit": {
+          "type": "boolean",
+          "default": false,
+          "title": "Also when it stops with an error",
+          "description": "Run the actions when the service stops itself with an error code, not only when it crashes."
+        }
+      }
+    },
+    "sid_type": {
+      "type": "string",
+      "enum": [
+        "none",
+        "unrestricted",
+        "restricted"
+      ],
+      "title": "Service SID",
+      "description": "A service SID (NT SERVICE\\<name>) lets files and keys be granted to this service alone. Restricted is accepted only for services known to work with it.",
+      "x-enum-descriptions": {
+        "none": "None",
+        "unrestricted": "Unrestricted",
+        "restricted": "Restricted (write access only where granted to the service)"
+      }
+    },
+    "permissions": {
+      "type": "object",
+      "title": "Who may control the service",
+      "required": [
+        "preset"
+      ],
+      "properties": {
+        "preset": {
+          "type": "string",
+          "enum": [
+            "default",
+            "locked",
+            "custom"
+          ],
+          "title": "Permissions",
+          "x-enum-descriptions": {
+            "default": "Windows' default (administrators may stop and change it)",
+            "locked": "Locked: only SYSTEM may stop, change or delete it; administrators may start it",
+            "custom": "Custom (SDDL)"
+          }
+        },
+        "sddl": {
+          "type": "string",
+          "maxLength": 4096,
+          "title": "Permissions as SDDL",
+          "description": "Only with Custom. The DACL part only (D:…). SYSTEM must keep full control, and Everyone, Users, Authenticated Users and Interactive may not change, stop, pause or delete the service."
+        }
+      }
+    },
+    "os": {
+      "type": "object",
+      "title": "Only on",
+      "description": "Leave empty for every Windows PC. On other PCs the setting counts as compliant.",
+      "properties": {
+        "min_build": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "From Windows build",
+          "description": "7601 = Windows 7 SP1, 9200 = 8, 9600 = 8.1, 10240 = Windows 10, 22000 = Windows 11."
+        },
+        "max_build": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "Up to Windows build"
+        },
+        "editions": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "title": "Editions",
+          "description": "For example home, pro, enterprise, education, server."
+        },
+        "roles": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "string",
+            "enum": [
+              "workstation",
+              "server",
+              "domain_controller"
+            ]
+          },
+          "title": "Roles",
+          "x-enum-descriptions": {
+            "workstation": "Workstations",
+            "server": "Servers (not domain controllers)",
+            "domain_controller": "Domain controllers"
+          }
+        }
+      }
+    },
+    "safe_apply": {
+      "type": "boolean",
+      "default": true,
+      "title": "Undo if the PC loses contact",
+      "description": "If the PC can't reach the server for a while after this service was changed, the agent undoes the change."
+    }
+  },
+  "$defs": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "none",
+        "restart",
+        "reboot"
+      ],
+      "default": "none",
+      "x-enum-descriptions": {
+        "none": "Take no action",
+        "restart": "Restart the service",
+        "reboot": "Restart the computer"
+      }
+    }
+  }
+}

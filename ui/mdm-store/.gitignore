@@ -1,0 +1,6 @@
+bin/
+obj/
+packages/
+Generated Files/
+*.user
+dist/

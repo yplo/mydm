@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.install_plan@1",
+  "title": "Install plan check",
+  "description": "Before installing a new version of an app, a Windows update, a driver or the agent itself, the device asks the server whether that exact version is still wanted for it. The server answers with a short-lived signed approval that can only hold installs back, never add one the policy doesn't name. Contract docs/contracts/v1.md §38.",
+  "x-category": "Agent",
+  "x-platforms": [
+    "windows",
+    "linux",
+    "freebsd",
+    "android"
+  ],
+  "x-impact": "With Prefer, a version whose approval was withdrawn or whose rollout was halted after the policy was signed is held back as long as the device can reach the server; offline devices install as before. With Require, devices that can't reach the server install no new versions until they can (removals, repairs and installed versions are never held). Held items are reported pending, not failed.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "unsupported"
+  },
+  "type": "object",
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "off",
+        "prefer",
+        "require"
+      ],
+      "default": "off",
+      "title": "Check before installing",
+      "x-enum-descriptions": {
+        "off": "Don't ask; install what the signed policy names (default)",
+        "prefer": "Ask the server when it can be reached; otherwise install within the policy",
+        "require": "Install new versions only with the server's approval"
+      }
+    },
+    "approval_hours": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 168,
+      "default": 24,
+      "title": "Approval lifetime",
+      "description": "How long an approval from the server is good for.",
+      "x-unit": "hours"
+    }
+  }
+}

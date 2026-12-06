@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/windows.updates@1",
+  "title": "Windows updates: offline scan and approved installs (Windows)",
+  "description": "Checks the PC against Microsoft's offline update catalog (wsusscn2.cab, uploaded to the content store) with the Windows Update Agent, without contacting Microsoft, and reports which updates are missing. Approved updates the scan finds missing are installed through Windows Update itself: the agent hands Windows Update the update's files (fetched from Microsoft on staging, checked against the catalog digests, kept in the content store) and Windows Update's installer installs them, so they appear in Windows Update history. The device scans again when the catalog or the approvals change or the scan interval has passed.",
+  "x-category": "Updates",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-impact": "Approved updates install in the background once their deferral (3 days by default) has passed, without asking the user; most finish at the next restart, which the agent does not force (the report says when a restart is pending). A scan takes one to a few minutes of CPU and disk, and the catalog takes about 700 MB on the PC and on the MDM server. The setting shows as failed while updates of the chosen kind are missing.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "required": [
+    "mdm"
+  ],
+  "properties": {
+    "compliant_when": {
+      "type": "string",
+      "enum": [
+        "no_missing_security",
+        "no_missing"
+      ],
+      "default": "no_missing_security",
+      "title": "Compliant when",
+      "x-enum-descriptions": {
+        "no_missing_security": "No security or critical update is missing",
+        "no_missing": "No update at all is missing"
+      }
+    },
+    "scan_every_hours": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 720,
+      "default": 24,
+      "title": "Scan every",
+      "x-unit": "hours"
+    },
+    "defer_days": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 365,
+      "default": 3,
+      "title": "Defer installs",
+      "x-unit": "days",
+      "description": "An approved update installs only this many days after it was approved, so problems seen elsewhere can be caught first. 0 installs at once. Counted on the PC's own clock, also offline."
+    },
+    "mdm": {
+      "type": "object",
+      "title": "Catalog",
+      "required": [
+        "sha256"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Catalog SHA-256",
+          "description": "Of wsusscn2.cab, uploaded under Apps, Upload content."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "Size (bytes)"
+        }
+      }
+    },
+    "install": {
+      "type": "array",
+      "maxItems": 50,
+      "title": "Approved updates",
+      "description": "Updates to install when the scan finds them missing, each with its files from the catalog (filled in by staging).",
+      "items": {
+        "type": "object",
+        "required": [
+          "update_id",
+          "files"
+        ],
+        "properties": {
+          "update_id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "title": "Update ID",
+            "description": "The update's id in the catalog."
+          },
+          "kb": {
+            "type": "string",
+            "pattern": "^[0-9]{5,8}$",
+            "title": "KB number"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Title"
+          },
+          "approved_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Approved at",
+            "description": "Set by the server when the policy is published: when this update was first approved in this policy. Deferral counts from here."
+          },
+          "defer_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 365,
+            "title": "Defer this update",
+            "x-unit": "days",
+            "description": "Overrides the policy's deferral for this update, e.g. 0 for an urgent fix."
+          },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 40,
+            "title": "Files",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "sha256"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$",
+                  "title": "File name",
+                  "description": "As in the catalog's download link."
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "title": "SHA-256 in the content store"
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "title": "Size (bytes)"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

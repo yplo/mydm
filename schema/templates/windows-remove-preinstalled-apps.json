@@ -1,0 +1,506 @@
+{
+  "template_format": 1,
+  "id": "windows-remove-preinstalled-apps",
+  "name": "Remove preinstalled apps (Windows)",
+  "description": "Removes the consumer apps Windows ships with (Xbox and games, Phone Link, Teams, news, weather, Clipchamp, Quick Assist, Mail and Calendar and others) for every user and from the Windows image; turns off tips, tricks, suggestions and ads across Windows, the lock screen, File Explorer, Start and Microsoft Edge, suggested and silently installed apps, and Get Started after updates; hides the Settings Home page (with its Microsoft 365 ads); turns off the Sticky Keys shortcut (five Shift presses), the Phone Link mobile devices panel in Start, and the Xbox Game Bar with game and screen recording, so ms-gamebar and ms-gamingoverlay links no longer open a popup; unpins everything from Start (including the LinkedIn, WhatsApp and Get Started placeholders) once for every user and for new users; and resets the taskbar to File Explorer, Edge and the Store. Windows Backup stays: it is part of Windows itself (MicrosoftWindows.Client.CBS), not a removable app, and taking it out would break other system components.",
+  "category": "Apps",
+  "platforms": [
+    "windows"
+  ],
+  "settings": [
+    {
+      "type": "windows.remove_apps@1",
+      "id": "preinstalled-apps",
+      "value": {
+        "store_apps": [
+          "Microsoft.XboxApp",
+          "Microsoft.GamingApp",
+          "Microsoft.XboxGamingOverlay",
+          "Microsoft.XboxGameOverlay",
+          "Microsoft.XboxSpeechToTextOverlay",
+          "Microsoft.Xbox.TCUI",
+          "Microsoft.XboxIdentityProvider",
+          "Microsoft.MicrosoftSolitaireCollection",
+          "Microsoft.BingNews",
+          "Microsoft.BingWeather",
+          "Microsoft.BingSearch",
+          "Microsoft.GetHelp",
+          "Microsoft.Getstarted",
+          "Microsoft.WindowsFeedbackHub",
+          "Microsoft.ZuneMusic",
+          "Microsoft.ZuneVideo",
+          "Microsoft.YourPhone",
+          "MicrosoftWindows.CrossDevice",
+          "Microsoft.People",
+          "Microsoft.WindowsMaps",
+          "Microsoft.Todos",
+          "Microsoft.PowerAutomateDesktop",
+          "Microsoft.MixedReality.Portal",
+          "Microsoft.SkypeApp",
+          "Microsoft.549981C3F5F10",
+          "Microsoft.windowscommunicationsapps",
+          "Microsoft.Windows.DevHome",
+          "Microsoft.StartExperiencesApp",
+          "MicrosoftCorporationII.MicrosoftFamily",
+          "MicrosoftTeams",
+          "MSTeams",
+          "Clipchamp.Clipchamp",
+          "king.com.*",
+          "MicrosoftCorporationII.QuickAssist"
+        ]
+      }
+    },
+    {
+      "type": "windows.pinned_apps@1",
+      "id": "taskbar",
+      "value": {
+        "taskbar": [
+          "Microsoft.Windows.Explorer",
+          "MSEdge",
+          "Microsoft.WindowsStore_8wekyb3d8bbwe!App"
+        ],
+        "clear_start": true
+      }
+    },
+    {
+      "type": "windows.group_policy@1",
+      "id": "no-consumer-apps",
+      "value": {
+        "scope": "machine",
+        "values": [
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+            "name": "DisableWindowsConsumerFeatures",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+            "name": "DisableConsumerAccountStateContent",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+            "name": "DisableCloudOptimizedContent",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\GameDVR",
+            "name": "AllowGameDVR",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Dsh",
+            "name": "AllowNewsAndInterests",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+            "name": "DisableSoftLanding",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\System",
+            "name": "EnableMmx",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer",
+            "name": "SettingsPageVisibility",
+            "type": "string",
+            "data": "hide:home"
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\Personalization",
+            "name": "NoLockScreenCamera",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Edge",
+            "name": "ShowRecommendationsEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Edge",
+            "name": "SpotlightExperiencesAndRecommendationsEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Edge",
+            "name": "PromotionalTabsEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Edge",
+            "name": "NewTabPageContentEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Edge",
+            "name": "NewTabPageHideDefaultTopSites",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Edge",
+            "name": "HideFirstRunExperience",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Edge",
+            "name": "EdgeShoppingAssistantEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Edge",
+            "name": "ShowMicrosoftRewards",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Edge",
+            "name": "GamerModeEnabled",
+            "type": "dword",
+            "data": 0
+          }
+        ]
+      }
+    },
+    {
+      "type": "windows.group_policy@1",
+      "id": "no-welcome-experience",
+      "value": {
+        "scope": "users",
+        "values": [
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+            "name": "DisableWindowsSpotlightWindowsWelcomeExperience",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+            "name": "DisableThirdPartySuggestions",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+            "name": "DisableWindowsSpotlightFeatures",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+            "name": "DisableWindowsSpotlightOnActionCenter",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+            "name": "DisableWindowsSpotlightOnSettings",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+            "name": "DisableTailoredExperiencesWithDiagnosticData",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+            "name": "ConfigureWindowsSpotlight",
+            "type": "dword",
+            "data": 2
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "ContentDeliveryAllowed",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "FeatureManagementEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "OemPreInstalledAppsEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "PreInstalledAppsEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "PreInstalledAppsEverEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "SilentInstalledAppsEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "SoftLandingEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "SubscribedContentEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "SystemPaneSuggestionsEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "RotatingLockScreenEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "RotatingLockScreenOverlayEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "SubscribedContent-310093Enabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "SubscribedContent-338387Enabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "SubscribedContent-338388Enabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "SubscribedContent-338389Enabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "SubscribedContent-338393Enabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "SubscribedContent-353694Enabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "SubscribedContent-353696Enabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "SubscribedContent-353698Enabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+            "name": "SubscribedContent-88000326Enabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+            "name": "ShowSyncProviderNotifications",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+            "name": "Start_IrisRecommendations",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+            "name": "Start_AccountNotifications",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\UserProfileEngagement",
+            "name": "ScoobeSystemSettingEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Windows.SystemToast.Suggested",
+            "name": "Enabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Control Panel\\Accessibility\\StickyKeys",
+            "name": "Flags",
+            "type": "string",
+            "data": "506"
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Start\\Companions\\Microsoft.YourPhone_8wekyb3d8bbwe",
+            "name": "IsEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Start",
+            "name": "RightCompanionToggledOpen",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "System\\GameConfigStore",
+            "name": "GameDVR_Enabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR",
+            "name": "AppCaptureEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\GameBar",
+            "name": "UseNexusForGameBarEnabled",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\GameBar",
+            "name": "ShowStartupPanel",
+            "type": "dword",
+            "data": 0
+          }
+        ]
+      }
+    },
+    {
+      "type": "windows.registry@1",
+      "id": "no-gamebar-links",
+      "value": {
+        "values": [
+          {
+            "key": "HKLM\\SOFTWARE\\Classes\\ms-gamebar",
+            "name": "",
+            "type": "string",
+            "data": "URL:ms-gamebar"
+          },
+          {
+            "key": "HKLM\\SOFTWARE\\Classes\\ms-gamebar",
+            "name": "URL Protocol",
+            "type": "string",
+            "data": ""
+          },
+          {
+            "key": "HKLM\\SOFTWARE\\Classes\\ms-gamebar",
+            "name": "NoOpenWith",
+            "type": "string",
+            "data": ""
+          },
+          {
+            "key": "HKLM\\SOFTWARE\\Classes\\ms-gamebar\\shell\\open\\command",
+            "name": "",
+            "type": "expand_string",
+            "data": "%SystemRoot%\\System32\\systray.exe"
+          },
+          {
+            "key": "HKLM\\SOFTWARE\\Classes\\ms-gamebarservices",
+            "name": "",
+            "type": "string",
+            "data": "URL:ms-gamebarservices"
+          },
+          {
+            "key": "HKLM\\SOFTWARE\\Classes\\ms-gamebarservices",
+            "name": "URL Protocol",
+            "type": "string",
+            "data": ""
+          },
+          {
+            "key": "HKLM\\SOFTWARE\\Classes\\ms-gamebarservices",
+            "name": "NoOpenWith",
+            "type": "string",
+            "data": ""
+          },
+          {
+            "key": "HKLM\\SOFTWARE\\Classes\\ms-gamebarservices\\shell\\open\\command",
+            "name": "",
+            "type": "expand_string",
+            "data": "%SystemRoot%\\System32\\systray.exe"
+          },
+          {
+            "key": "HKLM\\SOFTWARE\\Classes\\ms-gamingoverlay",
+            "name": "",
+            "type": "string",
+            "data": "URL:ms-gamingoverlay"
+          },
+          {
+            "key": "HKLM\\SOFTWARE\\Classes\\ms-gamingoverlay",
+            "name": "URL Protocol",
+            "type": "string",
+            "data": ""
+          },
+          {
+            "key": "HKLM\\SOFTWARE\\Classes\\ms-gamingoverlay",
+            "name": "NoOpenWith",
+            "type": "string",
+            "data": ""
+          },
+          {
+            "key": "HKLM\\SOFTWARE\\Classes\\ms-gamingoverlay\\shell\\open\\command",
+            "name": "",
+            "type": "expand_string",
+            "data": "%SystemRoot%\\System32\\systray.exe"
+          }
+        ]
+      }
+    }
+  ]
+}

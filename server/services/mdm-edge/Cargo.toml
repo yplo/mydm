@@ -1,0 +1,39 @@
+[package]
+name = "mdm-edge"
+description = "Branch-site edge: a content cache that serves devices on its LAN what its site needs, filled from the server over HTTPS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+mdm-content.workspace = true
+mdm-http.workspace = true
+rcgen.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+ed25519-dalek.workspace = true
+http-body-util.workspace = true
+mdm-api.workspace = true
+mdm-core.workspace = true
+mdm-db.workspace = true
+mdm-device.workspace = true
+mdm-pki.workspace = true
+mdm-signer.workspace = true
+sqlx.workspace = true
+tower.workspace = true
+uuid.workspace = true

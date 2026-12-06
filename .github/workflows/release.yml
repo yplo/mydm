@@ -1,0 +1,159 @@
+name: release
+# On a version tag (v1.2.3), once the ci workflow for it succeeded: publish a GitHub Release with
+# every agent package (all architectures), the signed agent master list (agent-index.json and its
+# .sig, also reachable as releases/latest/download/agent-index.json), and the "-agents" image
+# variant with the packages bundled (PLAN.md, "Agent and server updates from the console").
+#
+# Needs the repository secret MDM_INDEX_KEY: the index key file from
+# `mydmctl keytool index-key-new --kid index-1 --out index-1.json` (the whole JSON). Its public half
+# goes in the repository variable MDM_AGENT_INDEX_KEYS (`index-1:<key>`), which the image job
+# bakes into the image as the default publisher key.
+# Optional Docker Hub copy of the -agents image: repository variable DOCKERHUB_USERNAME and secret
+# DOCKERHUB_TOKEN (a Docker Hub access token with read/write), image <DOCKERHUB_USERNAME>/mydm.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions:
+  contents: write
+  packages: write
+  actions: read
+  id-token: write       # keyless cosign signatures of the -agents images
+
+jobs:
+  release:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      startsWith(github.event.workflow_run.head_branch, 'v')
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ github.event.workflow_run.head_branch }}
+      IMAGE: ghcr.io/${{ github.repository_owner }}/mydm
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Agent packages from the ci run
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          pattern: agent-packages-*
+          merge-multiple: true
+          path: dist
+      - uses: dtolnay/rust-toolchain@stable
+      - name: mydmctl (for keytool)
+        run: cargo build --release -p mdmctl --locked
+        working-directory: server
+      - name: Agent index (master list of the newest agent packages)
+        env:
+          MDM_INDEX_KEY: ${{ secrets.MDM_INDEX_KEY }}
+        run: |
+          set -eu
+          [ -n "$MDM_INDEX_KEY" ] || { echo "::error::secret MDM_INDEX_KEY is not set"; exit 1; }
+          version="${TAG#v}"
+          # Date versions yy.m.d, no leading zeros (semver; MSI versions stay under 256).
+          echo "$version" | grep -Eq '^[0-9]{2}\.([1-9]|1[0-2])\.([1-9]|[12][0-9]|3[01])$'             || { echo "::error::release tags are v<yy>.<m>.<d> without leading zeros, e.g. v26.12.2"; exit 1; }
+          ls -l dist
+          # The previous master list, so older versions stay listed (devices on an OS a new agent
+          # dropped still find theirs).
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern agent-index.json --dir prev 2>/dev/null || true
+          prev=""; [ -f prev/agent-index.json ] && prev="--prev prev/agent-index.json"
+          digest="$(docker buildx imagetools inspect "$IMAGE:$version" --format '{{json .Manifest}}' | jq -r .digest)"
+          case "$digest" in sha256:*) ;; *) echo "::error::no image $IMAGE:$version"; exit 1 ;; esac
+          echo "DIGEST=$digest" >>"$GITHUB_ENV"
+          server/target/release/mydmctl keytool index-make --version "$version" --dir dist \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
+            --serial "$(date +%s)" $prev --image "$IMAGE" --digest "$digest" \
+            --notes "MyDM $version" --out dist/agent-index.json
+          server/target/release/mydmctl keytool index-sign --key-env MDM_INDEX_KEY --in dist/agent-index.json
+          # Offline bundles for sites without internet access, uploaded on the console's Updates
+          # page: one per architecture (agent + desktop add-on for every OS) and one with all.
+          # Each carries its own signed index listing only what is inside.
+          serial="$(date +%s)"
+          mkdir -p bundles
+          for arch in x86_64 aarch64 i686; do
+            case "$arch" in x86_64) deb=amd64 ;; aarch64) deb=arm64 ;; i686) deb=i386 ;; esac
+            d="bundles/$arch"; mkdir -p "$d"
+            for f in dist/mydm-agent[-_]*; do
+              case "$(basename "$f")" in *"-$arch"|*"-$arch.msi"|*".$arch.rpm"|*"_$deb.deb") cp "$f" "$d/" ;; esac
+            done
+            server/target/release/mydmctl keytool index-make --version "$version" --dir "$d" \
+              --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
+              --serial "$serial" --notes "MyDM $version offline bundle ($arch)" --out "$d/agent-index.json"
+            server/target/release/mydmctl keytool index-sign --key-env MDM_INDEX_KEY --in "$d/agent-index.json"
+            # NOTICE's GPL-3.0 section 7(b) terms ask for it with every copy in object code form.
+            cp LICENSE LICENSE.GPL-3.0 NOTICE "$d/"
+            tar -C "$d" -czf "dist/mydm-agents-$version-$arch.tar.gz" .
+          done
+          cp LICENSE LICENSE.GPL-3.0 NOTICE dist/
+          tar -C dist -czf "bundles/all.tar.gz" $(cd dist && ls mydm-agent[-_]* agent-index.json agent-index.json.sig LICENSE LICENSE.GPL-3.0 NOTICE)
+          mv bundles/all.tar.gz "dist/mydm-agents-$version-all.tar.gz"
+          (cd dist && sha256sum mydm-agent* mydm-tray* agent-index.json > SHA256SUMS)
+      # SHA256SUMS signed with the release OpenPGP key (the .deb packages and static binaries are
+      # checked through it; .rpm, MSI and APK also carry signatures of their own), when the owner
+      # has set the secret (docs/design/key-inventory-and-rotation.md, "Release signing").
+      - name: Signed checksums
+        env:
+          RELEASE_GPG_KEY: ${{ secrets.MDM_RELEASE_GPG_KEY }}
+          RELEASE_GPG_PASSWORD: ${{ secrets.MDM_RELEASE_GPG_PASSWORD }}
+        run: |
+          set -eu
+          if [ -z "$RELEASE_GPG_KEY" ]; then echo "::notice::MDM_RELEASE_GPG_KEY is not set: SHA256SUMS is not signed"; exit 0; fi
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"; mkdir -p "$GNUPGHOME"; chmod 700 "$GNUPGHOME"
+          printf '%s\n' "$RELEASE_GPG_KEY" | gpg --batch --quiet --import
+          fpr=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')
+          printf '%s' "$RELEASE_GPG_PASSWORD" > "$GNUPGHOME/pass"
+          gpg --batch --pinentry-mode loopback --passphrase-file "$GNUPGHOME/pass" -u "$fpr" \
+            --armor --detach-sign --digest-algo sha256 -o dist/SHA256SUMS.asc dist/SHA256SUMS
+          gpg --batch --armor --export "$fpr" > dist/RELEASE-KEY.asc
+          gpg --batch --verify dist/SHA256SUMS.asc dist/SHA256SUMS
+          rm -rf "$GNUPGHOME"
+      - name: GitHub Release
+        run: |
+          set -eu
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "MyDM ${TAG#v}" \
+              --notes "Server image: \`$IMAGE@$DIGEST\` (also \`$IMAGE:${TAG#v}\`, and \`$IMAGE:${TAG#v}-agents\` with every agent package bundled). Agent packages for Windows and Linux on x86_64, aarch64 and i686 below; \`agent-index.json\` is the signed list servers download them by. Licence: LGPL-3.0-only with additional attribution terms (GPL-3.0 section 7(b)); see NOTICE."
+          fi
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/login-action@v3
+        if: vars.DOCKERHUB_USERNAME != ''
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@v3
+      - name: "-agents image (server image + bundled agent packages)"
+        env:
+          DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_USERNAME != '' && format('docker.io/{0}/mydm', vars.DOCKERHUB_USERNAME) || '' }}
+        run: |
+          set -eu
+          mkdir bundle
+          cp dist/mydm-agent[-_]* dist/agent-index.json dist/agent-index.json.sig bundle/
+          v="${TAG#v}"
+          docker build -f deploy/Containerfile.agents --build-arg BASE="$IMAGE@$DIGEST" \
+            -t "$IMAGE:$v-agents" -t "$IMAGE:latest-agents" bundle
+          docker push "$IMAGE:$v-agents"
+          docker push "$IMAGE:latest-agents"
+          # The same image on Docker Hub when it is configured (the server image itself is pushed
+          # there by the ci workflow).
+          if [ -n "$DOCKERHUB_IMAGE" ]; then
+            for t in "$v-agents" latest-agents; do
+              docker tag "$IMAGE:$t" "$DOCKERHUB_IMAGE:$t"
+              docker push "$DOCKERHUB_IMAGE:$t"
+            done
+          fi
+          # Signed like the server image (keyless, by digest, in each registry).
+          for repo in "$IMAGE" ${DOCKERHUB_IMAGE:+"$DOCKERHUB_IMAGE"}; do
+            d="$(docker buildx imagetools inspect "$repo:$v-agents" --format '{{json .Manifest}}' | jq -r .digest)"
+            cosign sign --yes "$repo@$d"
+          done

@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.signin_factor@1",
+  "title": "Second factor at the sign-in (Windows, Linux, FreeBSD)",
+  "description": "People who sign in to local accounts give a second factor after their password: a code from an authenticator app (TOTP), a hardware token (HOTP) or a security key. They add and remove their factors from the MyDM tray. The device checks the factor itself, so sign-in still works with no network. Recovery codes and an offline code from the helpdesk (Can't use your factor?) let a person in who lost theirs.",
+  "x-category": "Security",
+  "x-platforms": [
+    "windows",
+    "linux",
+    "freebsd"
+  ],
+  "x-impact": "After the password, the sign-in screen asks for a code or a security key touch for every covered account that has a factor. With Required, a person without a factor is asked to add one in the tray, and after the grace period at the sign-in screen. The vault-managed admin account is left out unless that is turned off. Dropping the setting stops the prompt; registered factors stay on the server.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android: Android has no API for a third-party factor on the lock screen"
+  },
+  "type": "object",
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "off",
+        "optional",
+        "required"
+      ],
+      "default": "off",
+      "title": "Second factor",
+      "x-enum-descriptions": {
+        "off": "Off",
+        "optional": "Asked when the person has added one",
+        "required": "Required: everyone covered adds one"
+      }
+    },
+    "factors": {
+      "type": "array",
+      "title": "Factors people may add",
+      "items": {
+        "type": "string",
+        "enum": [
+          "totp",
+          "hotp",
+          "security_key"
+        ]
+      },
+      "uniqueItems": true,
+      "minItems": 1,
+      "default": [
+        "totp",
+        "security_key"
+      ],
+      "x-enum-descriptions": {
+        "totp": "Authenticator app (time-based code)",
+        "hotp": "Hardware token (counter-based code)",
+        "security_key": "Security key (FIDO2)"
+      }
+    },
+    "accounts": {
+      "type": "string",
+      "enum": [
+        "all_interactive",
+        "listed"
+      ],
+      "default": "all_interactive",
+      "title": "Accounts covered",
+      "x-enum-descriptions": {
+        "all_interactive": "Every account that signs in",
+        "listed": "Only the accounts and groups listed below"
+      }
+    },
+    "account_names": {
+      "type": "array",
+      "title": "Accounts",
+      "description": "Local account names covered when Accounts covered is Only those listed.",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "maxItems": 500
+    },
+    "account_groups": {
+      "type": "array",
+      "title": "Local groups",
+      "description": "Members of these local groups are covered when Accounts covered is Only those listed.",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "maxItems": 100
+    },
+    "exempt": {
+      "type": "array",
+      "title": "Accounts never asked",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "maxItems": 100
+    },
+    "exempt_vault_admin": {
+      "type": "boolean",
+      "default": true,
+      "title": "Leave out the vault-managed admin account",
+      "description": "Keeps the break-glass path: the admin password from the credential vault always works alone. When off, that account accepts an offline code instead of a factor."
+    },
+    "also_directory_accounts": {
+      "type": "boolean",
+      "default": false,
+      "title": "Also ask directory accounts",
+      "description": "Accounts that sign in through an identity provider already get its second factor, so they are left out unless this is on."
+    },
+    "surfaces": {
+      "type": "array",
+      "title": "Where it is asked",
+      "items": {
+        "type": "string",
+        "enum": [
+          "console",
+          "unlock",
+          "rdp",
+          "elevation",
+          "ssh"
+        ]
+      },
+      "uniqueItems": true,
+      "default": [
+        "console",
+        "unlock"
+      ],
+      "x-enum-descriptions": {
+        "console": "Sign-in screen and text console",
+        "unlock": "Unlocking a signed-in session",
+        "rdp": "Remote Desktop (after connecting)",
+        "elevation": "Administrator prompt and sudo",
+        "ssh": "SSH (Linux and FreeBSD)"
+      }
+    },
+    "remember_minutes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1440,
+      "default": 0,
+      "title": "Unlock without the factor for",
+      "description": "After a sign-in with the factor, unlocking the same session skips it for this long. 0 asks every time.",
+      "x-unit": "minutes"
+    },
+    "grace_days": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 90,
+      "default": 7,
+      "title": "Time to add a factor",
+      "description": "With Required, how long a person without a factor may still sign in without one (counted from when the setting reached the device, or from an admin's reset). After that the sign-in screen asks them to add one.",
+      "x-unit": "days"
+    },
+    "require_pin": {
+      "type": "boolean",
+      "default": true,
+      "title": "Security keys must check their PIN"
+    },
+    "windows_hello": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "require_factor"
+      ],
+      "default": "allow",
+      "title": "Windows Hello and smart cards",
+      "description": "Windows: whether people may still sign in and unlock with Windows Hello (PIN, face, fingerprint) or a smart card, which are strong sign-ins without a second factor. Hiding them applies to every account on the PC (Windows can't hide them for some accounts only), and turns off Windows' 'require Windows Hello sign-in' so the password tile shows: people then need their account password. Dropping the option or the setting brings them back.",
+      "x-enum-descriptions": {
+        "allow": "Allowed as they are",
+        "require_factor": "Hidden: password and second factor only"
+      }
+    }
+  }
+}

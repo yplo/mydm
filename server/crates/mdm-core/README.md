@@ -1,0 +1,94 @@
+# mdm-core: shared types and the wire contract
+
+Everything the server and the agents must agree on, with no server-only dependency so the Windows and Linux agent and the desktop apps can share it: the `/device/v1` wire types (`api`), the local socket `agent_local@1` (`local`), canonical JSON (RFC 8785), the signed envelope `envelope@1`, key manifests and `TrustStore`, policy versions and the deterministic merge, commands, offline unlock codes, version negotiation and fallback, the compliance engine, app control, the credential vault seal, install scripts and agent releases.
+
+Wire structs never use `deny_unknown_fields`, and wire enums have an `Unknown` catch-all, so newer peers keep working (`AGENTS.md` rule 1). Any change to a signed format, the merge or unlock codes regenerates `schema/test-vectors`, which the Java agent (`android/core`) checks too.
+
+<!-- toc:begin -->
+**Contents**
+
+- [Use and test](#use-and-test)
+- [See also](#see-also)
+- [Modules](#modules)
+<!-- toc:end -->
+
+## Use and test
+
+Used by: every service, `mdm-agent`, `mdm-ui-core`, `mdm-tray`, `mdm-credprov`, `pam-mydm`, `mdm-keytool`.
+
+```sh
+cd server
+cargo test -p mdm-core
+MDM_WRITE_VECTORS=1 cargo test -p mdm-core --test vectors   # regenerate schema/test-vectors
+```
+
+## See also
+
+[`docs/contracts/v1.md`](../../../docs/contracts/v1.md); `scripts/install.sh` and `scripts/install.ps1` here are the served bootstrap scripts.
+
+## Modules
+
+Generated from each file's own doc comment by `python3 scripts/doc-tables.py --write` (CI checks it with `--check`).
+
+<!-- modules:begin -->
+| File | What it holds |
+| --- | --- |
+| `admin_access.rs` | Temporary admin rights: users of a Windows or Linux device ask for local administrator rights for a limited time, an admin approves (or the policy approves chosen accounts at once), the agent adds the account to the local Administrators … |
+| `android_privacy.rs` | Android management modes and the privacy of personal phones (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31). |
+| `api.rs` | Wire contract for `/device/v1` (enrollment, check-in, inventory). |
+| `app_control.rs` | Application allow and block lists (PLAN.md, "Application allow and block lists (app control)"). |
+| `arch.rs` | Which processor architectures an app package runs on (PLAN.md, "App catalog": packages for another CPU). |
+| `canonical.rs` | RFC 8785 JSON Canonicalization Scheme (docs/contracts/v1.md §2). |
+| `compliance/eval.rs` | Evaluation of a profile against one device, and the remediation plan for enforce mode (PLAN.md, Compliance configuration: "Two modes per assignment"). |
+| `compliance/mod.rs` | Compliance engine core: the rule model, tailoring, exceptions, evaluation against a device and the remediation plan for enforce mode (PLAN.md, Compliance configuration; README phase 6). |
+| `compliance/scap.rs` | XCCDF/OVAL import (stub): converts the rules of an XCCDF benchmark whose OVAL checks map one-to-one onto MDM check types, and flags everything else for manual review (PLAN.md, Compliance configuration: "Imported XCCDF/OVAL content is … |
+| `compliance/setting.rs` | The setting `desktop.compliance_profile@1` and the results upload (docs/contracts/v1.md §20; PLAN.md, Compliance configuration). |
+| `containers.rs` | Container engines inventory (PLAN.md, Device inventory and change history: "Container engines"): the Docker and Podman engines on a Windows or Linux device, how each runs (native service, rootless per user, Docker Desktop, Podman machine, … |
+| `disk_encryption.rs` | Disk encryption and pre-boot authentication (docs/contracts/v1.md §22; PLAN.md, "Disk encryption status and key escrow"). |
+| `drivers.rs` | Driver updates (PLAN.md, "Driver updates from Windows Update"): the hardware a Windows device has, which drivers it uses, and the rules the agent and the server share to decide whether an approved driver package applies. |
+| `envelope.rs` | Signed envelope `envelope@1` and key manifest `key_manifest@1` (docs/contracts/v1.md §3–4; PLAN.md, "Key inventory and rotation"). |
+| `evidence.rs` | Signed compliance evidence reports for auditors (`compliance_evidence@1`, contract §30; docs/design/compliance-configuration.md, "Signed evidence reports"). |
+| `fido/client.rs` | Registering a security key and signing in with one, over whatever keys are plugged in: CTAP2 where the key speaks it, U2F otherwise (contract §35.9). |
+| `fido/ctap2.rs` | CTAP2 commands (FIDO CTAP 2.1 §6): getInfo, makeCredential, getAssertion and the clientPIN steps that turn the person's key PIN into a token (PIN/UV auth protocols 1 and 2, §6.5). |
+| `fido/hid.rs` | CTAPHID (FIDO CTAP 2.1 §11.2): messages to a security key in 64-byte HID reports, on a channel the key allocates. |
+| `fido/mod.rs` | FIDO2 and U2F security keys as a second factor at the OS sign-in (contract §35.9, docs/design/identity-sso-and-sign-in-security.md "Second factors at the OS sign-in"). |
+| `fido/soft.rs` | A software security key for tests (feature `soft-fido`): the key side of CTAPHID, CTAP2 (getInfo, makeCredential, getAssertion, clientPIN with PIN protocols 1 and 2) and U2F, held in memory. |
+| `fido/u2f.rs` | U2F (CTAP1) for keys without CTAP2: register and authenticate APDUs over CTAPHID_MSG. |
+| `icon_pack.rs` | Icon packages (`.mdmicons`; owner, 5 Dec 2026: icons are bundled into one file per set before distribution). |
+| `install.rs` | One-line enrollment for Windows and Linux (PLAN.md, "One-line enrollment scripts for Windows and Linux"). |
+| `install_plan.rs` | Install plans and short-lived approvals (`plan_approval@1`, docs/contracts/v1.md §38; docs/design/policy-drafts-and-install-plans.md, "B. |
+| `inventory.rs` | Inventory sections: validation, normalisation, hashing and diffing. |
+| `keys.rs` | Signing-key roles, statuses and key ids (PLAN.md, "Key inventory and rotation"). |
+| `lib.rs` | Shared types for the MDM server and agents: platforms, device states, secrets, inventory normalisation and diffing, and the device API contract. |
+| `local.rs` | `agent_local@1`: what the desktop agent service tells the user's apps (tray, company portal, `mdm-agent status`) over its local socket (PLAN.md, "Optional settings view and app store", "How it works"; ARCHITECTURE.md, privilege split). |
+| `otp.rs` | One-time passwords: HOTP (RFC 4226) and TOTP (RFC 6238, SHA-1, 6 digits, 30 s steps), plus the base32 that authenticator apps use. |
+| `picture.rs` | Square account pictures from decoded pixels (docs/design/user-settings-sync.md, "Pictures"): the centre square of an RGBA picture scaled to one size by averaging the source pixels each target pixel covers. |
+| `platform.rs` | Device platforms (`windows`, `linux`, `android`, `freebsd`) and device statuses as they appear on the wire and in the database, with string parsing for both. |
+| `policy.rs` | Policy versions, group manifests, the deterministic merge and commands (docs/contracts/v1.md §5–6; PLAN.md, "Policy model"). |
+| `pq.rs` | ML-DSA-65 (FIPS 204, NIST security level 3), the post-quantum half of MyDM's dual signatures (docs/contracts/v1.md §29). |
+| `quiet.rs` | Quiet reporting (PLAN.md, "Quiet reporting: special handling for noisy apps"): programs that change all the time in harmless ways (developer builds, self-updating per-user apps, helpers an installer unpacks, package-manager tools) are … |
+| `regpol.rs` | The `Registry.pol` file format (Microsoft, "Registry Policy File Format"): the signature `PReg`, version 1 (little-endian u32), then entries `[key;value;type;size;data]` where the brackets, semicolons, key and value name are UTF-16LE … |
+| `release.rs` | `agent_release@1`: a desktop agent release signed offline with the tenant's release key (`mdm-keytool release-sign`), never by the server (PLAN.md, "Key inventory and rotation": release keys; README phase 5, "signed self-update with … |
+| `scripts.rs` | Remote commands and scripts (docs/design/remote-commands-and-scripts.md): the wire types of the `run_script` command, the `mdm.script@1` setting and the run results, their limits and checks, trigger evaluation (schedules and missed slots), … |
+| `secrets.rs` | High-entropy bearer secrets (enrollment tokens, interim device credentials). |
+| `security_tools.rs` | Security tools inventory (PLAN.md, Device inventory and change history: "Security tools"): the anti-malware, EDR, SIEM/log agents, vulnerability scanners and NAC clients a device runs, whether each is running, and how fresh its signatures … |
+| `services.rs` | Windows service hardening (PLAN.md, Windows service hardening; docs/contracts/v1.md §26): the setting `windows.service@1` (one setting per service, id = the service's short name in lower case), the agent's own protection setting … |
+| `signed_time.rs` | Signed server time and wrong device clocks (`timestamp@1`, docs/contracts/v1.md §33; docs/design/expired-certificates-and-reconnecting.md, "Wrong device clocks"). |
+| `signin.rs` | Codes and loopback addresses of the sign-in broker (contract §34; docs/design/identity-sso-and-sign-in-security.md, "One web sign-in for every device flow"), shared by the server, which makes and reads the codes, and the agents, which show … |
+| `signin_factor.rs` | Second factors at the OS sign-in (contract §35; docs/design/identity-sso-and-sign-in-security.md, "Second factors at the OS sign-in", "Registering and removing factors", "Lost factors and recovery"): the setting `desktop.signin_factor@1`, … |
+| `storage.rs` | Storage budget, shared by the server and the agents (docs/design/storage-limits-and-logging-controls.md, "Storage budget" and "What goes first"). |
+| `store.rs` | The full-screen app store on devices (PLAN.md, "App lifecycle and internal app store": company app store; "Optional settings view and app store (Windows and Linux)"). |
+| `store_icons.rs` | The App Store's category icons (owner, 5 Dec 2026: premade icons for categories, bundled with the store, in several sets to choose from in the console). |
+| `unlock.rs` | Offline unlock codes `unlock@1` (docs/contracts/v1.md §10; PLAN.md, "Android kiosk mode and QR provisioning" → offline unlock). |
+| `update_schedule.rs` | `mdm.update_schedule@1`: business hours, maintenance windows, activity holds and the deferral limits that decide whether an update or a restart may happen now (docs/design/business-hours-and-activity-aware-updates.md). |
+| `updates.rs` | Agent and server updates (PLAN.md, "Agent and server updates from the console"). |
+| `user_signin.rs` | User sign-in on enrolled devices (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"; docs/contracts/v1.md §22, proposed). |
+| `user_sync/app_def.rs` | App definitions `user_sync_app@1` and their guard rails (docs/design/user-settings-sync.md, "Adding apps: definitions uploaded by admins"; JSON Schema `schema/user-sync/app.schema.json`). |
+| `user_sync/crypto.rs` | `user_sync@1` encryption: the vault header, its key slots and sealed items (docs/design/user-settings-sync.md, "Cryptography"; docs/contracts/v1.md §36). |
+| `user_sync/merge.rs` | Three-way merge of synced items on the device (docs/design/user-settings-sync.md, "Conflicts and merging"). |
+| `user_sync/mod.rs` | User settings sync, end-to-end encrypted (docs/design/user-settings-sync.md; contract docs/contracts/v1.md §36): the vault format and its encryption ([`crypto`]), the item a provider syncs ([`ItemPlain`]), the three-way merge ([`merge`]) … |
+| `user_sync/wire.rs` | Wire types of `/device/v1/user-sync/*` (docs/contracts/v1.md §36.4; docs/design/user-settings-sync.md, "Policy, server, API and RBAC"). |
+| `vault.rs` | Credential vault: sealed escrow of device admin passwords and the rollback rules (PLAN.md, "Credential vault: rotating device admin accounts"; docs/contracts/v1.md §13). |
+| `versions.rs` | API versions, discovery and fallback (PLAN.md, "Versioned APIs and backward compatibility"). |
+| `web_apps.rs` | Web apps as installable apps (PLAN.md, "Web apps as installable apps"; docs/contracts/v1.md §28): the catalogue entry's fields and their checks, the icon set the server makes, and the W3C Web App Manifest written from an entry. |
+<!-- modules:end -->

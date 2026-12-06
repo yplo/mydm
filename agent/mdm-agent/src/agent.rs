@@ -1,0 +1,1273 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! Enrollment, the sync round and the run loop (PLAN.md, "Agent core"; README phase 5).
+
+use crate::cert;
+use crate::net::{self, Client, Tls};
+use crate::plugins::{self, agent_config, Plugin};
+use crate::state::{State, Store};
+use crate::sync;
+use crate::sys::Sys;
+use anyhow::{bail, Context, Result};
+use chrono::Utc;
+use mdm_core::api::{
+    AckRequest, CommandResult, ComplianceReport, DeviceEvent, EnrollRequest, EnrollResponse,
+    InventoryReportResponse, SyncResponse,
+};
+use mdm_core::envelope::TrustStore;
+use mdm_core::policy::{Command, CommandStatus, CommandType};
+use mdm_core::secrets::sha256_hex;
+use reqwest::StatusCode;
+use std::time::Duration;
+
+pub struct EnrollArgs {
+    pub server: String,
+    pub token: String,
+    pub ca_sha256: Option<String>,
+    pub detected: Option<String>,
+    /// Lab only: allow `http://`.
+    pub allow_http: bool,
+    /// Replace an existing enrollment.
+    pub reenroll: bool,
+}
+
+/// Enrollment for the person who signs in through the sign-in broker (`enroll --signin`).
+pub struct SigninMode {
+    /// Also open the page in a browser (desktops); the address, code and QR are printed always.
+    pub browser: bool,
+}
+
+pub async fn enroll(store: &Store, sys: &dyn Sys, a: EnrollArgs) -> Result<State> {
+    enroll_with(store, sys, a, None).await
+}
+
+/// [`enroll`], with the token's enrollment going through a person's sign-in when `signin` is set
+/// (contract §34): the token makes a sign-in request and the ticket enrolls the device.
+pub async fn enroll_with(
+    store: &Store,
+    sys: &dyn Sys,
+    a: EnrollArgs,
+    signin: Option<SigninMode>,
+) -> Result<State> {
+    if store.load()?.is_some() && !a.reenroll {
+        bail!("this device is already enrolled (use --reenroll to replace the enrollment)");
+    }
+    let server = a.server.trim_end_matches('/').to_string();
+    let https = server.starts_with("https://");
+    if !https && !a.allow_http {
+        bail!("the server address must start with https://");
+    }
+    let mut roots = vec![];
+    if https {
+        let pin = a
+            .ca_sha256
+            .as_deref()
+            .context("--ca-sha256 is required for HTTPS enrollment")?;
+        roots.push(net::fetch_pinned_root(&server, pin).await?);
+    }
+    // Device key and CSR; the server ignores the subject and names the certificate after the device.
+    let key = rcgen::KeyPair::generate().context("generating the device key")?;
+    let csr = rcgen::CertificateParams::new(Vec::<String>::new())?
+        .serialize_request(&key)?
+        .pem()?;
+    let client = Client::new(
+        &server,
+        https.then(|| Tls {
+            roots: &roots,
+            identity: None,
+        }),
+        None,
+    )?;
+    let mut inv = crate::inventory::collect(sys);
+    // Servers before the security tools inventory refuse unknown sections at enrollment; the
+    // first regular inventory round sends the newer sections instead.
+    for name in crate::inventory::NEWER_SECTIONS {
+        inv.remove(*name);
+    }
+    let hostname = crate::inventory::hostname();
+    let serial = inv
+        .get("hardware")
+        .and_then(|h| h["serial"].as_str())
+        .map(String::from);
+    let os_version = crate::inventory::os_version();
+    let signin_ticket = match &signin {
+        Some(mode) => Some(
+            crate::signin_broker::enrollment_ticket(
+                &server,
+                https.then_some(roots.as_slice()),
+                &a.token,
+                &crate::signin_broker::Device {
+                    platform: sys.platform(),
+                    hostname: hostname.as_deref(),
+                    os_version: os_version.as_deref(),
+                    serial: serial.as_deref(),
+                },
+                mode.browser,
+            )
+            .await?,
+        ),
+        None => None,
+    };
+    let req = EnrollRequest {
+        token: if signin_ticket.is_some() {
+            String::new()
+        } else {
+            a.token.trim().to_string()
+        },
+        signin_ticket,
+        platform: sys.platform(),
+        hostname,
+        serial,
+        os_version,
+        agent_version: Some(net::AGENT_VERSION.into()),
+        inventory: Some(mdm_core::api::InventoryReport {
+            observed_at: Some(Utc::now()),
+            sections: inv,
+        }),
+        detected: a.detected,
+        management_mode: None,
+        csr: Some(csr),
+    };
+    let e: EnrollResponse = client.post("/device/v1/enroll", &req).await?.ok()?.json()?;
+    // Check the key manifest against the roots before storing anything.
+    let mut trust = TrustStore::new(e.tenant_id, e.trust_roots.clone());
+    if let Some(m) = &e.key_manifest {
+        trust
+            .accept_manifest(m)
+            .context("the server's key manifest does not verify against its trust roots")?;
+    }
+    if let Some(pin) = &a.ca_sha256 {
+        let pin = pin.trim().to_ascii_lowercase().replace(':', "");
+        for r in net::pem_certs(&e.root_cas)? {
+            if sha256_hex(&r) == pin {
+                roots = vec![];
+                break;
+            }
+        }
+    }
+    roots.extend(e.root_cas.iter().cloned());
+    roots.dedup();
+    let device_key = (!e.certificate_chain.is_empty()).then(|| key.serialize_pem());
+    let st = State {
+        update: Default::default(),
+        disk_pin_needed: None,
+        disk_luks_setup: None,
+        last_good_time: None,
+        last_good_mono: None,
+        time_asked_mono: None,
+        clock: None,
+        disk_pin_change: None,
+        server,
+        ca_sha256: a.ca_sha256,
+        root_cas: roots,
+        device_id: e.device_id,
+        tenant_id: e.tenant_id,
+        credential: e.device_credential,
+        cert_chain: e.certificate_chain,
+        device_key,
+        trust,
+        etag: None,
+        group_revisions: Default::default(),
+        group_manifests: Default::default(),
+        policies: Default::default(),
+        seen_commands: Default::default(),
+        merged_sha256: None,
+        poll_interval_secs: e.poll_interval_secs.map(u64::from).unwrap_or(300),
+        mqtt_port: None,
+        applied: Default::default(),
+        offline_secret: e.offline_secret,
+        inventory_hashes: Default::default(),
+        inventory_at: None,
+        last_sync: None,
+        last_ok_started: None,
+        last_error: None,
+        last_settings: vec![],
+        last_checked_at: None,
+        allow_http: a.allow_http,
+        vault: Default::default(),
+    };
+    store.save(&st)?;
+    Ok(st)
+}
+
+/// What one round did, for `mdm-agent sync` and the tests.
+#[derive(Debug, Default)]
+pub struct Round {
+    pub not_modified: bool,
+    pub commands_run: Vec<(CommandType, CommandStatus)>,
+    pub settings: Vec<mdm_core::api::SettingReport>,
+    pub problems: Vec<String>,
+    pub unenrolled: bool,
+    /// The unenroll command asked for the agent itself to be removed (the default).
+    pub remove_agent: bool,
+    pub reboot_requested: bool,
+    /// Credential vault rotations this round: (account, new version, reason).
+    pub rotated: Vec<(String, i64, mdm_core::vault::RotateReason)>,
+    /// Seconds until the next round.
+    pub next_secs: u64,
+}
+
+const INVENTORY_EVERY_SECS: i64 = 6 * 3600;
+
+/// Ask for signed time and act on it (crate::clock); problems go into the round's list.
+/// The held policy's `mdm.signed_time@1`, or its defaults.
+fn signed_time_setting(st: &State, sys: &dyn Sys) -> mdm_core::signed_time::Setting {
+    let merged = held_merged(st, sys.platform());
+    mdm_core::signed_time::Setting::from_value(
+        merged
+            .settings
+            .iter()
+            .find(|m| m.setting.setting_type == mdm_core::signed_time::SETTING)
+            .map(|m| &m.setting.value),
+    )
+}
+
+async fn signed_time(
+    store: &Store,
+    sys: &dyn Sys,
+    st: &mut State,
+    key: Option<&str>,
+    sanity: &crate::clock::Sanity,
+    out: &mut Round,
+) {
+    let setting = signed_time_setting(st, sys);
+    let r = match net::time_client_for(st, key) {
+        Ok(c) => crate::clock::signed(&c, st, sys, &setting, sanity).await,
+        Err(e) => Err(e),
+    };
+    match r {
+        Ok(o) => {
+            if let Some(c) = o.corrected {
+                tracing::info!(from = %c.from, to = %c.to, "clock corrected");
+            }
+            // Run the rest of the round on the corrected or signed time.
+            crate::clock::check(st);
+        }
+        Err(e) => {
+            tracing::warn!(error = %format!("{e:#}"), "signed time");
+            out.problems.push(format!("signed time: {e:#}"));
+        }
+    }
+    let _ = store;
+}
+
+/// One full round: sync, run commands, apply the policy, report, inventory.
+/// Holds the state lock for the whole round.
+pub async fn round(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>]) -> Result<Round> {
+    let _lock = store.lock()?;
+    round_locked(store, sys, plugins).await
+}
+
+async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>]) -> Result<Round> {
+    // Lab builds only (set at compile time): an agent that never completes a round, to test the
+    // self-update rollback. Release builds never set it.
+    if option_env!("MDM_AGENT_LAB_FAIL_SYNC").is_some() {
+        bail!("lab build that never syncs (MDM_AGENT_LAB_FAIL_SYNC)");
+    }
+    let mut st = store.load()?.context("not enrolled")?;
+    // App control keeps its book next to the state (also for undoing its pins on unenroll).
+    crate::app_control::runtime_for(&store.dir);
+    let mut key = store.key_of(&st)?;
+    // Wrong clocks (contract §33): an impossible clock is replaced by the known floor for the
+    // agent's own checks, and signed time is asked for when it is impossible or once a day.
+    let sanity = crate::clock::check(&st);
+    let mut out = Round::default();
+    let mut time_asked = false;
+    if crate::clock::due(&st, &sanity, &signed_time_setting(&st, sys)) {
+        time_asked = true;
+        signed_time(store, sys, &mut st, key.as_deref(), &sanity, &mut out).await;
+    }
+    let now = crate::clock::now();
+    // Renew the device certificate at 70 % of its lifetime, with a new key.
+    if key.is_some() && cert::renewal_due(&st.cert_chain, now) {
+        let client = net::client_for(&st, key.as_deref())?;
+        match cert::renew(store, &mut st, &client, "/device/v1/certificate/renew").await {
+            Ok(until) => {
+                tracing::info!(%until, "device certificate renewed");
+                key = store.key_of(&st)?;
+            }
+            Err(e) => {
+                tracing::warn!(error = %format!("{e:#}"), "certificate renewal failed; will retry")
+            }
+        }
+    }
+    let client = net::client_for(&st, key.as_deref())?;
+
+    let path = format!("/device/v1/sync?km={}", st.trust.manifest_version());
+    let resp = match client.get(&path, st.etag.as_deref()).await {
+        Ok(r) => r,
+        Err(e) => {
+            // A certificate that looks expired or not yet valid: the clock may be wrong. Ask for
+            // signed time now, so the next round runs on it.
+            if !time_asked && crate::clock::is_date_error(&e) {
+                signed_time(store, sys, &mut st, key.as_deref(), &sanity, &mut out).await;
+                store.save(&st)?;
+            }
+            return Err(e);
+        }
+    };
+    if resp.status == StatusCode::UNAUTHORIZED || resp.status == StatusCode::FORBIDDEN {
+        if key.is_some() {
+            // Most likely the certificate expired while the device was away.
+            return Box::pin(recover(store, sys, plugins, st, &client)).await;
+        }
+        bail!(
+            "the server no longer accepts this device ({}); it may have been unenrolled or retired",
+            resp.status
+        );
+    }
+    let r: SyncResponse = if resp.status == StatusCode::NOT_MODIFIED {
+        out.not_modified = true;
+        // Re-merge what is held, so drift is still corrected.
+        SyncResponse {
+            server_time: now,
+            key_manifests: vec![],
+            group_manifests: vec![],
+            policies: vec![],
+            commands: vec![],
+            cursor: String::new(),
+            poll_interval_secs: st.poll_interval_secs as u32,
+        }
+    } else {
+        let etag = resp.etag.clone();
+        let r = resp.ok()?.json()?;
+        st.etag = etag;
+        r
+    };
+    let o = sync::apply(&mut st, &r, sys.platform(), now);
+    out.problems = o.problems.clone();
+
+    // Commands.
+    let mut acks: Vec<CommandResult> = o.acks;
+    for c in &o.commands {
+        let (status, detail) = run_command(sys, plugins, &store.dir, &mut st, c, &mut out);
+        out.commands_run.push((c.command_type, status));
+        acks.push(sync::result(c.command_id, status, &detail, Utc::now()));
+    }
+    // Keep the seen-command list before acking, so a crash never runs a command twice.
+    store.save(&st)?;
+    if !acks.is_empty() {
+        client
+            .post("/device/v1/acks", &AckRequest { results: acks })
+            .await?
+            .ok()?;
+    }
+    if out.unenrolled {
+        out.problems
+            .extend(crate::admin_access::end_all(&store.dir, sys, Utc::now()));
+        store.clear()?;
+        remove_agent(sys, &mut out);
+        return Ok(out);
+    }
+
+    // Temporary admin rights: report requests, grants and removals; learn decisions.
+    if let Err(e) = crate::admin_access::sync(&client, &store.dir).await {
+        out.problems.push(format!("admin rights requests: {e:#}"));
+    }
+    // App control: what training and audit saw, blocks, users' requests and their decisions.
+    if let Err(e) = crate::app_control::sync(&client, &store.dir).await {
+        out.problems.push(format!("app control reports: {e:#}"));
+    }
+    // Sign-in factors: report use, then fetch what this device needs to check them offline
+    // (contract §35).
+    if let Err(e) = crate::signin_factors::sync(&client, &store.dir, &st).await {
+        out.problems.push(format!("sign-in factors: {e:#}"));
+    }
+
+    // Policy.
+    let mut round_gate: Option<std::sync::Arc<crate::schedule::Gate>> = None;
+    if let Some(m) = &o.merged {
+        // App store requests first (they decide which offered packages to fetch), then
+        // packages, so app settings can install from the local cache.
+        let mut m = m.clone();
+        // Driver offers and downloads depend on this PC's hardware: read it once per process.
+        crate::drivers::ensure_read(sys, &m);
+        let marked = crate::appstore::mark(&store.dir, &mut m);
+        let fetched = crate::content::fetch(&client, &store.dir, &m).await;
+        out.problems.extend(fetched);
+        crate::content::attach(&store.dir, &mut m);
+        crate::compliance_profile::prepare(&mut m, &st.device_id.to_string(), &st.applied);
+        plugins::services::set_context(plugins::services::Context {
+            online: true,
+            last_ok: Some(now.timestamp()),
+            now: Utc::now().timestamp(),
+            safe_apply_minutes: agent_config::numbers(Some(&m)).safe_apply_minutes,
+        });
+        // Business hours and activity holds for the plugins that install updates.
+        let gate = std::sync::Arc::new(crate::schedule::Gate::load(&store.dir, sys, &m));
+        // Install plans: ask about new versions before installing them (contract §38).
+        let plan = std::sync::Arc::new(
+            crate::install_plan::Gate::prepare(&client, &st, &store.dir, &m).await,
+        );
+        {
+            let _current = crate::schedule::enter(gate.clone());
+            let _plan = crate::install_plan::enter(plan.clone());
+            out.settings = plugins::apply_all(plugins, sys, &m, &mut st.applied);
+        }
+        plan.settle(&out.settings);
+        schedule_report(&mut out.settings, &gate);
+        if let Some(r) = crate::schedule::restart_round(&store.dir, sys, &gate) {
+            tracing::info!(restart = %r, "update schedule");
+        }
+        round_gate = Some(gate);
+        // MyDM's own service: recovery, service SID, state folder (contract §26.2).
+        let p = crate::protection::setting(&m);
+        out.problems.extend(crate::protection::baseline(
+            sys,
+            &store.dir,
+            p.service_lock,
+            p.report_only,
+            now.timestamp(),
+        ));
+        // App control: the lists of every held setting together, pins, the program watcher.
+        out.problems
+            .extend(crate::app_control::configure(&store.dir, sys, &m));
+        crate::appstore::settle(&store.dir, &m, &out.settings, &marked);
+        st.last_settings = out.settings.clone();
+        st.last_checked_at = Some(Utc::now());
+        if let Err(e) = crate::signin_factors::note_setting(
+            &store.dir,
+            crate::signin_factors::setting_of(&m).as_ref(),
+            Utc::now(),
+        ) {
+            out.problems.push(format!("sign-in factors: {e:#}"));
+        }
+        crate::content::prune(&store.dir, &m);
+    }
+    // Scripts: bodies for queued runs and assigned scripts, then finished runs and their acks.
+    {
+        crate::scripts::runtime_for(&store.dir);
+        let platform = crate::scripts::platform_name(sys);
+        let held;
+        let merged = match &o.merged {
+            Some(m) => Some(m),
+            None => {
+                held = held_merged(&st, sys.platform());
+                Some(&held)
+            }
+        };
+        out.problems
+            .extend(crate::scripts::fetch(&client, &store.dir, merged, platform).await);
+        let (acks, problems) = crate::scripts::upload(&client, &store.dir).await;
+        out.problems.extend(problems);
+        if !acks.is_empty() {
+            match client
+                .post(
+                    "/device/v1/acks",
+                    &AckRequest {
+                        results: acks.clone(),
+                    },
+                )
+                .await
+                .and_then(|r| r.ok())
+            {
+                Ok(_) => crate::scripts::acked(&store.dir, &acks),
+                Err(e) => out.problems.push(format!("script acks: {e:#}")),
+            }
+        }
+    }
+    let numbers = agent_config::numbers(o.merged.as_ref());
+    if let Some(p) = numbers.poll_interval_secs {
+        st.poll_interval_secs = p;
+    }
+    if o.merged.is_some() {
+        st.mqtt_port = numbers.mqtt_port;
+    }
+    // Self-update: the outcome of an update this agent (or its predecessor) started.
+    let mut update_events = vec![];
+    if let Some(p) = crate::update::settle(&mut st, &store.dir, now) {
+        tracing::warn!(problem = %p, "agent update");
+        update_events.push(DeviceEvent {
+            event_type: "agent_update_failed".into(),
+            at: now,
+            data: serde_json::json!({"detail": p}),
+        });
+        out.problems.push(p);
+    }
+    // Offline codes used or refused since the last report (contract §27).
+    let offline_events = crate::kiosk_unlock::pending_events(&store.dir);
+    let report = ComplianceReport {
+        observed_at: Some(now),
+        merged_policy_sha256: st.merged_sha256.clone(),
+        settings: out.settings.clone(),
+        events: o
+            .problems
+            .iter()
+            .map(|p| DeviceEvent {
+                event_type: "verification_failed".into(),
+                at: now,
+                data: serde_json::json!({"detail": p}),
+            })
+            .chain(update_events)
+            .chain(offline_events.iter().cloned())
+            .collect(),
+    };
+    client.post("/device/v1/reports", &report).await?.ok()?;
+    if let Err(e) = crate::kiosk_unlock::events_sent(&store.dir, offline_events.len()) {
+        out.problems.push(format!("offline code events: {e:#}"));
+    }
+    // A code was used offline: a new offline secret, so the used one is spent for good
+    // (contract §10, §27.5).
+    if crate::kiosk_unlock::secret_due(&store.dir) {
+        let before = st.clone();
+        match rotate_offline_secret(&client, &mut st).await {
+            Ok(()) => {
+                store.save(&st)?;
+                // Sign-in factors are sealed under a key from the offline secret (contract §35).
+                if let Err(e) = crate::signin_factors::reseal(&store.dir, &before, &st) {
+                    out.problems.push(format!("sign-in factors: {e:#}"));
+                }
+                if let Err(e) = crate::kiosk_unlock::secret_rotated(&store.dir) {
+                    out.problems.push(format!("offline secret: {e:#}"));
+                }
+            }
+            Err(e) => out.problems.push(format!("offline secret: {e:#}")),
+        }
+    }
+    // Compliance profiles: the full per-rule results (docs/contracts/v1.md §20).
+    out.problems
+        .extend(crate::compliance_profile::upload(&client, &mut st.applied).await);
+
+    // Credential vault: report the versions held, rotate what is due (escrow first).
+    let merged = match &o.merged {
+        Some(m) => m.clone(),
+        None => held_merged(&st, sys.platform()),
+    };
+    let (mut accounts, vault_problems) = crate::credentials::targets(&merged, sys);
+    out.problems.extend(vault_problems);
+    // Break-glass codes (contract §27.3) are vault items too.
+    accounts.extend(crate::credentials::breakglass_targets(&merged, &store.dir));
+    if !accounts.is_empty() {
+        let v = crate::credentials::run(&client, &mut st, sys, &accounts, now, &|s| store.save(s))
+            .await;
+        for p in &v.problems {
+            tracing::warn!(problem = %p, "credential vault");
+        }
+        out.problems.extend(v.problems);
+        out.rotated = v.rotated;
+    }
+
+    // Disk encryption: encrypt what is due now that its recovery key is stored, add the TPM
+    // unlock, and note whether the user must set a startup PIN (docs/contracts/v1.md §22).
+    let d = crate::disk_encryption::enforce(sys, &merged, &st);
+    for p in &d.problems {
+        tracing::warn!(problem = %p, "disk encryption");
+    }
+    out.problems.extend(d.problems);
+    if st.disk_pin_needed != d.pin_needed
+        || st.disk_luks_setup != d.luks_setup
+        || st.disk_pin_change != d.pin_change
+    {
+        st.disk_pin_needed = d.pin_needed;
+        st.disk_luks_setup = d.luks_setup;
+        st.disk_pin_change = d.pin_change;
+        store.save(&st)?;
+    }
+
+    // Inventory, every few hours (only changed sections).
+    if st
+        .inventory_at
+        .is_none_or(|t| (now - t).num_seconds() > INVENTORY_EVERY_SECS)
+    {
+        let mut all = crate::inventory::collect(sys);
+        crate::inventory::add_clock(&mut all, st.clock.as_ref());
+        let mut inv = crate::inventory::changed(all, &st.inventory_hashes);
+        let mut resp = client.post("/device/v1/inventory", &inv).await?;
+        // A server older than the security tools inventory refuses unknown sections with 400:
+        // send the rest again without the newer ones (newer servers ignore unknown sections).
+        if resp.status == reqwest::StatusCode::BAD_REQUEST
+            && crate::inventory::NEWER_SECTIONS
+                .iter()
+                .filter(|n| inv.sections.remove(**n).is_some())
+                .count()
+                > 0
+            && !inv.sections.is_empty()
+        {
+            resp = client.post("/device/v1/inventory", &inv).await?;
+        }
+        let r: InventoryReportResponse = resp.ok()?.json()?;
+        st.inventory_hashes = r.hashes;
+        st.inventory_at = Some(now);
+    }
+
+    // Windows 7: the Aero look once the graphics are rated (crate::aero).
+    crate::aero::check(sys, &store.dir);
+
+    // Self-update last: the update script restarts this service a few seconds after it starts.
+    let gate = round_gate.unwrap_or_else(|| {
+        std::sync::Arc::new(crate::schedule::Gate::load(
+            &store.dir,
+            sys,
+            &held_merged(&st, sys.platform()),
+        ))
+    });
+    match crate::update::check(&client, &mut st, sys, &store.dir, now, &gate).await {
+        Ok(Some(m)) => tracing::info!("{m}"),
+        Ok(None) => {}
+        Err(e) => out.problems.push(format!("agent update: {e:#}")),
+    }
+    gate.save();
+
+    st.last_sync = Some(crate::clock::now());
+    st.last_ok_started = Some(now.timestamp());
+    st.last_error = None;
+    out.next_secs = st.poll_interval_secs;
+    store.save(&st)?;
+    crate::update::mark_healthy(&store.dir);
+    Ok(out)
+}
+
+/// The recovery path (`/device/v1/recover/*`): renew an expired certificate within the grace
+/// window and carry on; otherwise collect and run pending unenroll or wipe commands.
+async fn recover(
+    store: &Store,
+    sys: &dyn Sys,
+    plugins: &[Box<dyn Plugin>],
+    mut st: State,
+    client: &net::Client,
+) -> Result<Round> {
+    match cert::renew(store, &mut st, client, "/device/v1/recover/renew").await {
+        Ok(until) => {
+            tracing::info!(%until, "expired device certificate replaced through the recovery path");
+            return Box::pin(round_locked(store, sys, plugins)).await;
+        }
+        Err(e) => {
+            tracing::warn!(error = %format!("{e:#}"), "recovery renewal refused; collecting unenroll and wipe only")
+        }
+    }
+    let now = Utc::now();
+    let path = format!(
+        "/device/v1/recover/commands?km={}",
+        st.trust.manifest_version()
+    );
+    let r: SyncResponse = client
+        .get(&path, None)
+        .await?
+        .ok()
+        .context("the server no longer accepts this device's certificate, even for recovery")?
+        .json()?;
+    let mut out = Round::default();
+    // Only commands come this way; the held policy stays as it is.
+    let mut tmp = st.clone();
+    let o = sync::apply(&mut tmp, &r, sys.platform(), now);
+    st.trust = tmp.trust;
+    st.seen_commands = tmp.seen_commands;
+    out.problems = o.problems;
+    out.problems
+        .push("device certificate expired too long ago: re-enrollment needed".into());
+    let mut acks = o.acks;
+    for c in o
+        .commands
+        .iter()
+        .filter(|c| matches!(c.command_type, CommandType::Unenroll | CommandType::Wipe))
+    {
+        let (status, detail) = run_command(sys, plugins, &store.dir, &mut st, c, &mut out);
+        out.commands_run.push((c.command_type, status));
+        acks.push(sync::result(c.command_id, status, &detail, Utc::now()));
+    }
+    st.last_error = Some(
+        "re-enrollment needed: the device certificate expired more than the grace window ago"
+            .into(),
+    );
+    store.save(&st)?;
+    if !acks.is_empty() {
+        client
+            .post("/device/v1/recover/acks", &AckRequest { results: acks })
+            .await?
+            .ok()?;
+    }
+    if out.unenrolled {
+        out.problems
+            .extend(crate::admin_access::end_all(&store.dir, sys, Utc::now()));
+        store.clear()?;
+        remove_agent(sys, &mut out);
+    }
+    out.next_secs = st.poll_interval_secs.max(3600);
+    Ok(out)
+}
+
+/// `mdm.update_schedule@1`'s report says what it holds back right now.
+fn schedule_report(reports: &mut [mdm_core::api::SettingReport], gate: &crate::schedule::Gate) {
+    let held = gate.held();
+    if held.is_empty() {
+        return;
+    }
+    for r in reports
+        .iter_mut()
+        .filter(|r| r.setting_type.starts_with("mdm.update_schedule@"))
+    {
+        r.detail = Some(format!(
+            "holding back {} item(s): {}",
+            held.len(),
+            held.join(", ")
+        ));
+    }
+}
+
+/// After an acknowledged unenroll: start removing the agent's own package.
+fn remove_agent(sys: &dyn Sys, out: &mut Round) {
+    if !out.remove_agent {
+        return;
+    }
+    match crate::selfremove::start(sys) {
+        Ok(m) => tracing::info!("{m}"),
+        Err(e) => out.problems.push(format!("self-uninstall: {e}")),
+    }
+}
+
+/// A local account name as the unlock command accepts it (no shell or PowerShell metacharacters).
+fn account_name(s: &str) -> Option<&str> {
+    let ok = !s.is_empty()
+        && s.len() <= 64
+        && !s.starts_with('-')
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-$".contains(c));
+    ok.then_some(s)
+}
+
+fn run_command(
+    sys: &dyn Sys,
+    plugins: &[Box<dyn Plugin>],
+    dir: &std::path::Path,
+    st: &mut State,
+    c: &Command,
+    out: &mut Round,
+) -> (CommandStatus, String) {
+    // FreeBSD takes the Unix paths (wall, shutdown) where they work there too.
+    let freebsd = sys.platform() == mdm_core::Platform::Freebsd;
+    let linux = sys.platform() == mdm_core::Platform::Linux || freebsd;
+    // Same params as on Android: `title` (optional) and `body`.
+    let param = |k: &str| {
+        c.params
+            .get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .chars()
+            .take(2000)
+            .collect::<String>()
+    };
+    let (title, body) = (param("title"), param("body"));
+    let title = if title.is_empty() {
+        "Message from IT".to_string()
+    } else {
+        title
+    };
+    let text = if body.is_empty() {
+        String::new()
+    } else {
+        format!("{title}: {body}")
+    };
+    let run = |prog: &str, args: &[&str]| match sys.run(prog, args) {
+        Ok(o) if o.ok() => (CommandStatus::Done, String::new()),
+        Ok(o) => (
+            CommandStatus::Failed,
+            format!("{prog} exited {}: {}", o.code, o.text()),
+        ),
+        Err(e) => (CommandStatus::Failed, format!("{prog}: {e}")),
+    };
+    match c.command_type {
+        CommandType::Sync => (CommandStatus::Done, String::new()),
+        CommandType::Message if text.is_empty() => {
+            (CommandStatus::Failed, "no message text".into())
+        }
+        CommandType::Message if linux => {
+            // Logged-in terminals get it through wall; a headless server's screen (the system
+            // console) gets it too, so it shows at a login prompt.
+            let console = sys
+                .run(
+                    "sh",
+                    &["-c", "printf '\\n%s\\n' \"$1\" > /dev/console", "sh", &text],
+                )
+                .is_ok_and(|o| o.ok());
+            // On standard input: FreeBSD's and BusyBox's `wall` take a file name as their
+            // argument, util-linux's reads standard input when given none.
+            let wall = match sys.run_input(
+                "wall",
+                &[],
+                format!(
+                    "{text}
+"
+                )
+                .as_bytes(),
+            ) {
+                Ok(o) if o.ok() => (CommandStatus::Done, String::new()),
+                Ok(o) => (
+                    CommandStatus::Failed,
+                    format!("wall exited {}: {}", o.code, o.text()),
+                ),
+                Err(e) => (CommandStatus::Failed, format!("wall: {e}")),
+            };
+            match wall {
+                // No `wall` (minimal embedded images): the console was the only screen.
+                (CommandStatus::Failed, m) if m.starts_with("wall:") && console => {
+                    (CommandStatus::Done, String::new())
+                }
+                r => r,
+            }
+        }
+        CommandType::Message => run("msg.exe", &["*", "/TIME:3600", &text]),
+        CommandType::Lock if freebsd => (
+            CommandStatus::Failed,
+            "FreeBSD has no session manager to lock screens through".into(),
+        ),
+        CommandType::Lock if linux => run("loginctl", &["lock-sessions"]),
+        CommandType::Lock => run("tsdiscon.exe", &["console"]),
+        // `when: allowed` with a schedule on the device: restart when business hours and activity
+        // allow it, or at the deferral limit (docs/design/business-hours-and-activity-aware-updates.md).
+        CommandType::Reboot
+            if param("when") == "allowed"
+                && crate::schedule::schedule(&held_merged(st, sys.platform())).is_some() =>
+        {
+            crate::schedule::request_restart(dir, Utc::now());
+            (
+                CommandStatus::Done,
+                "the restart waits until the update schedule allows it".into(),
+            )
+        }
+        CommandType::Reboot => {
+            // Acknowledged first; the restart is a minute later.
+            out.reboot_requested = true;
+            if linux {
+                match run("shutdown", &["-r", "+1", "MyDM: restart requested by IT"]) {
+                    // No `shutdown` at all (BusyBox-based embedded images): reboot in a minute
+                    // from a detached shell.
+                    (CommandStatus::Failed, m) if m.starts_with("shutdown:") => run(
+                        "sh",
+                        &["-c", "(sleep 60; reboot) </dev/null >/dev/null 2>&1 &"],
+                    ),
+                    r => r,
+                }
+            } else {
+                run(
+                    "shutdown.exe",
+                    &["/r", "/t", "60", "/c", "MyDM: restart requested by IT"],
+                )
+            }
+        }
+        CommandType::UnlockAccount => {
+            let Some(name) = account_name(&param("account")).map(String::from) else {
+                return (
+                    CommandStatus::Failed,
+                    "`account` must be a local account name".into(),
+                );
+            };
+            if freebsd {
+                // FreeBSD locks accounts only on purpose (pw lock), never after failed logins.
+                (
+                    CommandStatus::Failed,
+                    "FreeBSD has no failed-login lockout to reset".into(),
+                )
+            } else if linux {
+                // Failed-login lockouts (pam_faillock); a password locked on purpose stays locked.
+                run("faillock", &["--user", &name, "--reset"])
+            } else {
+                let ps = format!(
+                    "$u = [ADSI]'WinNT://./{name},user'; if (-not $u.Path) {{ throw 'no such account' }};                      if ($u.IsAccountLocked) {{ $u.IsAccountLocked = $false; $u.SetInfo(); 'unlocked' }} else {{ 'not locked' }}"
+                );
+                run(
+                    "powershell.exe",
+                    &["-NoProfile", "-NonInteractive", "-Command", &ps],
+                )
+            }
+        }
+        CommandType::PauseKiosk => {
+            let minutes = c
+                .params
+                .get("minutes")
+                .and_then(|m| m.as_i64())
+                .unwrap_or(-1);
+            if !(0..=1440).contains(&minutes) {
+                return (CommandStatus::Failed, "`minutes` must be 0-1440".into());
+            }
+            match crate::kiosk_unlock::pause(dir, minutes, Utc::now()) {
+                Ok(Some(until)) => (CommandStatus::Done, format!("kiosk paused until {until}")),
+                Ok(None) => (CommandStatus::Done, "kiosk pause ended".into()),
+                Err(e) => (CommandStatus::Failed, format!("{e:#}")),
+            }
+        }
+        CommandType::GrantAdmin | CommandType::RevokeAdmin => {
+            let setting = crate::admin_access::setting(&held_merged(st, sys.platform()));
+            if c.command_type == CommandType::GrantAdmin {
+                crate::admin_access::grant_command(dir, sys, setting.as_ref(), c, Utc::now())
+            } else {
+                crate::admin_access::revoke_command(dir, sys, c, Utc::now())
+            }
+        }
+        CommandType::AppControlTrain => {
+            crate::app_control::train_command(dir, sys, &c.params, Utc::now())
+        }
+        CommandType::AppControlAllow => {
+            crate::app_control::allow_command(dir, &c.params, Utc::now())
+        }
+        CommandType::AppControlSuspend => {
+            crate::app_control::suspend_command(dir, &c.params, Utc::now())
+        }
+        // An admin reset a person's sign-in factors (contract §35.5): drop them now; the list is
+        // fetched again later in this round.
+        CommandType::ResetSigninFactors => match crate::signin_factors::reset(dir, &c.params) {
+            Ok(m) => (CommandStatus::Done, m),
+            Err(e) => (CommandStatus::Failed, format!("{e:#}")),
+        },
+        // Queued for the script watcher; the final ack follows with the result
+        // (docs/design/remote-commands-and-scripts.md).
+        CommandType::RunScript => crate::scripts::accept(dir, sys, c),
+        CommandType::UpdateAgent => {
+            // Checked at the end of this round instead of within the hour (contract §14).
+            st.update.checked_at = None;
+            (
+                CommandStatus::Done,
+                "looking for an agent update in this round".into(),
+            )
+        }
+        CommandType::ComplianceCheck => {
+            let id = c.params.get("setting_id").and_then(|v| v.as_str());
+            match crate::compliance_profile::force(&mut st.applied, id) {
+                0 => (
+                    CommandStatus::Done,
+                    "no compliance profile on this device".into(),
+                ),
+                n => (
+                    CommandStatus::Done,
+                    format!("{n} compliance profile(s) will be tested in this round"),
+                ),
+            }
+        }
+        CommandType::Unenroll => {
+            // `params.settings: "keep"` leaves the hardening in place (contract §21).
+            let keep = crate::kept::SettingsMode::from_params(&c.params)
+                == crate::kept::SettingsMode::Keep;
+            let (kept, errors) = match unenroll_steps(dir, plugins, sys, st, keep, c.command_id) {
+                Ok(r) => r,
+                // The undo records could not be saved: refuse rather than keep settings
+                // nobody could undo later. The device stays enrolled.
+                Err(e) => {
+                    return (
+                        CommandStatus::Failed,
+                        format!("could not save the kept settings: {e:#}"),
+                    )
+                }
+            };
+            out.unenrolled = true;
+            out.remove_agent = !c
+                .params
+                .get("keep_agent")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let mut detail = vec![];
+            if !kept.is_empty() {
+                detail.push(format!("settings kept: {}", kept.join(", ")));
+            }
+            if !errors.is_empty() {
+                detail.push(format!(
+                    "some settings could not be undone: {}",
+                    errors.join("; ")
+                ));
+            }
+            (CommandStatus::Done, detail.join("; "))
+        }
+        other => (
+            CommandStatus::Unsupported,
+            format!("`{}` is not available on this platform yet", other.as_str()),
+        ),
+    }
+}
+
+/// `POST /device/v1/offline-secret/rotate`: the server makes a new offline secret.
+async fn rotate_offline_secret(client: &Client, st: &mut State) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        offline_secret: String,
+    }
+    let a: Answer = client
+        .post("/device/v1/offline-secret/rotate", &serde_json::json!({}))
+        .await?
+        .ok()?
+        .json()?;
+    if mdm_core::envelope::unb64(&a.offline_secret).is_none_or(|b| b.len() < 16) {
+        bail!("the server sent an unusable offline secret");
+    }
+    st.offline_secret = Some(a.offline_secret);
+    Ok(())
+}
+
+/// What an unenroll does to the device's settings: keep the hardening (contract §21) or remove
+/// every setting, and take app control down. Returns the kept setting types and what couldn't be
+/// undone; fails only when kept settings' undo records can't be saved.
+fn unenroll_steps(
+    dir: &std::path::Path,
+    plugins: &[Box<dyn Plugin>],
+    sys: &dyn Sys,
+    st: &mut State,
+    keep: bool,
+    id: uuid::Uuid,
+) -> Result<(Vec<String>, Vec<String>)> {
+    let (kept, errors) = if keep {
+        crate::kept::keep_and_remove_rest(dir, plugins, sys, &mut st.applied, id, st.device_id)?
+    } else {
+        (vec![], plugins::remove_all(plugins, sys, &mut st.applied))
+    };
+    // App control's pins and policies go with the agent (never kept on unenroll).
+    let errors = errors
+        .into_iter()
+        .chain(crate::app_control::teardown_all(sys))
+        .collect();
+    Ok((kept, errors))
+}
+
+/// Unenroll with an offline code or a break-glass code (contract §27.2): the same steps as the
+/// `unenroll` command, then one try to tell the server (`offline_unlock.unenroll`, which retires
+/// the device), then the agent removes itself. Works with no network.
+pub async fn unenroll_offline(store: &Store, sys: &dyn Sys, keep: bool) -> Result<()> {
+    let plugins = plugins::all();
+    let _lock = store.lock()?;
+    let mut st = store.load()?.context("not enrolled")?;
+    let (kept, errors) = unenroll_steps(
+        &store.dir,
+        &plugins,
+        sys,
+        &mut st,
+        keep,
+        uuid::Uuid::now_v7(),
+    )?;
+    let ended = crate::admin_access::end_all(&store.dir, sys, Utc::now());
+    let now = Utc::now();
+    let mut events = crate::kiosk_unlock::pending_events(&store.dir);
+    events.push(DeviceEvent {
+        event_type: "offline_unlock.unenroll".into(),
+        at: now,
+        data: serde_json::json!({"settings_kept": kept, "problems": errors.iter().chain(ended.iter()).collect::<Vec<_>>()}),
+    });
+    let report = ComplianceReport {
+        observed_at: Some(now),
+        merged_policy_sha256: None,
+        settings: vec![],
+        events,
+    };
+    let told = async {
+        let key = store.key_of(&st)?;
+        let client = net::client_for(&st, key.as_deref())?;
+        client.post("/device/v1/reports", &report).await?.ok()?;
+        anyhow::Ok(())
+    };
+    match tokio::time::timeout(Duration::from_secs(15), told).await {
+        Ok(Ok(())) => tracing::info!("offline unenroll reported to the server"),
+        _ => tracing::warn!(
+            "offline unenroll: the server wasn't reached; retire the device in the console"
+        ),
+    }
+    tracing::warn!(
+        kept = kept.len(),
+        problems = errors.len(),
+        "unenrolled with an offline code"
+    );
+    store.clear()?;
+    let mut out = Round {
+        unenrolled: true,
+        remove_agent: true,
+        ..Round::default()
+    };
+    remove_agent(sys, &mut out);
+    for p in out.problems {
+        tracing::warn!(problem = %p, "offline unenroll");
+    }
+    Ok(())
+}
+
+/// The merged policy from what is held (already verified).
+pub fn held_merged(st: &State, platform: mdm_core::Platform) -> mdm_core::policy::MergedPolicy {
+    let refs: Vec<mdm_core::policy::PolicyRef> = st
+        .group_manifests
+        .values()
+        .flat_map(|g| g.policies.iter().cloned())
+        .collect();
+    let held: Vec<mdm_core::policy::PolicyVersion> = st.policies.values().cloned().collect();
+    mdm_core::policy::merge(&refs, &held, platform)
+}
+
+/// Apply the held, already verified policy without the server (PLAN.md, "devices keep working
+/// alone"): used when a round fails, so settings changed by hand are put back while offline.
+pub fn enforce_offline(
+    store: &Store,
+    sys: &dyn Sys,
+    plugins: &[Box<dyn Plugin>],
+) -> Result<Vec<mdm_core::api::SettingReport>> {
+    let _lock = store.lock()?;
+    let mut st = store.load()?.context("not enrolled")?;
+    let refs: Vec<mdm_core::policy::PolicyRef> = st
+        .group_manifests
+        .values()
+        .flat_map(|g| g.policies.iter().cloned())
+        .collect();
+    let held: Vec<mdm_core::policy::PolicyVersion> = st.policies.values().cloned().collect();
+    let mut merged = mdm_core::policy::merge(&refs, &held, sys.platform());
+    let marked = crate::appstore::mark(&store.dir, &mut merged);
+    crate::content::attach(&store.dir, &mut merged);
+    crate::compliance_profile::prepare(&mut merged, &st.device_id.to_string(), &st.applied);
+    plugins::services::set_context(plugins::services::Context {
+        online: false,
+        last_ok: st.last_ok_started,
+        now: Utc::now().timestamp(),
+        safe_apply_minutes: agent_config::numbers(Some(&merged)).safe_apply_minutes,
+    });
+    let gate = std::sync::Arc::new(crate::schedule::Gate::load(&store.dir, sys, &merged));
+    // Install plans offline: `require` holds new versions, `prefer` installs them (contract §38).
+    let plan = std::sync::Arc::new(crate::install_plan::Gate::offline(&store.dir, &merged));
+    let mut reports = {
+        let _current = crate::schedule::enter(gate.clone());
+        let _plan = crate::install_plan::enter(plan.clone());
+        plugins::apply_all(plugins, sys, &merged, &mut st.applied)
+    };
+    plan.settle(&reports);
+    schedule_report(&mut reports, &gate);
+    if let Some(r) = crate::schedule::restart_round(&store.dir, sys, &gate) {
+        tracing::info!(restart = %r, "update schedule");
+    }
+    gate.save();
+    let p = crate::protection::setting(&merged);
+    for problem in crate::protection::baseline(
+        sys,
+        &store.dir,
+        p.service_lock,
+        p.report_only,
+        Utc::now().timestamp(),
+    ) {
+        tracing::warn!(%problem, "agent protection");
+    }
+    for p in crate::app_control::configure(&store.dir, sys, &merged) {
+        tracing::warn!(problem = %p, "app control");
+    }
+    crate::appstore::settle(&store.dir, &merged, &reports, &marked);
+    st.last_settings = reports.clone();
+    st.last_checked_at = Some(Utc::now());
+    store.save(&st)?;
+    Ok(reports)
+}
+
+/// Run forever: rounds at the poll interval, exponential backoff with jitter on failure.
+pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
+    let plugins = plugins::all();
+    let mut failures: u32 = 0;
+    // MQTT push wakes the loop early; it only nudges, the round verifies everything.
+    let nudge = std::sync::Arc::new(tokio::sync::Notify::new());
+    let push = crate::push::run(store, nudge.clone());
+    tokio::pin!(push);
+    // The user's apps (tray, `mydm-agent status`) read status and ask for a round here.
+    let os: std::sync::Arc<dyn Sys> = std::sync::Arc::new(crate::sys::OsSys::new());
+    let local = crate::local::Local::new(store.dir.clone(), nudge.clone(), os.clone());
+    // Temporary admin rights end on time, with or without the server.
+    tokio::spawn(crate::admin_access::watch(
+        Store::new(store.dir.clone()),
+        os,
+    ));
+    // Scripts: triggers (once, startup, sign-in, schedule) and the run queue.
+    tokio::spawn(crate::scripts::watch(store.dir.clone(), nudge.clone()));
+    {
+        let local = local.clone();
+        tokio::spawn(async move {
+            if let Err(e) = crate::local::serve(local).await {
+                tracing::warn!(error = %format!("{e:#}"), "local socket stopped");
+            }
+        });
+    }
+    // The sign-in surfaces (credential provider, PAM module) hand typed MyDM credentials here.
+    crate::signin::spawn(store.dir.clone());
+    // Offline codes count their time on the monotonic clock: save what is left every minute,
+    // and bring a kiosk back as soon as its pause runs out (contract §27.1).
+    {
+        let dir = store.dir.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(Duration::from_secs(60));
+            loop {
+                every.tick().await;
+                let d = dir.clone();
+                let ended = tokio::task::spawn_blocking(move || {
+                    // Second-factor lockouts and bypasses count the same way (contract §35).
+                    crate::signin_factors::tick(&d);
+                    crate::kiosk_unlock::tick(&d)
+                })
+                .await
+                .unwrap_or(false);
+                if ended {
+                    let d = dir.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let store = Store::new(d);
+                        let os = crate::sys::OsSys::new();
+                        let plugins = plugins::all();
+                        if let Err(e) = enforce_offline(&store, &os, &plugins) {
+                            tracing::warn!(error = %format!("{e:#}"), "bringing the kiosk back failed; the next round does it");
+                        }
+                    })
+                    .await;
+                }
+            }
+        });
+    }
+    loop {
+        // Installed before enrollment (packages start the service): wait for `mydm-agent enroll`.
+        if store.load().ok().flatten().is_none() {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            continue;
+        }
+        local.set_syncing(true);
+        let result = round(store, sys, &plugins).await;
+        local.set_syncing(false);
+        let wait = match result {
+            Ok(r) => {
+                failures = 0;
+                tracing::info!(
+                    not_modified = r.not_modified,
+                    commands = r.commands_run.len(),
+                    settings = r.settings.len(),
+                    problems = r.problems.len(),
+                    "sync done"
+                );
+                if r.unenrolled {
+                    tracing::info!("unenrolled; stopping");
+                    return Ok(());
+                }
+                r.next_secs
+            }
+            Err(e) => {
+                failures += 1;
+                tracing::warn!(error = %format!("{e:#}"), failures, "sync failed");
+                let lock = store.lock();
+                if let (Ok(_), Ok(Some(mut st))) = (&lock, store.load()) {
+                    st.last_error = Some(format!("{e:#}"));
+                    let _ = store.save(&st);
+                }
+                drop(lock);
+                match enforce_offline(store, sys, &plugins) {
+                    Ok(r) => tracing::info!(settings = r.len(), "held policy enforced offline"),
+                    Err(e) => {
+                        tracing::warn!(error = %format!("{e:#}"), "offline enforcement failed")
+                    }
+                }
+                // Retry with backoff, but come back at least every 15 minutes: that is also the
+                // offline drift check. The policy's longer cap is for phones on battery.
+                let n = agent_config::numbers(None);
+                backoff(n.backoff_start_secs, n.backoff_cap_secs.min(900), failures)
+            }
+        };
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
+            _ = nudge.notified() => {}
+            _ = &mut push => {}
+        }
+    }
+}
+
+/// Exponential backoff with up to 20 % jitter.
+pub fn backoff(start: u64, cap: u64, failures: u32) -> u64 {
+    let base = start
+        .saturating_mul(1u64 << failures.saturating_sub(1).min(20))
+        .min(cap);
+    let jitter = (rand_u64() % (base / 5 + 1)) as i64 - (base / 10) as i64;
+    (base as i64 + jitter).max(1) as u64
+}
+
+fn rand_u64() -> u64 {
+    let n = Utc::now().timestamp_subsec_nanos() as u64;
+    n.wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407)
+}

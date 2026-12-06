@@ -1,0 +1,65 @@
+{
+  "format": "user_sync_app@1",
+  "id": "office",
+  "name": "Microsoft Office: signatures and dictionaries",
+  "version": 1,
+  "description": "Outlook (classic) email signatures saved as HTML, text or RTF in UTF-8 or UTF-16, and your custom dictionaries (words added to the spelling checker, merged as a list). Pictures inside a signature and AutoCorrect lists (binary files) don't sync yet.",
+  "platforms": [
+    "windows"
+  ],
+  "detect": {
+    "processes": [
+      "OUTLOOK",
+      "WINWORD"
+    ],
+    "installed_if": [
+      "${APPDATA}/Microsoft/Signatures"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${APPDATA}/Microsoft/Signatures",
+      "allow": [
+        "*.htm"
+      ],
+      "merge": "whole_file",
+      "pattern": "*.htm",
+      "max_file_bytes": 524288
+    },
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${APPDATA}/Microsoft/Signatures",
+      "allow": [
+        "*.txt"
+      ],
+      "merge": "whole_file",
+      "pattern": "*.txt",
+      "max_file_bytes": 65536
+    },
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${APPDATA}/Microsoft/Signatures",
+      "allow": [
+        "*.rtf"
+      ],
+      "merge": "whole_file",
+      "pattern": "*.rtf",
+      "max_file_bytes": 524288
+    },
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${APPDATA}/Microsoft/UProof",
+      "allow": [
+        "*.dic"
+      ],
+      "merge": "set",
+      "pattern": "*.dic",
+      "max_file_bytes": 1048576
+    }
+  ]
+}

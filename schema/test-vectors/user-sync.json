@@ -1,0 +1,57 @@
+{
+  "aad_item": "user_sync@1|item|00000000-0000-0000-0000-000000000001|019ac000-0000-7000-8000-0000000000aa|2TR4qVG1lZcE4B4am_MAJw|496b3ed995b3f8e89c9ecec1680534fb34bae5d324c9d0b8dbb08b803291df72|1|udk-1",
+  "description": "user_sync@1 (docs/contracts/v1.md §36): Argon2id + HKDF-SHA256 + XChaCha20-Poly1305 vault, item IDs and sealed items",
+  "header": {
+    "format": "user_sync@1",
+    "ids": {
+      "ct": "pXCFlr4ha6uGFzrGEhvbhLiWfjV6h0b4v1HEWToRDePhkk83EJ5gFgZ-XByKf1Pa",
+      "kid": "udk-1",
+      "nonce": "V-tL1Y3VsGaVZ9IEpQc8ztHJhjUw7t-L"
+    },
+    "kdf": {
+      "alg": "argon2id",
+      "m_kib": 65536,
+      "p": 1,
+      "salt": "f4lTNOguZEN0SSd33djlhQ",
+      "t": 3
+    },
+    "keys": [
+      {
+        "check": "vu-bUWlEWR93DiOei4pCwg",
+        "kid": "udk-1",
+        "slots": [
+          {
+            "ct": "yE38TTa63M8oX0y4-p9DiY8EdOFjUD58B6jgxkVjgllkGL9l1TP0EgDBUEi_YyZH",
+            "kind": "password",
+            "nonce": "DcUIlkBr9mUii-gsuLIBQToVLM9hC_Jq"
+          },
+          {
+            "ct": "et64XWllBAmxQ0qrellyfTkRctmncJhAuBCau8-YblMUZD8sk3HNxELp9EmIhC37",
+            "kind": "recovery",
+            "nonce": "mjHioJ7T2KbvOZUrManQxVMzyQegIaos"
+          }
+        ],
+        "status": "current"
+      }
+    ],
+    "vault_id": "2TR4qVG1lZcE4B4am_MAJw"
+  },
+  "item": {
+    "deleted": false,
+    "device": "019ac000-0000-7000-8000-000000000001",
+    "key": "https://gitlab.example.org/alice",
+    "modified_at": "2026-12-05T08:00:00Z",
+    "provider": "git.credentials@1",
+    "value": {
+      "secret": "glpat-example-0000",
+      "username": "alice"
+    }
+  },
+  "item_id": "496b3ed995b3f8e89c9ecec1680534fb34bae5d324c9d0b8dbb08b803291df72",
+  "password": "correct horse battery staple",
+  "recovery_code": "K7PM-DVXN-EW7Y-O3LB-K2ZY-YO6Y-QA",
+  "sealed": "AQV1ZGstMW4lOVdZOe8Mw9FZwMZy9h1l05dQgG_orx0unzdSZYiBSWeRIU_LTN_1r0C9oc44aaOxzRYqx3bIhkMjcWgp_Vc6zqw2nXtVwBsLQFJcRAlcm5cSNowAcyZmNT0kQgd0xtYQn-Zwvy3gSL50aVlClt8uM72G303CL8m-1FD2x9buwtwDvXOyJVd7wRQxQ3EhhoX4nujXKU87meDShA1RkLo_oLsaG1Aqsb04Eu2ENvX--HgIz2_CHl9kzJSSEqa4tU11qlgWibg9xN8Ts0l5IbdQ12bvpq7fCfMvl7Kd4eJ6fcM9_XjeKDdAjwwoAKCJc49uYD_Tn1URoEL8QHYcriojfEieewgKQwgOfzb6810fzQ",
+  "tenant_id": "00000000-0000-0000-0000-000000000001",
+  "user_id": "019ac000-0000-7000-8000-0000000000aa",
+  "version": 1
+}

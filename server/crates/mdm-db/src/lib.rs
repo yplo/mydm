@@ -1,0 +1,110 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! PostgreSQL access for the MDM server: migrations and one module per area.
+//!
+//! Queries take `&mut PgConnection` when they must run inside the caller's
+//! transaction, and `&PgPool` for plain reads.
+
+pub mod admin_access;
+pub mod admx;
+pub mod agent_updates;
+pub mod api_tokens;
+pub mod app_control;
+pub mod app_discovery;
+pub mod app_templates;
+pub mod app_updates;
+pub mod approval_rules;
+pub mod apps;
+pub mod audit;
+pub mod backups;
+pub mod bans;
+pub mod boot;
+pub mod cleanup;
+pub mod commands;
+pub mod compliance;
+pub mod compliance_actions;
+pub mod compliance_refs;
+pub mod deployments;
+pub mod devices;
+pub mod drivers;
+pub mod edges;
+pub mod end_users;
+pub mod envelope_signatures;
+pub mod feed_packages;
+pub mod groups;
+pub mod install_plans;
+pub mod inventory;
+pub mod keys;
+pub mod oidc;
+pub mod os_updates;
+pub mod pass_through;
+pub mod passwords;
+pub mod pki;
+pub mod policies;
+pub mod preferences;
+pub mod releases;
+pub mod roles;
+pub mod scans;
+pub mod scripts;
+pub mod security_tools;
+pub mod services;
+pub mod settings;
+pub mod setup;
+pub mod signin;
+pub mod signin_factors;
+pub mod store;
+pub mod tenant_scope;
+pub mod tokens;
+pub mod update_approvals;
+pub mod user_signin;
+pub mod user_sync;
+pub mod users;
+pub mod vault;
+pub mod web_apps;
+pub mod wsus;
+
+use sqlx::{migrate::Migrator, postgres::PgPoolOptions, PgPool};
+
+/// Versioned migrations under `migrations/`, run when a service starts.
+pub static MIGRATOR: Migrator = sqlx::migrate!();
+
+/// One progress line on standard output for `mdm-supervisor`, which shows it on the status page
+/// (PLAN.md, "First-run setup, recovery and system status in the web admin"):
+/// `MDM-PROGRESS {"step":…,"done":…,"of":…}`. Outside the supervisor it is a harmless log line.
+pub fn report_progress(step: &str, done: u64, of: u64) {
+    println!(
+        "MDM-PROGRESS {}",
+        serde_json::json!({ "step": step, "done": done, "of": of })
+    );
+}
+
+/// Run the pending migrations, reporting how many there are and when they are done.
+pub async fn migrate(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
+    let applied: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success")
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+    let pending = MIGRATOR
+        .iter()
+        .filter(|m| !applied.contains(&m.version))
+        .count() as u64;
+    if pending > 0 {
+        report_progress("Updating the database", 0, pending);
+    }
+    MIGRATOR.run(pool).await?;
+    if pending > 0 {
+        report_progress("Updating the database", pending, pending);
+    }
+    Ok(())
+}
+
+/// A pool whose connections carry the request's tenant for row-level security
+/// ([`tenant_scope`]).
+pub async fn connect(url: &str, max_connections: u32) -> sqlx::Result<PgPool> {
+    tenant_scope::guard(PgPoolOptions::new())
+        .max_connections(max_connections)
+        .connect(url)
+        .await
+}

@@ -1,0 +1,122 @@
+{
+  "template_format": 1,
+  "id": "windows-kiosk-autologon",
+  "name": "Unattended kiosk with automatic sign-in (Windows)",
+  "description": "The PC signs in to a dedicated kiosk account at every start and shows only the kiosk app: Edge full screen on one website as a starting point, changed to your own app or apps (one or several) before you assign it. Windows creates the kiosk account and signs it in by itself (Assigned Access), so the account has no password for anyone to know. Every restriction is on, as in the hardened kiosk, and the session starts fresh after 15 idle minutes.",
+  "category": "Kiosk",
+  "platforms": [
+    "windows"
+  ],
+  "settings": [
+    {
+      "type": "windows.kiosk@1",
+      "id": "kiosk",
+      "value": {
+        "mode": "single_app",
+        "apps": [
+          {
+            "name": "Website",
+            "kind": "edge",
+            "url": "https://www.example.com",
+            "edge_mode": "fullscreen"
+          }
+        ],
+        "applies_to": "kiosk_account",
+        "autologon": true,
+        "idle_reset_minutes": 15,
+        "restart_app": true,
+        "restrictions": {
+          "task_manager": true,
+          "run_dialog": true,
+          "command_prompt": true,
+          "powershell": true,
+          "registry_editor": true,
+          "control_panel": true,
+          "ctrl_alt_del_options": true,
+          "fast_user_switching": true,
+          "removable_storage": true,
+          "windows_key_shortcuts": true,
+          "notifications": true,
+          "ease_of_access": true,
+          "other_browsers": true,
+          "file_dialogs": true,
+          "right_click": true,
+          "lock_screen_camera": true
+        },
+        "account": {
+          "name": "kiosk",
+          "display_name": "Kiosk"
+        }
+      }
+    },
+    {
+      "type": "windows.group_policy@1",
+      "id": "kiosk-hardening",
+      "value": {
+        "scope": "machine",
+        "values": [
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\Explorer",
+            "name": "NoAutoplayfornonVolume",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer",
+            "name": "NoDriveTypeAutoRun",
+            "type": "dword",
+            "data": 255
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+            "name": "DisableWindowsConsumerFeatures",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\System",
+            "name": "DisableLockScreenAppNotifications",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\Personalization",
+            "name": "NoLockScreenCamera",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\WindowsInkWorkspace",
+            "name": "AllowWindowsInkWorkspace",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\EdgeUI",
+            "name": "AllowEdgeSwipe",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+            "name": "HideFastUserSwitching",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\Windows Search",
+            "name": "AllowCortana",
+            "type": "dword",
+            "data": 0
+          },
+          {
+            "key": "Software\\Policies\\Microsoft\\Windows\\WindowsCopilot",
+            "name": "TurnOffWindowsCopilot",
+            "type": "dword",
+            "data": 1
+          }
+        ]
+      }
+    }
+  ]
+}

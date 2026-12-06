@@ -1,0 +1,248 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/linux.kiosk@1",
+  "title": "Kiosk (Linux)",
+  "description": "Turns a Linux PC into a kiosk running one app or a few. The apps are set here, with the package to install where they need one. The kiosk session is the cage Wayland compositor (installed by the agent where missing) running only the app, or the MyDM launcher with the listed apps. Works with GDM, LightDM and SDDM; each restriction is undone when the setting is dropped.",
+  "x-category": "Device",
+  "x-platforms": [
+    "linux"
+  ],
+  "x-impact": "The kiosk account (or every standard user, if chosen) gets a full-screen session with only the listed apps: no desktop, panel, terminal or file manager. With automatic sign-in the PC goes straight to the kiosk after every start. Dropping the setting removes the kiosk account and its restrictions.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android; use android.kiosk@1"
+  },
+  "type": "object",
+  "required": [
+    "mode",
+    "apps"
+  ],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "single_app",
+        "multi_app"
+      ],
+      "default": "single_app",
+      "title": "Kiosk type",
+      "x-enum-descriptions": {
+        "single_app": "One app fills the screen and is started again if it closes",
+        "multi_app": "A locked-down home screen with only the listed apps"
+      }
+    },
+    "applies_to": {
+      "type": "string",
+      "enum": [
+        "kiosk_account",
+        "signed_in_users"
+      ],
+      "default": "kiosk_account",
+      "title": "Who gets the kiosk",
+      "x-enum-descriptions": {
+        "kiosk_account": "A dedicated kiosk account the agent creates (optionally signed in automatically)",
+        "signed_in_users": "Every standard user who signs in, e.g. people signing in with their MyDM account; administrators and the vault's admin account get the normal desktop"
+      }
+    },
+    "apps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "App",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "title": "Name"
+          },
+          "desktop_entry": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,200}\\.desktop$",
+            "title": "Desktop entry",
+            "description": "The app's .desktop file name, e.g. org.gnome.Calculator.desktop. Either this or a program path."
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/[^\\s\"]{1,255}$",
+            "title": "Program path",
+            "description": "e.g. /usr/bin/chromium."
+          },
+          "args": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "string",
+              "pattern": "^[^\"\\r\\n]{0,256}$"
+            },
+            "title": "Arguments",
+            "description": "e.g. --kiosk https://shop.example for a browser."
+          },
+          "package": {
+            "type": "object",
+            "title": "Package to install first",
+            "description": "Leave out for a program that is already part of the system. The agent installs it (and keeps it installed) before the device switches to kiosk mode; a device where it fails stays out of kiosk mode and reports the setting failed.",
+            "required": [
+              "format",
+              "mdm"
+            ],
+            "properties": {
+              "format": {
+                "type": "string",
+                "enum": [
+                  "deb",
+                  "rpm"
+                ],
+                "title": "Package format",
+                "x-enum-descriptions": {
+                  "deb": "Debian or Ubuntu package (.deb)",
+                  "rpm": "RHEL, Rocky, Fedora or SUSE package (.rpm)"
+                }
+              },
+              "version": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9.+~:_-]{1,64}$",
+                "title": "Version",
+                "description": "The version this package installs; a device with another version installed is updated."
+              },
+              "package_name": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9+._-]{0,127}$",
+                "title": "Package name",
+                "description": "The package's name, e.g. chromium, to check it is installed."
+              },
+              "mdm": {
+                "type": "object",
+                "title": "Package in the MDM",
+                "required": [
+                  "sha256"
+                ],
+                "properties": {
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "title": "Package SHA-256",
+                    "description": "Filled in when you pick the app from the catalog under Apps."
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "title": "Size (bytes)"
+                  },
+                  "app_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "title": "Catalog app",
+                    "description": "The catalog app this package came from. Agents ignore it."
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "title": "Apps",
+      "description": "In single-app mode the first app is the kiosk app."
+    },
+    "autologon": {
+      "type": "boolean",
+      "default": false,
+      "title": "Sign in automatically",
+      "description": "Kiosk account only: the device signs in to the kiosk account at every start, for unattended kiosks. The account the agent creates has no password; GDM or LightDM signs it in."
+    },
+    "account": {
+      "type": "object",
+      "title": "Kiosk account",
+      "description": "Kiosk account only. The agent creates it as a standard account and removes it when the setting is dropped; it never takes over an existing account.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,19}$",
+          "default": "kiosk",
+          "title": "Account name"
+        },
+        "display_name": {
+          "type": "string",
+          "maxLength": 64,
+          "default": "Kiosk",
+          "title": "Name shown on the sign-in screen"
+        }
+      }
+    },
+    "offline_exit_minutes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1440,
+      "default": 30,
+      "x-unit": "minutes",
+      "title": "Offline exit pauses the kiosk for",
+      "description": "IT can pause the kiosk without a network: the device shows its ID and a challenge (Windows: the Admin unlock tile on the sign-in screen; Linux: the MyDM unlock console, Ctrl+Alt+F6), and the console's offline unlock code for \"Exit kiosk\" pauses it for this long. 0 turns offline exit off."
+    },
+    "idle_reset_minutes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1440,
+      "default": 0,
+      "x-unit": "minutes",
+      "title": "Start over after this much idle time",
+      "description": "0: never. Otherwise the session is signed out (or, with automatic sign-in, signed in again fresh), so the next person finds the kiosk as new."
+    },
+    "restart_app": {
+      "type": "boolean",
+      "default": true,
+      "title": "Start the app again if it closes",
+      "description": "Single app only."
+    },
+    "restrictions": {
+      "type": "object",
+      "title": "Restrictions",
+      "properties": {
+        "vt_switching": {
+          "type": "boolean",
+          "default": true,
+          "title": "Turn off switching to text consoles (Ctrl+Alt+F1 to F12) and the Ctrl+Alt+Backspace kill"
+        },
+        "other_sessions": {
+          "type": "boolean",
+          "default": true,
+          "title": "Hide other session types in the sign-in screen"
+        },
+        "removable_media": {
+          "type": "boolean",
+          "default": true,
+          "title": "Don't mount USB drives, SD cards or phones"
+        },
+        "sudo": {
+          "type": "boolean",
+          "default": true,
+          "title": "No sudo for the kiosk account (it never gets any; for signed-in users it is refused while the kiosk applies)"
+        },
+        "terminal": {
+          "type": "boolean",
+          "default": true,
+          "title": "Block terminal programs"
+        },
+        "other_browsers": {
+          "type": "boolean",
+          "default": true,
+          "title": "Block browsers that are not listed as apps"
+        },
+        "notifications": {
+          "type": "boolean",
+          "default": true,
+          "title": "Hide notifications"
+        },
+        "magic_sysrq": {
+          "type": "boolean",
+          "default": true,
+          "title": "Turn off the magic SysRq key"
+        }
+      }
+    }
+  }
+}

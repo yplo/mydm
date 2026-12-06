@@ -1,0 +1,74 @@
+{
+  "format": "user_sync_app@1",
+  "id": "sublime-text",
+  "name": "Sublime Text",
+  "version": 1,
+  "description": "Settings, key bindings, snippets, colour schemes and themes from your User package. Not build systems or macros (they run commands), projects, or Package Control's package list (installing packages is your choice on each PC).",
+  "platforms": [
+    "windows",
+    "linux"
+  ],
+  "detect": {
+    "processes": [
+      "sublime_text"
+    ],
+    "installed_if": [
+      "${APPDATA}/Sublime Text",
+      "${CONFIG}/sublime-text"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${APPDATA}/Sublime Text/Packages/User",
+      "allow": [
+        "*.sublime-settings",
+        "*.sublime-keymap",
+        "*.sublime-mousemap",
+        "*.sublime-commands",
+        "*.sublime-snippet",
+        "*.sublime-color-scheme",
+        "*.sublime-theme",
+        "*.sublime-completions",
+        "*.sublime-menu"
+      ],
+      "merge": "whole_file",
+      "pattern": "*.sublime-*",
+      "deny": [
+        "*.sublime-build",
+        "*.sublime-project",
+        "*.sublime-workspace",
+        "*.sublime-macro",
+        "Package Control.sublime-settings"
+      ],
+      "max_file_bytes": 262144
+    },
+    {
+      "kind": "folder",
+      "platform": "linux",
+      "location": "${CONFIG}/sublime-text/Packages/User",
+      "allow": [
+        "*.sublime-settings",
+        "*.sublime-keymap",
+        "*.sublime-mousemap",
+        "*.sublime-commands",
+        "*.sublime-snippet",
+        "*.sublime-color-scheme",
+        "*.sublime-theme",
+        "*.sublime-completions",
+        "*.sublime-menu"
+      ],
+      "merge": "whole_file",
+      "pattern": "*.sublime-*",
+      "deny": [
+        "*.sublime-build",
+        "*.sublime-project",
+        "*.sublime-workspace",
+        "*.sublime-macro",
+        "Package Control.sublime-settings"
+      ],
+      "max_file_bytes": 262144
+    }
+  ]
+}

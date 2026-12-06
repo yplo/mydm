@@ -1,0 +1,38 @@
+{
+  "cases": [
+    {
+      "action": "exit_kiosk",
+      "device_id": "0193a5b0-0000-7000-8000-000000000001",
+      "hash": "e5f52f8e170f8a8aaffac918d9382977494ce2d0ea8bd1577d6093d0fbbd2f7b",
+      "normalised": "0123456789ABCDEFGHJK",
+      "typed": "0123456789ABCDEFGHJK"
+    },
+    {
+      "action": "unenroll",
+      "device_id": "0193a5b0-0000-7000-8000-000000000001",
+      "hash": "0907729e48f8c0cee925337ea6b81965aaf93c5d2efc3bb3381e6e01f9a981a7",
+      "normalised": "MNPQRSTVWXYZ01234567",
+      "typed": "mnpqr-stvwx-yz012-34567"
+    },
+    {
+      "action": "reset_passcode",
+      "device_id": "0193a5b0-0000-7000-8000-000000000001",
+      "hash": "63ce3db0b953b089a6b630c3243a47e7f97cee544167410134e3ec4c291dc48e",
+      "normalised": "01100111112222233333",
+      "typed": "OIL00 11111 22222 33333"
+    },
+    {
+      "action": "exit_lost_mode",
+      "device_id": "0193a5b0-0000-7000-8000-000000000001",
+      "hash": "9a59c0c0533982d9321bde1811da7c3f644fa11d7cc3edfe869d4a30743772a4",
+      "normalised": "ZZZZZZZZZZZZZZZZZZZZ",
+      "typed": "ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ"
+    }
+  ],
+  "description": "breakglass@1 code hashes (docs/contracts/v1.md §27.3)",
+  "invalid": [
+    "UUUUU-ABCDE-FGHJK-MNPQR",
+    "0123456789ABCDEFGHJ",
+    "0123456789ABCDEFGHJK0"
+  ]
+}

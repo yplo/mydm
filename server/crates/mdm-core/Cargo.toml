@@ -1,0 +1,40 @@
+[package]
+name = "mdm-core"
+description = "Shared types and wire contract for the MDM server and agents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+aes.workspace = true
+argon2.workspace = true
+base64.workspace = true
+chacha20poly1305.workspace = true
+chrono.workspace = true
+# Security keys (fido): CTAP2 messages, COSE keys, ES256 and the PIN protocol's ECDH.
+ciborium.workspace = true
+ed25519-dalek.workspace = true
+ml-dsa.workspace = true
+p256 = { workspace = true, features = ["ecdh"] }
+hkdf.workspace = true
+hmac.workspace = true
+hex.workspace = true
+roxmltree = { workspace = true, optional = true }
+rand.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+url.workspace = true
+uuid.workspace = true
+x25519-dalek.workspace = true
+zeroize.workspace = true
+
+[features]
+# XCCDF/OVAL rule import (server side only; agents don't need it).
+scap = ["dep:roxmltree"]
+# A software security key (fido::soft) for tests of the agent and the server.
+soft-fido = []

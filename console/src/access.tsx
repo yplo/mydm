@@ -1,0 +1,874 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+import { Fragment, useState } from "react";
+import { api } from "./api";
+import { createCredential } from "./webauthn";
+import { useLoad, fail, Msg, type Flash } from "./pages";
+import { ChevronDown, ChevronRight, CircleCheck, FileUp, Fingerprint, KeyRound, LogIn, Pencil, Plus, RotateCcw, Ban, Save, ScrollText, ShieldCheck, Smartphone, Trash2, UserCog, UserPlus, Users as UsersIcon } from "lucide-react";
+import { accountsFromCsv, type AccountRow } from "./adminUsersCsv";
+import { Empty, nice, NewPasswordFields, Note, passwordProblem, QrCode, Section, Status } from "./ui";
+import { fmtDateTime, t, tn } from "./i18n";
+import { isObj, JsonToggle, Pager, usePageSize, usePaged } from "./readable";
+import { DurationInput } from "./duration";
+
+export interface Me {
+  actor: string;
+  role: string;
+  permissions: string[];
+  device_groups: string[] | null;
+  /** Added 30 Nov 2026; missing from older servers. */
+  preferences?: { locale?: string | null };
+}
+
+/** Whether the signed-in role grants a permission (the server checks again on every request). */
+export function can(me: Me | null, perm: string): boolean {
+  return !!me && (me.permissions.includes("*") || me.permissions.includes(perm));
+}
+
+const ROLES = ["admin", "policy_author", "app_manager", "helpdesk", "auditor", "read_only"];
+
+interface Token {
+  id: string;
+  name: string;
+  role: string;
+  device_group_ids: string[] | null;
+  expires_at: string;
+  last_used_at?: string;
+  revoked_at?: string;
+}
+
+export function Access() {
+  const [tokens, err, reload] = useLoad<Token[]>("/api-tokens");
+  const pagedTokens = usePaged(tokens, "apiTokens");
+  const [groups] = useLoad<{ id: string; name: string }[]>("/device-groups");
+  const [form, setForm] = useState({ name: "", role: "read_only", group: "", ttl_days: 365 });
+  const [secret, setSecret] = useState<string | null>(null);
+  const [msg, setMsg] = useState<Flash>(null);
+  const create = async () => {
+    try {
+      const r = await api.post<{ token: string }>("/api-tokens", {
+        name: form.name,
+        role: form.role,
+        ttl_days: form.ttl_days,
+        device_group_ids: form.group ? [form.group] : undefined,
+      });
+      setSecret(r.token);
+      setMsg(null);
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  return (
+    <Section title={t("API tokens")} icon={KeyRound}>
+      {err && <Note tone="bad">{err}</Note>}
+      <table>
+        <thead>
+          <tr>
+            <th>{t("Name")}</th>
+            <th>{t("Role")}</th>
+            <th>{t("Scope")}</th>
+            <th>{t("Expires")}</th>
+            <th>{t("Last used")}</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {pagedTokens.page.map((tok) => (
+            <tr key={tok.id}>
+              <td>{tok.name}</td>
+              <td>{nice(tok.role)}</td>
+              <td>{tok.device_group_ids ? tok.device_group_ids.map((g) => groups?.find((x) => x.id === g)?.name ?? g).join(", ") : t("all devices")}</td>
+              <td>{new Date(tok.expires_at).toLocaleDateString()}</td>
+              <td>{tok.last_used_at ? new Date(tok.last_used_at).toLocaleString() : "never"}</td>
+              <td>
+                {tok.revoked_at ? (
+                  <Status value="revoked" />
+                ) : (
+                  <button className="danger" onClick={() => api.del(`/api-tokens/${tok.id}`).then(reload)}>
+                    <Ban aria-hidden="true" />
+                    {t("Revoke")}
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {pagedTokens.pager}
+      <h3>{t("New token")}</h3>
+      <label className="field">
+        <span className="label">{t("Name")}</span>
+        <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+      </label>
+      <label className="field">
+        <span className="label">{t("Role")}</span>
+        <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
+          {ROLES.map((r) => (
+            <option key={r}>{r}</option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        <span className="label">{t("Limit to device group")}</span>
+        <select value={form.group} onChange={(e) => setForm({ ...form, group: e.target.value })}>
+          <option value="">{t("all devices")}</option>
+          {groups?.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        <span className="label">{t("Valid for")}</span>
+        <DurationInput base="days" min={1} max={730} value={form.ttl_days} aria-label={t("Valid for")} onChange={(v) => setForm({ ...form, ttl_days: v ?? 365 })} />
+      </label>
+      <button className="primary" disabled={!form.name} onClick={create}>
+        <Plus aria-hidden="true" />
+        {t("Create token")}
+      </button>
+      {secret && (
+        <Note tone="ok">
+          {t("Copy it now; it is not shown again:")} <span className="mono">{secret}</span>
+        </Note>
+      )}
+      <Msg msg={msg} />
+    </Section>
+  );
+}
+
+interface UserRow {
+  user: {
+    id: string;
+    username: string;
+    display: string;
+    role: string;
+    device_group_ids?: string[] | null;
+    require_phishing_resistant?: boolean;
+    locked_until?: string;
+    disabled_at?: string;
+    created_at: string;
+  };
+  factors: string[];
+}
+
+interface ImportResult {
+  dry_run: boolean;
+  created: number;
+  existing: number;
+  invalid: number;
+  rows: { row: number; username: string; result: string; error?: string; password?: string }[];
+}
+
+interface AccountEdit {
+  id: string;
+  display: string;
+  role: string;
+  /** null = every group. */
+  groups: string[] | null;
+  require_phishing_resistant: boolean;
+}
+
+/** Edit an account: name, role, device-group scope, security key. */
+function AccountForm({ value, groups, onChange, onSave, onCancel }: { value: AccountEdit; groups: { id: string; name: string }[]; onChange: (v: AccountEdit) => void; onSave: () => void; onCancel: () => void }) {
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave();
+      }}
+    >
+      <label className="field">
+        <span className="label">{t("Full name")}</span>
+        <input value={value.display} onChange={(e) => onChange({ ...value, display: e.target.value })} />
+      </label>
+      <label className="field">
+        <span className="label">{t("Role")}</span>
+        <select value={value.role} onChange={(e) => onChange({ ...value, role: e.target.value })}>
+          {["owner", ...ROLES].map((r) => (
+            <option key={r} value={r}>
+              {nice(r)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field checkbox">
+        <input type="checkbox" checked={value.groups === null} onChange={(e) => onChange({ ...value, groups: e.target.checked ? null : [] })} />
+        <span>{t("Every device group")}</span>
+      </label>
+      {value.groups !== null && (
+        <div className="row filters">
+          {groups.map((g) => (
+            <label key={g.id} className="field checkbox">
+              <input
+                type="checkbox"
+                checked={value.groups!.includes(g.id)}
+                onChange={(e) => onChange({ ...value, groups: e.target.checked ? [...value.groups!, g.id] : value.groups!.filter((x) => x !== g.id) })}
+              />
+              <span>{g.name}</span>
+            </label>
+          ))}
+        </div>
+      )}
+      <label className="field checkbox">
+        <input type="checkbox" checked={value.require_phishing_resistant} onChange={(e) => onChange({ ...value, require_phishing_resistant: e.target.checked })} />
+        <span>{t("Require a security key")}</span>
+      </label>
+      <p className="hint">{t("A new role or scope signs the person out; they sign in again with the new one.")}</p>
+      <button className="primary" disabled={!value.display.trim() || (value.groups !== null && value.groups.length === 0)}>
+        <Save aria-hidden="true" />
+        {t("Save")}
+      </button>{" "}
+      <button type="button" onClick={onCancel}>
+        {t("Cancel")}
+      </button>
+    </form>
+  );
+}
+
+/** Local console accounts (Owner): create, reset (new password, factors cleared), disable. */
+export function Users() {
+  const [rows, err, reload] = useLoad<UserRow[]>("/users");
+  const [form, setForm] = useState({ username: "", display: "", role: "helpdesk", password: "", require_phishing_resistant: false });
+  const [confirm, setConfirm] = useState("");
+  const [reset, setReset] = useState<{ id: string; password: string; confirm: string } | null>(null);
+  const [edit, setEdit] = useState<AccountEdit | null>(null);
+  const pagedUsers = usePaged(rows, "consoleAccounts");
+  const [groups] = useLoad<{ id: string; name: string }[]>("/device-groups");
+  const [pending, setPending] = useState<{ accounts: AccountRow[]; check: ImportResult } | null>(null);
+  const [imported, setImported] = useState<ImportResult | null>(null);
+  const [msg, setMsg] = useState<Flash>(null);
+  const createProblem = passwordProblem(form.password, confirm);
+  const resetProblem = reset && passwordProblem(reset.password, reset.confirm);
+  const act = async (fn: () => Promise<unknown>, ok: string) => {
+    try {
+      await fn();
+      setMsg(ok);
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  return (
+    <Section title={t("Console accounts")} icon={UsersIcon}>
+      <p className="muted">
+        {t("Username and password accounts for people who don't sign in through an identity provider. Every account needs a second step (authenticator app, hardware token or recovery code); it is set up at the first sign-in.")}
+      </p>
+      {err && <Note tone="bad">{err}</Note>}
+      <table>
+        <thead>
+          <tr>
+            <th>{t("Username")}</th>
+            <th>{t("Name")}</th>
+            <th>{t("Role")}</th>
+            <th>{t("Second steps")}</th>
+            <th>{t("State")}</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {pagedUsers.page.map(({ user: u, factors }) => (
+            <Fragment key={u.id}>
+            <tr>
+              <td className="mono">{u.username}</td>
+              <td>{u.display}</td>
+              <td>{nice(u.role)}</td>
+              <td>{factors.length ? factors.join(", ") : t("not set up yet")}</td>
+              <td>
+                <Status value={u.disabled_at ? "disabled" : u.locked_until && new Date(u.locked_until) > new Date() ? "locked" : "active"} />
+              </td>
+              <td>
+                <button
+                  onClick={() => {
+                    setReset(null);
+                    setEdit(edit?.id === u.id ? null : { id: u.id, display: u.display, role: u.role, groups: u.device_group_ids ?? null, require_phishing_resistant: !!u.require_phishing_resistant });
+                  }}
+                >
+                  <Pencil aria-hidden="true" />
+                  {t("Edit")}
+                </button>{" "}
+                <button
+                  onClick={() => {
+                    setEdit(null);
+                    setReset(reset?.id === u.id ? null : { id: u.id, password: "", confirm: "" });
+                  }}
+                >
+                  <RotateCcw aria-hidden="true" />
+                  {t("Reset")}
+                </button>{" "}
+                <button onClick={() => act(() => api.post(`/users/${u.id}/reset`, { disabled: !u.disabled_at }), u.disabled_at ? t("Enabled.") : t("Disabled."))}>
+                  {u.disabled_at ? <CircleCheck aria-hidden="true" /> : <Ban aria-hidden="true" />}
+                  {u.disabled_at ? t("Enable") : t("Disable")}
+                </button>{" "}
+                <button
+                  className="danger"
+                  onClick={() =>
+                    window.confirm(t("Delete the account {username}? The person is signed out and can't sign in again; the audit log keeps their history.", { username: u.username })) &&
+                    act(() => api.del(`/users/${u.id}`), t("Deleted {username}.", { username: u.username }))
+                  }
+                >
+                  <Trash2 aria-hidden="true" />
+                  {t("Delete")}
+                </button>
+              </td>
+            </tr>
+            {edit?.id === u.id && (
+              <tr>
+                <td colSpan={6}>
+                  <AccountForm
+                    value={edit}
+                    groups={groups ?? []}
+                    onChange={setEdit}
+                    onCancel={() => setEdit(null)}
+                    onSave={() =>
+                      act(async () => {
+                        await api.patch(`/users/${u.id}`, {
+                          display: edit.display.trim(),
+                          role: edit.role,
+                          device_group_ids: edit.groups,
+                          require_phishing_resistant: edit.require_phishing_resistant,
+                        });
+                        setEdit(null);
+                      }, t("Saved {username}.", { username: u.username }))
+                    }
+                  />
+                </td>
+              </tr>
+            )}
+            {reset?.id === u.id && (
+              <tr>
+                <td colSpan={6}>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (resetProblem) return;
+                      act(async () => {
+                        await api.post(`/users/${u.id}/reset`, { password: reset.password });
+                        setReset(null);
+                      }, t("Reset {username}.", { username: u.username }));
+                    }}
+                  >
+                    <p className="hint">
+                      {t("New password for {username}. Their second steps are removed and set up again at the next sign-in.", { username: u.username })}
+                    </p>
+                    <NewPasswordFields
+                      label={t("New password (10+ characters)")}
+                      password={reset.password}
+                      confirm={reset.confirm}
+                      onChange={(password, confirm) => setReset({ ...reset, password, confirm })}
+                    />
+                    <button className="primary" disabled={!!resetProblem}>
+                      <RotateCcw aria-hidden="true" />
+                      {t("Reset password")}
+                    </button>{" "}
+                    <button type="button" onClick={() => setReset(null)}>
+                      {t("Cancel")}
+                    </button>
+                  </form>
+                </td>
+              </tr>
+            )}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+      {pagedUsers.pager}
+      <h3>{t("New account")}</h3>
+      {(
+        [
+          ["username", t("Username"), "text"],
+          ["display", t("Full name"), "text"],
+        ] as const
+      ).map(([k, label, type]) => (
+        <label className="field" key={k}>
+          <span className="label">{label}</span>
+          <input type={type} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
+        </label>
+      ))}
+      <NewPasswordFields
+        label={t("First password (10+ characters)")}
+        password={form.password}
+        confirm={confirm}
+        onChange={(password, c) => {
+          setForm({ ...form, password });
+          setConfirm(c);
+        }}
+      />
+      <label className="field">
+        <span className="label">{t("Role")}</span>
+        <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
+          {["owner", ...ROLES].map((r) => (
+            <option key={r}>{r}</option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        <span className="label">
+          {t("Require a security key")}<small className="hint">{t("Once the person has added a key, only the key signs them in (recommended for owners and admins).")}</small>
+        </span>
+        <input type="checkbox" checked={form.require_phishing_resistant} onChange={(e) => setForm({ ...form, require_phishing_resistant: e.target.checked })} />
+      </label>
+      <button
+        className="primary"
+        disabled={!form.username || !!createProblem}
+        onClick={() =>
+          !createProblem &&
+          act(async () => {
+            await api.post("/users", { ...form, display: form.display || undefined });
+            setForm({ username: "", display: "", role: "helpdesk", password: "", require_phishing_resistant: false });
+            setConfirm("");
+          }, t("Account created. Give the person the password; they set up their second step at the first sign-in."))
+        }
+      >
+        <UserPlus aria-hidden="true" />
+        {t("Create account")}
+      </button>
+      <h3>{t("Import from a CSV file")}</h3>
+      <p className="muted">
+        {t("The first row names the columns: username and role (required), name, device_groups (names separated by ;, empty for every group), require_security_key (yes or no). Accounts whose username is already here are left as they are. Each new account gets a first password, shown once after the import.")}
+      </p>
+      <label className="button">
+        <FileUp aria-hidden="true" />
+        {t("Choose CSV file")}
+        <input
+          type="file"
+          accept=".csv,text/csv"
+          hidden
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (!f) return;
+            setImported(null);
+            setPending(null);
+            let accounts: AccountRow[];
+            try {
+              accounts = accountsFromCsv(await f.text());
+            } catch {
+              setMsg({ error: t("The file needs username and role columns. The first row must name the columns, e.g. username,name,role,device_groups.") });
+              return;
+            }
+            if (accounts.length === 0) {
+              setMsg({ error: t("The file has no users.") });
+              return;
+            }
+            try {
+              setPending({ accounts, check: await api.post<ImportResult>("/users/import", { users: accounts, dry_run: true }) });
+              setMsg(null);
+            } catch (x) {
+              setMsg(fail(x));
+            }
+          }}
+        />
+      </label>
+      {pending && (
+        <>
+          <Note>
+            {t("Check: {created} to create, {existing} already there, {invalid} not valid.", { created: pending.check.created, existing: pending.check.existing, invalid: pending.check.invalid })}
+          </Note>
+          <ImportRows rows={pending.check.rows.filter((r) => r.result === "invalid")} />
+          <button
+            className="primary"
+            disabled={pending.check.created === 0}
+            onClick={() =>
+              act(async () => {
+                const r = await api.post<ImportResult>("/users/import", { users: pending.accounts });
+                setPending(null);
+                setImported(r);
+              }, t("Imported. Give each person their first password; they set up their second step at the first sign-in."))
+            }
+          >
+            <UserPlus aria-hidden="true" />
+            {tn(pending.check.created, "Create {n} account", "Create {n} accounts")}
+          </button>{" "}
+          <button onClick={() => setPending(null)}>{t("Cancel")}</button>
+        </>
+      )}
+      {imported && imported.rows.some((r) => r.password) && (
+        <>
+          <Note tone="ok">{t("Copy the first passwords now; they are not shown again:")}</Note>
+          <table>
+            <thead>
+              <tr>
+                <th>{t("Username")}</th>
+                <th>{t("First password")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {imported.rows
+                .filter((r) => r.password)
+                .map((r) => (
+                  <tr key={r.row}>
+                    <td className="mono">{r.username}</td>
+                    <td className="mono">{r.password}</td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+          <button onClick={() => setImported(null)}>{t("Done")}</button>
+        </>
+      )}
+      <Msg msg={msg} />
+    </Section>
+  );
+}
+
+function ImportRows({ rows }: { rows: ImportResult["rows"] }) {
+  if (rows.length === 0) return null;
+  return (
+    <table>
+      <thead>
+        <tr>
+          <th>{t("Row")}</th>
+          <th>{t("Username")}</th>
+          <th>{t("Problem")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.row}>
+            <td>{r.row + 2}</td>
+            <td className="mono">{r.username || "—"}</td>
+            <td>{r.error}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+interface Factor {
+  id: string;
+  kind: string;
+  label: string;
+  confirmed: boolean;
+  created_at: string;
+  last_used_at?: string;
+}
+
+/** The signed-in local account's own second steps. Hidden for token and single sign-on callers. */
+export function MyFactors() {
+  const [factors, err, reload] = useLoad<Factor[]>("/me/factors");
+  const [pending, setPending] = useState<{ id: string; secret?: string; qr?: string; codes?: string[] } | null>(null);
+  const [code, setCode] = useState("");
+  const [msg, setMsg] = useState<Flash>(null);
+  if (err && err.includes("local accounts")) return null;
+  return (
+    <Section title={t("Your sign-in steps")} icon={Fingerprint}>
+      {err && <Note tone="bad">{err}</Note>}
+      <table>
+        <tbody>
+          {factors?.map((f) => (
+            <tr key={f.id}>
+              <td>{f.label}</td>
+              <td>{f.kind}</td>
+              <td>{f.confirmed ? (f.last_used_at ? t("last used {when}", { when: fmtDateTime(f.last_used_at) }) : t("ready")) : t("waiting for a code")}</td>
+              <td>
+                <button onClick={() => api.del(`/me/factors/${f.id}`).then(reload, (e) => setMsg(fail(e)))} className="icon-only" title={t("Remove")}>
+                  <Trash2 aria-hidden="true" />
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <button
+        onClick={async () => {
+          const r = await api.post<{ factor: Factor; secret: string; otpauth_qr_svg?: string | null }>("/me/factors", { kind: "totp" });
+          setPending({ id: r.factor.id, secret: r.secret, qr: r.otpauth_qr_svg ?? undefined });
+        }}
+      >
+        <Smartphone aria-hidden="true" />
+        {t("Add authenticator app")}
+      </button>{" "}
+      <button
+        onClick={async () => {
+          try {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const r = await api.post<{ factor: Factor; webauthn: any }>("/me/factors", { kind: "webauthn", label: prompt(t("Name for this key"), t("Security key")) ?? t("Security key") });
+            const reg = await createCredential(r.webauthn);
+            await api.post(`/me/factors/${r.factor.id}/confirm`, reg);
+            setMsg(t("Security key added."));
+            reload();
+          } catch (e) {
+            setMsg(fail(e));
+          }
+        }}
+      >
+        <Fingerprint aria-hidden="true" />
+        {t("Add security key")}
+      </button>{" "}
+      <button
+        onClick={async () => {
+          const seed = prompt(t("The hardware token's seed (base32), from its vendor"));
+          if (!seed) return;
+          try {
+            const r = await api.post<{ factor: Factor }>("/me/factors", { kind: "hotp", secret: seed, label: t("Hardware token") });
+            setPending({ id: r.factor.id });
+          } catch (e) {
+            setMsg(fail(e));
+          }
+        }}
+      >
+        <KeyRound aria-hidden="true" />
+        {t("Add hardware token")}
+      </button>{" "}
+      <button
+        onClick={async () => {
+          const r = await api.post<{ recovery_codes: string[] }>("/me/factors", { kind: "recovery" });
+          setPending({ id: "", codes: r.recovery_codes });
+          reload();
+        }}
+      >
+        <ShieldCheck aria-hidden="true" />
+        {t("New recovery codes")}
+      </button>
+      {pending?.codes && <pre className="mono">{pending.codes.join("\n")}</pre>}
+      {pending && !pending.codes && (
+        <p>
+          {pending.secret && (
+            <>
+              {pending.qr && <QrCode svg={pending.qr} caption={t("Scan with your authenticator app")} />}
+              {t("Or type this key into the app:")} <span className="mono">{pending.secret}</span>
+              <br />
+            </>
+          )}
+          <input placeholder={t("Code it shows now")} value={code} onChange={(e) => setCode(e.target.value)} />{" "}
+          <button
+            className="primary"
+            onClick={async () => {
+              try {
+                await api.post(`/me/factors/${pending.id}/confirm`, { code });
+                setPending(null);
+                setCode("");
+                setMsg(t("Added."));
+                reload();
+              } catch (e) {
+                setMsg(fail(e));
+              }
+            }}
+          >
+            {t("Confirm")}
+          </button>
+        </p>
+      )}
+      <Msg msg={msg} />
+    </Section>
+  );
+}
+
+interface Mapping {
+  group: string;
+  role: string;
+  device_group_ids?: string[];
+}
+
+interface SsoForm {
+  issuer: string;
+  client_id: string;
+  client_secret: string;
+  redirect_uri: string;
+  groups_claim: string;
+  maps: Mapping[];
+}
+
+interface Provider {
+  issuer: string;
+  client_id: string;
+  redirect_uri: string;
+  groups_claim: string;
+  role_mappings: Mapping[];
+}
+
+/** Single sign-on (OIDC): the identity provider and which of its groups get which role. */
+export function Sso() {
+  const [data, err, reload] = useLoad<{ provider: Provider | null }>("/oidc");
+  const [groups] = useLoad<{ id: string; name: string }[]>("/device-groups");
+  const [form, setForm] = useState<SsoForm | null>(null);
+  const [msg, setMsg] = useState<Flash>(null);
+  const p = data?.provider;
+  const f: SsoForm = form ?? {
+    issuer: p?.issuer ?? "",
+    client_id: p?.client_id ?? "",
+    client_secret: "",
+    redirect_uri: p?.redirect_uri ?? `${window.location.origin}/api/v1/auth/oidc/callback`,
+    groups_claim: p?.groups_claim ?? "groups",
+    maps: p?.role_mappings ?? [{ group: "", role: "read_only" }],
+  };
+  const set = (patch: Partial<SsoForm>) => setForm({ ...f, ...patch });
+  const setMap = (i: number, patch: Partial<Mapping>) => set({ maps: f.maps.map((m, j) => (j === i ? { ...m, ...patch } : m)) });
+  const save = async () => {
+    try {
+      await api.put("/oidc", {
+        issuer: f.issuer.trim(),
+        client_id: f.client_id.trim(),
+        client_secret: f.client_secret || undefined,
+        redirect_uri: f.redirect_uri.trim(),
+        groups_claim: f.groups_claim.trim() || "groups",
+        role_mappings: f.maps.filter((m) => m.group.trim()),
+      });
+      setMsg(t("Saved. Single sign-on is on."));
+      setForm(null);
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const fields: [keyof SsoForm, string][] = [
+    ["issuer", t("Issuer URL")],
+    ["client_id", t("Client ID")],
+    ["redirect_uri", t("Redirect URI")],
+    ["groups_claim", t("Groups claim")],
+  ];
+  return (
+    <Section title={t("Single sign-on (OIDC)")} icon={LogIn}>
+      {err && <Note tone="bad">{err}</Note>}
+      <p className="muted">
+        {t("Register MyDM with your identity provider as a confidential client with the redirect URI below. A user gets the role of the first group in this list they belong to; anyone in none of them is refused.")}
+      </p>
+      {fields.map(([k, label]) => (
+        <label className="field" key={k}>
+          <span className="label">{label}</span>
+          <input value={f[k] as string} onChange={(e) => set({ [k]: e.target.value })} />
+        </label>
+      ))}
+      <label className="field">
+        <span className="label">{t("Client secret")}</span>
+        <input type="password" placeholder={p ? "unchanged" : ""} value={f.client_secret} onChange={(e) => set({ client_secret: e.target.value })} />
+      </label>
+      <h3>
+        <UserCog size={16} aria-hidden="true" /> {t("Group → role")}
+      </h3>
+      <table>
+        <thead>
+          <tr>
+            <th>{t("IdP group")}</th>
+            <th>{t("Role")}</th>
+            <th>{t("Limit to device group")}</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {f.maps.map((m, i) => (
+            <tr key={i}>
+              <td>
+                <input value={m.group} onChange={(e) => setMap(i, { group: e.target.value })} />
+              </td>
+              <td>
+                <select value={m.role} onChange={(e) => setMap(i, { role: e.target.value })}>
+                  {["owner", ...ROLES].map((r) => (
+                    <option key={r}>{r}</option>
+                  ))}
+                </select>
+              </td>
+              <td>
+                <select value={m.device_group_ids?.[0] ?? ""} onChange={(e) => setMap(i, { device_group_ids: e.target.value ? [e.target.value] : undefined })}>
+                  <option value="">{t("all devices")}</option>
+                  {groups?.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </td>
+              <td>
+                <button className="icon-only" title={t("Remove")} onClick={() => set({ maps: f.maps.filter((_, j) => j !== i) })}>
+                  <Trash2 aria-hidden="true" />
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <button onClick={() => set({ maps: [...f.maps, { group: "", role: "read_only" }] })}>
+        <Plus aria-hidden="true" />
+        {t("Add mapping")}
+      </button>{" "}
+      <button className="primary" disabled={!f.issuer || !f.client_id} onClick={save}>
+        <ShieldCheck aria-hidden="true" />
+        {t("Save")}
+      </button>
+      <Msg msg={msg} />
+    </Section>
+  );
+}
+
+interface AuditEntry {
+  id: number;
+  at: string;
+  actor: string;
+  action: string;
+  target: string;
+  detail: unknown;
+}
+
+export function Audit() {
+  const [data, err] = useLoad<{ chain_ok: boolean; first_bad_id: number | null; items: AuditEntry[] }>("/audit?limit=200");
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const [offset, setOffset] = useState(0);
+  const [limit, setLimit] = usePageSize("audit", 50);
+  const items = data?.items ?? [];
+  const toggle = (id: number) => {
+    const next = new Set(open);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setOpen(next);
+  };
+  return (
+    <Section title={t("Audit log")} icon={ScrollText}>
+      {err && <Note tone="bad">{err}</Note>}
+      {data && (
+        <Note tone={data.chain_ok ? "ok" : "bad"}>
+          {data.chain_ok ? t("The hash chain verifies: no entry was changed or removed.") : t("The hash chain is broken at entry {first_bad_id}.", { first_bad_id: data.first_bad_id })}
+        </Note>
+      )}
+      {data && data.items.length === 0 && <Empty icon={ScrollText}>{t("No entries yet.")}</Empty>}
+      <table>
+        <thead>
+          <tr>
+            <th>{t("When")}</th>
+            <th>{t("Who")}</th>
+            <th>{t("Action")}</th>
+            <th>{t("Target")}</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {items.slice(offset, offset + limit).map((e) => {
+            const has = e.detail !== null && e.detail !== undefined && !(isObj(e.detail) && Object.keys(e.detail).length === 0);
+            const shown = open.has(e.id);
+            return (
+              <Fragment key={e.id}>
+                <tr className={shown ? "audit-open" : ""}>
+                  <td className="small-text">{new Date(e.at).toLocaleString()}</td>
+                  <td className="mono small-text">{e.actor}</td>
+                  <td>
+                    <span className="tag">{e.action}</span>
+                  </td>
+                  <td className="mono small-text">{e.target}</td>
+                  <td>
+                    {has && (
+                      <button type="button" className="small" aria-expanded={shown} onClick={() => toggle(e.id)}>
+                        {shown ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+                        {t("Details")}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+                {has && shown && (
+                  <tr className="audit-detail-row">
+                    <td colSpan={5}>
+                      <JsonToggle value={e.detail} pageKey="auditDetail" />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+      <Pager offset={offset} limit={limit} total={items.length} onOffset={setOffset} onLimit={setLimit} />
+    </Section>
+  );
+}

@@ -1,0 +1,22 @@
+* text=auto eol=lf
+# install scripts are served and hash-checked byte for byte: never convert
+server/crates/mdm-core/scripts/* -text
+*.png binary
+*.mdmicons binary
+*.bin binary
+# signed apt repository fixtures: signatures cover the exact bytes
+server/crates/mdm-feeds/tests/fixtures/apt/** -text
+# signed F-Droid repository fixtures: entry.jar, the index and the APK are checked by hash
+server/crates/mdm-feeds/tests/fixtures/fdroid/** -text
+# signed rpm repository fixtures: repomd.xml.asc covers the exact bytes
+server/crates/mdm-feeds/tests/fixtures/rpm/** -text
+# winget source index fixture (a zip)
+server/crates/mdm-feeds/tests/fixtures/winget/** -text
+# Signed test cabinets and pinned root certificates: their bytes are what the signatures cover.
+server/crates/mdm-feeds/tests/fixtures/authenticode/*.cab -text
+server/crates/mdm-feeds/tests/fixtures/authenticode/*.cer -text
+schema/drivers/roots/*.cer -text
+# signed Alpine repository fixtures (apk v2 and v3): signatures cover the exact bytes
+server/crates/mdm-feeds/tests/fixtures/alpine/** -text
+server/crates/mdm-netboot/assets/bcd-onecpu binary
+*.bmp binary

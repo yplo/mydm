@@ -1,0 +1,97 @@
+{
+  "app_template_format": 1,
+  "id": "engineering-oss",
+  "name": "Engineering and CAD (open source)",
+  "category": "engineering",
+  "licensing": "open_source",
+  "description": "2D and 3D CAD and electronics design: FreeCAD, LibreCAD, OpenSCAD, KiCad and ArtCraft CADCraft (alpha).",
+  "apps": [
+    {
+      "key": "freecad",
+      "name": "FreeCAD",
+      "homepage": "https://www.freecad.org/",
+      "licence": "LGPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "CAD",
+      "windows": {
+        "winget": "FreeCAD.FreeCAD"
+      },
+      "linux": {
+        "apt": [
+          "freecad"
+        ]
+      },
+      "note": "Debian only on Linux: Ubuntu 24.04 and Fedora have it outside the repositories MyDM's presets cover."
+    },
+    {
+      "key": "librecad",
+      "name": "LibreCAD",
+      "homepage": "https://librecad.org/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "CAD",
+      "windows": {
+        "winget": "LibreCAD.LibreCAD"
+      },
+      "linux": {
+        "apt": [
+          "librecad"
+        ],
+        "dnf": [
+          "librecad"
+        ]
+      }
+    },
+    {
+      "key": "openscad",
+      "name": "OpenSCAD",
+      "homepage": "https://openscad.org/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "CAD",
+      "windows": {
+        "winget": "OpenSCAD.OpenSCAD"
+      },
+      "linux": {
+        "apt": [
+          "openscad"
+        ],
+        "dnf": [
+          "openscad"
+        ]
+      }
+    },
+    {
+      "key": "cadcraft",
+      "name": "CADCraft (ArtCraft)",
+      "homepage": "https://getartcraft.com/apps/cadcraft",
+      "licence": "MIT OR Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "CAD",
+      "windows": {
+        "winget": "ArtCraft.CadCraft"
+      },
+      "maturity": "alpha",
+      "note": "ArtCraft apps are published for Windows through winget; on Linux only as release downloads and snaps, which MyDM feeds can't track yet."
+    },
+    {
+      "key": "kicad",
+      "name": "KiCad",
+      "homepage": "https://www.kicad.org/",
+      "licence": "GPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Electronics",
+      "windows": {
+        "winget": "KiCad.KiCad"
+      },
+      "linux": {
+        "apt": [
+          "kicad"
+        ],
+        "dnf": [
+          "kicad"
+        ]
+      }
+    }
+  ]
+}

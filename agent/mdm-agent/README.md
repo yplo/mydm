@@ -1,0 +1,121 @@
+# mdm-agent: Windows and Linux agent
+
+One signed binary (`mydm-agent`) that runs as the Windows service `MyDMAgent` (SYSTEM) or the systemd unit `mydm-agent.service` (root): enrollment with a pinned server, signed policy sync and verification, the plugins that apply each setting type with undo, commands, inventory, self-update with rollback, the credential vault, temporary admin rights, app control, the local socket for the user's apps (`agent_local@1`) and the sign-in socket (`agent_signin@1`).
+
+Plugins implement the `Plugin` trait (`plugins/mod.rs`: `name`, `majors`, `platforms`, `apply`, `remove`) and reach the OS only through the `Sys` trait, so each is tested against `FakeSys`. `plugins::all()` lists them; [`ARCHITECTURE.md`](../../ARCHITECTURE.md) §8.4 maps every setting type to its plugin.
+
+<!-- toc:begin -->
+**Contents**
+
+- [Build and test](#build-and-test)
+- [See also](#see-also)
+- [Modules](#modules)
+<!-- toc:end -->
+
+## Build and test
+
+A member of the server workspace:
+
+```sh
+cd server
+cargo build -p mdm-agent
+cargo test -p mdm-agent                       # unit tests with FakeSys
+DATABASE_URL=… cargo test -p mdm-agent --test e2e   # against the real server code
+cargo run -p mdm-agent -- about     # version, copyright, licence, project link (notices: the whole NOTICE)
+```
+
+`tests/`: `e2e`, `vault`, `bitlocker`, `disk_encryption`, `admin_access`, `compliance`, `updates`, `uac_tile`. Packages: [`agent/packaging`](../packaging/README.md).
+
+## See also
+
+[`agent/README.md`](../../agent/README.md) (commands, state, names on devices, the sync round); [`docs/WINDOWS-LINUX.md`](../../docs/WINDOWS-LINUX.md).
+
+## Modules
+
+Generated from each file's own doc comment by `python3 scripts/doc-tables.py --write` (CI checks it with `--check`).
+
+<!-- modules:begin -->
+| File | What it holds |
+| --- | --- |
+| `account_picture.rs` | The caller's own Windows account picture from settings sync (docs/design/user-settings-sync.md, "Pictures"; `agent_local@1` `usersync_set_account_picture`). |
+| `admin_access.rs` | Temporary admin rights on the device (PLAN.md, "Temporary admin rights"; docs/contracts/v1.md §18; setting `desktop.temporary_admin@1`). |
+| `aero.rs` | Aero on Windows 7 (owner, 5 Dec 2026: "Run winsat to enable aero on first run"). |
+| `agent.rs` | Enrollment, the sync round and the run loop (PLAN.md, "Agent core"; README phase 5). |
+| `app_control/applocker.rs` | AppLocker policies for app control on Windows (PLAN.md, "Application allow and block lists (app control)", `enforcement.windows: applocker`). |
+| `app_control/linux.rs` | App control on Linux (PLAN.md, "Application allow and block lists (app control)", "Linux enforcement with eBPF"): |
+| `app_control/mod.rs` | App control on Windows and Linux (PLAN.md, "Application allow and block lists (app control)"; setting `desktop.app_control@1`, rules in `mdm_core::app_control`). |
+| `app_control/windows.rs` | App control on Windows (PLAN.md, "Application allow and block lists (app control)"): |
+| `appstore.rs` | The desktop app store (PLAN.md, "App lifecycle and internal app store"; "Optional settings view and app store (Windows and Linux)"). |
+| `bitlocker.rs` | BitLocker recovery keys in the credential vault (docs/contracts/v1.md §15; PLAN.md, "Remote unlock and password reset", disk recovery key). |
+| `cert.rs` | Device certificate lifecycle on the agent (PLAN.md, "Expired certificates and reconnecting"): renew at 70 % of the lifetime with a new key, and when the server no longer accepts the certificate (expired while the device was away), use the … |
+| `clock.rs` | Wrong device clocks and signed server time (docs/contracts/v1.md §33; shared rules in `mdm_core::signed_time`). |
+| `compliance.rs` | Compliance checks on this device: the agent's [`Probe`] for the shared compliance engine (`mdm_core::compliance`), and a local audit of a profile file (PLAN.md, Compliance configuration: "Check types the agent understands"). |
+| `compliance_profile.rs` | The setting `desktop.compliance_profile@1` (docs/contracts/v1.md §20; PLAN.md, Compliance configuration): test the device against a profile from the signed policy, in audit or enforce mode, and keep the result for the server. |
+| `containers.rs` | Container engines inventory for Windows and Linux (PLAN.md, Device inventory and change history: container engines): Docker and Podman engines, how each runs, and their containers and images. |
+| `content.rs` | Content cache (README phase 5, Core: content cache): packages that desktop, Windows and Linux settings reference by SHA-256 (`value.mdm.sha256`) are downloaded once from `/device/v1/content/{sha256}`, checked against their hash and kept in … |
+| `cpu.rs` | The device's own processor architecture, for packages built for another CPU (`mdm_core::arch`). |
+| `credentials.rs` | Rotating local admin passwords with the credential vault (PLAN.md, "Credential vault: rotating device admin accounts"; docs/contracts/v1.md §13). |
+| `disk_encryption.rs` | Disk encryption and pre-boot authentication (docs/contracts/v1.md §22; setting `mdm.disk_encryption@1`, rules in `mdm_core::disk_encryption`). |
+| `drivers.rs` | Hardware for driver updates (PLAN.md, "Driver updates from Windows Update"): present Plug and Play devices on Windows with their hardware and compatible IDs and the driver each uses, reported as the inventory section `pnp_devices`. |
+| `elevate.rs` | Windows: the program a pending administrator prompt is for, and starting a program elevated as a user without their password (`desktop.temporary_admin@1` `uac_tile`, the Ask IT tile; docs/contracts/v1.md §18, PLAN.md "Temporary admin … |
+| `fido_hid.rs` | The security keys plugged into this machine, opened as FIDO HID devices (usage page 0xF1D0) for `mdm_core::fido` (contract §35.9): `/dev/hidraw*` on Linux, HID device paths on Windows (the agent runs as SYSTEM, which Windows lets open FIDO … |
+| `image.rs` | Agents built into a device image: Yocto Project and other embedded Linux builds (`yocto/meta-mydm`, PLAN.md "Embedded Linux (Yocto Project)"). |
+| `install_plan.rs` | Install plans on the desktop agent (`mdm.install_plan@1`, docs/contracts/v1.md §38; `mdm_core::install_plan`). |
+| `inventory.rs` | Inventory for Windows and Linux (PLAN.md, "Device inventory"): the same sections as Android (`hardware`, `os`, `apps`, `security`, `network`, `mdm`), plus `security_tools`, `containers` and (Windows) `pnp_devices`, sent only when their … |
+| `kept.rs` | Unenroll that keeps the hardening (docs/contracts/v1.md §21; PLAN.md, Unenrollment, mode "Release"): the `unenroll` command with `params.settings: "keep"` leaves the security settings in place and removes only what works while the device … |
+| `kiosk_unlock.rs` | Offline codes on Windows and Linux (docs/contracts/v1.md §10 and §27): leaving a kiosk and unenrolling with no network, with the same `unlock@1` codes as Android, and break-glass codes. |
+| `lib.rs` | MyDM agent for Windows and Linux (README phase 5; PLAN.md, "Agent core"). |
+| `local.rs` | The local socket for the user's apps (`agent_local@1`, `mdm_core::local`; PLAN.md, "Optional settings view and app store", "How it works"). |
+| `main.rs` | Binary entry point: reads the environment and starts the program. |
+| `names.rs` | The names the agent's packages, files and service carry on a device (AGENTS.md "Names on devices"): everything a person sees is `mydm-…`. |
+| `net.rs` | HTTPS to the device API (PLAN.md, "Agent core": pinning, mTLS). |
+| `pe.rs` | `mdm-agent pe-install`: the Windows half of a network install, run inside Windows PE (PLAN.md, Network boot installs and recovery (PXE): Answer files per OS). |
+| `plugins/admin_templates.rs` | `windows.admin_templates@1`: Administrative Template policies by name (docs/contracts/v1.md §16; PLAN.md, "Windows group policy without a domain"). |
+| `plugins/agent_config.rs` | `mdm.agent_config@1`: the agent's own numbers (poll interval, backoff). |
+| `plugins/applications.rs` | `desktop.applications@1`: install, update or remove one application from a package in the content store (PLAN.md, Plugins: apps; README phase 5 exit test "install a catalog app"). |
+| `plugins/branding.rs` | `desktop.branding@1`: the organisation's images on Windows and Linux (PLAN.md, "Branding images"): desktop wallpaper, lock screen, a Windows screensaver, a Linux boot splash and the Windows "About" logo and support details. |
+| `plugins/ca_certificates.rs` | `desktop.ca_certificates@1`: CA certificates in the machine trust store (PLAN.md, Plugins: certificates with Windows system and user scopes; this is the machine scope). |
+| `plugins/conf.rs` | Editing configuration files the agent shares with the system: the agent's lines live in one marked block at the end, and lines it overrides are commented out with a marker, so removing the setting gives back the file exactly as it was. |
+| `plugins/driver_updates.rs` | `windows.driver_updates@1`: install the driver updates approved for the device's group from the MDM's content store, and roll them back (PLAN.md, "Driver updates from Windows Update"). |
+| `plugins/firewall.rs` | `desktop.firewall@1`: the host firewall on, a default for incoming connections, and allow and block rules (PLAN.md, Plugins: firewall). |
+| `plugins/freebsd.rs` | FreeBSD settings (docs/design/freebsd-agent.md): `freebsd.sysctl@1`, `freebsd.rc_conf@1`, `freebsd.pf@1` and `freebsd.updates@1`, and the FreeBSD side of the reused `desktop.` types (`desktop.password@1` through `login.conf`, … |
+| `plugins/group_policy.rs` | `windows.group_policy@1`: local group policy without a domain (PLAN.md, "Windows group policy without a domain"): the agent writes the local `Registry.pol` (machine, or the one for all users) natively, bumps `gpt.ini` so Windows sees a new … |
+| `plugins/kiosk.rs` | `windows.kiosk@1` and `linux.kiosk@1` (PLAN.md, "User sign-in on enrolled devices and kiosk hardening": kiosk hardening and templates). |
+| `plugins/mod.rs` | Setting plugins (PLAN.md, "Everything is a plugin"). |
+| `plugins/network.rs` | `desktop.network@1`: Wi-Fi and wired 802.1X networks in the ONC shape (PLAN.md, Plugins: Wi-Fi and wired 802.1X). |
+| `plugins/password.rs` | `desktop.password@1`: local account password and lockout rules. |
+| `plugins/pinned_apps.rs` | `windows.pinned_apps@1`: the apps pinned to the taskbar (policy template "Remove preinstalled apps", so removed apps don't stay pinned there). |
+| `plugins/registry.rs` | `windows.registry@1`: machine-wide registry values. |
+| `plugins/regpol.rs` | The `Registry.pol` file format: moved to `mdm_core::regpol`, shared with the server's import of Microsoft's GPO backups. |
+| `plugins/remove_apps.rs` | `windows.remove_apps@1`: removes preinstalled or unwanted apps (PLAN.md, "Apps"; policy templates "Remove preinstalled apps" and "Remove OneDrive, Office and Copilot"). |
+| `plugins/screen_lock.rs` | `desktop.screen_lock@1`: lock after the session is idle. |
+| `plugins/security_policy.rs` | `windows.security_policy@1`: the Security Settings part of local group policy (docs/contracts/v1.md §16; PLAN.md, "Windows group policy without a domain"): account policies and local account options (`secedit`, `[System Access]`), user … |
+| `plugins/services.rs` | `windows.service@1`: one Windows service per setting (contract §26.1; PLAN.md, Windows service hardening). |
+| `plugins/signin_factor.rs` | `desktop.signin_factor@1` on Linux and Windows. |
+| `plugins/sysctl.rs` | `linux.sysctl@1`: kernel parameters in `/etc/sysctl.d/90-mydm-<id>.conf`, loaded at once. |
+| `plugins/time.rs` | `desktop.time@1`: time servers and time zone (PLAN.md, Plugins: time sync). |
+| `plugins/update_source.rs` | `windows.update_source@1`: point Windows Update at the MDM's built-in WSUS endpoint (PLAN.md, "Distribution through the WSUS channel"; build plan phase 14). |
+| `plugins/user_signin.rs` | `desktop.user_signin@1`: sign in with a MyDM account (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"; the sign-in itself is `crate::signin`). |
+| `plugins/web_apps.rs` | `desktop.web_app@1` (docs/contracts/v1.md §28.4; PLAN.md "Web apps as installable apps"): a web site from the catalogue installed as an app. |
+| `plugins/windows_updates.rs` | `windows.updates@1`: offline update scan against Microsoft's catalog and installs of approved updates **through the Windows Update channel** (PLAN.md, "Windows updates from the WSUS catalog"; README phase 7 spikes "offline scan and … |
+| `progress.rs` | How far the agent got with each package it is fetching or installing, by SHA-256 (PLAN.md, "Progress and notifications on devices"). |
+| `protection.rs` | Protecting MyDM's own Windows service (contract §26.2; PLAN.md, Windows service hardening, part B). |
+| `push.rs` | MQTT push (PLAN.md, "MQTT push"): a TLS connection to the broker with the device certificate, subscribed to the device's own `cmd` and `msg` topics and its groups' `notify` topics. |
+| `schedule.rs` | Business hours and activity holds on the desktop agent (`mdm.update_schedule@1`; docs/design/business-hours-and-activity-aware-updates.md). |
+| `script_exec.rs` | Starting one script run and collecting its result (docs/design/remote-commands-and-scripts.md, "Running a script on the device"): the interpreter from a fixed list, no shell in between, a clean environment, SYSTEM/root or a signed-in user, … |
+| `scripts.rs` | Remote commands and scripts on Windows, Linux and FreeBSD (docs/design/remote-commands-and-scripts.md): the `run_script` command and the `mdm.script@1` setting become runs in a book kept beside the state (`scripts/book.json`); a watcher … |
+| `security_tools.rs` | Security tools inventory for Windows and Linux (PLAN.md, Device inventory and change history: security tools): anti-malware, EDR, SIEM/log agents, vulnerability scanners and NAC clients from the shared catalog … |
+| `selfremove.rs` | Unenroll with self-uninstall (README phase 5, Remote actions): after the unenroll command has undone every setting, cleared the state and been acknowledged, the agent removes its own package. |
+| `service.rs` | Running as a system service: a systemd unit on Linux, an rc.d script run under daemon(8) on FreeBSD (docs/design/freebsd-agent.md), a Windows service (LocalSystem, automatic start, restarted on failure) on Windows. |
+| `shortcut.rs` | Windows shortcuts (`.lnk`) for web apps (docs/contracts/v1.md §28.4): the Shell's own `IShellLinkW`, with the AppUserModelID set through its property store so the app's window can group under its own taskbar icon. |
+| `signin.rs` | User sign-in with a MyDM account (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"; `mdm_core::user_signin`). |
+| `signin_broker.rs` | `mydm-agent enroll --signin`: enrollment for the person who signs in through the sign-in broker (contract §34; docs/design/identity-sso-and-sign-in-security.md, "Device enrollment"). |
+| `signin_factors.rs` | Second factors at the OS sign-in, the device's part (contract §35; docs/design/identity-sso-and-sign-in-security.md, "Second factors at the OS sign-in", "Lost factors and recovery"). |
+| `state.rs` | What the agent keeps between runs (PLAN.md, "Agent core": local state). |
+| `sync.rs` | One sync round (docs/contracts/v1.md §5–7), the Rust twin of the Android `SyncEngine`: verify every envelope against the trust store, refuse downgrades and replays, keep only policies an accepted group manifest references by hash, merge, … |
+| `sys.rs` | The operating system as plugins see it: files, commands and (on Windows) the registry. |
+| `update.rs` | Signed self-update with rollback (README phase 5; docs/contracts/v1.md §14). |
+| `usersync.rs` | Settings sync relay (docs/design/user-settings-sync.md, "Where the code runs"; contract docs/contracts/v1.md §36.5): the person's own `mydm-sync` encrypts, decrypts and merges; the agent only passes its calls on to `/device/v1/user-sync/*` … |
+| `winsvc.rs` | Windows services through the Service Control Manager (contract §26; PLAN.md, Windows service hardening). |
+| `winver.rs` | Which Windows release the agent runs on, so settings an older Windows can't carry out are reported `unsupported` instead of failing (PLAN.md "Windows 7, 8 and 8.1 agent"). |
+<!-- modules:end -->

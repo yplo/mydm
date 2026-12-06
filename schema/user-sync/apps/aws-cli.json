@@ -1,0 +1,87 @@
+{
+  "format": "user_sync_app@1",
+  "id": "aws-cli",
+  "name": "AWS CLI profiles",
+  "version": 1,
+  "description": "Profiles and SSO sessions from ~/.aws/config: regions, output, SSO start addresses, roles and MFA devices. Keys sync only with the separate opt-in AWS CLI keys definition; credential_process (it runs a program) and certificate settings never do.",
+  "platforms": [
+    "windows",
+    "linux"
+  ],
+  "detect": {
+    "processes": [],
+    "installed_if": [
+      "${HOME}/.aws"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "ini",
+      "platform": "windows",
+      "location": "${HOME}/.aws/config",
+      "allow": [
+        "*/region",
+        "*/output",
+        "*/sso_session",
+        "*/sso_account_id",
+        "*/sso_role_name",
+        "*/sso_start_url",
+        "*/sso_region",
+        "*/sso_registration_scopes",
+        "*/role_arn",
+        "*/source_profile",
+        "*/role_session_name",
+        "*/mfa_serial",
+        "*/duration_seconds",
+        "*/cli_pager",
+        "*/cli_auto_prompt",
+        "*/retry_mode",
+        "*/max_attempts"
+      ],
+      "merge": "per_key",
+      "deny": [
+        "*/credential_process",
+        "*/aws_access_key_id",
+        "*/aws_secret_access_key",
+        "*/aws_session_token",
+        "*/web_identity_token_file",
+        "*/ca_bundle"
+      ],
+      "max_file_bytes": 262144
+    },
+    {
+      "kind": "ini",
+      "platform": "linux",
+      "location": "${HOME}/.aws/config",
+      "allow": [
+        "*/region",
+        "*/output",
+        "*/sso_session",
+        "*/sso_account_id",
+        "*/sso_role_name",
+        "*/sso_start_url",
+        "*/sso_region",
+        "*/sso_registration_scopes",
+        "*/role_arn",
+        "*/source_profile",
+        "*/role_session_name",
+        "*/mfa_serial",
+        "*/duration_seconds",
+        "*/cli_pager",
+        "*/cli_auto_prompt",
+        "*/retry_mode",
+        "*/max_attempts"
+      ],
+      "merge": "per_key",
+      "deny": [
+        "*/credential_process",
+        "*/aws_access_key_id",
+        "*/aws_secret_access_key",
+        "*/aws_session_token",
+        "*/web_identity_token_file",
+        "*/ca_bundle"
+      ],
+      "max_file_bytes": 262144
+    }
+  ]
+}

@@ -1,0 +1,535 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! HTTPS sync, command acknowledgements, compliance reports and key
+//! manifests (docs/contracts/v1.md §7; PLAN.md "HTTPS fallback polling").
+//!
+//! Everything served here was signed when it was published; this service
+//! only hands out stored envelopes. Commands are repeated on every sync until
+//! the device acknowledges a final result, so nothing is lost and the agent's
+//! de-duplication by command ID keeps anything from running twice.
+
+use crate::{AppState, AuthedDevice, DEFAULT_POLL_SECS};
+use axum::{
+    extract::{Query, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
+use chrono::Utc;
+use mdm_core::{
+    api::{
+        AckRequest, AckResponse, ComplianceReport, KeyManifestsResponse, ReportResponse, SyncQuery,
+        SyncResponse,
+    },
+    envelope::{parse_payload, Envelope, KeyManifest, RootKey},
+    policy::{CommandStatus, SettingState},
+};
+use mdm_db::{audit, commands, devices, keys, policies};
+use mdm_http::{ApiError, ApiResult};
+use serde_json::json;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+fn envelope(v: serde_json::Value) -> ApiResult<Envelope> {
+    serde_json::from_value(v).map_err(|e| ApiError::Internal(e.into()))
+}
+
+/// Trust roots and the latest key manifest for a tenant, handed out at
+/// enrollment. The roots are those the latest manifest names (which the
+/// agent then verifies the manifest against).
+pub async fn trust_bundle(
+    pool: &PgPool,
+    tenant_id: Uuid,
+) -> ApiResult<(Vec<RootKey>, Option<Envelope>)> {
+    let Some(m) = keys::latest_manifest(pool, tenant_id).await? else {
+        return Ok((vec![], None));
+    };
+    // A stored manifest that doesn't parse is a server fault; enrollment still
+    // succeeds, and the agent (holding no manifest) accepts no signed payload
+    // until a valid manifest arrives through sync.
+    let parsed = envelope(m.body).ok().and_then(|env| {
+        let manifest: KeyManifest = parse_payload(&env.payload_bytes().ok()?).ok()?;
+        Some((env, manifest))
+    });
+    let Some((env, manifest)) = parsed else {
+        tracing::error!(%tenant_id, version = m.version, "latest key manifest is not a valid envelope");
+        return Ok((vec![], None));
+    };
+    // The signer of this manifest must be among the roots we hand out.
+    let mut roots = manifest.trust_roots.clone();
+    if !roots.iter().any(|r| r.kid == env.kid) {
+        if let Some(k) = keys::get(pool, tenant_id, &env.kid).await? {
+            roots.push(RootKey {
+                kid: k.kid,
+                alg: k.algorithm,
+                public_key: k.public_key,
+                status: mdm_core::keys::KeyStatus::Retiring,
+            });
+        }
+    }
+    Ok((roots, Some(env)))
+}
+
+pub async fn sync(
+    State(st): State<AppState>,
+    AuthedDevice(dev): AuthedDevice,
+    Query(q): Query<SyncQuery>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let held = q.km.unwrap_or(0).max(0);
+    let key_manifests = keys::manifests_after(&st.pool, dev.tenant_id, held)
+        .await?
+        .into_iter()
+        .take(50)
+        .map(|m| envelope(m.body))
+        .collect::<ApiResult<Vec<_>>>()?;
+
+    let mut group_manifests = Vec::new();
+    let mut policy_envs = Vec::new();
+    let device = devices::get(&st.pool, dev.tenant_id, dev.id)
+        .await?
+        .ok_or(ApiError::Unauthorized)?;
+    if let Some(group_id) = device.device_group_id {
+        if let Some(gm) = policies::latest_group_manifest(&st.pool, dev.tenant_id, group_id).await?
+        {
+            group_manifests.push(envelope(gm.envelope)?);
+            for p in policies::assigned_envelopes(&st.pool, dev.tenant_id, group_id).await? {
+                policy_envs.push(envelope(p)?);
+            }
+        }
+    }
+
+    let mut conn = st.pool.acquire().await?;
+    let pending = commands::pending(&mut conn, dev.id, 100).await?;
+    let command_envs = pending
+        .into_iter()
+        .map(|c| envelope(c.envelope))
+        .collect::<ApiResult<Vec<_>>>()?;
+    devices::touch(&mut conn, dev.id).await?;
+    // Signatures added after these envelopes were stored (dual signing, contract §29).
+    let mut command_envs = command_envs;
+    for envs in [&mut group_manifests, &mut policy_envs, &mut command_envs] {
+        mdm_db::envelope_signatures::attach(&st.pool, dev.tenant_id, envs).await?;
+    }
+
+    // ETag over everything but the clock, so an unchanged state answers 304.
+    let poll = crate::poll_secs(&st, dev.tenant_id).await?;
+    let mut etag_src = json!([key_manifests, group_manifests, policy_envs, command_envs]);
+    if poll != DEFAULT_POLL_SECS {
+        // A changed check-in interval must reach devices that hold everything else.
+        etag_src.as_array_mut().expect("array").push(json!(poll));
+    }
+    let etag = format!(
+        "\"{}\"",
+        &mdm_core::secrets::sha256_hex(
+            &mdm_core::canonical::canonicalize(&etag_src)
+                .map_err(|e| ApiError::Internal(e.into()))?
+        )[..32]
+    );
+    let etag_value = HeaderValue::from_str(&etag).map_err(|e| ApiError::Internal(e.into()))?;
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|t| t.trim() == etag))
+    {
+        return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, etag_value)]).into_response());
+    }
+    let body = SyncResponse {
+        server_time: Utc::now(),
+        key_manifests,
+        group_manifests,
+        policies: policy_envs,
+        commands: command_envs,
+        cursor: etag.trim_matches('"').to_string(),
+        poll_interval_secs: poll,
+    };
+    Ok(([(header::ETAG, etag_value)], Json(body)).into_response())
+}
+
+pub async fn acks(
+    State(st): State<AppState>,
+    AuthedDevice(dev): AuthedDevice,
+    Json(req): Json<AckRequest>,
+) -> ApiResult<Json<AckResponse>> {
+    if req.results.len() > 500 {
+        return Err(ApiError::BadRequest(
+            "at most 500 results per request".into(),
+        ));
+    }
+    let mut tx = st.pool.begin().await?;
+    let mut accepted = 0;
+    for r in &req.results {
+        if r.detail.as_ref().is_some_and(|d| d.len() > 2000) {
+            return Err(ApiError::BadRequest(
+                "`detail` is at most 2000 characters".into(),
+            ));
+        }
+        if r.status == CommandStatus::Pending || r.status == CommandStatus::Unknown {
+            // Not final: keep it in the outbox, nothing to record yet.
+            continue;
+        }
+        let at = r.at.unwrap_or_else(Utc::now);
+        if commands::record_result(
+            &mut tx,
+            dev.id,
+            r.command_id,
+            r.status.as_str(),
+            r.detail.as_deref(),
+            at,
+        )
+        .await?
+        {
+            accepted += 1;
+            audit::append(
+                &mut tx,
+                dev.tenant_id,
+                &format!("device:{}", dev.id),
+                "device.command_result",
+                &format!("command:{}", r.command_id),
+                json!({"status": r.status, "detail": r.detail}),
+            )
+            .await?;
+            retire_if_final(&mut tx, &dev, r.command_id, r.status).await?;
+            crate::admin_access::on_ack(&mut tx, &dev, r.command_id, r.status, r.detail.as_deref())
+                .await?;
+            crate::scripts::on_ack(&mut tx, r.command_id, r.status, r.detail.as_deref()).await?;
+        }
+    }
+    devices::touch(&mut tx, dev.id).await?;
+    tx.commit().await?;
+    Ok(Json(AckResponse { accepted }))
+}
+
+pub async fn reports(
+    State(st): State<AppState>,
+    AuthedDevice(dev): AuthedDevice,
+    Json(r): Json<ComplianceReport>,
+) -> ApiResult<Json<ReportResponse>> {
+    if r.settings.len() > 1000 || r.events.len() > 1000 {
+        return Err(ApiError::BadRequest(
+            "at most 1000 settings and 1000 events per report".into(),
+        ));
+    }
+    if r.merged_policy_sha256
+        .as_ref()
+        .is_some_and(|h| h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(ApiError::BadRequest(
+            "`merged_policy_sha256` must be 64 hex characters".into(),
+        ));
+    }
+    let compliance = if r.settings.iter().any(|s| s.state == SettingState::Failed) {
+        "non_compliant"
+    } else if r.settings.iter().any(|s| s.state == SettingState::Pending) {
+        "pending"
+    } else {
+        "compliant"
+    };
+    let settings = serde_json::to_value(&r.settings).map_err(|e| ApiError::Internal(e.into()))?;
+    let events = serde_json::to_value(&r.events).map_err(|e| ApiError::Internal(e.into()))?;
+    if settings.to_string().len() + events.to_string().len() > 1024 * 1024 {
+        return Err(ApiError::BadRequest("report is larger than 1 MiB".into()));
+    }
+    let mut tx = st.pool.begin().await?;
+    let id = commands::insert_report(
+        &mut tx,
+        dev.tenant_id,
+        dev.id,
+        r.observed_at.unwrap_or_else(Utc::now),
+        r.merged_policy_sha256.as_deref(),
+        &settings,
+        &events,
+        compliance,
+    )
+    .await?;
+    // Security-relevant device events (offline unlock, tamper) go into the audit log too.
+    for e in r.events.iter().filter(|e| {
+        e.event_type.starts_with("offline_unlock") || e.event_type.starts_with("security.")
+    }) {
+        audit::append(
+            &mut tx,
+            dev.tenant_id,
+            &format!("device:{}", dev.id),
+            &format!(
+                "device.event.{}",
+                e.event_type.chars().take(64).collect::<String>()
+            ),
+            &format!("device:{}", dev.id),
+            json!({"at": e.at, "data": e.data}),
+        )
+        .await?;
+    }
+    // An offline unenroll (contract §27.2), done with a code or a break-glass code: the device
+    // has removed its management and sends this as its last word, so it is retired like an
+    // acknowledged unenroll command.
+    if let Some(e) = r
+        .events
+        .iter()
+        .find(|e| e.event_type == "offline_unlock.unenroll")
+    {
+        crate::retire(
+            &mut tx,
+            dev.tenant_id,
+            dev.id,
+            &format!("device:{}", dev.id),
+            json!({"reason": "offline_unenroll", "at": e.at, "data": e.data}),
+        )
+        .await?;
+    }
+    if compliance == "compliant" {
+        // A network install is finished at the first clean report (PLAN.md, Network boot installs).
+        mdm_db::boot::device_compliant(&mut tx, dev.id).await?;
+    }
+    devices::touch(&mut tx, dev.id).await?;
+    tx.commit().await?;
+    // TODO(phase 1, plan verification): compare with the cached expected
+    // merged hash per group set once the server computes it.
+    Ok(Json(ReportResponse {
+        report_id: id,
+        policy_in_sync: None,
+    }))
+}
+
+#[derive(serde::Deserialize)]
+pub struct AfterQuery {
+    #[serde(default)]
+    after: Option<i64>,
+}
+
+pub async fn key_manifests(
+    State(st): State<AppState>,
+    AuthedDevice(dev): AuthedDevice,
+    Query(q): Query<AfterQuery>,
+) -> ApiResult<Json<KeyManifestsResponse>> {
+    let key_manifests = keys::manifests_after(&st.pool, dev.tenant_id, q.after.unwrap_or(0).max(0))
+        .await?
+        .into_iter()
+        .map(|m| envelope(m.body))
+        .collect::<ApiResult<Vec<_>>>()?;
+    Ok(Json(KeyManifestsResponse { key_manifests }))
+}
+
+/// `POST /device/v1/offline-secret/rotate`: a fresh offline-unlock secret after a code was used
+/// or on the yearly schedule (PLAN.md key inventory). The previous one is kept in case the console
+/// computed a code with it.
+pub async fn rotate_offline_secret(
+    State(st): State<AppState>,
+    AuthedDevice(dev): AuthedDevice,
+) -> ApiResult<Json<serde_json::Value>> {
+    let kek = st
+        .kek
+        .as_ref()
+        .ok_or_else(|| ApiError::Unavailable("offline unlock is not configured".into()))?;
+    let mut secret = [0u8; 32];
+    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut secret);
+    let sealed = kek.seal(&format!("offline_secret:{}", dev.id), &secret);
+    let mut tx = st.pool.begin().await?;
+    devices::set_offline_secret(&mut tx, dev.id, &sealed).await?;
+    audit::append(
+        &mut tx,
+        dev.tenant_id,
+        &format!("device:{}", dev.id),
+        "device.offline_secret_rotate",
+        &format!("device:{}", dev.id),
+        json!({"kek_kid": kek.current_kid()}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(
+        json!({"offline_secret": mdm_core::envelope::b64(&secret)}),
+    ))
+}
+
+/// A completed unenroll or wipe retires the device (PLAN.md, Unenrollment): it drops out of the
+/// device list and can't sign in again; a new enrollment makes a new record.
+pub async fn retire_if_final(
+    conn: &mut sqlx::PgConnection,
+    dev: &mdm_db::devices::DeviceIdentity,
+    command_id: uuid::Uuid,
+    status: mdm_core::policy::CommandStatus,
+) -> ApiResult<()> {
+    if status != CommandStatus::Done {
+        return Ok(());
+    }
+    let t = commands::command_type(conn, dev.id, command_id).await?;
+    if matches!(t.as_deref(), Some("unenroll" | "wipe")) {
+        crate::retire(
+            conn,
+            dev.tenant_id,
+            dev.id,
+            &format!("device:{}", dev.id),
+            json!({"reason": t, "command": command_id}),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// The device's OS as release requirements name it: `("windows", build)` or the os-release
+/// `(ID, VERSION_ID)`, from its inventory (contract §14).
+fn device_os(rows: &[mdm_db::inventory::SectionRow]) -> Option<(String, String)> {
+    let os = &rows.iter().find(|r| r.section == "os")?.data;
+    let id = os["distribution"].as_str()?.to_ascii_lowercase();
+    let version = if id == "windows" {
+        os["kernel"].as_str()?
+    } else {
+        os["os_version"].as_str()?
+    };
+    Some((id, version.to_string()))
+}
+
+/// The rollout rule for a device: the `agent_updates.*` settings, its group's override and the
+/// versions sent to it with Update now (PLAN.md, "Agent and server updates from the console").
+pub async fn rollout_rule(
+    st: &AppState,
+    tenant_id: Uuid,
+    device_id: Uuid,
+    group_id: Option<Uuid>,
+) -> ApiResult<mdm_core::updates::Rollout> {
+    let v = st.settings.get(&st.pool, tenant_id).await?;
+    let d = mdm_db::agent_updates::Defaults {
+        mode: mdm_core::updates::RolloutMode::parse(&v.str("agent_updates.mode")),
+        delay_hours: v.int("agent_updates.delay_hours"),
+        spread_days: v.int("agent_updates.spread_days"),
+    };
+    Ok(
+        mdm_db::agent_updates::rule_for_device(&st.pool, tenant_id, device_id, group_id, &d)
+            .await?,
+    )
+}
+
+/// `GET /device/v1/agent-release` (contract §14): `envelopes` lists the tenant's unexpired signed
+/// desktop agent releases newest first; `envelope` is the newest one with a package for the
+/// device's platform that supports its OS (from its inventory), so an agent that only reads
+/// `envelope` never gets a release that dropped its OS. `204` when there is none. Agents verify
+/// with a release key from their key manifest and check the OS requirements again themselves.
+pub async fn agent_release(
+    State(st): State<AppState>,
+    AuthedDevice(dev): AuthedDevice,
+) -> ApiResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    let offer = offered_releases(&st, &dev).await?;
+    let Some(best) = offer.best() else {
+        // No release, or releases exist but none supports this OS: the device stays on its
+        // version.
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    Ok(Json(serde_json::json!({
+        "envelope": best.envelope,
+        "envelopes": offer.offered.iter().map(|r| r.envelope.clone()).collect::<Vec<_>>(),
+    }))
+    .into_response())
+}
+
+/// The agent releases rolled out to a device (newest first), which of them fit its OS, and the
+/// versions halted: what `GET /device/v1/agent-release` serves and the install plan check of
+/// kind `agent` (docs/contracts/v1.md §38) accepts.
+pub struct ReleaseOffer {
+    pub offered: Vec<mdm_db::releases::SignedRelease>,
+    pub fits: Vec<bool>,
+    pub halted: std::collections::HashSet<String>,
+}
+
+impl ReleaseOffer {
+    pub fn best(&self) -> Option<&mdm_db::releases::SignedRelease> {
+        self.offered
+            .iter()
+            .zip(&self.fits)
+            .find(|(_, f)| **f)
+            .map(|(r, _)| r)
+    }
+}
+
+/// See [`ReleaseOffer`].
+pub async fn offered_releases(
+    st: &AppState,
+    dev: &devices::DeviceIdentity,
+) -> ApiResult<ReleaseOffer> {
+    let all = mdm_db::releases::unexpired(&st.pool, dev.tenant_id, 20).await?;
+    if all.is_empty() {
+        return Ok(ReleaseOffer {
+            offered: vec![],
+            fits: vec![],
+            halted: Default::default(),
+        });
+    }
+    let device = devices::get(&st.pool, dev.tenant_id, dev.id)
+        .await?
+        .ok_or(ApiError::Unauthorized)?;
+    let os = device_os(&mdm_db::inventory::current(&st.pool, dev.id).await?);
+    let fits = |r: &mdm_db::releases::SignedRelease| -> bool {
+        let Some((id, version)) = &os else {
+            return true;
+        };
+        let Ok(env) = serde_json::from_value::<mdm_core::envelope::Envelope>(r.envelope.clone())
+        else {
+            return false;
+        };
+        let Ok(rel) = env
+            .payload_bytes()
+            .and_then(|b| mdm_core::envelope::parse_payload::<mdm_core::release::AgentRelease>(&b))
+        else {
+            return false;
+        };
+        rel.packages.iter().any(|p| {
+            mdm_core::updates::flavour_platform(&p.flavour) == device.platform
+                && p.supports(id, version)
+        })
+    };
+    // Rollout (PLAN.md, "Agent and server updates from the console"): only releases rolled out
+    // to this device are listed. Withholding one only delays it; agents never go down.
+    let rule = rollout_rule(st, dev.tenant_id, dev.id, device.device_group_id).await?;
+    let halted: std::collections::HashSet<String> =
+        mdm_db::agent_updates::halted(&st.pool, dev.tenant_id)
+            .await?
+            .into_iter()
+            .map(|(v, _)| v)
+            .collect();
+    let now = chrono::Utc::now();
+    // Releases the rollout engine tracks follow their phase (trial group, A/B test, gradual
+    // stages); a release it hasn't seen yet follows the plain delay and spread.
+    let v = st.settings.get(&st.pool, dev.tenant_id).await?;
+    let (strategy, trial_group) =
+        mdm_db::agent_updates::strategy(&st.pool, dev.tenant_id, &v).await?;
+    let phases: std::collections::HashMap<String, mdm_core::updates::PhaseState> =
+        mdm_db::agent_updates::rollouts(&st.pool, dev.tenant_id)
+            .await?
+            .into_iter()
+            .map(|r| {
+                (
+                    r.version,
+                    mdm_core::updates::PhaseState {
+                        phase: mdm_core::updates::Phase::parse(&r.phase),
+                        since: r.phase_started_at,
+                        strategy: strategy.clone(),
+                    },
+                )
+            })
+            .collect();
+    let slot = mdm_core::updates::Slot {
+        in_trial: trial_group.is_some() && device.device_group_id == trial_group,
+        bucket: mdm_core::updates::bucket(dev.id),
+        extra_delay_hours: rule.delay_hours - v.int("agent_updates.delay_hours"),
+    };
+    let all: Vec<_> = all
+        .into_iter()
+        .filter(|r| {
+            let halted = halted.contains(&r.version);
+            match phases.get(&r.version) {
+                Some(p) => {
+                    mdm_core::updates::offered_with_phase(&r.version, halted, &rule, p, &slot, now)
+                }
+                None => {
+                    mdm_core::updates::offered(&r.version, r.created_at, halted, &rule, dev.id, now)
+                }
+            }
+        })
+        .collect();
+    let fits: Vec<bool> = all.iter().map(fits).collect();
+    Ok(ReleaseOffer {
+        offered: all,
+        fits,
+        halted,
+    })
+}

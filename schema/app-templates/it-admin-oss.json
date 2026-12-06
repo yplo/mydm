@@ -1,0 +1,136 @@
+{
+  "app_template_format": 1,
+  "id": "it-admin-oss",
+  "name": "IT and administration (open source)",
+  "category": "it_admin",
+  "licensing": "open_source",
+  "description": "Remote access, file transfer, network analysis, passwords and archives for IT staff.",
+  "apps": [
+    {
+      "key": "putty",
+      "name": "PuTTY",
+      "homepage": "https://www.chiark.greenend.org.uk/~sgtatham/putty/",
+      "licence": "MIT",
+      "licence_kind": "open_source",
+      "group": "Remote access",
+      "windows": {
+        "winget": "PuTTY.PuTTY"
+      },
+      "linux": {
+        "apt": [
+          "putty"
+        ],
+        "dnf": [
+          "putty"
+        ]
+      }
+    },
+    {
+      "key": "winscp",
+      "name": "WinSCP (Linux: FileZilla)",
+      "homepage": "https://winscp.net/",
+      "homepage_linux": "https://filezilla-project.org/",
+      "licence": "GPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Remote access",
+      "windows": {
+        "winget": "WinSCP.WinSCP"
+      },
+      "linux": {
+        "apt": [
+          "filezilla"
+        ],
+        "dnf": [
+          "filezilla"
+        ]
+      },
+      "note": "WinSCP is Windows only; FileZilla transfers files on Linux."
+    },
+    {
+      "key": "remmina",
+      "name": "Remmina",
+      "homepage": "https://remmina.org/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Remote access",
+      "linux": {
+        "apt": [
+          "remmina"
+        ],
+        "dnf": [
+          "remmina"
+        ]
+      },
+      "note": "Linux only: remote desktop (RDP, VNC, SSH)."
+    },
+    {
+      "key": "wireshark",
+      "name": "Wireshark",
+      "homepage": "https://www.wireshark.org/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Containers and network",
+      "windows": {
+        "winget": "WiresharkFoundation.Wireshark"
+      },
+      "linux": {
+        "apt": [
+          "wireshark"
+        ],
+        "dnf": [
+          "wireshark"
+        ]
+      }
+    },
+    {
+      "key": "keepassxc",
+      "name": "KeePassXC",
+      "homepage": "https://keepassxc.org/",
+      "licence": "GPL-3.0-only",
+      "licence_kind": "open_source",
+      "group": "Utilities",
+      "windows": {
+        "winget": "KeePassXCTeam.KeePassXC"
+      },
+      "linux": {
+        "apt": [
+          "keepassxc"
+        ],
+        "dnf": [
+          "keepassxc"
+        ]
+      }
+    },
+    {
+      "key": "7zip",
+      "name": "7-Zip",
+      "homepage": "https://www.7-zip.org/",
+      "licence": "LGPL-2.1-or-later",
+      "licence_kind": "open_source",
+      "group": "Utilities",
+      "windows": {
+        "winget": "7zip.7zip"
+      },
+      "linux": {
+        "apt": [
+          "7zip"
+        ],
+        "dnf": [
+          "7zip"
+        ]
+      }
+    },
+    {
+      "key": "powertoys",
+      "name": "PowerToys",
+      "homepage": "https://learn.microsoft.com/windows/powertoys/",
+      "licence": "MIT",
+      "licence_kind": "open_source",
+      "group": "Utilities",
+      "windows": {
+        "winget": "Microsoft.PowerToys"
+      },
+      "note": "Windows only."
+    }
+  ]
+}

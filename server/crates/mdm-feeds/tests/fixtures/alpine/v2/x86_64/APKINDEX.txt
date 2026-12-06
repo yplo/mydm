@@ -1,0 +1,24 @@
+C:Q1FOqYWXNF/g4ZO5K1Kgn9VEuaDL8=
+P:hello
+V:1.0-r0
+A:noarch
+S:1179
+I:4096
+T:MyDM test package hello
+U:https://example.invalid/hello
+L:MIT
+o:hello
+t:1764633600
+
+C:Q1XEyz+gTiJZzxXcMI1VJY1n/OF0Y=
+P:hi
+V:2.0-r1
+A:x86_64
+S:1173
+I:4096
+T:MyDM test package hi
+U:https://example.invalid/hi
+L:MIT
+o:hi
+t:1764633600
+

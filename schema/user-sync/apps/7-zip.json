@@ -1,0 +1,48 @@
+{
+  "format": "user_sync_app@1",
+  "id": "7-zip",
+  "name": "7-Zip",
+  "version": 1,
+  "description": "File Manager and context menu options, and the compression and extraction options. Not folder, archive or copy histories, panel paths, or the editor, viewer and diff programs.",
+  "platforms": [
+    "windows"
+  ],
+  "detect": {
+    "processes": [
+      "7zFM",
+      "7zG"
+    ],
+    "installed_if": [
+      "HKCU\\Software\\7-Zip"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "registry",
+      "platform": "windows",
+      "location": "HKCU\\Software\\7-Zip",
+      "allow": [
+        "Options/*",
+        "FM/*",
+        "Compression/*",
+        "Extraction/*"
+      ],
+      "merge": "per_key",
+      "apply_when_closed": true,
+      "deny": [
+        "Options/WorkDir*",
+        "FM/FolderHistory",
+        "FM/CopyHistory",
+        "FM/PanelPath*",
+        "FM/Position",
+        "FM/Panels",
+        "FM/FolderShortcuts",
+        "FM/Editor",
+        "FM/Diff",
+        "FM/Viewer",
+        "Compression/ArcHistory",
+        "Extraction/PathHistory"
+      ]
+    }
+  ]
+}

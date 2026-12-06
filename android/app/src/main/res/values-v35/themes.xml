@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 15 draws apps edge to edge by default; the agent's screens keep content clear
+         of the system bars instead (taps on the top rows otherwise landed on the status bar). -->
+    <style name="AgentTheme" parent="Base.AgentTheme">
+        <item name="android:windowLightNavigationBar">@bool/light_bars</item>
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+    </style>
+</resources>

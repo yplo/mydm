@@ -1,0 +1,9 @@
+{
+  "Your organization asks for a second factor when you sign in to this device. Add an authenticator app before {date}.": "Your organisation asks for a second factor when you sign in to this device. Add an authenticator app before {date}.",
+  "Your organization asks for a second factor when you sign in to this device. Add an authenticator app now: until you do, you can't sign in.": "Your organisation asks for a second factor when you sign in to this device. Add an authenticator app now: until you do, you can't sign in.",
+  "Your organization asks for a second factor when you sign in to this device. Add an authenticator app soon.": "Your organisation asks for a second factor when you sign in to this device. Add an authenticator app soon.",
+  "Your organization lets you add an authenticator app. You would then type a code from it when you sign in to this device.": "Your organisation lets you add an authenticator app. You would then type a code from it when you sign in to this device.",
+  "Your organization wants a PIN on the security key, and it has none. Set one with the key maker's tool, then try again.": "Your organisation wants a PIN on the security key, and it has none. Set one with the key maker's tool, then try again.",
+  "Your organization wants a security key with a PIN, and this key can't check one.": "Your organisation wants a security key with a PIN, and this key can't check one.",
+  "Your organization will soon ask for a second factor at sign-in. Add one now: MyDM in the notification area, Sign-in security.": "Your organisation will soon ask for a second factor at sign-in. Add one now: MyDM in the notification area, Sign-in security."
+}

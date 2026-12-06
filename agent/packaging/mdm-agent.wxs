@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MSI for the Windows agent, built on Linux with msitools' wixl (build-msi.sh): the server side
+     never needs Windows (AGENTS.md). Installs C:\Program Files\MyDM\mydm-agent.exe and the MyDMAgent
+     service (LocalSystem, automatic). Enrollment is a separate step (mydm-agent enroll), run by
+     /mdm/install.ps1 after msiexec.
+     Up to 2 Dec 2026 the files were mdm-agent.exe, mdm-tray.exe and mdm-credprov.dll. The
+     UpgradeCode never changes, so this MSI replaces those (the old product is removed first); the
+     components got new GUIDs with their new file names. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="MyDM Agent" Language="1033" Version="$(var.Version)" Manufacturer="MyDM"
+           UpgradeCode="7D0B6F0E-3B0A-4F7E-9C51-2D4A8F1E6A10">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             Description="MyDM device management agent" />
+    <MajorUpgrade DowngradeErrorMessage="A newer MyDM Agent is already installed." />
+    <Media Id="1" Cabinet="agent.cab" EmbedCab="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramMenuFolder" />
+      <Directory Id="$(var.ProgramFilesDir)">
+        <Directory Id="INSTALLDIR" Name="MyDM">
+          <Component Id="Agent" Guid="A41F7C3D-5B2E-4E81-9D06-6C3B8E1F2A47" Win64="$(var.Win64)">
+            <File Id="AgentExe" Name="mydm-agent.exe" Source="$(var.Exe)" KeyPath="yes" />
+            <ServiceInstall Id="AgentService" Name="MyDMAgent" DisplayName="MyDM Agent"
+                            Description="Applies MyDM device policies and runs signed commands."
+                            Type="ownProcess" Start="auto" ErrorControl="normal" Arguments="service" />
+            <ServiceControl Id="AgentServiceControl" Name="MyDMAgent" Start="install" Stop="both"
+                            Remove="uninstall" Wait="yes" />
+          </Component>
+          <!-- Licence texts and NOTICE: NOTICE's GPL-3.0 section 7(b) terms ask for it in every copy
+               in object code form. Its own component, so the Agent component stays as it was. -->
+          <Component Id="Legal" Guid="43B6C1DC-3297-4DE6-8858-E5E20996D291" Win64="$(var.Win64)">
+            <File Id="NoticeTxt" Name="NOTICE.txt" Source="NOTICE.txt" KeyPath="yes" />
+            <File Id="LicenseTxt" Name="LICENSE.txt" Source="LICENSE.txt" />
+            <File Id="LicenseGplTxt" Name="LICENSE.GPL-3.0.txt" Source="LICENSE.GPL-3.0.txt" />
+          </Component>
+          <!-- tray-begin: the tray runs as each signed-in user (no admin rights), started at sign-in.
+               build-msi.sh drops these lines when there is no tray exe. -->
+          <Component Id="Tray" Guid="C7E2905B-1D4F-4A3C-B8E6-3F9A0D5C7B12" Win64="$(var.Win64)">
+            <File Id="TrayExe" Name="mydm-tray.exe" Source="$(var.Tray)" KeyPath="yes">
+              <!-- "MyDM" in the Start menu: the device status dialog (also when the tray is hidden). -->
+              <Shortcut Id="TrayStartMenu" Directory="ProgramMenuFolder" Name="MyDM"
+                        Description="This device's management status, settings and app store"
+                        Arguments="--details" WorkingDirectory="INSTALLDIR" Advertise="no" />
+              <!-- "MyDM App Store": the WinUI 3 store where installed, else the web store. -->
+              <Shortcut Id="StoreStartMenu" Directory="ProgramMenuFolder" Name="MyDM App Store"
+                        Description="Install the apps your organization offers"
+                        Arguments="--store" WorkingDirectory="INSTALLDIR" Advertise="no" />
+            </File>
+            <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                           Name="MyDM Tray" Type="string" Value="&quot;[INSTALLDIR]mydm-tray.exe&quot;" />
+          </Component>
+          <!-- tray-end -->
+          <!-- sync-begin: mydm-sync, settings sync run as the person (the tray starts its watcher while
+               sync is on; git uses it as a credential helper). build-msi.sh drops these lines when there is
+               no mydm-sync exe. -->
+          <Component Id="Sync" Guid="5E0C8A47-7B21-4D96-A3F8-1C6E92B4D05A" Win64="$(var.Win64)">
+            <File Id="SyncExe" Name="mydm-sync.exe" Source="$(var.Sync)" KeyPath="yes" />
+          </Component>
+          <!-- sync-end -->
+          <!-- store-begin: the WinUI 3 App Store (its files come from store.wxs, made by wixl-heat). -->
+          <Directory Id="StoreDir" Name="store" />
+          <!-- store-end -->
+          <!-- credprov-begin: the Ask IT tile for the administrator prompt. Only the file: the agent
+               registers it while desktop.temporary_admin@1 uac_tile is on, and removes it with the
+               setting. build-msi.sh drops these lines when there is no credential provider DLL. -->
+          <Component Id="CredProv" Guid="2B8D6E14-9A7C-4F35-8E21-D4C6B0A9F73E" Win64="$(var.Win64)">
+            <File Id="CredProvDll" Name="mydm-credprov.dll" Source="$(var.CredProv)" KeyPath="yes" />
+          </Component>
+          <!-- credprov-end -->
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Level="1">
+      <ComponentRef Id="Agent" />
+      <ComponentRef Id="Legal" />
+      <!-- tray-begin -->
+      <ComponentRef Id="Tray" />
+      <!-- tray-end -->
+      <!-- sync-begin -->
+      <ComponentRef Id="Sync" />
+      <!-- sync-end -->
+      <!-- store-begin -->
+      <ComponentGroupRef Id="Store" />
+      <!-- store-end -->
+      <!-- credprov-begin -->
+      <ComponentRef Id="CredProv" />
+      <!-- credprov-end -->
+    </Feature>
+  </Product>
+</Wix>

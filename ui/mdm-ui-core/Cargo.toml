@@ -1,0 +1,25 @@
+[package]
+name = "mdm-ui-core"
+description = "Client core for the MyDM user apps: talks agent_local@1 to the agent service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+workspace = "../../server"
+
+[dependencies]
+mdm-core.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# The QR code of a new authenticator entry (Sign-in security…).
+qrcode.workspace = true
+uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+# The pipe server in the tests.
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }

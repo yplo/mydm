@@ -1,0 +1,36 @@
+{
+  "cases": [
+    {
+      "action": "exit_kiosk",
+      "challenge": "12345678",
+      "code": "57700684",
+      "device_id": "0193a5b0-0000-7000-8000-000000000001"
+    },
+    {
+      "action": "unenroll",
+      "challenge": "12345678",
+      "code": "78628045",
+      "device_id": "0193a5b0-0000-7000-8000-000000000001"
+    },
+    {
+      "action": "exit_kiosk",
+      "challenge": "00000001",
+      "code": "87273325",
+      "device_id": "0193a5b0-0000-7000-8000-000000000001"
+    },
+    {
+      "action": "reset_passcode",
+      "challenge": "99999999",
+      "code": "46111235",
+      "device_id": "0193a5b0-0000-7000-8000-000000000001"
+    },
+    {
+      "action": "exit_lost_mode",
+      "challenge": "31415926",
+      "code": "83086268",
+      "device_id": "0193a5b0-0000-7000-8000-000000000001"
+    }
+  ],
+  "description": "unlock@1 codes (docs/contracts/v1.md §10)",
+  "secret_b64url": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI"
+}

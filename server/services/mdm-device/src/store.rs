@@ -1,0 +1,210 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! Unapproved apps in the device's app store (PLAN.md, "App lifecycle and internal app store":
+//! full-screen store; `mdm_core::store`):
+//!
+//! - `GET /device/v1/store/catalog?q=&offset=&limit=`: feed packages for the device's platform
+//!   from the server's cached catalogues, with the device's latest request for each.
+//! - `POST /device/v1/store/requests`: a person on the device asks for one; it waits under App
+//!   store requests in the console. Audited.
+//!
+//! Both answer only when a policy assigned to the device's group sets `mdm.agent_ui@1`
+//! `store_show_unapproved` (the agent checks its merged policy too) and otherwise `403`. Blocked
+//! packages (the app blocklist) are never listed or requested. Older agents never call these.
+
+use crate::{AppState, AuthedDevice};
+use axum::extract::{Query, State};
+use axum::Json;
+use mdm_core::store::{
+    CatalogApp, CatalogPage, RequestState, RequestStatus, StoreRequest, MAX_REASON,
+};
+use mdm_db::store as db;
+use mdm_http::{ApiError, ApiResult};
+use serde::Deserialize;
+use serde_json::json;
+use uuid::Uuid;
+
+/// Open requests one device may hold at once.
+const MAX_PENDING: i64 = 20;
+
+#[derive(Deserialize)]
+pub struct CatalogQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    offset: u32,
+    #[serde(default)]
+    limit: Option<u32>,
+}
+
+fn state_of(s: &str) -> RequestState {
+    match s {
+        "pending" => RequestState::Pending,
+        "approved" => RequestState::Approved,
+        "denied" => RequestState::Denied,
+        _ => RequestState::Unknown,
+    }
+}
+
+async fn allowed(st: &AppState, tenant_id: Uuid, device_id: Uuid) -> ApiResult<String> {
+    if !db::unapproved_allowed(&st.pool, tenant_id, device_id).await? {
+        return Err(ApiError::Forbidden {
+            code: "not_allowed",
+            message: "unapproved apps aren't listed for this device",
+        });
+    }
+    let platform: String =
+        sqlx::query_scalar("SELECT platform FROM devices WHERE tenant_id = $1 AND id = $2")
+            .bind(tenant_id)
+            .bind(device_id)
+            .fetch_one(&st.pool)
+            .await?;
+    Ok(platform)
+}
+
+/// Feed kinds whose packages install on `platform`.
+fn kinds(platform: &str) -> Vec<&'static str> {
+    use mdm_feeds::FeedKind::*;
+    [NugetV2, NugetV3, WingetGithub, WingetRest, Apt, Rpm, Fdroid]
+        .into_iter()
+        .filter(|k| k.platform() == platform)
+        .map(|k| k.as_str())
+        .collect()
+}
+
+pub async fn catalog(
+    State(st): State<AppState>,
+    AuthedDevice(dev): AuthedDevice,
+    Query(q): Query<CatalogQuery>,
+) -> ApiResult<Json<CatalogPage>> {
+    let platform = allowed(&st, dev.tenant_id, dev.id).await?;
+    let query = mdm_core::store::clean_query(&q.q);
+    let limit = mdm_core::store::page_size(q.limit);
+    let (total, rows) = db::catalog(
+        &st.pool,
+        dev.tenant_id,
+        dev.id,
+        &kinds(&platform),
+        &query,
+        q.offset as i64,
+        limit as i64,
+    )
+    .await?;
+    let blocks = mdm_db::app_discovery::blocklist(&st.pool, dev.tenant_id).await?;
+    let items = rows
+        .into_iter()
+        .filter(|r| mdm_db::app_discovery::blocked_by(&blocks, r.feed_id, &r.package_id).is_none())
+        .map(|r| CatalogApp {
+            name: r
+                .name
+                .clone()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| r.package_id.clone()),
+            feed_id: r.feed_id,
+            package_id: r.package_id,
+            version: r.version,
+            publisher: r.publisher,
+            description: r.description.map(|d| d.chars().take(500).collect()),
+            source: Some(r.feed_name),
+            app_id: r.app_id,
+            request: match (r.request_id, r.request_state, r.requested_at) {
+                (Some(id), Some(s), Some(at)) => Some(RequestStatus {
+                    id,
+                    state: state_of(&s),
+                    requested_at: at,
+                    decided_at: r.decided_at,
+                    note: r.note,
+                }),
+                _ => None,
+            },
+        })
+        .collect();
+    Ok(Json(CatalogPage {
+        total: total.max(0) as u32,
+        offset: q.offset,
+        items,
+    }))
+}
+
+pub async fn request(
+    State(st): State<AppState>,
+    AuthedDevice(dev): AuthedDevice,
+    Json(b): Json<StoreRequest>,
+) -> ApiResult<Json<RequestStatus>> {
+    let platform = allowed(&st, dev.tenant_id, dev.id).await?;
+    let pkg = b.package_id.trim();
+    if pkg.is_empty() || pkg.len() > 200 {
+        return Err(ApiError::BadRequest(
+            "package_id is 1 to 200 characters".into(),
+        ));
+    }
+    let Some((package_id, name, kind)) =
+        db::package(&st.pool, dev.tenant_id, b.feed_id, pkg).await?
+    else {
+        return Err(ApiError::BadRequest(
+            "no such package in the catalogue".into(),
+        ));
+    };
+    if mdm_feeds::FeedKind::parse(&kind).platform() != platform {
+        return Err(ApiError::BadRequest(
+            "that package is for another platform".into(),
+        ));
+    }
+    let blocks = mdm_db::app_discovery::blocklist(&st.pool, dev.tenant_id).await?;
+    if mdm_db::app_discovery::blocked_by(&blocks, b.feed_id, &package_id).is_some() {
+        return Err(ApiError::Conflict("this app can't be requested".into()));
+    }
+    if db::pending_count(&st.pool, dev.tenant_id, dev.id).await? >= MAX_PENDING {
+        return Err(ApiError::Conflict(
+            "too many open requests from this device; wait for an answer".into(),
+        ));
+    }
+    let clean = |s: Option<&str>, max: usize| {
+        s.map(|t| {
+            t.chars()
+                .filter(|c| !c.is_control())
+                .take(max)
+                .collect::<String>()
+        })
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+    };
+    let reason = clean(b.reason.as_deref(), MAX_REASON);
+    let user = clean(b.user.as_deref(), 100);
+    let name: String = name.chars().take(200).collect();
+    let mut tx = st.pool.begin().await?;
+    let (r, new) = db::insert(
+        &mut tx,
+        dev.tenant_id,
+        &db::NewRequest {
+            device_id: dev.id,
+            feed_id: b.feed_id,
+            package_id: &package_id,
+            name: &name,
+            reason: reason.as_deref(),
+            user_name: user.as_deref(),
+        },
+    )
+    .await?;
+    if new {
+        mdm_db::audit::append(
+            &mut tx,
+            dev.tenant_id,
+            &format!("device:{}", dev.id),
+            "store.request",
+            &format!("store_request:{}", r.id),
+            json!({"feed_id": b.feed_id, "package_id": package_id, "name": name,
+                   "user": user, "reason": reason}),
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(Json(RequestStatus {
+        id: r.id,
+        state: state_of(&r.state),
+        requested_at: r.requested_at,
+        decided_at: r.decided_at,
+        note: r.note,
+    }))
+}

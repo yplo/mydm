@@ -1,0 +1,8 @@
+Origin: MyDM test
+Suite: stable
+Date: Sat, 30 Nov 2026 10:00:00 UTC
+Architectures: amd64
+Components: main
+SHA256:
+ 55f03545d163b75089750578b6ef38fc95b62297d5c05fc4590eba4f291883e6 447 main/binary-amd64/Packages
+ bacdcfa3ec73c8be02a4d66ec79e8b76daea395d067b270c903a5f61291e7ebf 231 main/binary-amd64/Packages.gz

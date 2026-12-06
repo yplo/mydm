@@ -1,0 +1,330 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! App store requests and the unapproved catalogue devices may search (PLAN.md, "App lifecycle
+//! and internal app store": full-screen store, unapproved apps; `mdm_core::store`).
+//!
+//! The catalogue is the feed packages staging already cached (`feed_packages`: apt, rpm and
+//! F-Droid indexes, the Chocolatey and winget catalogues) of the feeds for the device's platform;
+//! nothing here reaches a feed. Requests are one row each, decided once.
+
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use sqlx::{FromRow, PgConnection, PgPool};
+use uuid::Uuid;
+
+/// One catalogue row for a device: a package and, when there is one, the device's latest request.
+#[derive(Debug, Clone, FromRow)]
+pub struct CatalogRow {
+    pub feed_id: Uuid,
+    pub feed_name: String,
+    pub package_id: String,
+    pub name: Option<String>,
+    pub version: Option<String>,
+    pub publisher: Option<String>,
+    pub description: Option<String>,
+    pub app_id: Option<Uuid>,
+    pub request_id: Option<Uuid>,
+    pub request_state: Option<String>,
+    pub requested_at: Option<DateTime<Utc>>,
+    pub decided_at: Option<DateTime<Utc>>,
+    pub note: Option<String>,
+}
+
+fn like_escape(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+const MATCH_TEXT: &str =
+    "lower(p.package_id || ' ' || coalesce(p.name, '') || ' ' || coalesce(p.keywords, ''))";
+
+/// Packages of the enabled feeds of `kinds` matching `query` (every word in the id, name,
+/// keywords or description; a near miss of the whole query when it has 3 or more characters),
+/// best matches first, then by name. With the total, for paging.
+pub async fn catalog(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    device_id: Uuid,
+    kinds: &[&str],
+    query: &str,
+    skip: i64,
+    limit: i64,
+) -> sqlx::Result<(i64, Vec<CatalogRow>)> {
+    let words: Vec<String> = query
+        .split_whitespace()
+        .take(8)
+        .map(|w| format!("%{}%", like_escape(&w.to_lowercase())))
+        .collect();
+    let q = query.trim().to_lowercase();
+    let fuzzy = q.chars().count() >= 3;
+    let kinds: Vec<String> = kinds.iter().map(|k| k.to_string()).collect();
+    let words_match = format!(
+        "NOT EXISTS (SELECT 1 FROM unnest($3::text[]) w
+                      WHERE {MATCH_TEXT} NOT LIKE w AND lower(coalesce(p.description, '')) NOT LIKE w)"
+    );
+    let filter = format!(
+        "p.tenant_id = $1 AND f.enabled AND f.kind = ANY($6)
+         AND ({words_match} OR ($5 AND $4 <% {MATCH_TEXT}))"
+    );
+    let total: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM feed_packages p
+           JOIN app_feeds f ON f.tenant_id = p.tenant_id AND f.id = p.feed_id
+          WHERE {filter}"
+    ))
+    .bind(tenant_id)
+    .bind(device_id)
+    .bind(&words)
+    .bind(&q)
+    .bind(fuzzy)
+    .bind(&kinds)
+    .fetch_one(pool)
+    .await?;
+    let rows = sqlx::query_as(&format!(
+        "SELECT p.feed_id, f.name AS feed_name, p.package_id, p.name, p.version, p.publisher,
+                p.description, s.app_id, r.id AS request_id, r.state AS request_state,
+                r.requested_at, r.decided_at, r.note
+           FROM feed_packages p
+           JOIN app_feeds f ON f.tenant_id = p.tenant_id AND f.id = p.feed_id
+           LEFT JOIN app_sources s ON s.tenant_id = p.tenant_id AND s.feed_id = p.feed_id
+                                  AND lower(s.package_id) = lower(p.package_id)
+           LEFT JOIN LATERAL (
+             SELECT id, state, requested_at, decided_at, note FROM store_requests r
+              WHERE r.tenant_id = p.tenant_id AND r.device_id = $2 AND r.feed_id = p.feed_id
+                AND lower(r.package_id) = lower(p.package_id)
+              ORDER BY requested_at DESC LIMIT 1) r ON true
+          WHERE {filter}
+          ORDER BY CASE WHEN $4 = '' THEN 4
+                        WHEN lower(p.package_id) = $4 OR lower(p.name) = $4 THEN 0
+                        WHEN lower(p.package_id) LIKE $7 OR lower(p.name) LIKE $7 THEN 1
+                        WHEN {MATCH_TEXT} LIKE $8 THEN 2
+                        WHEN {words_match} THEN 3
+                        ELSE 4 END,
+                   CASE WHEN $4 = '' THEN 0 ELSE word_similarity($4, {MATCH_TEXT}) END DESC,
+                   lower(coalesce(p.name, p.package_id)), p.package_id
+          OFFSET $9 LIMIT $10"
+    ))
+    .bind(tenant_id)
+    .bind(device_id)
+    .bind(&words)
+    .bind(&q)
+    .bind(fuzzy)
+    .bind(&kinds)
+    .bind(format!("{}%", like_escape(&q)))
+    .bind(format!("%{}%", like_escape(&q)))
+    .bind(skip)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    Ok((total, rows))
+}
+
+/// A feed package as the catalogue holds it: (name, feed kind), or None when there is no such
+/// package on an enabled feed.
+pub async fn package(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    feed_id: Uuid,
+    package_id: &str,
+) -> sqlx::Result<Option<(String, String, String)>> {
+    sqlx::query_as(
+        "SELECT p.package_id, coalesce(p.name, p.package_id), f.kind FROM feed_packages p
+           JOIN app_feeds f ON f.tenant_id = p.tenant_id AND f.id = p.feed_id
+          WHERE p.tenant_id = $1 AND p.feed_id = $2 AND lower(p.package_id) = lower($3) AND f.enabled",
+    )
+    .bind(tenant_id)
+    .bind(feed_id)
+    .bind(package_id)
+    .fetch_optional(pool)
+    .await
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Request {
+    pub id: Uuid,
+    pub device_id: Uuid,
+    pub hostname: Option<String>,
+    pub feed_id: Uuid,
+    pub feed_name: Option<String>,
+    pub package_id: String,
+    pub name: String,
+    pub reason: Option<String>,
+    pub user_name: Option<String>,
+    pub state: String,
+    pub requested_at: DateTime<Utc>,
+    pub decided_at: Option<DateTime<Utc>>,
+    pub decided_by: Option<String>,
+    pub note: Option<String>,
+    pub app_id: Option<Uuid>,
+}
+
+const REQUEST_COLS: &str = "r.id, r.device_id, d.hostname, r.feed_id, f.name AS feed_name,
+    r.package_id, r.name, r.reason, r.user_name, r.state, r.requested_at, r.decided_at,
+    r.decided_by, r.note, r.app_id";
+
+pub struct NewRequest<'a> {
+    pub device_id: Uuid,
+    pub feed_id: Uuid,
+    pub package_id: &'a str,
+    pub name: &'a str,
+    pub reason: Option<&'a str>,
+    pub user_name: Option<&'a str>,
+}
+
+/// Record a request, or return the open one for the same device and package (`false`: not new).
+pub async fn insert(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    r: &NewRequest<'_>,
+) -> sqlx::Result<(Request, bool)> {
+    let id = Uuid::new_v4();
+    let inserted = sqlx::query(
+        "INSERT INTO store_requests (id, tenant_id, device_id, feed_id, package_id, name, reason, user_name)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (tenant_id, device_id, feed_id, lower(package_id)) WHERE state = 'pending' DO NOTHING",
+    )
+    .bind(id)
+    .bind(tenant_id)
+    .bind(r.device_id)
+    .bind(r.feed_id)
+    .bind(r.package_id)
+    .bind(r.name)
+    .bind(r.reason)
+    .bind(r.user_name)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected()
+        == 1;
+    let row = sqlx::query_as(&format!(
+        "SELECT {REQUEST_COLS} FROM store_requests r
+           LEFT JOIN devices d ON d.id = r.device_id
+           LEFT JOIN app_feeds f ON f.tenant_id = r.tenant_id AND f.id = r.feed_id
+          WHERE r.tenant_id = $1 AND r.device_id = $2 AND r.feed_id = $3
+            AND lower(r.package_id) = lower($4)
+          ORDER BY r.requested_at DESC LIMIT 1"
+    ))
+    .bind(tenant_id)
+    .bind(r.device_id)
+    .bind(r.feed_id)
+    .bind(r.package_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok((row, inserted))
+}
+
+/// Pending requests of a device (a cap against floods).
+pub async fn pending_count(pool: &PgPool, tenant_id: Uuid, device_id: Uuid) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM store_requests WHERE tenant_id = $1 AND device_id = $2 AND state = 'pending'",
+    )
+    .bind(tenant_id)
+    .bind(device_id)
+    .fetch_one(pool)
+    .await
+}
+
+/// Requests, newest first; `state` limits them to one state.
+pub async fn list(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    state: Option<&str>,
+    device_id: Option<Uuid>,
+    limit: i64,
+) -> sqlx::Result<Vec<Request>> {
+    sqlx::query_as(&format!(
+        "SELECT {REQUEST_COLS} FROM store_requests r
+           LEFT JOIN devices d ON d.id = r.device_id
+           LEFT JOIN app_feeds f ON f.tenant_id = r.tenant_id AND f.id = r.feed_id
+          WHERE r.tenant_id = $1 AND ($2::text IS NULL OR r.state = $2)
+            AND ($3::uuid IS NULL OR r.device_id = $3)
+          ORDER BY r.requested_at DESC LIMIT $4"
+    ))
+    .bind(tenant_id)
+    .bind(state)
+    .bind(device_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn get(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+) -> sqlx::Result<Option<Request>> {
+    sqlx::query_as(&format!(
+        "SELECT {REQUEST_COLS} FROM store_requests r
+           LEFT JOIN devices d ON d.id = r.device_id
+           LEFT JOIN app_feeds f ON f.tenant_id = r.tenant_id AND f.id = r.feed_id
+          WHERE r.tenant_id = $1 AND r.id = $2 FOR UPDATE OF r"
+    ))
+    .bind(tenant_id)
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Decide a pending request. Every other pending request for the same package (other devices)
+/// gets the same decision, so an admin decides each app once. Returns the ids decided.
+pub async fn decide(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    state: &str,
+    by: &str,
+    note: Option<&str>,
+    app_id: Option<Uuid>,
+) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "UPDATE store_requests r SET state = $3, decided_at = now(), decided_by = $4, note = $5, app_id = $6
+          FROM store_requests o
+         WHERE o.tenant_id = $1 AND o.id = $2
+           AND r.tenant_id = o.tenant_id AND r.feed_id = o.feed_id
+           AND lower(r.package_id) = lower(o.package_id) AND r.state = 'pending'
+         RETURNING r.id",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .bind(state)
+    .bind(by)
+    .bind(note)
+    .bind(app_id)
+    .fetch_all(conn)
+    .await
+}
+
+/// Whether an `mdm.agent_ui@1` setting in a policy assigned to the device's group lets the store
+/// list unapproved apps. The agent applies the merged policy itself; this is the server's own
+/// check that some admin turned it on for the device (the envelopes' payloads are the signed
+/// policy versions).
+pub async fn unapproved_allowed(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    device_id: Uuid,
+) -> sqlx::Result<bool> {
+    let envelopes: Vec<serde_json::Value> = sqlx::query_scalar(
+        "SELECT v.envelope FROM devices d
+           JOIN group_policy_assignments a ON a.tenant_id = d.tenant_id AND a.group_id = d.device_group_id
+           JOIN policy_versions v ON v.tenant_id = a.tenant_id AND v.policy_id = a.policy_id AND v.version = a.version
+          WHERE d.tenant_id = $1 AND d.id = $2",
+    )
+    .bind(tenant_id)
+    .bind(device_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(envelopes.iter().any(|e| {
+        serde_json::from_value::<mdm_core::envelope::Envelope>(e.clone())
+            .ok()
+            .and_then(|env| env.payload_bytes().ok())
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .is_some_and(|p| {
+                p["settings"].as_array().into_iter().flatten().any(|s| {
+                    s["type"]
+                        .as_str()
+                        .is_some_and(|t| t.starts_with("mdm.agent_ui@"))
+                        && s["value"]["store_show_unapproved"] == true
+                })
+            })
+    }))
+}

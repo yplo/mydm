@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+# One image for every role (PLAN.md, "Server deployment (Docker)"): mdm-supervisor plus the Rust
+# services and the built web console. Keys and secrets never go in the image.
+#   podman build -f deploy/Containerfile -t mydm/mdm:dev .
+
+FROM docker.io/library/rust:1-bookworm AS server
+WORKDIR /src
+COPY schema schema
+COPY server server
+# The agent and the user apps are members of the server workspace, so Cargo needs their
+# manifests and sources.
+COPY agent/mdm-agent agent/mdm-agent
+COPY agent/pam-mydm agent/pam-mydm
+COPY ui ui
+COPY LICENSE LICENSE.GPL-3.0 NOTICE ./
+# CARGO_BUILD_JOBS (build arg, unset = every CPU) limits parallel rustc; lab-container.sh passes
+# MDM_BUILD_JOBS (default 4) so a lab build leaves the dev PC usable (AGENTS.md "Build limits").
+ARG CARGO_BUILD_JOBS
+RUN cd server && cargo build ${CARGO_BUILD_JOBS:+-j "$CARGO_BUILD_JOBS"} --release -p mdm-api -p mdm-device -p mdm-broker -p mdm-staging -p mdm-edge -p mdm-supervisor -p mdm-keytool
+
+FROM docker.io/library/node:lts-bookworm-slim AS console
+WORKDIR /src
+COPY schema schema
+COPY console/package.json console/package-lock.json console/
+RUN cd console && npm ci
+COPY console console
+RUN cd console && npm run build
+
+FROM docker.io/library/debian:bookworm-slim
+LABEL org.opencontainers.image.title="MyDM"       org.opencontainers.image.description="Self-hosted, offline-first device management for Windows, Linux and Android"       org.opencontainers.image.licenses="LGPL-3.0-only"       org.opencontainers.image.source="https://github.com/yplo/mydm"       org.opencontainers.image.url="https://github.com/yplo/mydm"
+# PostgreSQL 17 client (pg_dump, pg_restore, psql) for backups and restores
+# (docs/design/backup-upgrade-and-rollback.md): from the PGDG repository, whose signing key comes
+# with Debian's own postgresql-common package.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl postgresql-common \
+    && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+    && apt-get install -y --no-install-recommends postgresql-client-17 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --home /var/lib/mdm --create-home mdm \
+    && install -d -o mdm -g mdm /backups /var/lib/mdm-wal
+COPY --from=server /src/server/target/release/mdm-api /src/server/target/release/mdm-device \
+     /src/server/target/release/mdm-broker /src/server/target/release/mdm-staging /src/server/target/release/mdm-edge \
+     /src/server/target/release/mdm-supervisor \
+     /src/server/target/release/mdm-keytool /usr/local/bin/
+COPY --from=console /src/console/dist /usr/share/mdm/console
+# Licence, the GPL it incorporates and NOTICE (its section 7(b) terms ask for NOTICE in every copy).
+COPY LICENSE LICENSE.GPL-3.0 NOTICE /usr/share/doc/mydm/
+# The publisher's agent index (agent-index.json) and the keys it is signed with, for agent packages
+# downloaded when first needed (PLAN.md, "Agent and server updates from the console"). The release
+# pipeline sets them for the published image; the settings agent_source.url and .keys override them.
+ARG MDM_AGENT_INDEX_URL=""
+ARG MDM_AGENT_INDEX_KEYS=""
+ENV MDM_AGENT_INDEX_URL=${MDM_AGENT_INDEX_URL} \
+    MDM_AGENT_INDEX_KEYS=${MDM_AGENT_INDEX_KEYS}
+ENV MDM_ROLE=server \
+    MDM_BIN_DIR=/usr/local/bin \
+    MDM_CONSOLE_DIR=/usr/share/mdm/console \
+    MDM_CONTENT_DIR=/var/lib/mdm/content \
+    MDM_PUBLIC_LISTEN=0.0.0.0:8080 \
+    MDM_API_INTERNAL_LISTEN=127.0.0.1:8079 \
+    MDM_DEVICE_LISTEN=0.0.0.0:8081 \
+    MDM_BROKER_LISTEN=0.0.0.0:8883 \
+    MDM_SUPERVISOR_LISTEN=127.0.0.1:8090
+USER mdm
+VOLUME /var/lib/mdm
+EXPOSE 8080 8081 8443 8883
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD curl -fsS http://127.0.0.1:8090/healthz || exit 1
+ENTRYPOINT ["/usr/local/bin/mdm-supervisor"]

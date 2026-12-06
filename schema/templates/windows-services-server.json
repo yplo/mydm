@@ -1,0 +1,257 @@
+{
+  "template_format": 1,
+  "id": "windows-services-server",
+  "name": "Turn off unneeded services (Windows Server)",
+  "description": "For Windows Server with Desktop Experience: turns off and stops the consumer services Microsoft lists as safe to disable on servers (Xbox, maps, location, connection sharing, UPnP and SSDP, media sharing, peer-to-peer networking, push notifications, shop demo, fax, old RPC locator, simple TCP/IP services), and Print Spooler on servers and domain controllers. Assign it only to groups without print servers, or keep Print Spooler on for them with a higher-priority policy. Also locks the MyDM agent's own service and adds its watchdog. Services that aren't installed count as compliant.",
+  "category": "Security",
+  "platforms": [
+    "windows"
+  ],
+  "settings": [
+    {
+      "type": "windows.service@1",
+      "id": "xblauthmanager",
+      "value": {
+        "name": "XblAuthManager",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "min_build": 10240
+        }
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "xblgamesave",
+      "value": {
+        "name": "XblGameSave",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "min_build": 10240
+        }
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "mapsbroker",
+      "value": {
+        "name": "MapsBroker",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "min_build": 10240
+        }
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "lfsvc",
+      "value": {
+        "name": "lfsvc",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "icssvc",
+      "value": {
+        "name": "icssvc",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "min_build": 10240
+        }
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "sharedaccess",
+      "value": {
+        "name": "SharedAccess",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "ssdpsrv",
+      "value": {
+        "name": "SSDPSRV",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "upnphost",
+      "value": {
+        "name": "upnphost",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "wmpnetworksvc",
+      "value": {
+        "name": "WMPNetworkSvc",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "rpclocator",
+      "value": {
+        "name": "RpcLocator",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "simptcp",
+      "value": {
+        "name": "simptcp",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "lltdsvc",
+      "value": {
+        "name": "lltdsvc",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "pnrpsvc",
+      "value": {
+        "name": "PNRPsvc",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "p2psvc",
+      "value": {
+        "name": "p2psvc",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "p2pimsvc",
+      "value": {
+        "name": "p2pimsvc",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "pnrpautoreg",
+      "value": {
+        "name": "PNRPAutoReg",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "wpnservice",
+      "value": {
+        "name": "WpnService",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "min_build": 10240
+        }
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "pushtoinstall",
+      "value": {
+        "name": "PushToInstall",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "min_build": 10240
+        }
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "retaildemo",
+      "value": {
+        "name": "RetailDemo",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "min_build": 10240
+        }
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "fax",
+      "value": {
+        "name": "Fax",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok"
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "spooler",
+      "value": {
+        "name": "Spooler",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "roles": [
+            "server",
+            "domain_controller"
+          ]
+        }
+      }
+    },
+    {
+      "type": "mdm.agent_protection@1",
+      "id": "default",
+      "value": {
+        "service_lock": true,
+        "watchdog": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.offline_codes@1",
+  "title": "Offline codes and break-glass codes",
+  "description": "What an admin can do on a device with no network and no correct clock: one-time codes read out from the console for the challenge the device shows, and break-glass codes kept in the credential vault that need no challenge. Contract docs/contracts/v1.md §27.",
+  "x-category": "Security",
+  "x-platforms": [
+    "windows",
+    "linux",
+    "android"
+  ],
+  "x-impact": "Lets IT leave a kiosk or unenroll a device that can't reach the server, even when its date and time are wrong. Unenroll removes the management from the device. Break-glass codes are made on the device and stored in the vault; each works once and is replaced at the next contact.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "unsupported"
+  },
+  "type": "object",
+  "properties": {
+    "actions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "exit_kiosk",
+          "unenroll",
+          "reset_passcode",
+          "exit_lost_mode"
+        ]
+      },
+      "default": [
+        "exit_kiosk"
+      ],
+      "title": "Actions an offline code may carry out",
+      "description": "Leaving the kiosk needs a kiosk policy on the device. Resetting the passcode and ending lost mode are Android only.",
+      "x-enum-descriptions": {
+        "exit_kiosk": "Leave the kiosk for a while",
+        "unenroll": "Unenroll the device",
+        "reset_passcode": "Reset the passcode (Android)",
+        "exit_lost_mode": "End lost mode (Android)"
+      }
+    },
+    "breakglass": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "exit_kiosk",
+          "unenroll",
+          "reset_passcode",
+          "exit_lost_mode"
+        ]
+      },
+      "default": [],
+      "title": "Actions with a break-glass code",
+      "description": "Each gets its own code, made on the device and kept in the credential vault. Only actions listed above are used.",
+      "x-enum-descriptions": {
+        "exit_kiosk": "Leave the kiosk for a while",
+        "unenroll": "Unenroll the device",
+        "reset_passcode": "Reset the passcode (Android)",
+        "exit_lost_mode": "End lost mode (Android)"
+      }
+    },
+    "unenroll_settings": {
+      "type": "string",
+      "enum": [
+        "remove",
+        "keep"
+      ],
+      "default": "remove",
+      "title": "After an offline unenroll (Windows and Linux)",
+      "x-enum-descriptions": {
+        "remove": "Remove the settings the MDM applied",
+        "keep": "Keep the hardening settings, remove the rest"
+      }
+    },
+    "after_view_grace_hours": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 720,
+      "default": 24,
+      "title": "Replace a viewed break-glass code after",
+      "x-unit": "hours",
+      "description": "A code read out to someone stays usable this long after it was viewed, unless it is used first."
+    }
+  }
+}

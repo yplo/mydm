@@ -1,0 +1,188 @@
+{
+  "format": "user_sync_app@1",
+  "id": "gnome",
+  "name": "GNOME desktop",
+  "version": 1,
+  "description": "Light or dark style, accent colour, themes and fonts, clock, keyboard shortcuts, the apps pinned in the dash, workspaces and window buttons, mouse, touchpad, keyboard and input sources, and Files' view options. Never the wallpaper (pictures sync on their own), lock screen, proxy, extensions or custom shortcuts that start commands.",
+  "platforms": [
+    "linux"
+  ],
+  "detect": {
+    "processes": [
+      "gnome-shell"
+    ],
+    "installed_if": [
+      "${CONFIG}/dconf/user"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "dconf",
+      "platform": "linux",
+      "location": "/org/gnome/desktop/interface/",
+      "allow": [
+        "color-scheme",
+        "accent-color",
+        "gtk-theme",
+        "icon-theme",
+        "cursor-theme",
+        "cursor-size",
+        "font-name",
+        "document-font-name",
+        "monospace-font-name",
+        "text-scaling-factor",
+        "clock-format",
+        "clock-show-seconds",
+        "clock-show-weekday",
+        "show-battery-percentage",
+        "enable-hot-corners",
+        "enable-animations"
+      ],
+      "merge": "per_key"
+    },
+    {
+      "kind": "dconf",
+      "platform": "linux",
+      "location": "/org/gnome/desktop/wm/keybindings/",
+      "allow": [
+        "*"
+      ],
+      "merge": "per_key"
+    },
+    {
+      "kind": "dconf",
+      "platform": "linux",
+      "location": "/org/gnome/desktop/wm/preferences/",
+      "allow": [
+        "button-layout",
+        "focus-mode",
+        "num-workspaces",
+        "action-double-click-titlebar",
+        "action-middle-click-titlebar",
+        "resize-with-right-button"
+      ],
+      "merge": "per_key"
+    },
+    {
+      "kind": "dconf",
+      "platform": "linux",
+      "location": "/org/gnome/shell/keybindings/",
+      "allow": [
+        "*"
+      ],
+      "merge": "per_key"
+    },
+    {
+      "kind": "dconf",
+      "platform": "linux",
+      "location": "/org/gnome/mutter/keybindings/",
+      "allow": [
+        "*"
+      ],
+      "merge": "per_key"
+    },
+    {
+      "kind": "dconf",
+      "platform": "linux",
+      "location": "/org/gnome/settings-daemon/plugins/media-keys/",
+      "allow": [
+        "*"
+      ],
+      "merge": "per_key"
+    },
+    {
+      "kind": "dconf",
+      "platform": "linux",
+      "location": "/org/gnome/shell/",
+      "allow": [
+        "favorite-apps"
+      ],
+      "merge": "per_key"
+    },
+    {
+      "kind": "dconf",
+      "platform": "linux",
+      "location": "/org/gnome/mutter/",
+      "allow": [
+        "dynamic-workspaces",
+        "edge-tiling",
+        "center-new-windows",
+        "workspaces-only-on-primary",
+        "attach-modal-dialogs"
+      ],
+      "merge": "per_key"
+    },
+    {
+      "kind": "dconf",
+      "platform": "linux",
+      "location": "/org/gnome/desktop/peripherals/mouse/",
+      "allow": [
+        "*"
+      ],
+      "merge": "per_key"
+    },
+    {
+      "kind": "dconf",
+      "platform": "linux",
+      "location": "/org/gnome/desktop/peripherals/touchpad/",
+      "allow": [
+        "*"
+      ],
+      "merge": "per_key"
+    },
+    {
+      "kind": "dconf",
+      "platform": "linux",
+      "location": "/org/gnome/desktop/peripherals/keyboard/",
+      "allow": [
+        "*"
+      ],
+      "merge": "per_key"
+    },
+    {
+      "kind": "dconf",
+      "platform": "linux",
+      "location": "/org/gnome/desktop/input-sources/",
+      "allow": [
+        "sources",
+        "xkb-options",
+        "per-window"
+      ],
+      "merge": "per_key"
+    },
+    {
+      "kind": "dconf",
+      "platform": "linux",
+      "location": "/org/gnome/desktop/calendar/",
+      "allow": [
+        "show-weekdate"
+      ],
+      "merge": "per_key"
+    },
+    {
+      "kind": "dconf",
+      "platform": "linux",
+      "location": "/org/gnome/nautilus/preferences/",
+      "allow": [
+        "default-folder-viewer",
+        "default-sort-order",
+        "show-delete-permanently",
+        "show-create-link",
+        "click-policy",
+        "recursive-search"
+      ],
+      "merge": "per_key"
+    },
+    {
+      "kind": "dconf",
+      "platform": "linux",
+      "location": "/org/gtk/gtk4/settings/file-chooser/",
+      "allow": [
+        "show-hidden",
+        "sort-directories-first",
+        "clock-format"
+      ],
+      "merge": "per_key"
+    }
+  ]
+}

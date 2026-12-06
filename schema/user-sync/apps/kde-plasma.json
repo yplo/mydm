@@ -1,0 +1,70 @@
+{
+  "format": "user_sync_app@1",
+  "id": "kde-plasma",
+  "name": "KDE Plasma",
+  "version": 1,
+  "description": "Global keyboard shortcuts, the colour scheme, global theme, widget style, icons, fonts, accent colour, single or double click, keyboard layouts and mouse settings. They take effect at the next sign-in.",
+  "platforms": [
+    "linux"
+  ],
+  "detect": {
+    "processes": [
+      "plasmashell"
+    ],
+    "installed_if": [
+      "${CONFIG}/kdeglobals"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "ini",
+      "platform": "linux",
+      "location": "${CONFIG}/kglobalshortcutsrc",
+      "allow": [
+        "*"
+      ],
+      "merge": "per_key"
+    },
+    {
+      "kind": "ini",
+      "platform": "linux",
+      "location": "${CONFIG}/kdeglobals",
+      "allow": [
+        "General/ColorScheme",
+        "General/font",
+        "General/fixed",
+        "General/smallestReadableFont",
+        "General/toolBarFont",
+        "General/menuFont",
+        "General/AccentColor",
+        "KDE/LookAndFeelPackage",
+        "KDE/widgetStyle",
+        "KDE/SingleClick",
+        "KDE/AnimationDurationFactor",
+        "Icons/Theme",
+        "Colors:*/*",
+        "WM/*"
+      ],
+      "merge": "per_key"
+    },
+    {
+      "kind": "ini",
+      "platform": "linux",
+      "location": "${CONFIG}/kxkbrc",
+      "allow": [
+        "Layout/*"
+      ],
+      "merge": "per_key"
+    },
+    {
+      "kind": "ini",
+      "platform": "linux",
+      "location": "${CONFIG}/kcminputrc",
+      "allow": [
+        "Mouse/*",
+        "Keyboard/*"
+      ],
+      "merge": "per_key"
+    }
+  ]
+}

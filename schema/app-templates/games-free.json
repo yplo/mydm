@@ -1,0 +1,199 @@
+{
+  "app_template_format": 1,
+  "id": "games-free",
+  "name": "Games (free of charge)",
+  "category": "games",
+  "licensing": "freeware",
+  "description": "The game stores' own launchers (Steam, Epic Games, Ubisoft Connect, EA app, GOG GALAXY, Battle.net) plus the open-source launchers and games. The launchers are free of charge but not open source; they download games from the internet and update themselves, so MyDM installs and updates the launcher only.",
+  "apps": [
+    {
+      "key": "steam",
+      "name": "Steam",
+      "homepage": "https://store.steampowered.com/about/",
+      "licence": "LicenseRef-Valve-Steam",
+      "licence_kind": "freeware",
+      "group": "Game stores and launchers",
+      "windows": {
+        "winget": "Valve.Steam"
+      },
+      "linux": {
+        "apt": [
+          "steam-installer"
+        ]
+      },
+      "note": "Free of charge under Valve's terms. Debian: contrib, Ubuntu: multiverse; add that component to the feed to offer it on Linux."
+    },
+    {
+      "key": "epic",
+      "name": "Epic Games Launcher",
+      "homepage": "https://store.epicgames.com/download",
+      "licence": "LicenseRef-Epic-Games",
+      "licence_kind": "freeware",
+      "group": "Game stores and launchers",
+      "windows": {
+        "winget": "EpicGames.EpicGamesLauncher"
+      },
+      "note": "Windows only, free of charge under Epic's terms."
+    },
+    {
+      "key": "ubisoft",
+      "name": "Ubisoft Connect",
+      "homepage": "https://www.ubisoft.com/ubisoft-connect",
+      "licence": "LicenseRef-Ubisoft",
+      "licence_kind": "freeware",
+      "group": "Game stores and launchers",
+      "windows": {
+        "winget": "Ubisoft.Connect"
+      },
+      "note": "Windows only, free of charge under Ubisoft's terms."
+    },
+    {
+      "key": "ea",
+      "name": "EA app",
+      "homepage": "https://www.ea.com/ea-app",
+      "licence": "LicenseRef-Electronic-Arts",
+      "licence_kind": "freeware",
+      "group": "Game stores and launchers",
+      "windows": {
+        "winget": "ElectronicArts.EADesktop"
+      },
+      "note": "Windows only, free of charge under EA's terms (replaces Origin)."
+    },
+    {
+      "key": "gog",
+      "name": "GOG GALAXY",
+      "homepage": "https://www.gog.com/galaxy",
+      "licence": "LicenseRef-GOG",
+      "licence_kind": "freeware",
+      "group": "Game stores and launchers",
+      "windows": {
+        "winget": "GOG.Galaxy"
+      },
+      "note": "Windows only, free of charge under GOG's terms."
+    },
+    {
+      "key": "battlenet",
+      "name": "Battle.net",
+      "homepage": "https://download.battle.net/",
+      "licence": "LicenseRef-Blizzard",
+      "licence_kind": "freeware",
+      "group": "Game stores and launchers",
+      "windows": {
+        "winget": "Blizzard.BattleNet"
+      },
+      "note": "Windows only, free of charge under Blizzard's terms."
+    },
+    {
+      "key": "heroic",
+      "name": "Heroic Games Launcher",
+      "homepage": "https://heroicgameslauncher.com/",
+      "licence": "GPL-3.0-only",
+      "licence_kind": "open_source",
+      "group": "Game stores and launchers",
+      "windows": {
+        "winget": "HeroicGamesLauncher.HeroicGamesLauncher"
+      },
+      "note": "Open-source launcher for Epic, GOG and Amazon games. Windows only from winget; on Linux it ships as a Flatpak or AppImage."
+    },
+    {
+      "key": "playnite",
+      "name": "Playnite",
+      "homepage": "https://playnite.link/",
+      "licence": "MIT",
+      "licence_kind": "open_source",
+      "group": "Game stores and launchers",
+      "windows": {
+        "winget": "Playnite.Playnite"
+      },
+      "note": "Open-source library for games from every store. Windows only."
+    },
+    {
+      "key": "itch",
+      "name": "itch",
+      "homepage": "https://itch.io/app",
+      "licence": "MIT",
+      "licence_kind": "open_source",
+      "group": "Game stores and launchers",
+      "windows": {
+        "winget": "ItchIo.Itch"
+      },
+      "note": "The itch.io desktop app. Windows only from winget."
+    },
+    {
+      "key": "lutris",
+      "name": "Lutris",
+      "homepage": "https://lutris.net/",
+      "licence": "GPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Game stores and launchers",
+      "linux": {
+        "apt": [
+          "lutris"
+        ],
+        "dnf": [
+          "lutris"
+        ]
+      },
+      "note": "Linux only: one library for native, Wine, Steam and emulator games."
+    },
+    {
+      "key": "supertuxkart",
+      "name": "SuperTuxKart",
+      "homepage": "https://supertuxkart.net/",
+      "licence": "GPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Open-source games",
+      "windows": {
+        "winget": "SuperTuxKart.SuperTuxKart"
+      },
+      "linux": {
+        "apt": [
+          "supertuxkart"
+        ],
+        "dnf": [
+          "supertuxkart"
+        ]
+      }
+    },
+    {
+      "key": "0ad",
+      "name": "0 A.D.",
+      "homepage": "https://play0ad.com/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Open-source games",
+      "windows": {
+        "winget": "WildfireGames.0AD"
+      },
+      "linux": {
+        "apt": [
+          "0ad"
+        ],
+        "dnf": [
+          "0ad"
+        ]
+      },
+      "note": "Code GPL; art and sounds CC BY-SA."
+    },
+    {
+      "key": "luanti",
+      "name": "Luanti (formerly Minetest)",
+      "homepage": "https://www.luanti.org/",
+      "licence": "LGPL-2.1-or-later",
+      "licence_kind": "open_source",
+      "group": "Open-source games",
+      "windows": {
+        "winget": "LuantiTeam.Luanti"
+      },
+      "linux": {
+        "apt": [
+          "minetest"
+        ],
+        "dnf": [
+          "minetest"
+        ]
+      },
+      "note": "Debian 13 also has it as luanti; minetest is the name every listed release knows."
+    }
+  ]
+}

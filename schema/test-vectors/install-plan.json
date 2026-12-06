@@ -1,0 +1,308 @@
+{
+  "approved": [
+    {
+      "id": "htop",
+      "kind": "app",
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "version": "3.3.0-r0"
+    },
+    {
+      "id": "meld",
+      "kind": "store_app",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "size": 10,
+      "version": "3.22"
+    }
+  ],
+  "description": "Install plans plan_approval@1 (docs/contracts/v1.md §38): the items a merged policy names (named_items), and a signed answer to a plan, checked with trust_roots and key_manifest from envelopes.json.",
+  "device_id": "0193a5b0-0000-7000-8000-000000000001",
+  "expired_at": "2026-12-06T14:00:00Z",
+  "held": [
+    {
+      "id": "notepad",
+      "kind": "app",
+      "reason": "rollout_halted",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "size": 4096,
+      "version": "8.7.1"
+    },
+    {
+      "id": "msi-x86_64",
+      "kind": "agent",
+      "reason": "not_yet",
+      "retry_after": "2026-12-06T09:00:00Z",
+      "sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+      "size": 1,
+      "version": "26.12.6"
+    }
+  ],
+  "invalid": {
+    "incomplete": {
+      "format": "envelope@1",
+      "kid": "command-1-b62e867fa2f33afe",
+      "payload": "eyJhcHByb3ZlZCI6W3siaWQiOiJodG9wIiwia2luZCI6ImFwcCIsInNoYTI1NiI6IjMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMiLCJ2ZXJzaW9uIjoiMy4zLjAtcjAifSx7ImlkIjoibWVsZCIsImtpbmQiOiJzdG9yZV9hcHAiLCJzaGEyNTYiOiJjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjIiwic2l6ZSI6MTAsInZlcnNpb24iOiIzLjIyIn1dLCJkZXZpY2VfaWQiOiIwMTkzYTViMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJleHBpcmVzX2F0IjoiMjAyNi0xMi0wNlQxNDowMDowMFoiLCJmb3JtYXQiOiJwbGFuX2FwcHJvdmFsQDEiLCJoZWxkIjpbeyJpZCI6Im5vdGVwYWQiLCJraW5kIjoiYXBwIiwicmVhc29uIjoicm9sbG91dF9oYWx0ZWQiLCJzaGEyNTYiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwic2l6ZSI6NDA5NiwidmVyc2lvbiI6IjguNy4xIn1dLCJpc3N1ZWRfYXQiOiIyMDI2LTEyLTA2VDA4OjAwOjAwWiIsIm1lcmdlZF9wb2xpY3lfc2hhMjU2IjoiNDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NCIsIm5vbmNlIjoiQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCdyIsInRlbmFudF9pZCI6IjAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMSJ9",
+      "sig": "FA1nTB25JnsncUGX8Xl9YAWMmOWVjf4DZqCh656CljGYM5ExmCraSBDpuicNdgYiCEUwA31iOlbWgm1B5Ud8BQ",
+      "type": "plan_approval"
+    },
+    "wrong_device": {
+      "format": "envelope@1",
+      "kid": "command-1-b62e867fa2f33afe",
+      "payload": "eyJhcHByb3ZlZCI6W3siaWQiOiJodG9wIiwia2luZCI6ImFwcCIsInNoYTI1NiI6IjMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMiLCJ2ZXJzaW9uIjoiMy4zLjAtcjAifSx7ImlkIjoibWVsZCIsImtpbmQiOiJzdG9yZV9hcHAiLCJzaGEyNTYiOiJjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjIiwic2l6ZSI6MTAsInZlcnNpb24iOiIzLjIyIn1dLCJkZXZpY2VfaWQiOiIwMTkzYTViMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDIiLCJleHBpcmVzX2F0IjoiMjAyNi0xMi0wNlQxNDowMDowMFoiLCJmb3JtYXQiOiJwbGFuX2FwcHJvdmFsQDEiLCJoZWxkIjpbeyJpZCI6Im5vdGVwYWQiLCJraW5kIjoiYXBwIiwicmVhc29uIjoicm9sbG91dF9oYWx0ZWQiLCJzaGEyNTYiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwic2l6ZSI6NDA5NiwidmVyc2lvbiI6IjguNy4xIn0seyJpZCI6Im1zaS14ODZfNjQiLCJraW5kIjoiYWdlbnQiLCJyZWFzb24iOiJub3RfeWV0IiwicmV0cnlfYWZ0ZXIiOiIyMDI2LTEyLTA2VDA5OjAwOjAwWiIsInNoYTI1NiI6Ijk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTkiLCJzaXplIjoxLCJ2ZXJzaW9uIjoiMjYuMTIuNiJ9XSwiaXNzdWVkX2F0IjoiMjAyNi0xMi0wNlQwODowMDowMFoiLCJtZXJnZWRfcG9saWN5X3NoYTI1NiI6IjQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQiLCJub25jZSI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQnciLCJ0ZW5hbnRfaWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDEifQ",
+      "sig": "a0K1isO4d13Utx3Mm2DC8yKx6qlysdJBqbu5udemm5ATAHdRymfZ5CU-xkVNhJ84eZjsDUWobIZoTeAz6PNHBg",
+      "type": "plan_approval"
+    },
+    "wrong_role": {
+      "format": "envelope@1",
+      "kid": "policy-1-6a3803d5f059902a",
+      "payload": "eyJhcHByb3ZlZCI6W3siaWQiOiJodG9wIiwia2luZCI6ImFwcCIsInNoYTI1NiI6IjMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMiLCJ2ZXJzaW9uIjoiMy4zLjAtcjAifSx7ImlkIjoibWVsZCIsImtpbmQiOiJzdG9yZV9hcHAiLCJzaGEyNTYiOiJjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjIiwic2l6ZSI6MTAsInZlcnNpb24iOiIzLjIyIn1dLCJkZXZpY2VfaWQiOiIwMTkzYTViMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJleHBpcmVzX2F0IjoiMjAyNi0xMi0wNlQxNDowMDowMFoiLCJmb3JtYXQiOiJwbGFuX2FwcHJvdmFsQDEiLCJoZWxkIjpbeyJpZCI6Im5vdGVwYWQiLCJraW5kIjoiYXBwIiwicmVhc29uIjoicm9sbG91dF9oYWx0ZWQiLCJzaGEyNTYiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwic2l6ZSI6NDA5NiwidmVyc2lvbiI6IjguNy4xIn0seyJpZCI6Im1zaS14ODZfNjQiLCJraW5kIjoiYWdlbnQiLCJyZWFzb24iOiJub3RfeWV0IiwicmV0cnlfYWZ0ZXIiOiIyMDI2LTEyLTA2VDA5OjAwOjAwWiIsInNoYTI1NiI6Ijk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTkiLCJzaXplIjoxLCJ2ZXJzaW9uIjoiMjYuMTIuNiJ9XSwiaXNzdWVkX2F0IjoiMjAyNi0xMi0wNlQwODowMDowMFoiLCJtZXJnZWRfcG9saWN5X3NoYTI1NiI6IjQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQiLCJub25jZSI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQnciLCJ0ZW5hbnRfaWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDEifQ",
+      "sig": "qQtSFU0Zyv_1LDsr4bq9_5qNVtrEZDsCFZIdYvPkkm7oU019pQT6Tt72L4dm_tGqqaik4bveif-7V5Fm6oXbCg",
+      "type": "plan_approval"
+    }
+  },
+  "named_items": [
+    {
+      "id": "htop",
+      "kind": "app",
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "version": "3.3.0-r0"
+    },
+    {
+      "id": "notepad",
+      "kind": "app",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "size": 4096,
+      "version": "8.7.1"
+    },
+    {
+      "id": "meld",
+      "kind": "store_app",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "size": 10,
+      "version": "3.22"
+    },
+    {
+      "id": "7zip",
+      "kind": "app_upgrade",
+      "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "version": "24.08"
+    },
+    {
+      "id": "ab12cd34-0000-4000-8000-000000000001",
+      "kind": "os_update"
+    },
+    {
+      "id": "0f0e0d0c-0000-4000-8000-000000000002",
+      "kind": "driver",
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "size": 5,
+      "version": "31.0.15.5222"
+    },
+    {
+      "id": "maps",
+      "kind": "android_app",
+      "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "size": 77,
+      "version": "1201"
+    }
+  ],
+  "request": {
+    "items": [
+      {
+        "id": "htop",
+        "kind": "app",
+        "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "version": "3.3.0-r0"
+      },
+      {
+        "id": "notepad",
+        "kind": "app",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size": 4096,
+        "version": "8.7.1"
+      },
+      {
+        "id": "meld",
+        "kind": "store_app",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "size": 10,
+        "version": "3.22"
+      },
+      {
+        "id": "msi-x86_64",
+        "kind": "agent",
+        "sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+        "size": 1,
+        "version": "26.12.6"
+      }
+    ],
+    "merged_policy_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+    "nonce": "BwcHBwcHBwcHBwcHBwcHBw",
+    "v": 1
+  },
+  "settings": [
+    {
+      "id": "notepad",
+      "scope": "device",
+      "type": "desktop.applications@1",
+      "value": {
+        "action": "install",
+        "format": "msi",
+        "mdm": {
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "size": 4096
+        },
+        "name": "Notepad++",
+        "version": "8.7.1"
+      }
+    },
+    {
+      "id": "old",
+      "scope": "device",
+      "type": "desktop.applications@1",
+      "value": {
+        "action": "remove",
+        "format": "msi",
+        "mdm": {
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "name": "Old"
+      }
+    },
+    {
+      "id": "meld",
+      "scope": "device",
+      "type": "desktop.store_app@1",
+      "value": {
+        "format": "deb",
+        "mdm": {
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "size": 10
+        },
+        "name": "Meld",
+        "version": "3.22"
+      }
+    },
+    {
+      "id": "7zip",
+      "scope": "device",
+      "type": "desktop.app_upgrade@1",
+      "value": {
+        "detect": {},
+        "format": "msi",
+        "mdm": {
+          "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        },
+        "name": "7-Zip",
+        "version": "24.08"
+      }
+    },
+    {
+      "id": "maps",
+      "scope": "device",
+      "type": "android.applications@1",
+      "value": {
+        "installType": "FORCE_INSTALLED",
+        "mdm": {
+          "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "size": 77,
+          "versionCode": 1201
+        },
+        "packageName": "org.maps"
+      }
+    },
+    {
+      "id": "play",
+      "scope": "device",
+      "type": "android.applications@1",
+      "value": {
+        "installType": "FORCE_INSTALLED",
+        "packageName": "com.play"
+      }
+    },
+    {
+      "id": "blocked",
+      "scope": "device",
+      "type": "android.applications@1",
+      "value": {
+        "installType": "BLOCKED",
+        "mdm": {
+          "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        },
+        "packageName": "com.bad"
+      }
+    },
+    {
+      "id": "default",
+      "scope": "device",
+      "type": "windows.updates@1",
+      "value": {
+        "install": [
+          {
+            "files": [],
+            "update_id": "AB12CD34-0000-4000-8000-000000000001"
+          }
+        ],
+        "mdm": {
+          "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      }
+    },
+    {
+      "id": "default",
+      "scope": "device",
+      "type": "windows.driver_updates@1",
+      "value": {
+        "drivers": [
+          {
+            "action": "install",
+            "hardware_ids": [
+              "PCI\\VEN_10DE"
+            ],
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "size": 5,
+            "update_id": "0f0e0d0c-0000-4000-8000-000000000002",
+            "version": "31.0.15.5222"
+          },
+          {
+            "action": "uninstall",
+            "hardware_ids": [
+              "X"
+            ],
+            "update_id": "0f0e0d0c-0000-4000-8000-000000000003",
+            "version": "1.0"
+          }
+        ]
+      }
+    },
+    {
+      "id": "htop",
+      "scope": "device",
+      "type": "linux.apk_package@1",
+      "value": {
+        "mdm": {
+          "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+        },
+        "name": "htop",
+        "package_name": "htop",
+        "version": "3.3.0-r0"
+      }
+    },
+    {
+      "id": "default",
+      "scope": "device",
+      "type": "mdm.install_plan@1",
+      "value": {
+        "approval_hours": 6,
+        "mode": "require"
+      }
+    }
+  ],
+  "valid": {
+    "format": "envelope@1",
+    "kid": "command-1-b62e867fa2f33afe",
+    "payload": "eyJhcHByb3ZlZCI6W3siaWQiOiJodG9wIiwia2luZCI6ImFwcCIsInNoYTI1NiI6IjMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMiLCJ2ZXJzaW9uIjoiMy4zLjAtcjAifSx7ImlkIjoibWVsZCIsImtpbmQiOiJzdG9yZV9hcHAiLCJzaGEyNTYiOiJjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjIiwic2l6ZSI6MTAsInZlcnNpb24iOiIzLjIyIn1dLCJkZXZpY2VfaWQiOiIwMTkzYTViMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJleHBpcmVzX2F0IjoiMjAyNi0xMi0wNlQxNDowMDowMFoiLCJmb3JtYXQiOiJwbGFuX2FwcHJvdmFsQDEiLCJoZWxkIjpbeyJpZCI6Im5vdGVwYWQiLCJraW5kIjoiYXBwIiwicmVhc29uIjoicm9sbG91dF9oYWx0ZWQiLCJzaGEyNTYiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwic2l6ZSI6NDA5NiwidmVyc2lvbiI6IjguNy4xIn0seyJpZCI6Im1zaS14ODZfNjQiLCJraW5kIjoiYWdlbnQiLCJyZWFzb24iOiJub3RfeWV0IiwicmV0cnlfYWZ0ZXIiOiIyMDI2LTEyLTA2VDA5OjAwOjAwWiIsInNoYTI1NiI6Ijk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTkiLCJzaXplIjoxLCJ2ZXJzaW9uIjoiMjYuMTIuNiJ9XSwiaXNzdWVkX2F0IjoiMjAyNi0xMi0wNlQwODowMDowMFoiLCJtZXJnZWRfcG9saWN5X3NoYTI1NiI6IjQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQiLCJub25jZSI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQnciLCJ0ZW5hbnRfaWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDEifQ",
+    "sig": "SYnkKtWuwBZqy-ow8FIgm-PB5dBzS_Q_9BK81MZKN21jpzKeZd27LYkqeqHMSiFf_zEYzm8dSFTfQjTJLEj2Ag",
+    "type": "plan_approval"
+  },
+  "verify_at": "2026-12-06T10:00:00Z"
+}

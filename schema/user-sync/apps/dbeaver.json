@@ -1,0 +1,79 @@
+{
+  "format": "user_sync_app@1",
+  "id": "dbeaver",
+  "name": "DBeaver",
+  "version": 1,
+  "description": "Connections (driver, host, port, database, user name, settings, folders, network handlers) and their saved passwords, which DBeaver keeps under a key built into every copy. Connections kept in secure storage stay on each PC.",
+  "platforms": [
+    "windows",
+    "linux"
+  ],
+  "detect": {
+    "processes": [
+      "dbeaver"
+    ],
+    "installed_if": []
+  },
+  "stores": [
+    {
+      "kind": "json",
+      "platform": "windows",
+      "location": "${APPDATA}/DBeaverData/workspace6/General/.dbeaver/data-sources.json",
+      "allow": [
+        "/folders",
+        "/connections"
+      ],
+      "merge": "json_merge",
+      "deny": [
+        "/connections/*/configuration/bootstrap"
+      ],
+      "apply_when_closed": true
+    },
+    {
+      "kind": "plain",
+      "platform": "windows",
+      "location": "${APPDATA}/DBeaverData/workspace6/General/.dbeaver/credentials-config.json",
+      "allow": [
+        "/"
+      ],
+      "merge": "whole_file",
+      "secrets": [
+        {
+          "key": "/",
+          "decoder": "dbeaver_default_key"
+        }
+      ],
+      "apply_when_closed": true
+    },
+    {
+      "kind": "json",
+      "platform": "linux",
+      "location": "${DATA}/DBeaverData/workspace6/General/.dbeaver/data-sources.json",
+      "allow": [
+        "/folders",
+        "/connections"
+      ],
+      "merge": "json_merge",
+      "deny": [
+        "/connections/*/configuration/bootstrap"
+      ],
+      "apply_when_closed": true
+    },
+    {
+      "kind": "plain",
+      "platform": "linux",
+      "location": "${DATA}/DBeaverData/workspace6/General/.dbeaver/credentials-config.json",
+      "allow": [
+        "/"
+      ],
+      "merge": "whole_file",
+      "secrets": [
+        {
+          "key": "/",
+          "decoder": "dbeaver_default_key"
+        }
+      ],
+      "apply_when_closed": true
+    }
+  ]
+}

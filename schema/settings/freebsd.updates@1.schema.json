@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/freebsd.updates@1",
+  "title": "System updates (FreeBSD)",
+  "description": "Checks for and installs updates of the base system (freebsd-update, or pkg on pkgbase systems) and of installed packages (pkg upgrade), within a maintenance window.",
+  "x-category": "Updates",
+  "x-platforms": [
+    "freebsd"
+  ],
+  "x-impact": "With install, updates are installed during the window and services may restart; with a new kernel, the device restarts if allowed. With notify, the device reports waiting updates and changes nothing. Dropping the setting stops the agent installing updates; installed updates stay.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "properties": {
+    "base": {
+      "type": "string",
+      "enum": [
+        "off",
+        "notify",
+        "install"
+      ],
+      "default": "notify",
+      "title": "Base system",
+      "x-enum-descriptions": {
+        "off": "Don't check",
+        "notify": "Check and report waiting updates",
+        "install": "Install updates in the window"
+      }
+    },
+    "packages": {
+      "type": "string",
+      "enum": [
+        "off",
+        "notify",
+        "install"
+      ],
+      "default": "notify",
+      "title": "Packages",
+      "x-enum-descriptions": {
+        "off": "Don't check",
+        "notify": "Check and report waiting upgrades",
+        "install": "Upgrade packages in the window"
+      }
+    },
+    "check_hours": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 720,
+      "default": 24,
+      "title": "Check every",
+      "x-unit": "hours"
+    },
+    "window": {
+      "type": "object",
+      "title": "Maintenance window",
+      "description": "When updates may be installed and the device restarted, in the device's local time.",
+      "properties": {
+        "start_hour": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 23,
+          "default": 2,
+          "title": "Start hour"
+        },
+        "hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24,
+          "default": 4,
+          "title": "Length",
+          "x-unit": "hours"
+        }
+      }
+    },
+    "reboot": {
+      "type": "string",
+      "enum": [
+        "never",
+        "when_needed"
+      ],
+      "default": "never",
+      "title": "Restart",
+      "x-enum-descriptions": {
+        "never": "Never; report that a restart is needed",
+        "when_needed": "Restart in the window when a new kernel waits (5 minutes' notice)"
+      }
+    }
+  }
+}

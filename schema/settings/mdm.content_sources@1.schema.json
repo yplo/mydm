@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.content_sources@1",
+  "title": "Content sources (branch edges)",
+  "description": "Where devices download apps, updates, images and agent packages before trying the server: the edges of their branch site, in order. Kept by the server from Sites (one managed policy per site, \"Edges: <site>\"); you don't need to add it yourself.",
+  "x-category": "Agent",
+  "x-platforms": ["android", "windows", "linux", "freebsd"],
+  "x-impact": "Devices of the site's groups download content from the listed edges on their local network first and fall back to the server when an edge doesn't answer or a file isn't there; every file is still checked against its SHA-256 from the signed policy. Agents older than 0.9.717 report this setting as unsupported and stay compliant: they keep downloading from the server.",
+  "x-amapi": {"field": null, "amapi_mode": "not supported in AMAPI mode"},
+  "type": "object",
+  "required": ["sources"],
+  "properties": {
+    "sources": {
+      "type": "array",
+      "title": "Edges",
+      "description": "Tried in this order; the server comes last.",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "required": ["url"],
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Address",
+            "description": "The edge's address on the site's network, http or https.",
+            "pattern": "^https?://[^\\s/?#@]+(/[^\\s?#]*)?$",
+            "maxLength": 300
+          },
+          "ca_sha256": {
+            "type": "string",
+            "title": "Root CA SHA-256 (https)",
+            "description": "For an https edge whose certificate comes from another root than the server's.",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    }
+  }
+}

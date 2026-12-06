@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Result of the last attempt; announced to screen readers when it changes. -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/info"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:accessibilityLiveRegion="polite"
+    android:paddingStart="4dp"
+    android:paddingEnd="4dp"
+    android:textAppearance="?attr/textAppearanceBodyLarge" />

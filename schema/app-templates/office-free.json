@@ -1,0 +1,249 @@
+{
+  "app_template_format": 1,
+  "id": "office-free",
+  "name": "Office (free of charge)",
+  "category": "office",
+  "licensing": "freeware",
+  "description": "The open-source office set plus Adobe Acrobat Reader and Google Chrome, which are free of charge but not open source.",
+  "apps": [
+    {
+      "key": "libreoffice",
+      "name": "LibreOffice",
+      "homepage": "https://www.libreoffice.org/",
+      "licence": "MPL-2.0",
+      "licence_kind": "open_source",
+      "group": "Office suites",
+      "windows": {
+        "winget": "TheDocumentFoundation.LibreOffice"
+      },
+      "linux": {
+        "apt": [
+          "libreoffice"
+        ],
+        "dnf": [
+          "libreoffice"
+        ]
+      },
+      "note": "Rocky and RHEL 10 no longer ship LibreOffice in AppStream; there it is reported as not found."
+    },
+    {
+      "key": "wordcraft",
+      "name": "WordCraft (ArtCraft)",
+      "homepage": "https://getartcraft.com/apps/wordcraft",
+      "licence": "MIT OR Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Office suites",
+      "windows": {
+        "winget": "ArtCraft.WordCraft"
+      },
+      "maturity": "alpha",
+      "note": "ArtCraft apps are published for Windows through winget; on Linux only as release downloads and snaps, which MyDM feeds can't track yet."
+    },
+    {
+      "key": "gridcraft",
+      "name": "GridCraft (ArtCraft)",
+      "homepage": "https://getartcraft.com/apps/gridcraft",
+      "licence": "MIT OR Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Office suites",
+      "windows": {
+        "winget": "ArtCraft.GridCraft"
+      },
+      "maturity": "alpha",
+      "note": "ArtCraft apps are published for Windows through winget; on Linux only as release downloads and snaps, which MyDM feeds can't track yet."
+    },
+    {
+      "key": "deckcraft",
+      "name": "DeckCraft (ArtCraft)",
+      "homepage": "https://getartcraft.com/apps/deckcraft",
+      "licence": "MIT OR Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Office suites",
+      "windows": {
+        "winget": "ArtCraft.DeckCraft"
+      },
+      "maturity": "alpha",
+      "note": "ArtCraft apps are published for Windows through winget; on Linux only as release downloads and snaps, which MyDM feeds can't track yet."
+    },
+    {
+      "key": "pdfcraft",
+      "name": "PdfCraft (ArtCraft)",
+      "homepage": "https://getartcraft.com/apps/pdfcraft",
+      "licence": "MIT OR Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "PDF",
+      "windows": {
+        "winget": "ArtCraft.PdfCraft"
+      },
+      "maturity": "alpha",
+      "note": "ArtCraft apps are published for Windows through winget; on Linux only as release downloads and snaps, which MyDM feeds can't track yet."
+    },
+    {
+      "key": "onlyoffice",
+      "name": "ONLYOFFICE Desktop Editors",
+      "homepage": "https://www.onlyoffice.com/desktop.aspx",
+      "licence": "AGPL-3.0-only",
+      "licence_kind": "open_source",
+      "group": "Office suites",
+      "windows": {
+        "winget": "ONLYOFFICE.DesktopEditors"
+      },
+      "note": "Windows only from winget; on Linux it comes from ONLYOFFICE's own repository."
+    },
+    {
+      "key": "sumatra",
+      "name": "SumatraPDF (Linux: Okular)",
+      "homepage": "https://www.sumatrapdfreader.org/",
+      "homepage_linux": "https://okular.kde.org/",
+      "licence": "GPL-3.0-only",
+      "licence_kind": "open_source",
+      "group": "PDF",
+      "windows": {
+        "winget": "SumatraPDF.SumatraPDF"
+      },
+      "linux": {
+        "apt": [
+          "okular"
+        ],
+        "dnf": [
+          "okular"
+        ]
+      },
+      "note": "SumatraPDF is Windows only; Okular reads PDFs on Linux."
+    },
+    {
+      "key": "pdfsam",
+      "name": "PDFsam Basic (Linux: PDF Arranger)",
+      "homepage": "https://pdfsam.org/",
+      "homepage_linux": "https://github.com/pdfarranger/pdfarranger",
+      "licence": "AGPL-3.0-only",
+      "licence_kind": "open_source",
+      "group": "PDF",
+      "windows": {
+        "winget": "PDFsam.PDFsam"
+      },
+      "linux": {
+        "apt": [
+          "pdfarranger"
+        ],
+        "dnf": [
+          "pdfarranger"
+        ]
+      },
+      "note": "Split, merge and reorder PDFs; PDF Arranger does the same on Linux."
+    },
+    {
+      "key": "thunderbird",
+      "name": "Thunderbird",
+      "homepage": "https://www.thunderbird.net/",
+      "licence": "MPL-2.0",
+      "licence_kind": "open_source",
+      "group": "Mail and web",
+      "windows": {
+        "winget": "Mozilla.Thunderbird"
+      },
+      "linux": {
+        "apt": [
+          "thunderbird"
+        ],
+        "dnf": [
+          "thunderbird"
+        ]
+      }
+    },
+    {
+      "key": "firefox",
+      "name": "Firefox",
+      "homepage": "https://www.mozilla.org/firefox/",
+      "licence": "MPL-2.0",
+      "licence_kind": "open_source",
+      "group": "Mail and web",
+      "windows": {
+        "winget": "Mozilla.Firefox"
+      },
+      "linux": {
+        "apt": [
+          "firefox-esr"
+        ],
+        "dnf": [
+          "firefox"
+        ]
+      },
+      "note": "Debian: Firefox ESR. Ubuntu ships Firefox as a snap, so it is reported as not found there."
+    },
+    {
+      "key": "keepassxc",
+      "name": "KeePassXC",
+      "homepage": "https://keepassxc.org/",
+      "licence": "GPL-3.0-only",
+      "licence_kind": "open_source",
+      "group": "Utilities",
+      "windows": {
+        "winget": "KeePassXCTeam.KeePassXC"
+      },
+      "linux": {
+        "apt": [
+          "keepassxc"
+        ],
+        "dnf": [
+          "keepassxc"
+        ]
+      }
+    },
+    {
+      "key": "7zip",
+      "name": "7-Zip",
+      "homepage": "https://www.7-zip.org/",
+      "licence": "LGPL-2.1-or-later",
+      "licence_kind": "open_source",
+      "group": "Utilities",
+      "windows": {
+        "winget": "7zip.7zip"
+      },
+      "linux": {
+        "apt": [
+          "7zip"
+        ],
+        "dnf": [
+          "7zip"
+        ]
+      }
+    },
+    {
+      "key": "joplin",
+      "name": "Joplin",
+      "homepage": "https://joplinapp.org/",
+      "licence": "AGPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Utilities",
+      "windows": {
+        "winget": "Joplin.Joplin"
+      },
+      "note": "Notes. Windows only from winget."
+    },
+    {
+      "key": "acrobat",
+      "name": "Adobe Acrobat Reader",
+      "homepage": "https://get.adobe.com/reader/",
+      "licence": "LicenseRef-Adobe-Reader",
+      "licence_kind": "freeware",
+      "group": "PDF",
+      "windows": {
+        "winget": "Adobe.Acrobat.Reader.64-bit"
+      },
+      "note": "Windows only, free of charge under Adobe's terms."
+    },
+    {
+      "key": "chrome",
+      "name": "Google Chrome",
+      "homepage": "https://www.google.com/chrome/",
+      "licence": "LicenseRef-Google-Chrome",
+      "licence_kind": "freeware",
+      "group": "Mail and web",
+      "windows": {
+        "winget": "Google.Chrome"
+      },
+      "note": "Free of charge under Google's terms. On Linux it comes from Google's repository."
+    }
+  ]
+}

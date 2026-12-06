@@ -1,0 +1,26 @@
+target/
+*.log
+.env
+.idea/
+.vscode/
+android/.gradle/
+android/**/build/
+android/local.properties
+*.iml
+.lab/
+.lab-netboot/
+.lab-quiet/
+deploy/*.env
+
+# Built agent packages
+agent/dist/
+android/.gradle-home/
+.lab-pb/
+.lab-drivers/
+/.lab-admin/
+# Secrets and scratch of branch test servers (lab only)
+.lab-*/
+
+# Python bytecode caches
+__pycache__/
+*.pyc

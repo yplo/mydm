@@ -1,0 +1,167 @@
+# mdm-device: device API
+
+Everything devices and their firmware talk to: the device API `/device/v1` (enrollment, sync, acks, reports, inventory, content, credential escrow, recovery), the unversioned `/device/discovery`, the hash-checked install scripts `/mdm/install.*`, agent downloads by SHA-256, CRLs, and, interim until their own services exist, network boot (`/boot/v1` and TFTP) and the built-in WSUS endpoint (`/wsus/v1`, MS-WUSP).
+
+It listens on plain HTTP (`MDM_DEVICE_LISTEN`, default `127.0.0.1:8081`: scripts, downloads, boot files, WSUS) and on TLS with optional client certificates (`MDM_DEVICE_TLS_LISTEN`, the device API pinned to the tenant root). `mdm-broker` links its library for device identity.
+
+<!-- toc:begin -->
+**Contents**
+
+- [Requests](#requests)
+- [Run and test](#run-and-test)
+- [Configuration](#configuration)
+- [See also](#see-also)
+- [Modules](#modules)
+- [Routes](#routes)
+<!-- toc:end -->
+
+## Requests
+
+`device_gate` runs before routing: callers without a credential get a bare `404` on every non-public route; a device is identified by its client certificate (matched by exact SHA-256 against `issued_certs`) or, interim, its bearer credential, and its tenant comes from that credential. `/device/v1/recover/*` accepts an expired certificate within the grace window and can only renew, report and collect unenroll or wipe commands. The WSUS endpoint serves a Windows Update client only when its client ID matches an enrolled, active Windows device. Public routes (install scripts, downloads, discovery, `/boot/v1`) are rate-limited.
+
+## Run and test
+
+```sh
+cd server
+MDM_DATABASE_URL=postgres://mdm:mdm@127.0.0.1:5432/mdm cargo run -p mdm-device   # 127.0.0.1:8081
+DATABASE_URL=postgres://mdm:mdm@127.0.0.1:5432/mdm cargo test -p mdm-device
+```
+
+`tests/` holds the server's end-to-end flows; each starts `mdm-api` and `mdm-device` against a fresh database: `flow` and `policy_flow` (enrollment, signed policy, commands), `apps_flow`, `store_flow`, `web_apps_flow`, `drivers_flow`, `deployments_flow`, `wsus_flow`, `boot_flow`, `pki_flow`, `oidc_flow`, `accounts_flow`, `rbac_flow`, `quiet_flow`, `settings_flow`, `app_control_flow`, `user_signin_flow`, `end_users_flow`, `retire_flow`, `group_delete_flow`, `cleanup_flow`, `admx_flow`, `branding_flow`.
+
+## Configuration
+
+`MDM_DATABASE_URL`, `MDM_DEVICE_LISTEN`, `MDM_DEVICE_TLS_LISTEN`, `MDM_TLS_CERT` / `MDM_TLS_KEY` or `MDM_TLS_NAMES`, `MDM_KEK`, `MDM_PUBLIC_URL`, `MDM_BOOTSTRAP_URL`, `MDM_CA_SHA256`, `MDM_CONTENT_DIR`, `MDM_VAULT_RETENTION_DAYS`, `MDM_VAULT_KEEP_MIN`, `MDM_WSUS_URL`, `MDM_NETBOOT_URL`, `MDM_NETBOOT_URL6`, `MDM_NETBOOT_TFTP_LISTEN`, `MDM_NETBOOT_DIR`, `MDM_NETBOOT_TENANT`, `MDM_NETBOOT_UPSTREAM`, `MDM_TRUSTED_PROXIES`, `MDM_DIAGNOSTIC_KEYS`. Every variable is described in [`AGENTS.md`](../../../AGENTS.md) §5 and [`server/README.md`](../../../server/README.md); numbers an admin may change are server settings (Settings page), not variables.
+
+## See also
+
+Wire contracts: [`docs/contracts/v1.md`](../../../docs/contracts/v1.md). [`ARCHITECTURE.md`](../../../ARCHITECTURE.md) §6, §7 and §9; [`docs/NETBOOT.md`](../../../docs/NETBOOT.md).
+
+## Modules
+
+Generated from each file's own doc comment by `python3 scripts/doc-tables.py --write` (CI checks it with `--check`).
+
+<!-- modules:begin -->
+| File | What it holds |
+| --- | --- |
+| `admin_access.rs` | Device side of temporary admin rights: `POST /device/v1/admin-access/report` (PLAN.md, "Temporary admin rights"; docs/contracts/v1.md §18). |
+| `app_control.rs` | Device side of app control (PLAN.md, "Application allow and block lists (app control)"): |
+| `boot.rs` | `/boot/v1`: the network boot API that PXE clients reach through netboot.xyz (PLAN.md, Network boot installs and recovery (PXE)). |
+| `byod.rs` | Personal phone enrollment page (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31): `GET /mdm/byod` explains what the organisation can and can't see and hands the enrollment details from the link's fragment … |
+| `certs.rs` | Device identity certificates (PLAN.md, "Built-in certificate authority"; ARCHITECTURE.md §7.3): issued at enrollment from the device's own CSR, renewed over the existing identity, and checked when a device connects with a client … |
+| `compliance.rs` | Device side of compliance profiles: `POST /device/v1/compliance/results` (PLAN.md, Compliance configuration; docs/contracts/v1.md §20). |
+| `content.rs` | Downloads from the content store (PLAN.md "Offline content"). |
+| `edge.rs` | `/edge/v1`: the server side of branch-site edges (docs/design/network-edge-and-staging-sites.md, phase 1). |
+| `factors.rs` | Device side of sign-in factors (contract §35; docs/design/identity-sso-and-sign-in-security.md, "Registering and removing factors"). |
+| `install_plans.rs` | Install plans and short-lived approvals (`plan_approval@1`, docs/contracts/v1.md §38; docs/design/policy-drafts-and-install-plans.md, part B). |
+| `lib.rs` | Device API, `/device/v1` (PLAN.md, REST API: "Devices use a separate path"). |
+| `main.rs` | Binary entry point: reads the environment and starts the program. |
+| `pass_through.rs` | Pass-through downloads on the device API (PLAN.md, "Pass-through downloads (proxy instead of storing)"): a blob that lives upstream (`content_blobs.location = 'upstream'`) is fetched through staging's fetch endpoint … |
+| `recover.rs` | The recovery path for expired device certificates and the CRLs (PLAN.md, "Expired certificates and reconnecting" and "Built-in certificate authority"). |
+| `scripts.rs` | Script run results from devices (docs/design/remote-commands-and-scripts.md, "Results and history"): `POST /device/v1/script-runs`, and what a `run_script` ack means for its run. |
+| `signin.rs` | Device side of the sign-in broker (contract §34; docs/design/identity-sso-and-sign-in-security.md, "One web sign-in for every device flow (the sign-in broker)" and "Device enrollment"). |
+| `store.rs` | Unapproved apps in the device's app store (PLAN.md, "App lifecycle and internal app store": full-screen store; `mdm_core::store`): |
+| `sync.rs` | HTTPS sync, command acknowledgements, compliance reports and key manifests (docs/contracts/v1.md §7; PLAN.md "HTTPS fallback polling"). |
+| `time.rs` | Signed server time for devices with a wrong clock (`timestamp@1`, docs/contracts/v1.md §33; docs/design/expired-certificates-and-reconnecting.md, "Wrong device clocks"). |
+| `tls.rs` | HTTPS with optional client certificates for the device API (ARCHITECTURE.md §7: "mTLS from here on"). |
+| `user_signin.rs` | Device users signing in on enrolled devices: `POST /device/v1/user-signin` and `POST /device/v1/user-password` (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"; docs/contracts/v1.md §22, proposed; types in … |
+| `user_sync.rs` | User settings sync, the device side: `/device/v1/user-sync/*` (docs/contracts/v1.md §36.3, §36.4; docs/design/user-settings-sync.md, "Policy, server, API and RBAC"; types in `mdm_core::user_sync::wire`). |
+| `vault.rs` | Device side of the credential vault: `/device/v1/credentials/{escrow,applied,status}` (PLAN.md, "Credential vault: rotating device admin accounts"; docs/contracts/v1.md §13). |
+| `wsus.rs` | Built-in WSUS endpoint: Windows Update on enrolled PCs uses the MDM as its update server (PLAN.md, "Distribution through the WSUS channel"; build plan phase 14; protocol details in `mdm_wsus::wusp`). |
+<!-- modules:end -->
+
+## Routes
+
+Generated from the service's routers (and, for `mdm-api`, the permissions in `rbac.rs`) by `python3 scripts/doc-tables.py --write`.
+
+<!-- routes:begin -->
+| Path | Methods | Handler module |
+| --- | --- | --- |
+| `/boot/v1/menu.ipxe` | GET | `boot` |
+| `/boot/v1/pair` | GET | `boot` |
+| `/boot/v1/pair/{key}` | GET | `boot` |
+| `/boot/v1/code` | POST | `boot` |
+| `/boot/v1/s/{key}/user-data` | GET | `boot` |
+| `/boot/v1/s/{key}/meta-data` | GET | `boot` |
+| `/boot/v1/s/{key}/vendor-data` | GET | `boot` |
+| `/boot/v1/s/{key}/events` | POST | `boot` |
+| `/boot/v1/s/{key}/ks.cfg` | GET | `boot` |
+| `/boot/v1/s/{key}/winpeshl.ini` | GET | `boot` |
+| `/boot/v1/s/{key}/mdmpe.cmd` | GET | `boot` |
+| `/boot/v1/s/{key}/pe.json` | GET | `boot` |
+| `/boot/v1/s/{key}/unattend.xml` | GET | `boot` |
+| `/boot/v1/s/{key}/firstboot.ps1` | GET | `boot` |
+| `/boot/v1/s/{key}/setupcomplete.cmd` | GET | `boot` |
+| `/boot/v1/s/{key}/prereq/{sha256}` | GET | `boot` |
+| `/boot/v1/s/{key}/ping` | GET | `boot` |
+| `/boot/v1/loader/{name}` | GET | `boot` |
+| `/boot/v1/agent/mdm-agent.exe` | GET | `boot` |
+| `/boot/v1/images/{id}/{*path}` | GET | `boot` |
+| `/boot/v1/iso/{id}/{name}` | GET | `boot` |
+| `/join` | POST | `edge` |
+| `/wanted` | GET | `edge` |
+| `/content/{sha256}` | GET/HEAD | `edge` |
+| `/status` | POST | `edge` |
+| `/credential/rotate` | POST | `edge` |
+| `/certificate/renew` | POST | `edge` |
+| `/device/discovery` | GET | `lib` |
+| `/healthz` | GET | `lib` |
+| `/mdm/install.sh` | GET | `lib` |
+| `/mdm/v1/install.sh` | GET | `lib` |
+| `/mdm/install.ps1` | GET | `lib` |
+| `/mdm/v1/install.ps1` | GET | `lib` |
+| `/mdm/agent/android/{file}` | GET | `content` |
+| `/mdm/a/{prefix}` | GET | `content` |
+| `/mdm/byod` | GET | `byod` |
+| `/mdm/byod/app.apk` | GET | `byod` |
+| `/mdm/agent/{sha256}` | GET | `content` |
+| `/pki/crl/{ca_id}` | GET | `recover` |
+| `/device/v1/enroll` | POST | `lib` |
+| `/device/v1/enroll/signin-requests` | POST | `signin` |
+| `/device/v1/enroll/signin-requests/{id}` | GET | `signin` |
+| `/device/v1/signin-requests` | POST | `signin` |
+| `/device/v1/signin-requests/{id}` | GET | `signin` |
+| `/device/v1/signin-tickets` | POST | `signin` |
+| `/device/v1/factors` | GET/POST | `factors` |
+| `/device/v1/factors/usage` | POST | `factors` |
+| `/device/v1/factors/{id}` | DELETE | `factors` |
+| `/device/v1/factors/{id}/confirm` | POST | `factors` |
+| `/device/v1/checkin` | POST | `lib` |
+| `/device/v1/credential/rotate` | POST | `lib` |
+| `/device/v1/inventory` | POST | `lib` |
+| `/device/v1/inventory/hashes` | GET | `lib` |
+| `/device/v1/sync` | GET | `sync` |
+| `/device/v1/acks` | POST | `sync` |
+| `/device/v1/reports` | POST | `sync` |
+| `/device/v1/key-manifests` | GET | `sync` |
+| `/device/v1/agent-release` | GET | `sync` |
+| `/device/v1/content/{sha256}` | GET | `content` |
+| `/device/v1/edge-reports` | POST | `edge` |
+| `/device/v1/offline-secret/rotate` | POST | `sync` |
+| `/device/v1/certificate/renew` | POST | `certs` |
+| `/device/v1/credentials/escrow` | POST | `vault` |
+| `/device/v1/credentials/applied` | POST | `vault` |
+| `/device/v1/credentials/status` | POST | `vault` |
+| `/device/v1/admin-access/report` | POST | `admin_access` |
+| `/device/v1/script-runs` | POST | `scripts` |
+| `/device/v1/app-control/observations` | POST | `app_control` |
+| `/device/v1/app-control/events` | POST | `app_control` |
+| `/device/v1/store/catalog` | GET | `store` |
+| `/device/v1/store/requests` | POST | `store` |
+| `/device/v1/user-signin` | POST | `user_signin` |
+| `/device/v1/user-password` | POST | `user_signin` |
+| `/device/v1/user-sync/link` | POST/DELETE | `user_sync` |
+| `/device/v1/user-sync/vault` | GET/PUT/DELETE | `user_sync` |
+| `/device/v1/user-sync/items` | GET/POST | `user_sync` |
+| `/device/v1/compliance/results` | POST | `compliance` |
+| `/device/v1/recover/renew` | POST | `recover` |
+| `/device/v1/recover/commands` | GET | `recover` |
+| `/device/v1/recover/acks` | POST | `recover` |
+| `/device/v1/time` | POST | `time` |
+| `/device/v1/install-plans` | POST | `install_plans` |
+| `/device/v1/recover/time` | POST | `time` |
+| `/wsus/v1/ClientWebService/client.asmx (also at /ClientWebService/client.asmx)` | POST | `wsus` |
+| `/wsus/v1/SimpleAuthWebService/SimpleAuth.asmx (also at /SimpleAuthWebService/SimpleAuth.asmx)` | POST | `wsus` |
+| `/wsus/v1/ReportingWebService/ReportingWebService.asmx (also at /ReportingWebService/ReportingWebService.asmx)` | POST | `wsus` |
+| `/wsus/v1/Content/{token}/{name} (also at /Content/{token}/{name})` | GET/HEAD | `wsus` |
+<!-- routes:end -->

@@ -1,0 +1,40 @@
+{
+  "format": "user_sync_app@1",
+  "id": "mobaxterm",
+  "name": "MobaXterm",
+  "version": 1,
+  "description": "Sessions and folders, terminal and colour settings. Passwords stay on each PC (MobaXterm ties them to the PC or its master password).",
+  "platforms": [
+    "windows"
+  ],
+  "detect": {
+    "processes": [
+      "MobaXterm"
+    ],
+    "installed_if": [
+      "HKCU\\Software\\Mobatek\\MobaXterm"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "registry",
+      "platform": "windows",
+      "location": "HKCU\\Software\\Mobatek\\MobaXterm",
+      "allow": [
+        "Bookmarks*/*",
+        "Misc/*",
+        "Colors/*",
+        "Font/*"
+      ],
+      "merge": "per_key",
+      "deny": [
+        "P/*",
+        "C/*",
+        "M/*",
+        "Passwords/*",
+        "Credentials/*"
+      ],
+      "apply_when_closed": true
+    }
+  ]
+}

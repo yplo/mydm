@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.agent_config@1",
+  "title": "Agent timing (all platforms)",
+  "description": "Device-side numbers from the settings registry (PLAN.md, Configurable settings). Omitted values keep the agent default.",
+  "x-category": "Agent",
+  "x-platforms": [
+    "windows",
+    "linux",
+    "android",
+    "freebsd"
+  ],
+  "x-impact": "How often the MDM agent checks in and how it backs off when the server is unreachable. Shorter intervals mean faster changes and more battery and network use.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "delivered to the extension app"
+  },
+  "type": "object",
+  "properties": {
+    "poll_interval_secs": {
+      "type": "integer",
+      "minimum": 60,
+      "maximum": 3600,
+      "default": 300,
+      "title": "Check-in interval",
+      "x-unit": "seconds",
+      "description": "How often the agent syncs when push isn't connected. Push delivers changes in seconds anyway."
+    },
+    "backoff_start_secs": {
+      "type": "integer",
+      "minimum": 30,
+      "maximum": 600,
+      "default": 60,
+      "title": "First retry after",
+      "x-unit": "seconds",
+      "description": "After a failed sync; doubles with every further failure."
+    },
+    "backoff_cap_secs": {
+      "type": "integer",
+      "minimum": 3600,
+      "maximum": 1209600,
+      "default": 259200,
+      "title": "Longest retry wait",
+      "x-unit": "seconds",
+      "description": "Phones on battery; desktops retry at least every 15 minutes."
+    },
+    "drift_check_secs": {
+      "type": "integer",
+      "minimum": 300,
+      "maximum": 86400,
+      "default": 900,
+      "title": "Re-check settings every",
+      "x-unit": "seconds",
+      "description": "How often settings changed on the device are put back, even offline."
+    },
+    "unlock_challenge_minutes": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 60,
+      "default": 15,
+      "title": "Unlock challenge valid for",
+      "x-unit": "minutes"
+    },
+    "unlock_failures_before_lockout": {
+      "type": "integer",
+      "minimum": 3,
+      "maximum": 10,
+      "default": 5,
+      "title": "Wrong unlock codes before a delay"
+    },
+    "mqtt_port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 8883,
+      "title": "Push port (MQTT)",
+      "description": "The port devices reach the MQTT push broker on: 8883 unless the server's port is mapped to another one outside (Docker, a firewall or a proxy). Agents that don't know this field keep using 8883."
+    },
+    "safe_apply_minutes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1440,
+      "default": 30,
+      "title": "Undo service changes after losing contact for",
+      "x-unit": "minutes",
+      "description": "Windows: if the PC can't reach the server for this long after a windows.service@1 setting changed a service's start type or state, the agent puts the service back. 0 turns this off. Agents that don't know this field use 30 minutes."
+    }
+  }
+}

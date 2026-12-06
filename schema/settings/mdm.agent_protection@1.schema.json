@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.agent_protection@1",
+  "title": "Protect the MyDM agent (Windows)",
+  "description": "Keeps local administrators from stopping, reconfiguring or removing the MyDM agent's service, and restarts it if it is stopped anyway. The agent always restarts itself after a crash and keeps its own folders private; these options go further. Contract §26.2.",
+  "x-category": "Agent",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-impact": "With the lock on, administrators on the PC can no longer stop or disable the MyDM agent with the Services console or sc.exe; updates and uninstalls through Windows Installer still work. A determined administrator can still take the service apart: every attempt is reported to the console.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "properties": {
+    "service_lock": {
+      "type": "boolean",
+      "default": false,
+      "title": "Lock the agent's service",
+      "description": "Only SYSTEM may stop, change or delete the service. Administrators may still look at it and start it."
+    },
+    "watchdog": {
+      "type": "boolean",
+      "default": false,
+      "title": "Restart the agent if it is stopped",
+      "description": "A scheduled task checks every 15 minutes and at startup, starts the agent and sets its start type back to automatic."
+    },
+    "report_only": {
+      "type": "boolean",
+      "default": false,
+      "title": "Only report changes",
+      "description": "Report changes to the agent's protections without putting them back."
+    },
+    "uninstall_code": {
+      "type": "boolean",
+      "default": false,
+      "title": "Ask for a code before uninstalling (not available yet)",
+      "description": "Reserved: agents report it as not supported yet."
+    }
+  }
+}

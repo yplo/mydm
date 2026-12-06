@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/android.screen_lock@1",
+  "title": "Screen lock (Android)",
+  "description": "Screen timeout and lock-screen features.",
+  "x-category": "Security",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "The screen locks after the idle time and the lock screen hides the features you pick. Users can still choose a shorter timeout.",
+  "x-amapi": {
+    "field": [
+      "maximumTimeToLock",
+      "keyguardDisabledFeatures"
+    ],
+    "checked_against": "androidmanagement v1, 2026-11"
+  },
+  "type": "object",
+  "properties": {
+    "maximumTimeToLock": {
+      "type": "string",
+      "pattern": "^[0-9]+$",
+      "description": "Milliseconds as an int64 string, as in AMAPI. 0 = no limit.",
+      "title": "Lock after idle (milliseconds)"
+    },
+    "keyguardDisabledFeatures": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "KEYGUARD_DISABLED_FEATURE_UNSPECIFIED",
+          "CAMERA",
+          "NOTIFICATIONS",
+          "UNREDACTED_NOTIFICATIONS",
+          "TRUST_AGENTS",
+          "DISABLE_FINGERPRINT",
+          "DISABLE_REMOTE_INPUT",
+          "FACE",
+          "IRIS",
+          "BIOMETRICS",
+          "SHORTCUTS",
+          "ALL_FEATURES"
+        ]
+      },
+      "title": "Lock screen features to disable",
+      "description": "Ctrl/Cmd-click to pick several.",
+      "x-enum-descriptions": {
+        "KEYGUARD_DISABLED_FEATURE_UNSPECIFIED": "Not managed",
+        "CAMERA": "Camera shortcut on the lock screen",
+        "NOTIFICATIONS": "All notifications on the lock screen",
+        "UNREDACTED_NOTIFICATIONS": "Notification contents (titles still show)",
+        "TRUST_AGENTS": "Smart Lock (trusted places, devices)",
+        "DISABLE_FINGERPRINT": "Fingerprint unlock",
+        "DISABLE_REMOTE_INPUT": "Replying from notifications",
+        "FACE": "Face unlock",
+        "IRIS": "Iris unlock",
+        "BIOMETRICS": "All biometric unlock",
+        "SHORTCUTS": "Lock screen shortcuts",
+        "ALL_FEATURES": "Everything above"
+      }
+    }
+  }
+}

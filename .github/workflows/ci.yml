@@ -1,0 +1,339 @@
+# CI for MyDM on GitHub (mirrors .gitlab-ci.yml). GitHub only receives pushes at milestones.
+name: ci
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: mdm
+          POSTGRES_PASSWORD: mdm
+          POSTGRES_DB: mdm
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U mdm" --health-interval 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://mdm:mdm@localhost:5432/mdm
+      # The previous commit of the push (pull requests: their base), for scripts/ci-affected.py.
+      GITHUB_BEFORE: ${{ github.event.before }}
+      GITHUB_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 100
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - run: cargo fmt --all -- --check
+        working-directory: server
+      # Only the packages the push touches and their dependents (everything on tags).
+      - id: affected
+        # An assignment, so a failing script fails the step instead of skipping the tests.
+        run: |
+          pkgs=$(python3 scripts/ci-affected.py)
+          echo "pkgs=$pkgs" >> "$GITHUB_OUTPUT"
+      - if: steps.affected.outputs.pkgs != ''
+        run: cargo clippy ${{ steps.affected.outputs.pkgs }} --all-targets --locked -- -D warnings
+        working-directory: server
+      - if: steps.affected.outputs.pkgs != ''
+        run: cargo test ${{ steps.affected.outputs.pkgs }} --locked
+        working-directory: server
+
+  agent-windows:
+    # The Windows agent built natively with MSVC for x64, x86 and arm64 (the exes the release MSIs
+    # are made from); unit tests on x64, which is what the runner is.
+    runs-on: windows-2022
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            target: x86_64-pc-windows-msvc
+            platform: x64
+          - arch: i686
+            target: i686-pc-windows-msvc
+            platform: Win32
+          - arch: aarch64
+            target: aarch64-pc-windows-msvc
+            platform: ARM64
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      # Release tags are dates, yy.m.d without leading zeros (v26.12.2; AGENTS.md "Releases"): the
+      # agent, its packages and the index all carry that version.
+      - name: Version from the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: echo "MDM_AGENT_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+          key: ${{ matrix.target }}
+      - if: matrix.arch == 'x86_64'
+        run: cargo test -p mdm-agent -p mdm-ui-core -p mdm-tray -p mdm-user-sync -p mdm-credprov --lib --bins --locked
+        working-directory: server
+      - run: cargo build --release -p mdm-agent -p mdm-tray -p mdm-user-sync -p mdm-credprov --locked --target ${{ matrix.target }}
+        working-directory: server
+      # The WinUI 3 App Store (C++/WinRT, self-contained); build-msi.sh puts it in as store\.
+      - run: powershell -NoProfile -File ui/mdm-store/build.ps1 -Platform ${{ matrix.platform }} -Out server/target/${{ matrix.target }}/release/store
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mydm-agent-windows-exe-${{ matrix.arch }}
+          path: |
+            server/target/${{ matrix.target }}/release/mdm-agent.exe
+            server/target/${{ matrix.target }}/release/mdm-tray.exe
+            server/target/${{ matrix.target }}/release/mdm-sync.exe
+            server/target/${{ matrix.target }}/release/mdm_credprov.dll
+            server/target/${{ matrix.target }}/release/store/
+
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      # The ubuntu-24.04 image ships the Android SDK (ANDROID_HOME); setup-android@v3 failed there.
+      - run: ./gradlew --no-daemon :core:test :app:assembleOfflineDebug :app:checkOfflineHasNoGoogle :app:checkApkAbis
+        working-directory: android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-offline-debug
+          path: android/app/build/outputs/apk/offline/debug/*.apk
+      # Release tags: the offline APK built as a release and signed with the Android release key
+      # (v2 + v3), when the owner has set the secrets (docs/design/key-inventory-and-rotation.md,
+      # "Release signing"). Without them the release simply has no APK.
+      - name: Signed release APK
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          KEYSTORE: ${{ secrets.MDM_ANDROID_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.MDM_ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ vars.MDM_ANDROID_KEY_ALIAS || 'mydm' }}
+        run: |
+          set -eu
+          if [ -z "$KEYSTORE" ]; then echo "::notice::MDM_ANDROID_KEYSTORE is not set: no signed APK"; exit 0; fi
+          export MDM_AGENT_VERSION="${GITHUB_REF_NAME#v}"
+          ./gradlew --no-daemon :app:assembleOfflineRelease
+          d="$RUNNER_TEMP/android-sign"; mkdir -p "$d" ../dist
+          printf '%s' "$KEYSTORE" | base64 -d > "$d/release.p12"
+          printf '%s' "$KEYSTORE_PASSWORD" > "$d/pass"
+          ANDROID_KEYSTORE="$d/release.p12" ANDROID_KEYSTORE_PASS_FILE="$d/pass" \
+            sh scripts/sign-apk.sh app/build/outputs/apk/offline/release/mydm-agent-offline-release-unsigned.apk \
+            "../dist/mydm-agent-$MDM_AGENT_VERSION-offline-release.apk"
+          rm -rf "$d"
+        working-directory: android
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: agent-packages-android
+          path: dist/*.apk
+          if-no-files-found: ignore
+
+  console:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      # The CIS templates are built from schema/templates/cis: the written files must match.
+      - run: node schema/templates/cis/build.mjs --check
+      - run: npm ci && npm test && npm run build
+        working-directory: console
+
+  docs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 docs/check-links.py
+      # Every source file carries the MyDM copyright header (AGENTS.md, Copyright headers).
+      - run: python3 scripts/check-copyright.py
+      # Route, plugin and module tables in ARCHITECTURE.md and the READMEs match the code.
+      - run: python3 scripts/doc-tables.py --check
+      - run: python3 scripts/md-toc.py --check
+
+  packages:
+    if: github.event_name == 'push'
+    needs: [rust, agent-windows]
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        arch: [x86_64, aarch64, i686]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: mydm-agent-windows-exe-${{ matrix.arch }}
+          path: agent/dist/win-${{ matrix.arch }}
+      # Release tags are dates, yy.m.d without leading zeros (v26.12.2; AGENTS.md "Releases"): the
+      # agent, its packages and the index all carry that version.
+      - name: Version from the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: echo "MDM_AGENT_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      # The MSI and the programs in it are Authenticode-signed (with an RFC 3161 timestamp) and the
+      # .rpm packages OpenPGP-signed when the owner has set the secrets; unsigned otherwise (main
+      # pushes stay unsigned). docs/design/key-inventory-and-rotation.md, "Release signing".
+      - name: Linux packages and MSI (in containers, as on the dev PC)
+        env:
+          CODESIGN_P12: ${{ secrets.MDM_CODESIGN_P12 }}
+          CODESIGN_PASSWORD: ${{ secrets.MDM_CODESIGN_PASSWORD }}
+          TIMESTAMP_URL: ${{ vars.MDM_CODESIGN_TIMESTAMP_URL || 'http://timestamp.digicert.com' }}
+          RPM_GPG_KEY: ${{ secrets.MDM_RPM_GPG_KEY }}
+          RPM_GPG_PASSWORD: ${{ secrets.MDM_RPM_GPG_PASSWORD }}
+        run: |
+          set -eu
+          docker run --rm -v "$PWD:/src" -e ARCHES=${{ matrix.arch }} -e MDM_AGENT_VERSION docker.io/library/rust:1-bookworm sh /src/agent/packaging/build-linux.sh
+          sign=""
+          mkdir -p .sign && chmod 700 .sign
+          if [ -n "$CODESIGN_P12" ] && [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
+            printf '%s' "$CODESIGN_P12" | base64 -d > .sign/code.p12
+            printf '%s' "$CODESIGN_PASSWORD" > .sign/code.pass
+            sign="-e SIGN_P12=/src/.sign/code.p12 -e SIGN_PASS_FILE=/src/.sign/code.pass -e SIGN_TIMESTAMP_URL=$TIMESTAMP_URL"
+          fi
+          docker run --rm -v "$PWD:/src" -e ARCH=${{ matrix.arch }} -e MDM_AGENT_VERSION $sign -e EXE=/src/agent/dist/win-${{ matrix.arch }}/mdm-agent.exe docker.io/library/debian:bookworm-slim sh /src/agent/packaging/build-msi.sh
+          if [ -n "$RPM_GPG_KEY" ] && [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
+            printf '%s\n' "$RPM_GPG_KEY" > .sign/rpm.asc
+            printf '%s' "$RPM_GPG_PASSWORD" > .sign/rpm.pass
+            pass=""; [ -n "$RPM_GPG_PASSWORD" ] && pass="-e RPM_GPG_PASS_FILE=/src/.sign/rpm.pass"
+            docker run --rm -v "$PWD:/src" -w /src -e RPM_GPG_KEY_FILE=/src/.sign/rpm.asc $pass docker.io/library/debian:bookworm-slim \
+              sh -c 'sh agent/packaging/sign-rpm.sh agent/dist/*.rpm'
+          fi
+          rm -rf .sign
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-packages-${{ matrix.arch }}
+          path: |
+            agent/dist/*.deb
+            agent/dist/*.rpm
+            agent/dist/*.msi
+            agent/dist/mydm-agent-*-${{ matrix.arch }}
+            agent/dist/mydm-tray-*-${{ matrix.arch }}
+
+  image:
+    # The one mdm image (supervisor, services, console): built on every run, started against
+    # PostgreSQL 17 and checked, then published to GHCR on main and tags.
+    needs: [rust, console]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write       # keyless cosign signatures through GitHub's OIDC token
+      attestations: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/mydm
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          # Docker Hub too when the repository variable DOCKERHUB_USERNAME is set (with the secret
+          # DOCKERHUB_TOKEN): <DOCKERHUB_USERNAME>/mydm, same tags.
+          images: |
+            ${{ env.IMAGE }}
+            name=docker.io/${{ vars.DOCKERHUB_USERNAME }}/mydm,enable=${{ vars.DOCKERHUB_USERNAME != '' }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=sha,format=short
+            # latest = the newest release only (owner, 2 Dec 2026); main builds are tagged main.
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+          flavor: |
+            latest=false
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Containerfile
+          build-args: |
+            MDM_AGENT_INDEX_URL=https://github.com/${{ github.repository }}/releases/latest/download/agent-index.json
+            MDM_AGENT_INDEX_KEYS=${{ vars.MDM_AGENT_INDEX_KEYS }}
+          load: true
+          tags: mydm/mdm:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test (container + PostgreSQL)
+        run: |
+          set -eu
+          docker network create mdmci
+          docker run -d --name db --network mdmci -e POSTGRES_USER=mdm -e POSTGRES_PASSWORD=mdm -e POSTGRES_DB=mdm postgres:17
+          for i in $(seq 1 30); do docker exec db pg_isready -U mdm && break; sleep 2; done
+          kek="kek-1:$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=')"
+          admin="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          docker run -d --name mdm --network mdmci -p 8080:8080 -p 8081:8081 \
+            -e MDM_DATABASE_URL=postgres://mdm:mdm@db:5432/mdm -e MDM_KEK="$kek" -e MDM_ADMIN_TOKENS="$admin" mydm/mdm:ci
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/api/versions && break; sleep 2; done
+          curl -fsS -o /dev/null http://127.0.0.1:8080/                       # console
+          curl -fsS -o /dev/null -H "Authorization: Bearer $admin" http://127.0.0.1:8080/api/v1/me
+          curl -fsS -o /dev/null http://127.0.0.1:8081/device/discovery
+          curl -fsS http://127.0.0.1:8080/system/v1/status | grep -q '"state":"running"'   # supervisor's status API
+      - name: Logs on failure
+        if: failure()
+        run: docker logs mdm || true
+      - uses: docker/login-action@v3
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/login-action@v3
+        if: github.event_name == 'push' && vars.DOCKERHUB_USERNAME != ''
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Publish
+        id: publish
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@v6
+        with:
+          provenance: mode=max
+          sbom: true
+          context: .
+          file: deploy/Containerfile
+          build-args: |
+            MDM_AGENT_INDEX_URL=https://github.com/${{ github.repository }}/releases/latest/download/agent-index.json
+            MDM_AGENT_INDEX_KEYS=${{ vars.MDM_AGENT_INDEX_KEYS }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+      - uses: sigstore/cosign-installer@v3
+        if: github.event_name == 'push'
+      - name: Sign the image (cosign, keyless; every registry it went to)
+        if: github.event_name == 'push'
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -eu
+          for repo in $(for t in $TAGS; do echo "${t%:*}"; done | sort -u); do
+            cosign sign --yes "$repo@$DIGEST"
+          done
+      - name: Docker Hub description (short description and overview from docs/DOCKERHUB.md)
+        if: github.event_name == 'push' && vars.DOCKERHUB_USERNAME != '' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        uses: peter-evans/dockerhub-description@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ vars.DOCKERHUB_USERNAME }}/mydm
+          short-description: "Offline-first, self-hosted MDM for Windows, Linux and Android: the whole server in one image"
+          readme-filepath: docs/DOCKERHUB.md

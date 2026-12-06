@@ -1,0 +1,186 @@
+{
+  "template_format": 1,
+  "id": "windows-services-legacy",
+  "name": "Turn off unneeded services (Windows 7 to 8.1)",
+  "description": "For PCs still on Windows 7, 8 or 8.1: turns off HomeGroup, Windows Media Center, Remote Registry, UPnP and SSDP discovery, media sharing and the old Computer Browser, and switches SMB 1 off on both sides (the SMB 1 client driver, the Workstation service's dependency on it, and the server's SMB 1). Assign it only to Windows 7 to 8.1 groups: the SMB 1 registry values are for those versions (the service settings themselves only act there). After the next restart, the PCs can't reach SMB 1-only file shares such as very old NAS boxes. Also locks the MyDM agent's own service and adds its watchdog.",
+  "category": "Security",
+  "platforms": [
+    "windows"
+  ],
+  "settings": [
+    {
+      "type": "windows.service@1",
+      "id": "homegrouplistener",
+      "value": {
+        "name": "HomeGroupListener",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "max_build": 9600
+        }
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "homegroupprovider",
+      "value": {
+        "name": "HomeGroupProvider",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "max_build": 9600
+        }
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "ehrecvr",
+      "value": {
+        "name": "ehRecvr",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "max_build": 9600
+        }
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "ehsched",
+      "value": {
+        "name": "ehSched",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "max_build": 9600
+        }
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "mcx2svc",
+      "value": {
+        "name": "Mcx2Svc",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "max_build": 9600
+        }
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "remoteregistry",
+      "value": {
+        "name": "RemoteRegistry",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "max_build": 9600
+        }
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "ssdpsrv",
+      "value": {
+        "name": "SSDPSRV",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "max_build": 9600
+        }
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "upnphost",
+      "value": {
+        "name": "upnphost",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "max_build": 9600
+        }
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "wmpnetworksvc",
+      "value": {
+        "name": "WMPNetworkSvc",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "max_build": 9600
+        }
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "browser",
+      "value": {
+        "name": "Browser",
+        "startup": "disabled",
+        "state": "stopped",
+        "absent": "ok",
+        "os": {
+          "max_build": 9600
+        }
+      }
+    },
+    {
+      "type": "windows.service@1",
+      "id": "mrxsmb10",
+      "value": {
+        "name": "mrxsmb10",
+        "startup": "disabled",
+        "absent": "ok",
+        "os": {
+          "max_build": 9600
+        }
+      }
+    },
+    {
+      "type": "windows.registry@1",
+      "id": "smb1-off",
+      "value": {
+        "values": [
+          {
+            "key": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation",
+            "name": "DependOnService",
+            "type": "multi_string",
+            "data": [
+              "Bowser",
+              "MRxSmb20",
+              "NSI"
+            ]
+          },
+          {
+            "key": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters",
+            "name": "SMB1",
+            "type": "dword",
+            "data": 0
+          }
+        ]
+      }
+    },
+    {
+      "type": "mdm.agent_protection@1",
+      "id": "default",
+      "value": {
+        "service_lock": true,
+        "watchdog": true
+      }
+    }
+  ]
+}

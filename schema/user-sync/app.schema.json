@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yplo/mydm/schema/user-sync/app.schema.json",
+  "title": "Settings sync app definition (user_sync_app@1)",
+  "description": "Where an app keeps its settings and which of them sync between a person's devices (docs/design/user-settings-sync.md, \"Adding apps\"). Built-in definitions live in apps/; admins upload their own in the console. Every definition also passes the guard rails in mdm_core::user_sync::app_def::check on the server and again on the device.",
+  "type": "object",
+  "required": ["format", "id", "name", "version", "platforms", "stores"],
+  "properties": {
+    "format": {"const": "user_sync_app@1"},
+    "id": {"type": "string", "pattern": "^[a-z0-9-]{1,48}$", "title": "Id", "description": "Lowercase letters, digits and dashes, e.g. notepad-plus-plus."},
+    "name": {"type": "string", "minLength": 1, "maxLength": 100, "title": "Name"},
+    "version": {"type": "integer", "minimum": 1, "title": "Version", "description": "Raise it with every change; a device keeps the highest version it has seen."},
+    "description": {"type": "string", "maxLength": 500, "title": "What it syncs, in plain words"},
+    "platforms": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["windows", "linux"]}},
+    "opt_in": {"type": "boolean", "default": false, "title": "Only when named", "description": "Used only when the policy's apps list names it, never by an empty list (keys and tokens of command-line tools)."},
+    "detect": {
+      "type": "object",
+      "title": "How to tell the app is there",
+      "properties": {
+        "processes": {"type": "array", "items": {"type": "string", "maxLength": 100}, "description": "Process names without .exe that mean the app is running."},
+        "installed_if": {"type": "array", "items": {"type": "string", "maxLength": 300}, "description": "Registry keys or paths (with placeholders); any one existing means the app is installed."}
+      }
+    },
+    "stores": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "required": ["kind", "platform", "location", "allow", "merge"],
+        "properties": {
+          "kind": {"enum": ["registry", "ini", "json", "jsonc", "xml", "plain", "folder", "yaml", "xml_elements", "dconf"], "description": "ini: one item per Section/Key (a / inside a name is written ~1). json, jsonc, yaml: one item per top-level key (/name). xml_elements: one item per single-line element with a name attribute (Tag/name). dconf (Linux): location is a dconf folder such as /org/gnome/desktop/interface/, one item per key. registry: one item per value; an allow pattern */Name reads every subkey. folder: one item per file; xml and plain: the whole file."},
+          "platform": {"enum": ["windows", "linux"]},
+          "location": {"type": "string", "maxLength": 300, "description": "A registry key under HKCU\\Software\\, or a path starting with ${APPDATA}/, ${LOCALAPPDATA}/, ${DOCUMENTS}/, ${CONFIG}/, ${DATA}/ or ${HOME}/. (a dot-folder). A path segment * matches folder names (the client picks the newest, e.g. an IDE's version folder)."},
+          "pattern": {"type": "string", "maxLength": 100, "description": "For a folder: the file names that sync, such as *.flt."},
+          "allow": {"type": "array", "minItems": 1, "items": {"type": "string", "maxLength": 300}, "description": "Keys, Section/Key (Section/* for a whole section), JSON pointers, element names or file names that sync."},
+          "deny": {"type": "array", "items": {"type": "string", "maxLength": 300}, "description": "Never synced; wins over allow."},
+          "paths": {"type": "array", "items": {"type": "string", "maxLength": 300}, "description": "Values that hold paths, written relative to the person's profile."},
+          "secrets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["key", "decoder"],
+              "properties": {
+                "key": {"type": "string", "maxLength": 300},
+                "decoder": {"enum": ["none", "winscp_obfuscated", "dbeaver_default_key", "dpapi_user"]}
+              }
+            },
+            "description": "Values that are passwords or tokens: synced as credentials, never as settings."
+          },
+          "merge": {"enum": ["per_key", "json_merge", "xml_element", "text_lines", "whole_file", "set"]},
+          "apply_when_closed": {"type": "boolean", "default": false},
+          "max_file_bytes": {"type": "integer", "minimum": 1, "maximum": 1048576}
+        }
+      }
+    }
+  }
+}

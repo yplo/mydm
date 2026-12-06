@@ -1,0 +1,871 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+// Settings page: global server settings, including the console's own sign-in settings (PLAN.md,
+// Configurable settings -> Global server settings page). Generated from the registry the server
+// sends (GET /api/v1/settings), so a new setting needs no console change. Values set by an
+// environment variable are shown locked; secrets are write-only.
+
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { Archive, ArrowLeftRight, Download, Gauge, Globe, History, KeyRound, Languages, LifeBuoy, Lock, LogIn, Palette, RefreshCw, RotateCcw, Save, Server, Settings as SettingsIcon, Timer, Trash2, Boxes, Search, ShieldCheck, ShieldBan, Check, X, Clock, Smartphone, Undo2, Upload, Vault, Cpu, HardDrive, type LucideIcon } from "lucide-react";
+import { api, ApiError } from "./api";
+import { loadBranding } from "./branding";
+import { Note, Section } from "./ui";
+import { t, tj, tn } from "./i18n";
+import { CleanupReport } from "./cleanup";
+import { BackupsPanel } from "./backupsPanel";
+import { StoragePanel } from "./storagePanel";
+import { SizingSection } from "./sizingPanel";
+import { BannedClients } from "./bannedClients";
+
+interface Kind {
+  type: "integer" | "boolean" | "choice" | "text" | "multiline" | "url" | "email" | "color" | "language" | "secret";
+  min?: number;
+  max?: number;
+  unit?: string;
+  options?: { value: string; label: string }[];
+}
+
+export interface Setting {
+  key: string;
+  category: string;
+  title: string;
+  description: string;
+  kind: Kind;
+  default: unknown;
+  value: unknown;
+  source: "default" | "database" | "environment";
+  version: number;
+  updated_by?: string | null;
+  updated_at?: string | null;
+  can_edit: boolean;
+  edit_permission: string;
+  public: boolean;
+  secret: boolean;
+  set?: boolean;
+  env?: string | null;
+  status: "live" | "planned";
+  /** Device-side: delivered to devices and overridable per device group. */
+  device?: boolean;
+  used_by?: string | null;
+}
+
+interface Category {
+  id: string;
+  title: string;
+  description: string;
+  icon: string;
+}
+
+interface ServerEntry {
+  env: string;
+  title: string;
+  note: string;
+  value: string | null;
+  secret: boolean;
+}
+
+interface SettingsResponse {
+  categories: Category[];
+  settings: Setting[];
+  server: ServerEntry[];
+  kek_available: boolean;
+}
+
+interface HistoryRow {
+  key: string;
+  version: number;
+  value: unknown;
+  secret: boolean;
+  reset: boolean;
+  changed_by: string;
+  changed_at: string;
+}
+
+const ICONS: Record<string, LucideIcon> = {
+  "log-in": LogIn,
+  vault: Vault,
+  "key-round": KeyRound,
+  smartphone: Smartphone,
+  palette: Palette,
+  "life-buoy": LifeBuoy,
+  languages: Languages,
+  globe: Globe,
+  "refresh-cw": RefreshCw,
+  "shield-check": ShieldCheck,
+  "shield-ban": ShieldBan,
+  timer: Timer,
+  "trash-2": Trash2,
+  archive: Archive,
+  cpu: Cpu,
+  gauge: Gauge,
+  "hard-drive": HardDrive,
+};
+
+/** A draft value: what the admin typed. For secrets, `null` clears the stored secret. */
+type Drafts = Record<string, unknown>;
+
+/** Client-side check before sending (the server checks again). Returns a message or null. */
+export function check(s: Setting, v: unknown): string | null {
+  const k = s.kind;
+  if (k.type === "integer") {
+    if (typeof v !== "number" || !Number.isInteger(v)) return t("Enter a whole number");
+    if (k.min !== undefined && v < k.min) return t("At least {min}", { min: k.min });
+    if (k.max !== undefined && v > k.max) return t("At most {max}", { max: k.max });
+  }
+  if (k.type === "color" && typeof v === "string" && v !== "" && !/^#[0-9a-fA-F]{6}$/.test(v)) return t("A color like #1f6feb");
+  if (k.type === "url" && typeof v === "string" && v !== "" && !/^https?:\/\/[^\s/@?#]+([/?#]\S*)?$/.test(v)) return t("An http:// or https:// address without a user name");
+  if (k.type === "email" && typeof v === "string" && v !== "" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) return t("An e-mail address");
+  if (k.type === "language" && typeof v === "string" && !/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(v)) return t("A language tag such as en or pt-BR");
+  if ((k.type === "text" || k.type === "multiline") && typeof v === "string" && k.max && v.length > k.max) return t("At most {max} characters", { max: k.max });
+  return null;
+}
+
+function show(v: unknown): string {
+  if (v === null || v === undefined || v === "") return t("empty");
+  if (typeof v === "boolean") return v ? t("on") : t("off");
+  return String(v);
+}
+
+function Control({ s, value, onChange }: { s: Setting; value: unknown; onChange: (v: unknown) => void }) {
+  const k = s.kind;
+  const disabled = !s.can_edit;
+  const id = `set-${s.key}`;
+  switch (k.type) {
+    case "integer":
+      return (
+        <span className="setting-number">
+          <input id={id} type="number" min={k.min} max={k.max} step={1} value={typeof value === "number" ? value : ""} disabled={disabled} onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))} />
+          <span className="muted">{k.unit}</span>
+        </span>
+      );
+    case "boolean":
+      return <input id={id} type="checkbox" checked={value === true} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />;
+    case "choice":
+      return (
+        <select id={id} value={String(value ?? "")} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+          {k.options?.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      );
+    case "multiline":
+      return <textarea id={id} rows={4} maxLength={k.max} value={String(value ?? "")} disabled={disabled} onChange={(e) => onChange(e.target.value)} />;
+    case "color": {
+      const v = String(value ?? "");
+      return (
+        <span className="setting-color">
+          <input type="color" aria-label={`${s.title} picker`} value={/^#[0-9a-f]{6}$/i.test(v) ? v : "#2f5bd3"} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+          <input id={id} value={v} placeholder={t("Theme color")} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+          {v && !disabled && (
+            <button className="link" onClick={() => onChange("")}>
+              {t("Use theme color")}
+            </button>
+          )}
+        </span>
+      );
+    }
+    case "secret":
+      return (
+        <span className="setting-secret">
+          <input id={id} type="password" autoComplete="new-password" value={typeof value === "string" ? value : ""} placeholder={value === null ? t("Will be cleared") : s.set ? t("Set (hidden). Type to replace") : t("Not set")} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+          {s.set && !disabled && value !== null && (
+            <button className="link" onClick={() => onChange(null)}>
+              {t("Clear")}
+            </button>
+          )}
+        </span>
+      );
+    default:
+      return (
+        <input
+          id={id}
+          type={k.type === "url" ? "url" : k.type === "email" ? "email" : "text"}
+          maxLength={k.max}
+          value={String(value ?? "")}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      );
+  }
+}
+
+function Badges({ s }: { s: Setting }) {
+  return (
+    <span className="setting-badges">
+      {s.source === "environment" && (
+        <span className="status status-warn" title={t("Change it in the server's environment and restart")}>
+          <Lock size={13} aria-hidden="true" /> {t("Set by {variable}", { variable: s.env ?? "" })}
+        </span>
+      )}
+      {s.source === "database" && (
+        <span className="status status-ok" title={s.updated_at ? t("By {who}, {when}", { who: s.updated_by, when: new Date(s.updated_at).toLocaleString() }) : undefined}>
+          {t("Changed")}
+        </span>
+      )}
+      {s.status === "planned" && (
+        <span className="status status-neutral" title={s.used_by ?? undefined}>
+          {t("Not in use yet")}
+        </span>
+      )}
+      {!s.can_edit && s.source !== "environment" && s.edit_permission === "setting.edit_security" && <span className="muted small">{t("Owner only")}</span>}
+    </span>
+  );
+}
+
+function CategoryCard({ cat, list, reload, refresh }: { cat: Category; list: Setting[]; reload: (r: SettingsResponse) => void; refresh: () => void }) {
+  const [drafts, setDrafts] = useState<Drafts>({});
+  const [msg, setMsg] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const changed = Object.keys(drafts);
+  const errors = useMemo(() => {
+    const e: Record<string, string> = {};
+    for (const s of list) {
+      if (!(s.key in drafts) || drafts[s.key] === null) continue;
+      if (s.secret && drafts[s.key] === "") continue;
+      const m = check(s, drafts[s.key]);
+      if (m) e[s.key] = m;
+    }
+    return e;
+  }, [drafts, list]);
+  const set = (s: Setting, v: unknown) => {
+    const next = { ...drafts };
+    if (!s.secret && JSON.stringify(v) === JSON.stringify(s.value)) delete next[s.key];
+    else if (s.secret && v === "") delete next[s.key];
+    else next[s.key] = v;
+    setDrafts(next);
+    setMsg(null);
+  };
+  const send = async (values: Record<string, unknown>) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const versions = Object.fromEntries(Object.keys(values).map((k) => [k, list.find((s) => s.key === k)?.version ?? 0]));
+      const r = await api.patch<SettingsResponse | { request: ChangeRequest }>("/settings", { values, versions });
+      setDrafts({});
+      if ("request" in r) {
+        refresh();
+        setMsg({ tone: "ok", text: t("Sent for approval: a different Owner must approve this change under Waiting for approval at the top of the page.") });
+      } else {
+        reload(r);
+        setMsg({ tone: "ok", text: t("Saved. Every server service uses the new values within 10 seconds.") });
+        loadBranding();
+      }
+    } catch (x) {
+      const e = x as ApiError;
+      setMsg({ tone: "bad", text: e.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = () => send(Object.fromEntries(changed.map((k) => [k, drafts[k]])));
+  const Icon = ICONS[cat.icon] ?? SettingsIcon;
+  return (
+    <Section
+      title={cat.title}
+      icon={Icon}
+      actions={
+        changed.length > 0 && (
+          <>
+            <button onClick={() => setDrafts({})} disabled={busy}>
+              <Undo2 aria-hidden="true" /> {t("Discard")}
+            </button>
+            <button className="primary" onClick={save} disabled={busy || Object.keys(errors).length > 0}>
+              <Save aria-hidden="true" /> {tn(changed.length, "Save {n} change", "Save {n} changes")}
+            </button>
+          </>
+        )
+      }
+    >
+      <p className="muted">{cat.description}</p>
+      {list.map((s) => {
+        const value = s.key in drafts ? drafts[s.key] : s.secret ? "" : s.value;
+        return (
+          <div className="field setting" key={s.key}>
+            <label className="label" htmlFor={`set-${s.key}`}>
+              <span className="setting-title">{s.title}</span>
+              {s.description && <span className="small muted">{s.description}</span>}
+            </label>
+            <div className="field-body">
+              <Control s={s} value={value} onChange={(v) => set(s, v)} />
+              {errors[s.key] && <span className="small bad">{errors[s.key]}</span>}
+              <span className="setting-meta">
+                <Badges s={s} />
+                {!s.secret && s.source !== "default" && <span className="small muted">{t("Default: {value}", { value: show(s.default) })}</span>}
+                {s.source === "database" && s.can_edit && !(s.key in drafts) && (
+                  <button className="link" disabled={busy} onClick={() => send({ [s.key]: null })} title={t("Go back to the default")}>
+                    <RotateCcw size={13} aria-hidden="true" /> {t("Reset")}
+                  </button>
+                )}
+              </span>
+            </div>
+          </div>
+        );
+      })}
+      {msg && <Note tone={msg.tone}>{msg.text}</Note>}
+    </Section>
+  );
+}
+
+function ServerConfig({ list }: { list: ServerEntry[] }) {
+  if (list.length === 0) return null;
+  return (
+    <Section title={t("Server configuration")} icon={Server}>
+      <p className="muted">{t("These come from the server's environment and are read when a service starts. They are not editable here: a wrong value could stop the server or lock everyone out. Change them in the environment file and restart. Secrets are never shown.")}</p>
+      <table>
+        <thead>
+          <tr>
+            <th>{t("Setting")}</th>
+            <th>{t("Variable")}</th>
+            <th>{t("Value")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((e) => (
+            <tr key={e.env}>
+              <td>
+                {e.title}
+                {e.note && <div className="small muted">{e.note}</div>}
+              </td>
+              <td className="mono">{e.env}</td>
+              <td className={e.value ? "mono" : "muted"}>{e.value ?? "not set"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Section>
+  );
+}
+
+function RecentChanges({ titles, stamp }: { titles: Record<string, string>; stamp: number }) {
+  const [rows, setRows] = useState<HistoryRow[] | null>(null);
+  useEffect(() => {
+    api
+      .get<{ items: HistoryRow[] }>("/settings/history?limit=25")
+      .then((r) => setRows(r.items))
+      .catch(() => setRows([]));
+  }, [stamp]);
+  if (!rows || rows.length === 0) return null;
+  return (
+    <Section title={t("Recent changes")} icon={History}>
+      <table>
+        <thead>
+          <tr>
+            <th>{t("When")}</th>
+            <th>{t("Setting")}</th>
+            <th>{t("New value")}</th>
+            <th>{t("By")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={`${r.key}-${r.version}`}>
+              <td>{new Date(r.changed_at).toLocaleString()}</td>
+              <td>{titles[r.key] ?? <span className="mono">{r.key}</span>}</td>
+              <td>{r.reset ? <span className="muted">{t("reset to default")}</span> : r.secret ? <span className="muted">{t("secret replaced")}</span> : show(r.value)}</td>
+              <td>{r.changed_by}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="small muted">{t("Every change is also in the audit log.")}</p>
+    </Section>
+  );
+}
+
+export interface ChangeRequest {
+  id: string;
+  summary: { key: string; title: string; old?: unknown; new?: unknown; secret?: boolean; reset?: boolean }[];
+  reason?: string | null;
+  requested_by: string;
+  requested_at: string;
+  expires_at: string;
+  status: string;
+  decided_by?: string | null;
+}
+
+/** Settings changes waiting for a second Owner (`settings.two_admin`). */
+function PendingChanges({ stamp, canDecide, refresh }: { stamp: number; canDecide: boolean; refresh: () => void }) {
+  const [items, setItems] = useState<ChangeRequest[]>([]);
+  const [me, setMe] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
+  useEffect(() => {
+    api
+      .get<{ items: ChangeRequest[] }>("/settings/requests?open=true")
+      .then((r) => setItems(r.items))
+      .catch(() => setItems([]));
+    api
+      .get<{ actor: string }>("/me")
+      .then((m) => setMe(m.actor))
+      .catch(() => setMe(null));
+  }, [stamp]);
+  if (items.length === 0) return msg ? <Note tone={msg.tone}>{msg.text}</Note> : null;
+  const decide = async (r: ChangeRequest, how: "approve" | "deny") => {
+    setMsg(null);
+    try {
+      await api.post(`/settings/requests/${r.id}/${how}`);
+      setMsg({ tone: "ok", text: how === "approve" ? t("Approved and applied.") : r.requested_by === me ? "Withdrawn." : "Denied." });
+      refresh();
+      if (how === "approve") loadBranding();
+    } catch (x) {
+      setMsg({ tone: "bad", text: (x as Error).message });
+      refresh();
+    }
+  };
+  return (
+    <Section title={t("Waiting for approval")} icon={Clock} className="pending-changes">
+      <p className="muted">{t("Two-admin approval is on: changes to security settings apply once a different Owner approves them.")}</p>
+      {items.map((r) => {
+        const mine = r.requested_by === me;
+        return (
+          <div className="pending-change" key={r.id}>
+            <p>
+              {tj("{who} asked {when}", { who: <strong>{r.requested_by}</strong>, when: new Date(r.requested_at).toLocaleString() })}
+              {r.reason && <> · “{r.reason}”</>}
+              <span className="small muted"> · {t("expires {when}", { when: new Date(r.expires_at).toLocaleString() })}</span>
+            </p>
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("Setting")}</th>
+                  <th>{t("Now")}</th>
+                  <th>{t("After approval")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {r.summary.map((c) => (
+                  <tr key={c.key}>
+                    <td>{c.title}</td>
+                    <td>{c.secret ? <span className="muted">{t("hidden")}</span> : show(c.old)}</td>
+                    <td>{c.secret ? <span className="muted">{c.reset ? t("cleared") : t("new secret")}</span> : c.reset ? <span className="muted">{t("default ({value})", { value: show(c.new) })}</span> : show(c.new)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {canDecide && (
+              <div className="row">
+                {!mine && (
+                  <button className="primary" onClick={() => decide(r, "approve")}>
+                    <Check aria-hidden="true" /> {t("Approve")}
+                  </button>
+                )}
+                <button onClick={() => decide(r, "deny")}>
+                  <X aria-hidden="true" /> {mine ? t("Withdraw") : t("Deny")}
+                </button>
+                {mine && <span className="small muted">{t("A different Owner must approve your own request.")}</span>}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {msg && <Note tone={msg.tone}>{msg.text}</Note>}
+    </Section>
+  );
+}
+
+interface ImportResult {
+  changes: { key: string; title: string; old: unknown; new: unknown; reset: boolean }[];
+  skipped: { key: string; title?: string; reason: string }[];
+  applied: boolean;
+  request?: ChangeRequest | null;
+}
+
+/** Export the changed settings to a file, or import one: compared first, applied on confirmation. */
+function ExportImport({ reload }: { reload: () => void }) {
+  const [file, setFile] = useState<{ name: string; body: { settings_format: number; values: Record<string, unknown> } } | null>(null);
+  const [preview, setPreview] = useState<ImportResult | null>(null);
+  const [msg, setMsg] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
+  const exportFile = async () => {
+    try {
+      const r = await api.get<unknown>("/settings/export");
+      const url = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: "application/json" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `mydm-settings-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (x) {
+      setMsg({ tone: "bad", text: (x as Error).message });
+    }
+  };
+  const pick = async (f: File | undefined) => {
+    setMsg(null);
+    setPreview(null);
+    if (!f) return;
+    try {
+      const body = JSON.parse(await f.text());
+      const r = await api.post<ImportResult>("/settings/import", { ...body, dry_run: true });
+      setFile({ name: f.name, body });
+      setPreview(r);
+    } catch (x) {
+      setFile(null);
+      setMsg({ tone: "bad", text: x instanceof SyntaxError ? t("That file isn't a settings export.") : (x as Error).message });
+    }
+  };
+  const apply = async () => {
+    if (!file) return;
+    try {
+      const r = await api.post<ImportResult>("/settings/import", { settings_format: file.body.settings_format, values: file.body.values });
+      setMsg({ tone: "ok", text: r.request ? t("Sent for approval: a different Owner must approve the security settings in this file.") : tn(r.changes.length, "Imported {n} change.", "Imported {n} changes.") });
+      setFile(null);
+      setPreview(null);
+      reload();
+      loadBranding();
+    } catch (x) {
+      setMsg({ tone: "bad", text: (x as Error).message });
+    }
+  };
+  return (
+    <Section title={t("Export and import")} icon={ArrowLeftRight}>
+      <p className="muted">{t("Copy settings to another installation, or keep a copy. The file holds only the settings changed from their defaults; secrets such as the proxy password are never exported. An import shows what it would change before anything changes.")}</p>
+      <div className="row">
+        <button onClick={exportFile}>
+          <Download aria-hidden="true" /> {t("Export settings")}
+        </button>
+        <label className="button">
+          <Upload aria-hidden="true" /> {t("Import a file…")}
+          <input type="file" accept="application/json,.json" hidden onChange={(e) => (pick(e.target.files?.[0]), (e.target.value = ""))} />
+        </label>
+      </div>
+      {preview && file && (
+        <>
+          <h3>{file.name}</h3>
+          {preview.changes.length === 0 ? (
+            <Note>{t("Nothing to change: this server already has these values.")}</Note>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("Setting")}</th>
+                  <th>{t("Now")}</th>
+                  <th>{t("After import")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {preview.changes.map((c) => (
+                  <tr key={c.key}>
+                    <td>{c.title}</td>
+                    <td>{show(c.old)}</td>
+                    <td>{c.reset ? <span className="muted">{t("default ({value})", { value: show(c.new) })}</span> : show(c.new)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {preview.skipped.length > 0 && (
+            <>
+              <p className="small muted">{t("Not imported:")}</p>
+              <ul className="small muted">
+                {preview.skipped.map((s) => (
+                  <li key={s.key}>
+                    {s.title ?? <span className="mono">{s.key}</span>}: {s.reason}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <div className="row">
+            <button onClick={() => (setFile(null), setPreview(null))}>
+              <Undo2 aria-hidden="true" /> {t("Cancel")}
+            </button>
+            {preview.changes.length > 0 && (
+              <button className="primary" onClick={apply}>
+                <Save aria-hidden="true" /> {tn(preview.changes.length, "Apply {n} change", "Apply {n} changes")}
+              </button>
+            )}
+          </div>
+        </>
+      )}
+      {msg && <Note tone={msg.tone}>{msg.text}</Note>}
+    </Section>
+  );
+}
+
+interface LevelRow extends Setting {
+  tenant_value?: unknown;
+  override?: { value: unknown; version: number; updated_by: string; updated_at: string } | null;
+  effective: unknown;
+  level: "default" | "tenant" | "environment" | "group" | "policy";
+}
+
+interface LevelView {
+  group: { id: string; name: string } | null;
+  device?: { id: string; hostname?: string | null; platform: string };
+  settings: LevelRow[];
+  set_by_policy?: { policy_id: string; name: string; priority: number } | null;
+}
+
+const LEVEL_LABEL = (): Record<LevelRow["level"], string> => ({
+  default: t("from the default"),
+  tenant: t("from everyone"),
+  environment: t("from the server environment"),
+  group: t("from this group"),
+  policy: t("from a policy"),
+});
+
+function unitOf(s: Setting): string {
+  return s.kind.unit ?? "";
+}
+
+/** Values table shared by the group and device views. */
+function LevelTable({ view, drafts, setDrafts, editable }: { view: LevelView; drafts?: Record<string, string>; setDrafts?: (d: Record<string, string>) => void; editable: boolean }) {
+  return (
+    <table>
+      <thead>
+        <tr>
+          <th>{t("Setting")}</th>
+          <th>{t("Everyone")}</th>
+          {view.group && <th>{editable ? t("This group") : t("Group")}</th>}
+          <th>{t("In effect")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {view.settings.map((s) => (
+          <tr key={s.key}>
+            <td>{s.title}</td>
+            <td>
+              {show(s.tenant_value ?? s.default)} <span className="muted">{unitOf(s)}</span>
+            </td>
+            {view.group && (
+              <td>
+                {editable && drafts && setDrafts ? (
+                  <span className="setting-number">
+                    <input
+                      type="number"
+                      min={s.kind.min}
+                      max={s.kind.max}
+                      placeholder={t("as everyone")}
+                      value={drafts[s.key] ?? ""}
+                      onChange={(e) => setDrafts({ ...drafts, [s.key]: e.target.value })}
+                    />
+                  </span>
+                ) : s.override ? (
+                  show(s.override.value)
+                ) : (
+                  <span className="muted">{t("same as everyone")}</span>
+                )}
+              </td>
+            )}
+            <td>
+              <strong>{show(s.effective)}</strong> <span className="muted">{unitOf(s)}</span>{" "}
+              <span className={`status status-${s.level === "policy" ? "warn" : "neutral"}`}>{LEVEL_LABEL()[s.level] ?? s.level}</span>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** Group overrides for the device-side settings, and the values any one device gets. */
+function DeviceLevels({ stamp, refresh }: { stamp: number; refresh: () => void }) {
+  const [groups, setGroups] = useState<{ id: string; name: string }[]>([]);
+  const [gid, setGid] = useState("");
+  const [view, setView] = useState<LevelView | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [msg, setMsg] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
+  const [q, setQ] = useState("");
+  const [dev, setDev] = useState<LevelView | null>(null);
+  useEffect(() => {
+    api
+      .get<{ id: string; name: string }[]>("/device-groups")
+      .then((g) => {
+        setGroups(g);
+        if (!gid && g[0]) setGid(g[0].id);
+      })
+      .catch(() => setGroups([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stamp]);
+  const fill = (v: LevelView) => {
+    setView(v);
+    setDrafts(Object.fromEntries(v.settings.filter((s) => s.override).map((s) => [s.key, String(s.override!.value)])));
+  };
+  useEffect(() => {
+    if (!gid) return;
+    setMsg(null);
+    api
+      .get<LevelView>(`/settings/groups/${gid}`)
+      .then(fill)
+      .catch((x) => setMsg({ tone: "bad", text: (x as Error).message }));
+  }, [gid, stamp]);
+  const changes = view
+    ? Object.fromEntries(
+        view.settings
+          .map((s) => {
+            const was = s.override ? String(s.override.value) : "";
+            const now = (drafts[s.key] ?? "").trim();
+            return now === was ? null : [s.key, now === "" ? null : Number(now)];
+          })
+          .filter((x): x is [string, number | null] => x !== null),
+      )
+    : {};
+  const save = async () => {
+    setMsg(null);
+    try {
+      fill(await api.patch<LevelView>(`/settings/groups/${gid}`, { values: changes }));
+      setMsg({ tone: "ok", text: t("Saved and published as a new signed version of this group's Settings policy. Devices pick it up at their next sync.") });
+      refresh();
+    } catch (x) {
+      setMsg({ tone: "bad", text: (x as Error).message });
+    }
+  };
+  const lookup = async () => {
+    setDev(null);
+    try {
+      const list = await api.get<{ id: string; hostname?: string; serial?: string }[]>("/devices");
+      const needle = q.trim().toLowerCase();
+      const d = list.find((x) => x.id === needle || x.hostname?.toLowerCase() === needle || x.serial?.toLowerCase() === needle);
+      if (!d) {
+        setMsg({ tone: "bad", text: t("No device with the ID, name or serial number “{query}”.", { query: q.trim() }) });
+        return;
+      }
+      setDev(await api.get<LevelView>(`/settings/devices/${d.id}`));
+    } catch (x) {
+      setMsg({ tone: "bad", text: (x as Error).message });
+    }
+  };
+  const editable = !!view?.settings.some((s) => s.can_edit);
+  return (
+    <Section title={t("Agent timing per device group")} icon={Boxes}>
+      <p className="muted">{t("A group can use its own values instead of the ones for everyone above. Leave a box empty to use the value for everyone. Each group gets them in a signed policy named “Settings: group name” on the Policies page.")}</p>
+      {groups.length === 0 ? (
+        <Note>{t("There are no device groups yet.")}</Note>
+      ) : (
+        <>
+          <label className="field">
+            <span className="label">{t("Device group")}</span>
+            <select value={gid} onChange={(e) => setGid(e.target.value)}>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {view?.set_by_policy && (
+            <Note>
+              {tj("The policy {policy} (priority {priority}) has its own agent timing, so it decides these values for this group. Fields it leaves out use the agent's defaults.", {
+                policy: <strong>{view.set_by_policy.name}</strong>,
+                priority: String(view.set_by_policy.priority),
+              })}
+            </Note>
+          )}
+          {view && <LevelTable view={view} drafts={drafts} setDrafts={setDrafts} editable={editable} />}
+          {editable && Object.keys(changes).length > 0 && (
+            <div className="row">
+              <button onClick={() => view && fill(view)}>
+                <Undo2 aria-hidden="true" /> {t("Discard")}
+              </button>
+              <button className="primary" onClick={save}>
+                <Save aria-hidden="true" /> {t("Save for this group")}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+      <h3>{t("Values for one device")}</h3>
+      <div className="row">
+        <input placeholder={t("Device name, serial number or ID")} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && lookup()} /> {/* i18n-ignore */}
+        <button onClick={lookup} disabled={!q.trim()}>
+          <Search aria-hidden="true" /> {t("Show values")}
+        </button>
+      </div>
+      {dev && (
+        <>
+          <p>
+            <strong>{dev.device?.hostname || dev.device?.id}</strong> {dev.group ? tj("is in the group {group}.", { group: dev.group.name }) : t("is in no group: its agent uses its own defaults.")}
+          </p>
+          <LevelTable view={dev} editable={false} />
+        </>
+      )}
+      {msg && <Note tone={msg.tone}>{msg.text}</Note>}
+    </Section>
+  );
+}
+
+export function SettingsPage() {
+  const [data, setData] = useState<SettingsResponse | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [stamp, setStamp] = useState(0);
+  useEffect(() => {
+    api
+      .get<SettingsResponse>("/settings")
+      .then(setData)
+      .catch((x) => setErr((x as Error).message));
+  }, []);
+  if (err) return <Note tone="bad">{err}</Note>;
+  if (!data) return <p className="muted">{t("Loading…")}</p>;
+  const titles = Object.fromEntries(data.settings.map((s) => [s.key, s.title]));
+  const reload = (r: SettingsResponse) => {
+    setData(r);
+    setStamp((n) => n + 1);
+  };
+  const refresh = () =>
+    api
+      .get<SettingsResponse>("/settings")
+      .then(reload)
+      .catch((x) => setErr((x as Error).message));
+  const canDecide = data.settings.some((s) => s.edit_permission === "setting.edit_security" && s.can_edit);
+  return (
+    <>
+      {!data.kek_available && <Note>{t("Secret settings (such as the proxy password) can't be saved: the server has no key-encryption key (MDM_KEK).")}</Note>}
+      <PendingChanges stamp={stamp} canDecide={canDecide} refresh={refresh} />
+      {data.categories.map((c) => {
+        const list = data.settings.filter((s) => s.category === c.id);
+        if (!list.length) return null;
+        const card = <CategoryCard key={c.id} cat={c} list={list} reload={reload} refresh={refresh} />;
+        // Per-group values right under the tenant-wide agent timing.
+        if (c.id === "sizing")
+          return (
+            <Fragment key={c.id}>
+              {card}
+              <SizingSection values={Object.fromEntries(list.map((s) => [s.key, s.value]))} />
+            </Fragment>
+          );
+        if (c.id === "protection")
+          return (
+            <Fragment key={c.id}>
+              {card}
+              <BannedClients canEdit={data.settings.some((s) => s.edit_permission === "setting.edit" && s.can_edit)} />
+            </Fragment>
+          );
+        if (c.id === "backup")
+          return (
+            <Fragment key={c.id}>
+              {card}
+              <BackupsPanel canRun={data.settings.some((s) => s.edit_permission === "setting.edit_security" && s.can_edit)} />
+            </Fragment>
+          );
+        if (c.id === "storage")
+          return (
+            <Fragment key={c.id}>
+              {card}
+              <StoragePanel canRun={data.settings.some((s) => s.edit_permission === "setting.edit" && s.can_edit)} />
+            </Fragment>
+          );
+        if (c.id === "cleanup")
+          return (
+            <Fragment key={c.id}>
+              {card}
+              <CleanupReport canRun={list.some((s) => s.can_edit)} />
+            </Fragment>
+          );
+        return c.id === "agent_timing" ? (
+          <Fragment key={c.id}>
+            {card}
+            <DeviceLevels stamp={stamp} refresh={refresh} />
+          </Fragment>
+        ) : (
+          card
+        );
+      })}
+      {data.settings.some((s) => s.can_edit) && (
+        <ExportImport reload={refresh} />
+      )}
+      <ServerConfig list={data.server} />
+      <RecentChanges titles={titles} stamp={stamp} />
+    </>
+  );
+}

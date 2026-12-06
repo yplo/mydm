@@ -1,0 +1,410 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! Effective policy of a device or a device group (docs/design/policy-model.md, "Effective
+//! policy"): the group's signed manifest merged for one platform exactly as the agents merge it
+//! (`mdm_core::policy::merge`), with every kept setting traced to the policy and policy version
+//! that supplied it, and every value that lost listed with its policy, version and the reason.
+//!
+//! Read-only and computed on request from what devices are sent: no table, no device change.
+
+use crate::{rbac, AppState};
+use axum::{
+    extract::{Path, Query, State},
+    Json,
+};
+use chrono::{DateTime, Utc};
+use mdm_core::{
+    envelope::{parse_payload, Envelope},
+    platform::Platform,
+    policy::{merge, split_type, GroupManifest, MergedSetting, PolicyVersion, Scope, Setting},
+};
+use mdm_db::{commands, devices, groups, policies};
+use mdm_http::{ApiError, ApiResult};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+pub struct EffectiveQuery {
+    /// `windows`, `linux` or `android`; default: the platform most of the group's devices run.
+    #[serde(default)]
+    platform: Option<String>,
+}
+
+/// One assigned policy version as the manifest names it.
+struct Source {
+    version: PolicyVersion,
+    priority: i32,
+    published_by: String,
+    published_at: DateTime<Utc>,
+}
+
+/// What a group's latest signed manifest assigns, read back from the stored envelopes.
+struct Assigned {
+    revision: i64,
+    issued_at: DateTime<Utc>,
+    manifest: GroupManifest,
+    sources: Vec<Source>,
+}
+
+fn payload<T: serde::de::DeserializeOwned>(env: Value) -> ApiResult<T> {
+    let env: Envelope = serde_json::from_value(env).map_err(|e| ApiError::Internal(e.into()))?;
+    let bytes = env
+        .payload_bytes()
+        .map_err(|e| ApiError::Internal(e.into()))?;
+    parse_payload(&bytes).map_err(|e| ApiError::Internal(e.into()))
+}
+
+async fn assigned(st: &AppState, group_id: Uuid) -> ApiResult<Option<Assigned>> {
+    let Some(row) = policies::latest_group_manifest(&st.pool, st.tenant_id, group_id).await? else {
+        return Ok(None);
+    };
+    let manifest: GroupManifest = payload(row.envelope)?;
+    let mut conn = st.pool.acquire().await?;
+    let mut sources = Vec::new();
+    for r in &manifest.policies {
+        // Versions are never deleted (archived policies keep theirs), so a miss is an error.
+        let v = policies::version(&mut conn, st.tenant_id, r.policy_id, r.version)
+            .await?
+            .ok_or_else(|| {
+                ApiError::Internal(anyhow::anyhow!(
+                    "manifest names policy {} v{} which is missing",
+                    r.policy_id,
+                    r.version
+                ))
+            })?;
+        sources.push(Source {
+            version: payload(v.envelope)?,
+            priority: r.priority,
+            published_by: v.published_by,
+            published_at: v.published_at,
+        });
+    }
+    Ok(Some(Assigned {
+        revision: row.revision,
+        issued_at: manifest.issued_at,
+        manifest,
+        sources,
+    }))
+}
+
+/// A setting's state in the device's latest report, by type and id.
+fn reported_state(report: Option<&Value>, s: &Setting) -> Option<Value> {
+    report?.as_array()?.iter().find_map(|r| {
+        let id = r["id"].as_str().unwrap_or("default");
+        (r["type"].as_str() == Some(s.setting_type.as_str()) && id == s.id)
+            .then(|| json!({"state": r["state"], "detail": r.get("detail").cloned().unwrap_or(Value::Null)}))
+    })
+}
+/// The effective policy as JSON (see `docs/design/policy-model.md`, "Effective policy"), and the
+/// hash of the merged settings that a device holding it reports.
+fn explain(
+    a: &Assigned,
+    platform: Platform,
+    names: &BTreeMap<Uuid, policies::Policy>,
+    report: Option<&Value>,
+) -> ApiResult<(Value, String)> {
+    let versions: Vec<PolicyVersion> = a.sources.iter().map(|s| s.version.clone()).collect();
+    let merged = merge(&a.manifest.policies, &versions, platform);
+    let sha256 = merged.sha256().map_err(|e| ApiError::Internal(e.into()))?;
+    let src = |policy_id: Uuid, version: i64, priority: i32| -> Value {
+        let p = names.get(&policy_id);
+        json!({
+            "policy_id": policy_id,
+            "name": p.map(|p| p.name.clone()),
+            "version": version,
+            "priority": priority,
+            "latest_version": p.and_then(|p| p.latest_version),
+            "managed": p.is_some_and(|p| p.managed_group_id.is_some()),
+            "deleted": p.is_some_and(|p| p.deleted_at.is_some()),
+        })
+    };
+    let setting = |m: &MergedSetting| -> Value {
+        json!({
+            "type": m.setting.setting_type,
+            "id": m.setting.id,
+            "scope": m.setting.scope,
+            "platforms": m.setting.platforms,
+            "value": m.setting.value,
+            "source": src(m.policy_id, m.policy_version, m.priority),
+        })
+    };
+    let mut kept: BTreeMap<(Uuid, i64), usize> = BTreeMap::new();
+    let mut lost: BTreeMap<(Uuid, i64), usize> = BTreeMap::new();
+    let mut settings = Vec::new();
+    for t in merged.trace() {
+        *kept
+            .entry((t.winner.policy_id, t.winner.policy_version))
+            .or_default() += 1;
+        let mut row = setting(t.winner);
+        row["overridden"] = t
+            .overridden
+            .iter()
+            .map(|(o, why)| {
+                *lost.entry((o.policy_id, o.policy_version)).or_default() += 1;
+                let mut v = setting(o);
+                v["reason"] = json!(why.as_str());
+                v
+            })
+            .collect();
+        if let Some(r) = reported_state(report, &t.winner.setting) {
+            row["reported"] = r;
+        }
+        settings.push(row);
+    }
+    // Settings the merge leaves out because they name only other platforms.
+    let mut other = Vec::new();
+    let mut skipped: BTreeMap<(Uuid, i64), usize> = BTreeMap::new();
+    for s in &a.sources {
+        for x in s
+            .version
+            .settings
+            .iter()
+            .filter(|x| !x.applies_to(platform))
+        {
+            *skipped
+                .entry((s.version.policy_id, s.version.version))
+                .or_default() += 1;
+            other.push(json!({
+                "type": x.setting_type,
+                "id": x.id,
+                "scope": x.scope,
+                "platforms": x.platforms,
+                "source": src(s.version.policy_id, s.version.version, s.priority),
+            }));
+        }
+    }
+    let mut order: Vec<&Source> = a.sources.iter().collect();
+    order.sort_by(|x, y| {
+        y.priority
+            .cmp(&x.priority)
+            .then(x.version.policy_id.cmp(&y.version.policy_id))
+    });
+    let assigned: Vec<Value> = order
+        .iter()
+        .map(|s| {
+            let key = (s.version.policy_id, s.version.version);
+            let mut v = src(s.version.policy_id, s.version.version, s.priority);
+            v["published_by"] = json!(s.published_by);
+            v["published_at"] = json!(s.published_at);
+            v["settings"] = json!(s.version.settings.len());
+            v["kept"] = json!(kept.get(&key).copied().unwrap_or(0));
+            v["overridden"] = json!(lost.get(&key).copied().unwrap_or(0));
+            v["other_platforms"] = json!(skipped.get(&key).copied().unwrap_or(0));
+            v
+        })
+        .collect();
+    Ok((
+        json!({
+            "revision": a.revision,
+            "issued_at": a.issued_at,
+            "platform": platform,
+            "sha256": sha256,
+            "policies": assigned,
+            "settings": settings,
+            "other_platforms": other,
+        }),
+        sha256,
+    ))
+}
+
+fn empty(platform: Platform) -> Value {
+    json!({
+        "revision": null, "issued_at": null, "platform": platform, "sha256": null,
+        "policies": [], "settings": [], "other_platforms": [],
+    })
+}
+async fn policy_names(st: &AppState) -> ApiResult<BTreeMap<Uuid, policies::Policy>> {
+    Ok(policies::list(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .map(|p| (p.id, p))
+        .collect())
+}
+
+async fn group_name(st: &AppState, group_id: Uuid) -> ApiResult<Option<String>> {
+    Ok(groups::list(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .find(|g| g.id == group_id)
+        .map(|g| g.name))
+}
+
+fn parse_platform(p: &str) -> ApiResult<Platform> {
+    p.parse().map_err(|_| {
+        ApiError::BadRequest(format!(
+            "unknown platform `{p}` (windows, linux or android)"
+        ))
+    })
+}
+
+/// `GET /device-groups/{id}/effective-policy`: the group's merged policy for one platform, each
+/// setting traced to its policy and version, with the values it overrode.
+pub async fn group_effective(
+    State(st): State<AppState>,
+    Path(group_id): Path<Uuid>,
+    Query(q): Query<EffectiveQuery>,
+) -> ApiResult<Json<Value>> {
+    if rbac::scope().is_some_and(|g| !g.contains(&group_id)) {
+        return Err(ApiError::NotFound);
+    }
+    {
+        let mut conn = st.pool.acquire().await?;
+        if !groups::exists(&mut conn, st.tenant_id, group_id).await? {
+            return Err(ApiError::NotFound);
+        }
+    }
+    // Devices per platform, so the console can offer the platforms that matter here.
+    let counts: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT platform, count(*) FROM devices
+          WHERE tenant_id = $1 AND device_group_id = $2 AND status <> 'retired'
+          GROUP BY platform ORDER BY count(*) DESC, platform",
+    )
+    .bind(st.tenant_id)
+    .bind(group_id)
+    .fetch_all(&st.pool)
+    .await?;
+    let platform = match q.platform.as_deref() {
+        Some(p) => parse_platform(p)?,
+        None => counts
+            .iter()
+            .find_map(|(p, _)| p.parse().ok())
+            .unwrap_or(Platform::Windows),
+    };
+    let mut out = match assigned(&st, group_id).await? {
+        Some(a) => explain(&a, platform, &policy_names(&st).await?, None)?.0,
+        None => empty(platform),
+    };
+    out["group_id"] = json!(group_id);
+    out["group_name"] = json!(group_name(&st, group_id).await?);
+    out["device_counts"] = counts.into_iter().map(|(p, n)| (p, json!(n))).collect();
+    Ok(Json(out))
+}
+
+/// `GET /devices/{id}/effective-policy`: what the device should hold, each setting traced to its
+/// policy and version, with the values it overrode and the state the device last reported.
+pub async fn device_effective(
+    State(st): State<AppState>,
+    Path(device_id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    let d = devices::get(&st.pool, st.tenant_id, device_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if let Some(groups) = rbac::scope() {
+        if !d.device_group_id.is_some_and(|g| groups.contains(&g)) {
+            return Err(ApiError::NotFound);
+        }
+    }
+    let platform: Platform = d.platform.parse().unwrap_or(Platform::Unknown);
+    let report = commands::reports(&st.pool, st.tenant_id, device_id, 1)
+        .await?
+        .into_iter()
+        .next();
+    let (mut out, expected) = match d.device_group_id {
+        Some(g) => match assigned(&st, g).await? {
+            Some(a) => {
+                let names = policy_names(&st).await?;
+                let (v, sha) = explain(&a, platform, &names, report.as_ref().map(|r| &r.settings))?;
+                (v, Some(sha))
+            }
+            None => (empty(platform), None),
+        },
+        None => (empty(platform), None),
+    };
+    out["group_id"] = json!(d.device_group_id);
+    out["group_name"] = match d.device_group_id {
+        Some(g) => json!(group_name(&st, g).await?),
+        None => Value::Null,
+    };
+    // An agent that never reported a hash is "not reported", not "out of sync" (AGENTS.md rule 5).
+    let in_sync = d
+        .merged_policy_sha256
+        .as_ref()
+        .map(|h| Some(h) == expected.as_ref());
+    out["device"] = json!({
+        "id": d.id,
+        "platform": d.platform,
+        "merged_policy_sha256": d.merged_policy_sha256,
+        "in_sync": in_sync,
+        "last_report_at": d.last_report_at,
+    });
+    Ok(Json(out))
+}
+
+/// `GET /devices/{id}/install-plan`: the last install plan the device asked about and the
+/// server's answer (docs/contracts/v1.md §38); `null` when it never asked.
+pub async fn device_install_plan(
+    State(st): State<AppState>,
+    Path(device_id): Path<Uuid>,
+) -> ApiResult<Json<Option<mdm_db::install_plans::LatestPlan>>> {
+    let d = devices::get(&st.pool, st.tenant_id, device_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if let Some(groups) = rbac::scope() {
+        if !d.device_group_id.is_some_and(|g| groups.contains(&g)) {
+            return Err(ApiError::NotFound);
+        }
+    }
+    Ok(Json(
+        mdm_db::install_plans::latest(&st.pool, st.tenant_id, device_id).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct HistoryQuery {
+    /// The setting's type, with or without its major (`desktop.password@1` or `desktop.password`):
+    /// every major of the type counts as the same setting, as in the merge.
+    #[serde(rename = "type")]
+    setting_type: String,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    scope: Option<Scope>,
+}
+
+/// `GET /policies/{id}/setting-history?type=&id=&scope=`: one setting in every version of a
+/// policy, newest first (`setting` is null in a version that doesn't have it), for the Effective
+/// policy tab's field history.
+pub async fn setting_history(
+    State(st): State<AppState>,
+    Path(policy_id): Path<Uuid>,
+    Query(q): Query<HistoryQuery>,
+) -> ApiResult<Json<Value>> {
+    let policy = policies::get(&st.pool, st.tenant_id, policy_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let name = split_type(&q.setting_type).0.to_string();
+    let id = q.id.unwrap_or_else(|| "default".into());
+    let scope = q.scope.unwrap_or_default();
+    let rows = policies::versions(&st.pool, st.tenant_id, policy_id).await?;
+    let mut versions = Vec::with_capacity(rows.len());
+    for v in rows {
+        let p: PolicyVersion = payload(v.envelope)?;
+        let hit = p
+            .settings
+            .iter()
+            .find(|s| s.type_name() == name && s.id == id && s.scope == scope);
+        versions.push(json!({
+            "version": v.version,
+            "published_by": v.published_by,
+            "published_at": v.published_at,
+            "setting": hit.map(|s| json!({
+                "type": s.setting_type,
+                "platforms": s.platforms,
+                "scope": s.scope,
+                "value": s.value,
+            })),
+        }));
+    }
+    Ok(Json(json!({
+        "policy_id": policy_id,
+        "name": policy.name,
+        "latest_version": policy.latest_version,
+        "type": name,
+        "id": id,
+        "scope": scope,
+        "versions": versions,
+    })))
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Layout aliases by window size (no runtime size checks). -->
+<resources>
+    <item name="activity_status" type="layout">@layout/activity_status_two_pane</item>
+    <item name="activity_unlock" type="layout">@layout/activity_unlock_centered</item>
+</resources>

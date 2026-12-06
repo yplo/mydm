@@ -1,0 +1,52 @@
+{
+  "format": "user_sync_app@1",
+  "id": "nuget",
+  "name": "NuGet sources",
+  "version": 1,
+  "description": "Your user NuGet.Config as a whole (package sources and their credentials), handled as a secret. Passwords that NuGet encrypted for Windows (the default) work only on the PC that saved them; use tokens stored as ClearTextPassword to use a source everywhere.",
+  "platforms": [
+    "windows",
+    "linux"
+  ],
+  "detect": {
+    "processes": [],
+    "installed_if": [
+      "${APPDATA}/NuGet/NuGet.Config",
+      "${HOME}/.nuget/NuGet/NuGet.Config"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "plain",
+      "platform": "windows",
+      "location": "${APPDATA}/NuGet/NuGet.Config",
+      "allow": [
+        "*"
+      ],
+      "merge": "whole_file",
+      "secrets": [
+        {
+          "key": "",
+          "decoder": "none"
+        }
+      ],
+      "max_file_bytes": 262144
+    },
+    {
+      "kind": "plain",
+      "platform": "linux",
+      "location": "${HOME}/.nuget/NuGet/NuGet.Config",
+      "allow": [
+        "*"
+      ],
+      "merge": "whole_file",
+      "secrets": [
+        {
+          "key": "",
+          "decoder": "none"
+        }
+      ],
+      "max_file_bytes": 262144
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/android.user_signin@1",
+  "title": "Sign in with a MyDM account (Android)",
+  "description": "After enrollment the device shows a sign-in screen, locked in front (lock task), before anything else can be used. The person signs in with their MyDM username and password; the server checks them and makes them the device's assigned user. Android has no local accounts to create: the person's name shows on the status screen.",
+  "x-category": "Security",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "Until someone signs in, the device shows only the sign-in screen. A one-time password set by an admin must be changed at the first sign-in.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "unsupported"
+  },
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean",
+      "default": true,
+      "title": "Turned on"
+    },
+    "who": {
+      "type": "string",
+      "enum": [
+        "assigned_only",
+        "any_user"
+      ],
+      "default": "assigned_only",
+      "title": "Who can sign in",
+      "x-enum-descriptions": {
+        "assigned_only": "The device's assigned user; while it has none, the first person to sign in becomes it",
+        "any_user": "Any enabled device user (shared devices); the first one becomes the assigned user only if there is none"
+      }
+    },
+    "offer": {
+      "type": "string",
+      "enum": [
+        "until_first_account",
+        "always"
+      ],
+      "default": "until_first_account",
+      "title": "When the sign-in is offered",
+      "description": "Only until the first person: once someone has signed in, the sign-in screen goes away. Always: the status screen gets \"Sign in as someone else\", which brings the sign-in screen back for the next person (a shared device); the new person replaces the previous one. Pair it with \"Any enabled user\" under Who can sign in: otherwise only the device's assigned person can sign in. Agents before 0.9.712 ignore this and offer it until the first person.",
+      "x-enum-descriptions": {
+        "until_first_account": "Until the first person has signed in",
+        "always": "Always, so the device can pass to another person"
+      }
+    }
+  }
+}

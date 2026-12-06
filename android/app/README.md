@@ -1,0 +1,83 @@
+# android/app: the Android agent app
+
+The app that becomes device owner (Java, Material Design 3). Flavours: `offline` (default, no Google library; CI checks it) and `gms`. `backend/` holds `PolicyBackend` and `DpcBackend`, which applies settings through `DevicePolicyManager` and undoes what a later policy drops, plus the managers for apps, Wi-Fi and certificates, kiosk, branding, app control and sign-in; `sync/` the sync job, inventory and reset-token escrow; `push/` the MQTT foreground service; `provisioning/` QR and `adb` enrollment; `ui/` the status, store, unlock, kiosk and sign-in screens. Text comes only from string resources in every shipped language.
+
+<!-- toc:begin -->
+**Contents**
+
+- [Build and test](#build-and-test)
+- [See also](#see-also)
+- [Modules](#modules)
+<!-- toc:end -->
+
+## Build and test
+
+```sh
+cd android
+JAVA_HOME=<JDK 17> ./gradlew :app:testOfflineDebugUnitTest :app:assembleOfflineDebug :app:checkOfflineHasNoGoogle :app:checkApkAbis
+```
+
+Emulator runs: `android/scripts/` (`fresh-emulator-e2e.sh`, `store-emulator-test.sh`, `screenshots.sh`). Always pass the emulator serial to `adb`.
+
+## See also
+
+[`android/README.md`](../../android/README.md); [`docs/ANDROID-ENROLLMENT.md`](../../docs/ANDROID-ENROLLMENT.md), [`docs/ANDROID-MANAGEMENT.md`](../../docs/ANDROID-MANAGEMENT.md).
+
+## Modules
+
+Generated from each file's own doc comment by `python3 scripts/doc-tables.py --write` (CI checks it with `--check`).
+
+<!-- modules:begin -->
+| File | What it holds |
+| --- | --- |
+| `AdminReceiver.java` | Device/profile owner receiver. |
+| `AgentApp.java` | Process entry: notification channel and the periodic sync job. |
+| `AgentStore.java` | Agent state on the device. |
+| `backend/AppControlManager.java` | `android.app_control@1` on a device-owner phone (PLAN.md, "Application allow and block lists (app control)"). |
+| `backend/AppControlRequestReceiver.java` | Request approval from a blocked app's notification (not exported: only the agent's own notification can send it). |
+| `backend/AppInstaller.java` | `android.applications@1` in offline mode (PLAN.md "App lifecycle"): installs from the content store by SHA-256, silently as device owner. |
+| `backend/BrandingManager.java` | `android.branding@1`: the organization's home and lock screen wallpaper (PLAN.md, "Branding images"). |
+| `backend/DpcBackend.java` | Offline mode: the agent is device owner (or profile owner) and applies AMAPI-shaped settings with DevicePolicyManager (PLAN.md, "Google Android Management API (AMAPI) compatibility"). |
+| `backend/InstallResultReceiver.java` | Result of a silent install or uninstall. |
+| `backend/KioskManager.java` | `android.kiosk@1` in offline mode (PLAN.md, "Android kiosk mode and QR provisioning"). |
+| `backend/NetworkSettings.java` | `android.wifi@1` (ONC NetworkConfiguration, as in AMAPI openNetworkConfiguration) and `android.ca_certificate@1` in offline mode. |
+| `backend/OfflineCodes.java` | Offline codes on Android without the date and time (docs/contracts/v1.md §27): the kiosk pause and the lockout after wrong codes are counted on the time since boot (`OfflineTimer`), which a wrong or corrected clock never moves. |
+| `backend/PlanGate.java` | Install plans on Android (`mdm.install_plan@1`, docs/contracts/v1.md §38): before the first new APK version of a round is installed, the agent asks the server once about every app the policy names that needs installing (installed version … |
+| `backend/PlayApps.java` | `android.play_app@1` in offline mode (PLAN.md, "App catalog import from Google Play and F-Droid"): an app the device gets from the Google Play Store, never from the MDM. |
+| `backend/PolicyBackend.java` | Where settings and commands are carried out (PLAN.md, "One app, two backends"). |
+| `backend/SigninManager.java` | `android.user_signin@1` in offline mode (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"). |
+| `backend/StoreIconOverrides.java` | The admin's own icon pictures and icon package (owner, 5 Dec 2026; `mdm.agent_ui@1 store_icon_overrides` and `store_icon_pack`): each is downloaded by its SHA-256 from the content store during the sync (checked by `HttpClient#download`) … |
+| `backend/UpdateGate.java` | Business hours and activity holds on Android (`mdm.update_schedule@1`; docs/design/business-hours-and-activity-aware-updates.md). |
+| `backend/WorkProfileManager.java` | `android.work_profile@1` (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31): copy and paste and sharing between the work profile and the personal side, work contacts on the personal side, the names Android … |
+| `net/DeviceIdentity.java` | The device identity key and certificate (ARCHITECTURE.md §7.2, §8.3: "device identity key ... in Android Keystore (hardware-backed where available)"). |
+| `net/HttpClient.java` | HTTPS to the MDM server. |
+| `provisioning/AdbEnrollActivity.java` | Lab enrollment after `adb shell dpm set-device-owner`: <pre>adb shell am start -n net.yplo.mydm.agent/.provisioning.AdbEnrollActivity \ --es server_url http://10.0.2.2:8081 --es enroll_token mdmenr_… [--es ca_sha256 …]</pre> The manifest … |
+| `provisioning/Enrollment.java` | Token enrollment (ARCHITECTURE.md §7): POST /device/v1/enroll with the token from the QR admin extras (or adb in the lab), check the returned key manifest against the returned trust roots before keeping anything, store the credential and … |
+| `provisioning/GetProvisioningModeActivity.java` | Android 10+ provisioning asks the DPC which mode to set up. |
+| `provisioning/PolicyComplianceActivity.java` | Last provisioning step on Android 10+: switch a new work profile on, start enrollment with the admin extras, then let setup finish. |
+| `provisioning/WorkProfileSetup.java` | Work profiles on personal phones (docs/design/android-management-modes.md, "Build spec: work profiles"): whether this copy of the app may start Android's work profile setup, the request that starts it, and the steps the copy inside the new … |
+| `push/MqttLite.java` | The few MQTT 3.1.1 packets the agent needs (PLAN.md, "Messaging and push (MQTT)"): CONNECT, SUBSCRIBE, PUBLISH in (QoS 0/1, acknowledged), PUBLISH out (acks), PINGREQ. |
+| `push/PushService.java` | Keeps the MQTT connection in a foreground service (PLAN.md: "the agent keeps the MQTT connection in a foreground service with a 5–15 minute keep-alive"). |
+| `sync/BootReceiver.java` | After boot or an agent update: re-arm the periodic job and check in once. |
+| `sync/BreakglassVault.java` | Break-glass codes in the credential vault (docs/contracts/v1.md §27.3), one per action the held `mdm.offline_codes@1` lists, as accounts `breakglass:<action>`. |
+| `sync/ClockGuard.java` | Wrong clocks on Android (docs/contracts/v1.md §33; rules in `SignedTime`): before each round the clock is checked against the build date and the last-known-good time (the last verified signed time, moved on by the time since boot); while … |
+| `sync/Inventory.java` | Inventory for Android (PLAN.md, "Device inventory and change history"): hardware, OS, apps, security posture, network and MDM facts. |
+| `sync/ResetTokenVault.java` | The Android passcode reset token in the credential vault (PLAN.md, "Credential vault": "the passcode reset token follows the same versioning"; docs/contracts/v1.md §13). |
+| `sync/SyncJobService.java` | HTTPS polling as a scheduled job (PLAN.md, "HTTPS fallback polling"). |
+| `sync/SyncNowReceiver.java` | "Sync now" from the shell, for lab scripts: `adb shell am broadcast -n net.yplo.mydm.agent/.sync.SyncNowReceiver`. |
+| `ui/AgentActivity.java` | Base of the agent's screens: Material 3 (AppCompat, which Material Components need), dynamic colour from the wallpaper on Android 12+ where the device offers it (the brand colours otherwise), and the top app bar wired up. |
+| `ui/IconPacks.java` | The built-in icon sets, shipped as packages in the APK's assets (`icon-packs/<set>.mdmicons`, copied from `ui/assets/icon-packs` by the build; owner, 5 Dec 2026), read once per set and decoded per icon with a small memory cache. |
+| `ui/InstallNotifications.java` | App installs as a notification with a progress bar (PLAN.md, "Progress and notifications on devices"): downloading with sizes from Android's own `Formatter`, then checking and installing with an indeterminate bar, and a short result for … |
+| `ui/KioskActivity.java` | Kiosk home screen (PLAN.md, "Kiosk launcher app"; basic launcher of the month-1 MVP, replaced by the Launcher3 fork in phase 4). |
+| `ui/Labels.java` | Plain-language names for setting types and states, the same words as the Windows and Linux tray (mdm_core::local::setting_title, mdm-ui-core text.rs), in the agent's language (res/values*). |
+| `ui/Lang.java` | The agent's language (PLAN.md, "Languages and translations"): the system language unless the user picks another under Language on the status screen. |
+| `ui/Notifications.java` | Native notifications for admin messages (PLAN.md, "Progress and notifications on devices"). |
+| `ui/PasswordChange.java` | Changing the person's own passwords from the status screen (docs/contracts/v1.md §19, 5 Dec 2026): the screen lock goes to Android's own screen (`#screenLock`), and the MyDM password of the person who signed in with `android.user_signin@1` … |
+| `ui/SigninActivity.java` | Sign in with a MyDM account (`android.user_signin@1`; PLAN.md, "User sign-in on enrolled devices and kiosk hardening"). |
+| `ui/StatusActivity.java` | The agent's home screen (PLAN.md, "Optional settings view and app store"): whether the device meets the organization's policy, when it last synced, each setting's state, and this device's details, with "Sync now" and "App store" when the … |
+| `ui/StoreActivity.java` | The app store (PLAN.md, "App lifecycle and internal app store": full-screen store): every app the merged policy makes AVAILABLE, installed or not, with a search box, state filters with counts, categories (`mdm.category`) and a list that … |
+| `ui/SyncActivity.java` | My settings (`android.user_sync@1`; docs/design/user-settings-sync.md, "Android"): the person's synced git logins, `gh`/`glab` tokens and environment variables, to view and copy. |
+| `ui/Ui.java` | Shared Material 3 building blocks for the agent's screens: cards, section headers, buttons, state chips and the status badge, all with Material Symbols icons. |
+| `ui/UnlockActivity.java` | Offline unlock screen (PLAN.md, "Offline unlock with a device-unique code"; contract unlock@1). |
+| `ui/WorkProfileSetupActivity.java` | Work profile setup on a personal phone (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31). |
+<!-- modules:end -->

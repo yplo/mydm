@@ -1,0 +1,2615 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+import {
+  CloudCog,
+  Cog,
+  AppWindow,
+  Pause,
+  Boxes,
+  Bot,
+  CircleCheck,
+  CircleX,
+  Clock,
+  Copy,
+  RotateCcw,
+  Cpu,
+  Download,
+  Eraser,
+  Eye,
+  EyeOff,
+  FilePlus2,
+  FileSliders,
+  GitMerge,
+  LayoutTemplate,
+  History,
+  Info,
+  KeyRound,
+  Link2,
+  Laptop,
+  LockKeyhole,
+  Lock,
+  MessageSquare,
+  MonitorSmartphone,
+  Package,
+  PackageCheck,
+  Plus,
+  Power,
+  TimerReset,
+  QrCode as QrIcon,
+  Briefcase,
+  RefreshCw,
+  Save,
+  Search,
+  ShieldCheck,
+  SlidersHorizontal,
+  SquareTerminal,
+  Smartphone,
+  Terminal,
+  Trash2,
+  Undo2,
+  Unlink,
+  Upload,
+  Wifi,
+  type LucideIcon,
+} from "lucide-react";
+import { AppIcon } from "./appIcon";
+import { api, ApiError, type Command, type Device, type DeviceCounts, type Group, type Policy, type PolicyDraft, type PolicyTemplate, type PolicyTemplateSummary, type Report, type Setting, type SettingType, type SigningKey } from "./api";
+import { initialValue, prune, SchemaField, type Json } from "./schemaForm";
+import { INSTALLER, MSI_SCOPE, type PkgInfo, withImportOptions } from "./desktopApps";
+import { Empty, nice, Note, PlatformIcon, Platforms, platformLabel, QrCode, Section, Stat, Status } from "./ui";
+import { DeviceReinstall } from "./netboot";
+import { CredentialVault, RecoveryKeySearch } from "./vault";
+import { DeviceSecurityTools } from "./security";
+import { DeviceServices, isServiceSetting, ServicePicker, ServiceSettingInfo, serviceSettingId } from "./services";
+import { DeviceCompliance } from "./compliance";
+import { DeviceAdminRights } from "./adminAccess";
+import { DeviceScripts, type ScriptPerms } from "./scripts";
+import { DeviceAppControl } from "./appControl";
+import { DeviceOwner, DeviceSignin, DeviceSigninFactors } from "./endUsers";
+import { DeviceSyncLinks } from "./userSync";
+import { keptFromDetail, UnenrollPanel } from "./unenroll";
+import { CursorPager, Inventory, JsonSwitch, JsonToggle, usePageSize, usePaged } from "./readable";
+
+import { t, tn, tj } from "./i18n";
+import { ExportButtons } from "./exportButtons";
+import { settingsSheet } from "./settingsExport";
+import { saveSheets } from "./sheet";
+import { EffectivePolicyView } from "./effectivePolicyView";
+// ---- small helpers ----
+
+export function useLoad<T>(path: string | null, deps: unknown[] = []): [T | null, string | null, () => void] {
+  const [data, setData] = useState<T | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!path) return;
+    let live = true;
+    api
+      .get<T>(path)
+      .then((d) => live && (setData(d), setErr(null)))
+      .catch((e: Error) => live && setErr(e.message));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, tick, ...deps]);
+  return [data, err, () => setTick((t) => t + 1)];
+}
+
+/**
+ * One server page of a cursor-paged list (`{items, next_cursor}`), with the remembered page size
+ * of `list` and a pager. Going back reuses the cursors already seen; a new `path` (search,
+ * filter) starts again on the first page. `total` is shown when the page carries one.
+ */
+export function useCursorPage<T, P extends { items: T[]; next_cursor?: string | null } = { items: T[]; next_cursor?: string | null }>(
+  path: string,
+  list: string,
+  total?: (p: P) => number | undefined,
+): { data: P | null; rows: T[] | undefined; err: string | null; reload: () => void; pager: ReactNode } {
+  const [limit, setLimit] = usePageSize(list);
+  const [cursors, setCursors] = useState<string[]>([]);
+  useEffect(() => setCursors([]), [path, limit]);
+  const cursor = cursors[cursors.length - 1];
+  const sep = path.includes("?") ? "&" : "?";
+  const [data, err, reload] = useLoad<P>(`${path}${sep}limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+  const rows = data?.items;
+  const offset = cursors.length * limit;
+  const all = data ? total?.(data) : undefined;
+  const next = data?.next_cursor ?? null;
+  const hasNext = !!next && (all === undefined || offset + (rows?.length ?? 0) < all);
+  const pager = (
+    <CursorPager
+      offset={offset}
+      shown={rows?.length ?? 0}
+      limit={limit}
+      total={all}
+      hasPrev={cursors.length > 0}
+      hasNext={hasNext}
+      onPrev={() => setCursors((c) => c.slice(0, -1))}
+      onNext={() => next && setCursors((c) => [...c, next])}
+      onLimit={setLimit}
+    />
+  );
+  return { data, rows, err, reload, pager };
+}
+
+export function Err({ msg }: { msg: string | null }) {
+  return msg ? <Note tone="bad">{msg}</Note> : null;
+}
+
+/** A result line under an action: a plain string, or an error from `fail()`. */
+export type Flash = string | { error: string } | null;
+
+export function fail(e: unknown): Flash {
+  return { error: (e as Error).message };
+}
+
+export function Msg({ msg }: { msg: Flash }) {
+  if (!msg) return null;
+  return typeof msg === "string" ? <Note tone="ok">{msg}</Note> : <Note tone="bad">{msg.error}</Note>;
+}
+
+function when(t?: string) {
+  return t ? new Date(t).toLocaleString() : "—";
+}
+
+type Go = (route: string) => void;
+
+/** "Windows 11 Pro", or "Linux 6.8" when the version doesn't name the system. */
+function osName(d: Device): string {
+  const label = platformLabel(d.platform);
+  if (!d.os_version) return label;
+  return d.os_version.toLowerCase().startsWith(label.toLowerCase()) ? d.os_version : `${label} ${d.os_version}`;
+}
+
+// ---- devices ----
+
+export function Devices({ go }: { go: Go }) {
+  const [q, setQ] = useState("");
+  const [search, setSearch] = useState("");
+  const [unassigned, setUnassigned] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(q.trim()), 300);
+    return () => clearTimeout(t);
+  }, [q]);
+  // Server pages; the tiles count every device the filter matches, not just this page.
+  const paged = useCursorPage<Device, { items: Device[]; next_cursor?: string | null; counts?: DeviceCounts }>(
+    `/devices?hide_retired=true&counts=true${search ? `&q=${encodeURIComponent(search)}` : ""}${unassigned ? "&unassigned=true" : ""}`,
+    "devices",
+    (p) => p.counts?.total,
+  );
+  const { rows, err } = paged;
+  const counts = paged.data?.counts;
+  const [groups] = useLoad<Group[]>("/device-groups");
+  const gname = (id?: string) => groups?.find((g) => g.id === id)?.name ?? "—";
+  const count = (k: keyof DeviceCounts) => (counts ? counts[k] : "…");
+  return (
+    <>
+      {!search && (
+        <div className="stats">
+          <Stat icon={MonitorSmartphone} label={t("Devices")} value={count("total")} />
+          <Stat icon={CircleCheck} label={t("Compliant")} value={count("compliant")} tone="ok" />
+          <Stat icon={CircleX} label={t("Not compliant")} value={count("non_compliant")} tone="bad" />
+          <Stat icon={Clock} label={t("Not seen for a day")} value={count("not_seen_day")} tone="warn" />
+        </div>
+      )}
+      <Section title={t("All devices")} icon={MonitorSmartphone}>
+        <div className="searchbox">
+          <Search size={16} aria-hidden="true" />
+          <input className="search" placeholder={t("Search name, serial, asset tag, IMEI or user")} value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={unassigned} onChange={(e) => setUnassigned(e.target.checked)} /> {t("Only devices without a user")}
+        </label>
+        <Err msg={err} />
+        {rows && rows.length > 0 && (
+          <table>
+            <thead>
+              <tr>
+                <th>{t("Device")}</th>
+                <th>{t("Serial / asset tag")}</th>
+                <th>{t("User")}</th>
+                <th>{t("Group")}</th>
+                <th>{t("Mode")}</th>
+                <th>{t("Compliance")}</th>
+                <th>{t("Last seen")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((d) => (
+                <tr key={d.id} className="click" onClick={() => go(`device/${d.id}`)}>
+                  <td>
+                    <div className="device-cell">
+                      <PlatformIcon platform={d.platform} size={18} />
+                      <div>
+                        <strong>{d.hostname ?? d.id.slice(0, 8)}</strong>
+                        <div className="muted small-text">
+                          {osName(d)}
+                        </div>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="mono small-text">
+                    {d.serial ?? "—"}
+                    {d.asset_tag && <div>{d.asset_tag}</div>}
+                  </td>
+                  <td>{d.primary_user_name ?? <span className="muted">—</span>}</td>
+                  <td>{gname(d.device_group_id)}</td>
+                  <td>{d.management_mode ? nice(d.management_mode) : "—"}</td>
+                  <td>
+                    <Status value={d.compliance} />
+                  </td>
+                  <td className="small-text">{when(d.last_seen)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {paged.pager}
+        {rows?.length === 0 && (
+          <Empty icon={MonitorSmartphone}>
+            {search || unassigned ? (
+              t("No device matches this search.")
+            ) : (
+              <>
+                {tj("No devices yet. Enroll one from the {page} page.", { page: <a href="#/enroll">{t("Enrollment")}</a> })}
+              </>
+            )}
+          </Empty>
+        )}
+      </Section>
+      {!search && (
+        <Section title={t("Find a BitLocker recovery key")} icon={KeyRound}>
+          <RecoveryKeySearch go={go} />
+        </Section>
+      )}
+    </>
+  );
+}
+
+// [command type, button label, icon, destructive]
+const COMMANDS: [string, string, LucideIcon, boolean][] = [
+  ["sync", t("Sync now"), RefreshCw, false],
+  ["lock", t("Lock"), Lock, false],
+  ["reboot", t("Restart"), Power, false],
+  // A restart that waits for the device's business hours and activity holds (mdm.update_schedule@1);
+  // older agents and devices without a schedule restart at once.
+  ["reboot_when_allowed", t("Restart when allowed"), TimerReset, false],
+  ["message", t("Send message"), MessageSquare, false],
+  ["unlock_account", t("Unlock account"), KeyRound, false],
+  ["pause_kiosk", t("Pause kiosk"), Pause, false],
+  ["wipe", t("Wipe"), Eraser, true],
+  ["remove_work_profile", t("Remove work profile"), Briefcase, true],
+  ["unenroll", t("Unenroll"), Unlink, true],
+];
+
+/** A setting's scope in words (contract §5, §31). */
+export function scopeLabel(scope?: string): string {
+  switch (scope ?? "device") {
+    case "device":
+      return t("Device (work profile on work-profile phones)");
+    case "work_profile":
+      return t("Work profile");
+    case "personal":
+      return t("Personal side and device lock");
+    default:
+      return scope ?? "";
+  }
+}
+
+const WORK_PROFILE_MODES = ["byod_work_profile", "cope_work_profile"];
+
+/**
+ * Commands offered for a device (docs/design/android-management-modes.md, "Build spec: work
+ * profiles"): a personal phone is never wiped, only its work profile removed; restarting and
+ * "Remove work profile" depend on the mode.
+ */
+function commandsFor(d: Device): [string, string, LucideIcon, boolean][] {
+  const wp = d.platform === "android" && WORK_PROFILE_MODES.includes(d.management_mode ?? "");
+  return COMMANDS.filter(([c]) => {
+    if (c === "unlock_account") return d.platform !== "android";
+    if (c === "remove_work_profile") return wp;
+    if (c === "wipe") return d.management_mode !== "byod_work_profile";
+    if (c === "reboot") return !wp;
+    if (c === "pause_kiosk") return !wp;
+    return true;
+  });
+}
+
+const UNLOCK_ACTIONS: [string, string][] = [
+  ["exit_kiosk", t("Leave kiosk mode")],
+  ["unenroll", t("Unenroll")],
+  ["reset_passcode", t("Reset the passcode")],
+  ["exit_lost_mode", t("Leave lost mode")],
+  ["bypass_signin_factor", t("Skip the sign-in factor")],
+];
+
+/** Asset tag: read from the device (BIOS/chassis tag) or set here; an admin's value wins. */
+function AssetTag({ device, onSaved }: { device: Device; onSaved: () => void }) {
+  const [edit, setEdit] = useState<string | null>(null);
+  if (edit === null) {
+    return (
+      <>
+        {device.asset_tag ?? <span className="muted">{t("none")}</span>}{" "}
+        {device.asset_tag_source === "device" && <span className="muted">{t("(from the device)")}</span>}{" "}
+        <button className="link" onClick={() => setEdit(device.asset_tag ?? "")}>
+          {t("Edit")}
+        </button>
+      </>
+    );
+  }
+  return (
+    <>
+      <input autoFocus value={edit} placeholder={t("e.g. IT-00421")} onChange={(e) => setEdit(e.target.value)} />{" "}
+      <button
+        className="primary"
+        onClick={async () => {
+          await api.patch(`/devices/${device.id}`, { asset_tag: edit });
+          setEdit(null);
+          onSaved();
+        }}
+      >
+        {t("Save")}
+      </button>{" "}
+      <button onClick={() => setEdit(null)}>{t("Cancel")}</button>
+    </>
+  );
+}
+
+/** System disk encryption from the inventory's security section (BitLocker, LUKS, Android). */
+export function encryptionText(sec: unknown): string {
+  const s = (sec ?? {}) as { encryption?: { system_encrypted?: boolean | null; volumes?: { mount: string; encrypted: boolean; method?: string | null }[] } | string | null };
+  if (typeof s.encryption === "string") return nice(s.encryption);
+  const e = s.encryption;
+  if (!e) return "—";
+  const sys = e.system_encrypted === true ? t("System disk encrypted") : e.system_encrypted === false ? t("System disk NOT encrypted") : t("Unknown");
+  const methods = [...new Set((e.volumes ?? []).filter((v) => v.encrypted && v.method).map((v) => v.method as string))];
+  const n = (e.volumes ?? []).filter((v) => v.encrypted).length;
+  return t("{system}; {n} of {total} volumes encrypted", { system: methods.length ? `${sys} (${methods.join(", ")})` : sys, n, total: (e.volumes ?? []).length });
+}
+
+/** Setting types whose id is an app's package name. */
+const APP_SETTING_TYPES = ["android.applications@", "android.play_app@"]; // i18n-ignore
+
+/** The data of one inventory section as `GET /devices/{id}/inventory` returns it (`{data, sha256, …}` per section). */
+export function sectionData(inv: { sections?: Record<string, unknown> } | null, name: string): unknown {
+  const row = inv?.sections?.[name] as { data?: unknown } | undefined;
+  return row === undefined ? undefined : row.data;
+}
+
+export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canResetFactors = false, canSeeSync = false, canManageSync = false, tab = "overview", scriptPerms, go }: { id: string; canAssign?: boolean; canSeeUsers?: boolean; canResetFactors?: boolean; canSeeSync?: boolean; canManageSync?: boolean; tab?: string; scriptPerms?: ScriptPerms; go?: Go }) {
+  const [d, err, reload] = useLoad<Device>(`/devices/${id}`);
+  const [view, setView] = useState(tab === "effective" ? "effective" : "overview");
+  const [cmds, , reloadCmds] = useLoad<Command[]>(`/devices/${id}/commands?limit=20`);
+  const [reports] = useLoad<Report[]>(`/devices/${id}/reports?limit=1`);
+  const [inv] = useLoad<{ sections: Record<string, unknown> }>(`/devices/${id}/inventory`);
+  const [types] = useLoad<{ items: SettingType[] }>("/setting-types");
+  // Names for app settings (their id is the package): installed apps first, then the catalog
+  // (not readable by every role; then the package name stays).
+  const [catalog] = useLoad<{ platform: string; identifier: string; name: string }[]>("/apps");
+  const appName = (type: string, id: string): string | null => {
+    if (!APP_SETTING_TYPES.some((p) => type.startsWith(p))) return null;
+    const installed = sectionData(inv, "apps");
+    const hit = Array.isArray(installed) ? (installed as { app_key?: string; name?: string }[]).find((a) => a.app_key === id) : undefined;
+    const name = hit?.name ?? catalog?.find((a) => a.identifier === id)?.name;
+    return name && name !== id ? name : null;
+  };
+  const [msg, setMsg] = useState<Flash>(null);
+  const [unlock, setUnlock] = useState({ action: "exit_kiosk", challenge: "" });
+  const [code, setCode] = useState<string | null>(null);
+  const [invJson, setInvJson] = useState(false);
+  const [unenrolling, setUnenrolling] = useState(false);
+
+  const send = async (command: string) => {
+    let type = command;
+    let params: Record<string, string> | undefined;
+    if (type === "unenroll") {
+      setUnenrolling(true);
+      return;
+    }
+    if (type === "wipe") {
+      if (!confirm(t("{command} this device? This cannot be undone.", { command: type }))) return;
+    }
+    if (type === "remove_work_profile") {
+      if (!confirm(t("Remove the work profile and every work app and file in it? The rest of the phone stays as it is. This cannot be undone."))) return;
+    }
+    if (type === "unlock_account") {
+      const account = prompt(t("Local account to unlock after too many failed sign-ins (e.g. alice)"));
+      if (!account) return;
+      params = { account: account.trim() };
+    }
+    if (type === "pause_kiosk") {
+      const m = prompt(t("Pause the kiosk for how many minutes? (1-1440; 0 ends a pause now)"), "30");
+      if (m === null) return;
+      const minutes = Number(m.trim());
+      if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) return;
+      params = { minutes } as unknown as Record<string, string>;
+    }
+    if (type === "reboot_when_allowed") {
+      type = "reboot";
+      params = { when: "allowed" };
+    }
+    if (type === "message") {
+      const body = prompt(t("Message to show on the device"));
+      if (!body) return;
+      params = { title: t("Message from IT"), body };
+    }
+    try {
+      await api.post(`/devices/${id}/commands`, { type, params });
+      setMsg(t("{command} queued; the device runs it at its next sync.", { command: type }));
+      reloadCmds();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+
+  const getCode = async () => {
+    try {
+      const r = await api.post<{ code: string }>(`/devices/${id}/unlock-codes`, unlock);
+      setCode(r.code);
+    } catch (e) {
+      setCode(null);
+      setMsg(fail(e));
+    }
+  };
+
+  if (!d) return <Err msg={err} />;
+  const report = reports?.[0];
+  const keptAtUnenroll = keptFromDetail(cmds?.find((c) => c.type === "unenroll" && c.status === "done")?.result_detail);
+  return (
+    <>
+      <div className="crumbs">
+        <a href="#/devices">{t("Devices")}</a> / {d.hostname ?? d.id.slice(0, 8)}
+      </div>
+      <section className="device-hero">
+        <PlatformIcon platform={d.platform} size={34} />
+        <div className="device-hero-text">
+          <h1>{d.hostname ?? d.id}</h1>
+          <p className="muted">
+            {t("{os} · last check-in {when}", { os: osName(d), when: when(d.last_seen) })}
+          </p>
+        </div>
+        <div className="device-hero-badges">
+          <Status value={d.compliance} />
+          <Status value={d.status} />
+        </div>
+      </section>
+      <section>
+        <div className="buttons">
+          {commandsFor(d).map(([c, label, I, bad]) => (
+            <button key={c} className={bad ? "danger" : ""} onClick={() => send(c)}>
+              <I aria-hidden="true" />
+              {label}
+            </button>
+          ))}
+        </div>
+        <Msg msg={msg} />
+      </section>
+      {unenrolling && (
+        <UnenrollPanel
+          deviceId={d.id}
+          platform={d.platform}
+          mdmSection={sectionData(inv, "mdm")}
+          onCancel={() => setUnenrolling(false)}
+          onDone={(m) => {
+            setUnenrolling(false);
+            setMsg(m);
+            reloadCmds();
+          }}
+        />
+      )}
+      {d.status === "retired" && keptAtUnenroll.length > 0 && (
+        <Note>
+          {t("Unenrolled with the security hardening kept: {list}", { list: keptAtUnenroll.join(", ") })}
+        </Note>
+      )}
+      <div className="tabs page-tabs" role="tablist">
+        {(
+          [
+            ["overview", t("Overview"), Info],
+            ["effective", t("Effective policy"), GitMerge],
+          ] as [string, string, LucideIcon][]
+        ).map(([v, label, I]) => (
+          <button key={v} role="tab" aria-selected={view === v} className={view === v ? "tab active" : "tab"} onClick={() => setView(v)}>
+            <I size={16} aria-hidden="true" /> {label}
+          </button>
+        ))}
+      </div>
+      {view === "effective" ? (
+        <EffectivePolicyView deviceId={id} />
+      ) : (
+        <>
+          <Section title={t("Details")} icon={Info}>
+            <dl>
+              <dt>{t("ID")}</dt>
+              <dd className="mono">{d.id}</dd>
+              <dt>{t("Platform")}</dt>
+              <dd>
+                {osName(d)}
+              </dd>
+              <dt>{t("User")}</dt>
+              <dd>
+                {canSeeUsers ? <DeviceOwner device={d} canManage={canAssign} onSaved={reload} /> : (d.primary_user_name ?? "—")}
+              </dd>
+              <dt>{t("Serial number")}</dt>
+              <dd className="mono">{d.serial ?? "—"}</dd>
+              <dt>{t("Asset tag")}</dt>
+              <dd>
+                <AssetTag device={d} onSaved={reload} />
+              </dd>
+              {(d.imeis?.length ?? 0) > 0 && (
+                <>
+                  <dt>{t("IMEI")}</dt>
+                  <dd className="mono">
+                    {d.imeis!.map((i, n) => (
+                      <div key={i}>
+                        {d.imeis!.length > 1 ? t("SIM {v1}: ", { v1: n + 1 }) : ""}
+                        {i}
+                      </div>
+                    ))}
+                  </dd>
+                </>
+              )}
+              <dt>{t("Disk encryption")}</dt>
+              <dd>{encryptionText(sectionData(inv, "security"))}</dd>
+              <dt>{t("Agent")}</dt>
+              <dd>{d.agent_version ?? "—"}</dd>
+              <dt>{t("Mode")}</dt>
+              <dd>{d.management_mode ? nice(d.management_mode) : "—"}</dd>
+              <dt>{t("Policy hash")}</dt>
+              <dd className="mono">{d.merged_policy_sha256?.slice(0, 16) ?? "—"}</dd>
+            </dl>
+            {d.management_mode === "byod_work_profile" && (
+              <p className="hint">
+                <Briefcase aria-hidden="true" size={14} />{" "}
+                {t("Personal phone with a work profile: only work apps and basic device facts are collected. Personal apps, location, the serial number, IMEIs and network addresses are never collected, and the phone can't be wiped: only its work profile can be removed.")}
+              </p>
+            )}
+          </Section>
+          <Section title={t("Settings on the device")} icon={SlidersHorizontal}>
+            {report ? (
+              <table>
+                <thead>
+                  <tr>
+                    <th>{t("Setting")}</th>
+                    <th>{t("Id")}</th>
+                    <th>{t("Applies to")}</th>
+                    <th>{t("State")}</th>
+                    <th>{t("Detail")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.settings.map((s) => (
+                    <tr key={s.type + s.id + (s.scope ?? "")}>
+                      <td>
+                        {types?.items.find((t) => t.type === s.type)?.schema.title ?? s.type}
+                        <div className="mono muted small-text">{s.type}</div>
+                      </td>
+                      <td>
+                        {appName(s.type, s.id) ?? s.id}
+                        {appName(s.type, s.id) && <div className="mono muted small-text">{s.id}</div>}
+                      </td>
+                      <td>{scopeLabel(s.scope)}</td>
+                      <td>
+                        <Status value={s.state} />
+                      </td>
+                      <td>{s.detail}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <Empty icon={SlidersHorizontal}>{t("No report from this device yet.")}</Empty>
+            )}
+          </Section>
+          <Section title={t("Security tools")} icon={ShieldCheck}>
+            {inv && <DeviceSecurityTools section={sectionData(inv, "security_tools")} />}
+          </Section>
+          {d.platform === "windows" && inv && sectionData(inv, "services") !== undefined && (
+            <Section title={t("Windows services")} icon={Cog}>
+              <DeviceServices section={sectionData(inv, "services")} report={report} />
+            </Section>
+          )}
+          {(d.platform === "windows" || d.platform === "linux" || d.platform === "freebsd") && (
+            <Section title={t("Compliance")} icon={ShieldCheck}>
+              <DeviceCompliance deviceId={id} />
+            </Section>
+          )}
+          {canSeeUsers && <DeviceSignin deviceId={id} />}
+          {d.platform !== "android" && <DeviceSigninFactors deviceId={id} canReset={canResetFactors} />}
+          {canSeeSync && d.platform !== "freebsd" && d.status !== "retired" && (
+            <Section title={t("Settings sync")} icon={CloudCog}>
+              <DeviceSyncLinks deviceId={id} canManage={canManageSync} />
+            </Section>
+          )}
+          <Section title={d.platform === "android" ? t("Credential vault") : t("Local admin passwords")} icon={KeyRound}>
+            <CredentialVault deviceId={id} />
+          </Section>
+          {d.platform === "windows" && (
+            <Section title={t("BitLocker recovery keys")} icon={KeyRound}>
+              <CredentialVault deviceId={id} kind="bitlocker" />
+            </Section>
+          )}
+          {d.status !== "retired" && (
+            <Section title={t("Break-glass codes")} icon={KeyRound}>
+              <CredentialVault deviceId={id} kind="breakglass" />
+            </Section>
+          )}
+          {(d.platform === "windows" || d.platform === "linux") && (
+            <Section title={t("Temporary admin rights")} icon={ShieldCheck}>
+              <DeviceAdminRights deviceId={id} platform={d.platform} />
+            </Section>
+          )}
+          {d.platform !== "android" && d.status !== "retired" && scriptPerms?.view && (
+            <Section title={t("Scripts")} icon={SquareTerminal}>
+              <DeviceScripts deviceId={id} platform={d.platform} perms={scriptPerms} go={go} />
+            </Section>
+          )}
+          {d.status !== "retired" && (
+            <Section title={t("App control")} icon={ShieldCheck}>
+              <DeviceAppControl deviceId={id} />
+            </Section>
+          )}
+          {d.platform !== "android" && d.status !== "retired" && (
+            <Section title={t("Reinstall from the network")} icon={RotateCcw}>
+              <DeviceReinstall deviceId={id} platform={d.platform} />
+            </Section>
+          )}
+          <Section title={t("Offline unlock code")} icon={LockKeyhole}>
+            <p className="hint">{t("Ask the user for the challenge shown on the device's unlock screen. The request is audited with your name.")}</p>
+            <div className="row">
+              <select value={unlock.action} onChange={(e) => setUnlock({ ...unlock, action: e.target.value })}>
+                {UNLOCK_ACTIONS.map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+              <input placeholder={t("8-digit challenge")} inputMode="numeric" value={unlock.challenge} onChange={(e) => setUnlock({ ...unlock, challenge: e.target.value.replace(/\D/g, "") })} maxLength={8} />
+              <button className="primary" onClick={getCode} disabled={unlock.challenge.length !== 8}>
+                <KeyRound aria-hidden="true" />
+                {t("Get code")}
+              </button>
+            </div>
+            {code && (
+              <p className="code">
+                {code.slice(0, 4)} {code.slice(4)}
+              </p>
+            )}
+          </Section>
+          <Section title={t("Commands")} icon={History}>
+            {cmds && cmds.length > 0 ? (
+              <table>
+                <thead>
+                  <tr>
+                    <th>{t("Command")}</th>
+                    <th>{t("State")}</th>
+                    <th>{t("Sent")}</th>
+                    <th>{t("Result")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cmds.map((c) => (
+                    <tr key={c.id}>
+                      <td>{COMMANDS.find(([t]) => t === c.type)?.[1] ?? nice(c.type)}</td>
+                      <td>
+                        <Status value={c.status} />
+                      </td>
+                      <td className="small-text">{when(c.issued_at)}</td>
+                      <td>{c.result_detail}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <Empty icon={History}>{t("No commands sent to this device yet.")}</Empty>
+            )}
+          </Section>
+          <Section title={t("Inventory")} icon={Cpu} actions={inv && Object.keys(inv.sections ?? {}).length > 0 ? <JsonSwitch json={invJson} onChange={setInvJson} /> : undefined}>
+            {inv && <Inventory sections={inv.sections ?? {}} json={invJson} skip={["security_tools", "services"]} />}
+          </Section>
+        </>
+      )}
+    </>
+  );
+}
+
+// ---- groups ----
+
+export function Groups() {
+  const [groups, err, reload] = useLoad<Group[]>("/device-groups");
+  const [policies] = useLoad<Policy[]>("/policies");
+  const [name, setName] = useState("");
+  const [sel, setSel] = useState<string | null>(null);
+  const [assign, setAssign] = useState<{ policy_id: string; version: number; priority: number }[]>([]);
+  const [rev, setRev] = useState<number | null>(null);
+  const [msg, setMsg] = useState<Flash>(null);
+  const [groupView, setGroupView] = useState<"assign" | "effective">("assign");
+
+  const open = async (id: string) => {
+    setSel(id);
+    setGroupView("assign");
+    const r = await api.get<{ revision: number | null; assignments: { policy_id: string; version: number; priority: number }[] }>(`/device-groups/${id}/policies`);
+    setAssign(r.assignments.map(({ policy_id, version, priority }) => ({ policy_id, version, priority })));
+    setRev(r.revision);
+  };
+  const save = async () => {
+    try {
+      const r = await api.put<{ revision: number }>(`/device-groups/${sel}/policies`, { assignments: assign });
+      setRev(r.revision);
+      setMsg(t("Signed group manifest revision {revision}. Devices pick it up at their next sync.", { revision: r.revision }));
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const remove = async (id: string) => {
+    const g = groups?.find((x) => x.id === id);
+    if (!confirm(t("Delete the group {name}? Its enrollment tokens stop working and its policy assignments, rollout rules and approvals are removed. Its history stays in the audit log. Only a group without active devices can be deleted.", { name: g?.name ?? id }))) return;
+    try {
+      await api.del(`/device-groups/${id}`);
+      setSel(null);
+      setMsg(t("Group {name} deleted.", { name: g?.name ?? id }));
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  return (
+    <>
+      <Section title={t("Device groups")} icon={Boxes}>
+        <Err msg={err} />
+        <ul className="list">
+          {groups?.map((g) => (
+            <li key={g.id} className={g.id === sel ? "sel" : ""} onClick={() => open(g.id)}>
+              <Boxes size={16} aria-hidden="true" />
+              {g.name}
+            </li>
+          ))}
+        </ul>
+        {groups?.length === 0 && <Empty icon={Boxes}>{t("No groups yet. Create one below.")}</Empty>}
+        {!sel && <Msg msg={msg} />}
+        <div className="row">
+          <input placeholder={t("New group name")} value={name} onChange={(e) => setName(e.target.value)} />
+          <button
+          disabled={!name}
+          onClick={async () => {
+            await api.post("/device-groups", { name });
+            setName("");
+            reload();
+          }}
+        >
+          <Plus aria-hidden="true" />
+          {t("Create")}
+        </button>
+        </div>
+      </Section>
+      {sel && (
+        <Section
+          title={t("Policies of {v1}", { v1: groups?.find((g) => g.id === sel)?.name })}
+          icon={FileSliders}
+          actions={
+            <>
+              <span className="tag">{t("revision {rev}", { rev: rev ?? t("none") })}</span>
+              <button className="danger" onClick={() => remove(sel)}>
+                <Trash2 aria-hidden="true" />
+                {t("Delete group")}
+              </button>
+            </>
+          }
+        >
+          <div className="tabs" role="tablist">
+            <button role="tab" aria-selected={groupView === "assign"} className={groupView === "assign" ? "tab active" : "tab"} onClick={() => setGroupView("assign")}>
+              <FileSliders size={16} aria-hidden="true" /> {t("Assignments")}
+            </button>
+            <button role="tab" aria-selected={groupView === "effective"} className={groupView === "effective" ? "tab active" : "tab"} onClick={() => setGroupView("effective")}>
+              <GitMerge size={16} aria-hidden="true" /> {t("Effective policy")}
+            </button>
+          </div>
+          {groupView === "effective" ? (
+            <EffectivePolicyView key={sel} groupId={sel} />
+          ) : (
+            <>
+              <p className="hint">{t("Higher priority wins when two policies set the same thing. To roll back, choose an older version and save.")}</p>
+              <table>
+                <thead>
+                  <tr>
+                    <th>{t("Policy")}</th>
+                    <th>{t("Version")}</th>
+                    <th>{t("Priority")}</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {assign.map((a, i) => {
+                    const p = policies?.find((x) => x.id === a.policy_id);
+                    return (
+                      <tr key={a.policy_id}>
+                        <td>{p?.name ?? a.policy_id}</td>
+                        <td>
+                          <select value={a.version} onChange={(e) => setAssign(assign.map((x, j) => (j === i ? { ...x, version: Number(e.target.value) } : x)))}>
+                            {Array.from({ length: p?.latest_version ?? a.version }, (_, k) => k + 1)
+                              .reverse()
+                              .map((v) => (
+                                <option key={v} value={v}>
+                                  v{v}
+                                </option>
+                              ))}
+                          </select>
+                        </td>
+                        <td>
+                          <input type="number" value={a.priority} onChange={(e) => setAssign(assign.map((x, j) => (j === i ? { ...x, priority: Number(e.target.value) } : x)))} />
+                        </td>
+                        <td>
+                          <button className="icon-only" title={t("Remove")} onClick={() => setAssign(assign.filter((_, j) => j !== i))}>
+                            <Trash2 aria-hidden="true" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <select
+                value=""
+                onChange={(e) => {
+                  const p = policies?.find((x) => x.id === e.target.value);
+                  if (p?.latest_version) setAssign([...assign, { policy_id: p.id, version: p.latest_version, priority: 10 }]);
+                }}
+              >
+                <option value="">{t("Add a policy…")}</option>
+                {policies
+                  ?.filter((p) => p.latest_version && !assign.some((a) => a.policy_id === p.id))
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} (v{p.latest_version})
+                    </option>
+                  ))}
+              </select>
+              <button className="primary" onClick={save}>
+                <ShieldCheck aria-hidden="true" />
+                {t("Save and sign")}
+              </button>
+              <Msg msg={msg} />
+            </>
+          )}
+        </Section>
+      )}
+    </>
+  );
+}
+
+// ---- policies ----
+
+export function Policies({ go }: { go: Go }) {
+  const [rows, err, reload] = useLoad<Policy[]>("/policies");
+  const paged = usePaged(rows, "policies");
+  const [name, setName] = useState("");
+  return (
+    <>
+    <Section
+      title={t("All policies")}
+      icon={FileSliders}
+      actions={
+        <button disabled={!rows?.length} onClick={() => go("policy-merge")}>
+          <GitMerge aria-hidden="true" />
+          {t("Compare and merge")}
+        </button>
+      }
+    >
+      <Err msg={err} />
+      {rows && rows.length > 0 && (
+        <table>
+          <thead>
+            <tr>
+              <th>{t("Policy")}</th>
+              <th>{t("Platforms")}</th>
+              <th>{t("Version")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {paged.page.map((p) => (
+              <tr key={p.id} className="click" onClick={() => go(`policy/${p.id}`)}>
+                <td>
+                  <div className="device-cell">
+                    <span className="row-icon">
+                      <FileSliders size={18} aria-hidden="true" />
+                    </span>
+                    <div>
+                      <strong>{p.name}</strong>
+                      {p.description && <div className="muted small-text">{p.description}</div>}
+                    </div>
+                  </div>
+                </td>
+                <td>
+                  <PolicyPlatforms id={p.id} version={p.latest_version} />
+                </td>
+                <td>
+                  {p.latest_version ? <span className="tag">v{p.latest_version}</span> : <span className="muted">{t("not published")}</span>}
+                  {p.draft && (
+                    <span className="tag" title={t("Draft saved by {who} {when}", { who: p.draft.updated_by, when: when(p.draft.updated_at) })}>
+                      {t("Draft")}
+                    </span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {paged.pager}
+      {rows?.length === 0 && <Empty icon={FileSliders}>{t("No policies yet. Name one below to start.")}</Empty>}
+      <div className="row">
+      <input placeholder={t("New policy name")} value={name} onChange={(e) => setName(e.target.value)} />
+      <button
+        disabled={!name}
+        onClick={async () => {
+          const p = await api.post<Policy>("/policies", { name });
+          setName("");
+          reload();
+          go(`policy/${p.id}`);
+        }}
+      >
+        <FilePlus2 aria-hidden="true" />
+        {t("Create policy")}
+      </button>
+      </div>
+    </Section>
+    <PolicyTemplates go={go} onCreated={reload} />
+    </>
+  );
+}
+
+/** Ready-made policies: creating one makes a normal policy and publishes its first version. */
+function PolicyTemplates({ go, onCreated }: { go: Go; onCreated: () => void }) {
+  // The summary leaves out the settings: the CIS templates' compliance profiles make the full
+  // list several megabytes. A template's settings are fetched when it is used or exported.
+  const [templates, err] = useLoad<{ items: PolicyTemplateSummary[] }>("/policy-templates?summary=true");
+  const [types] = useLoad<{ items: SettingType[] }>("/setting-types");
+  const exportSettings = (name: string, settings: Setting[], f: "xlsx" | "csv") =>
+    saveSheets(name, [settingsSheet(t("Settings"), settings, (x) => types?.items.find((i) => i.type === x)?.schema)], f);
+  const exportTemplate = async (s: PolicyTemplateSummary, f: "xlsx" | "csv") => {
+    try {
+      const tpl = await api.get<PolicyTemplate>(`/policy-templates/${encodeURIComponent(s.id)}`);
+      exportSettings(tpl.name, tpl.settings, f);
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const [msg, setMsg] = useState<Flash>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [platform, setPlatform] = useState("");
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const use = async (s: PolicyTemplateSummary) => {
+    setBusy(s.id);
+    setMsg(null);
+    try {
+      const tpl = await api.get<PolicyTemplate>(`/policy-templates/${encodeURIComponent(s.id)}`);
+      const p = await api.post<Policy>("/policies", { name: tpl.name, description: tpl.description });
+      onCreated();
+      // Declined warnings leave the new policy without a version: open it either way.
+      await publishWithConfirm(p.id, tpl.settings);
+      go(`policy/${p.id}`);
+    } catch (e) {
+      setMsg(fail(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  if (!templates?.items.length) return <Err msg={err} />;
+  const shown = templates.items.filter((x) => !platform || x.platforms?.includes(platform));
+  const groups: [string, PolicyTemplateSummary[]][] = [
+    [t("CIS hardening"), shown.filter((x) => x.id.startsWith("cis-"))],
+    [t("Other templates"), shown.filter((x) => !x.id.startsWith("cis-"))],
+  ];
+  const toggle = (id: string) =>
+    setOpen((o) => {
+      const n = new Set(o);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  return (
+    <Section title={t("Start from a template")} icon={LayoutTemplate}>
+      <p className="muted">
+        {t("Each template creates a policy and publishes its first version. Nothing changes on devices until you assign it to a group, and you can edit it first.")}
+      </p>
+      <p className="muted">
+        {t("CIS hardening templates follow the CIS Benchmarks at Level 1 (essential) or Level 2 (stricter). Their settings enforce what MyDM can change; their compliance profile tests every listed recommendation and reports the rest on the Compliance page. Try them on a test group first.")}
+      </p>
+      <div className="tabs">
+        {["", "windows", "linux", "android"].map((p) => (
+          <button key={p} className={platform === p ? "tab active" : "tab"} onClick={() => setPlatform(p)}>
+            {p ? (
+              <>
+                <PlatformIcon platform={p} /> {platformLabel(p)}
+              </>
+            ) : (
+              <>
+                <Laptop size={16} aria-hidden="true" /> {t("All platforms")}
+              </>
+            )}
+          </button>
+        ))}
+      </div>
+      <Msg msg={msg} />
+      {groups
+        .filter(([, list]) => list.length)
+        .map(([title, list]) => (
+          <Fragment key={title}>
+            <h3 className="template-group">{title}</h3>
+            <div className="template-grid">
+              {list.map((tpl) => (
+                <div key={tpl.id} className="template-card">
+                  <div className="template-head">
+                    <CategoryIcon category={tpl.category} />
+                    <strong>{tpl.name}</strong>
+                  </div>
+                  {tpl.benchmark && (
+                    <span className="muted small-text">
+                      {tpl.benchmark.title} {tpl.benchmark.version}
+                      {tpl.benchmark.profile ? ` · ${tpl.benchmark.profile}` : ""}
+                    </span>
+                  )}
+                  {tpl.description && (
+                    <p className={open.has(tpl.id) ? "muted small-text" : "muted small-text clamp"}>{tpl.description}</p>
+                  )}
+                  {tpl.description && tpl.description.length > 240 && (
+                    <button className="link small-text" onClick={() => toggle(tpl.id)}>
+                      {open.has(tpl.id) ? t("Show less") : t("Show more")}
+                    </button>
+                  )}
+                  <div className="template-foot">
+                    <Platforms list={tpl.platforms} />
+                    <span className="muted small-text">{tn(tpl.setting_count, "{n} setting", "{n} settings")}</span>
+                    {tpl.rule_count > 0 && <span className="muted small-text">{tn(tpl.rule_count, "{n} check", "{n} checks")}</span>}
+                  </div>
+                  <div className="template-actions">
+                    <button className="small" title={t("Compare this template with a policy or another template, and merge them")} onClick={() => go(`policy-merge/t.${tpl.id}/-`)}>
+                      <GitMerge aria-hidden="true" />
+                      {t("Compare")}
+                    </button>
+                    <ExportButtons label={t("Export this template's settings")} onExport={(f) => exportTemplate(tpl, f)} />
+                    <button disabled={busy !== null} onClick={() => use(tpl)}>
+                      <FilePlus2 aria-hidden="true" />
+                      {busy === tpl.id ? t("Creating…") : t("Use template")}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Fragment>
+        ))}
+    </Section>
+  );
+}
+
+type SchemaLookup = (t: string) => SettingType["schema"] | undefined;
+
+const CATEGORY_ICONS: Record<string, LucideIcon> = {
+  Agent: Bot,
+  Apps: Package,
+  Device: Smartphone,
+  Network: Wifi,
+  Security: ShieldCheck,
+  Updates: Download,
+};
+
+/** Icon for a setting's x-category. */
+export function CategoryIcon({ category }: { category?: string }) {
+  const I = (category && CATEGORY_ICONS[category]) || SlidersHorizontal;
+  return (
+    <span className="row-icon" title={category}>
+      <I size={18} aria-hidden="true" />
+    </span>
+  );
+}
+
+
+/** Platforms a set of settings reaches (union of the schemas' x-platforms). */
+function platformsOf(settings: Setting[], schemaFor: SchemaLookup): string[] {
+  const out = new Set<string>();
+  for (const s of settings) for (const p of schemaFor(s.type)?.["x-platforms"] ?? []) out.add(p);
+  return Array.from(out).sort();
+}
+
+const policyPlatformCache = new Map<string, Promise<string[]>>();
+
+/** Platforms of a policy's latest version, for the policy list. */
+function PolicyPlatforms({ id, version }: { id: string; version?: number }) {
+  const [list, setList] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!version) return;
+    const key = `${id}@${version}`;
+    if (!policyPlatformCache.has(key)) {
+      policyPlatformCache.set(
+        key,
+        Promise.all([api.get<{ policy: { settings: Setting[] } }>(`/policies/${id}/versions/${version}`), api.get<{ items: SettingType[] }>("/setting-types")]).then(([v, t]) =>
+          platformsOf(v.policy.settings, (x) => t.items.find((i) => i.type === x)?.schema),
+        ),
+      );
+    }
+    policyPlatformCache.get(key)!.then(setList, () => setList([]));
+  }, [id, version]);
+  return list ? <Platforms list={list} /> : null;
+}
+
+function PolicyInfo({ id, name, description, platforms, onSaved }: { id: string; name: string; description?: string; platforms: string[]; onSaved: () => void }) {
+  const [f, setF] = useState({ name, description: description ?? "" });
+  const [msg, setMsg] = useState<Flash>(null);
+  return (
+    <>
+      <p className="applies">
+        {t("Applies to:")} {platforms.length ? <Platforms list={platforms} /> : <span className="muted">{t("no settings yet")}</span>}
+      </p>
+      <label className="field">
+        <span className="label">{t("Name")}</span>
+        <input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+      </label>
+      <label className="field">
+        <span className="label">
+          {t("Description")}<small className="hint">{t("What the policy is for and which devices should get it.")}</small>
+        </span>
+        <textarea rows={2} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+      </label>
+      <button
+        disabled={f.name === name && f.description === (description ?? "")}
+        onClick={async () => {
+          try {
+            await api.patch(`/policies/${id}`, { name: f.name, description: f.description });
+            setMsg(t("Saved."));
+            onSaved();
+          } catch (e) {
+            setMsg(fail(e));
+          }
+        }}
+      >
+        <Save aria-hidden="true" />
+        {t("Save name and description")}
+      </button>
+      <Msg msg={msg} />
+    </>
+  );
+}
+
+const ALL_PLATFORMS = ["windows", "linux", "android", "freebsd"];
+
+/** Platforms a new setting gets: its schema's, or none (= every platform) for all-platform types.
+ * The server fills the same default on publish (`mdm-api` `default_platforms`). */
+function defaultPlatforms(sch?: SettingType["schema"]): string[] | undefined {
+  const list = sch?.["x-platforms"] ?? [];
+  return list.length && !ALL_PLATFORMS.every((p) => list.includes(p)) ? [...list] : undefined;
+}
+
+/** Platforms a setting reaches: its own list, else its schema's, else every platform. */
+function settingPlatforms(s: Setting, sch?: SettingType["schema"]): string[] {
+  if (s.platforms?.length) return s.platforms;
+  return sch?.["x-platforms"]?.length ? sch["x-platforms"] : ALL_PLATFORMS;
+}
+
+/** Where an Android setting applies on phones with a work profile (contract §31). Fully managed
+ * phones apply "device" settings and report the other scopes not allowed. */
+function SettingScope({ s, onChange }: { s: Setting; onChange: (scope: string | undefined) => void }) {
+  return (
+    <p className="applies">
+      <label>
+        {t("On Android phones with a work profile:")}{" "}
+        <select value={s.scope ?? "device"} onChange={(e) => onChange(e.target.value === "device" ? undefined : e.target.value)}>
+          {["device", "work_profile", "personal"].map((x) => (
+            <option key={x} value={x}>
+              {scopeLabel(x)}
+            </option>
+          ))}
+        </select>
+      </label>{" "}
+      <span className="muted">{t("Personal side: only passcode, screen lock and, on company-owned phones, restrictions and system updates.")}</span>
+    </p>
+  );
+}
+
+const settingAnchor = (i: number) => `policy-setting-${i}`;
+const scrollToId = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+
+/** Which platforms a setting is sent to, with a choice when its type works on more than one. */
+function SettingPlatforms({ s, sch, onChange }: { s: Setting; sch?: SettingType["schema"]; onChange: (p: string[] | undefined) => void }) {
+  const possible = sch?.["x-platforms"]?.length ? sch["x-platforms"] : ALL_PLATFORMS;
+  const on = settingPlatforms(s, sch);
+  if (possible.length < 2) {
+    return (
+      <p className="applies">
+        {t("Applies to:")} <Platforms list={possible} /> <span className="muted">{t("Other devices skip this setting.")}</span>
+      </p>
+    );
+  }
+  return (
+    <p className="applies">
+      {t("Applies to:")}
+      {possible.map((p) => (
+        <label key={p} className="check">
+          <input
+            type="checkbox"
+            checked={on.includes(p)}
+            disabled={on.includes(p) && on.length === 1}
+            onChange={(e) => {
+              const next = e.target.checked ? possible.filter((x) => x === p || on.includes(x)) : on.filter((x) => x !== p);
+              onChange(next.length === possible.length ? defaultPlatforms(sch) : next);
+            }}
+          />
+          <PlatformIcon platform={p} size={14} /> {platformLabel(p)}
+        </label>
+      ))}
+      <span className="muted">{t("Devices of an unticked platform skip this setting.")}</span>
+    </p>
+  );
+}
+
+/** GET /api/v1/setting-types/support: devices whose agent reports it can't run a type. */
+type SettingSupport = {
+  devices: number;
+  reporting: number;
+  items: { type: string; reporting: number; unsupported: number; examples: { id: string; hostname?: string | null; os_version?: string | null }[] }[];
+};
+
+/** Under a setting in the policy editor: which devices would only report it unsupported. */
+function UnsupportedNote({ item }: { item?: SettingSupport["items"][number] }) {
+  if (!item || item.unsupported === 0) return null;
+  const names = item.examples.map((d) => d.hostname || d.id.slice(0, 8)).join(", ");
+  return (
+    <Note tone="bad">
+      {tn(
+        item.unsupported,
+        "One of {reporting} reporting devices can't run this setting and reports it unsupported ({names}). Older Windows (7, 8, 8.1) can't run some settings.",
+        "{n} of {reporting} reporting devices can't run this setting and report it unsupported ({names}). Older Windows (7, 8, 8.1) can't run some settings.",
+        { reporting: String(item.reporting), names },
+      )}
+    </Note>
+  );
+}
+
+export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish?: boolean }) {
+  const [detail, err, reload] = useLoad<Policy & { versions: { version: number; published_at: string; published_by: string }[] }>(`/policies/${id}`);
+  const [types] = useLoad<{ items: SettingType[] }>("/setting-types");
+  // Which setting types devices report they can't run (e.g. Windows 7). Older agents don't
+  // report, so a type nobody reports on is never hidden. Needs device.view; without it, null.
+  const [support] = useLoad<SettingSupport>("/setting-types/support");
+  const [showAllTypes, setShowAllTypes] = useState(false);
+  const [settings, setSettings] = useState<Setting[]>([]);
+  // The unpublished draft (docs/design/policy-drafts-and-install-plans.md) and whether the
+  // editor holds changes not saved in it yet.
+  const [draft, setDraft] = useState<PolicyDraft | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const edit = (next: Setting[]) => {
+    setSettings(next);
+    setDirty(true);
+  };
+  const [loadedFrom, setLoadedFrom] = useState<number | null>(null);
+  const [msg, setMsg] = useState<Flash>(null);
+  const [only, setOnly] = useState<string>("");
+  const supportFor = (type: string) => support?.items.find((x) => x.type === type);
+  // No reporting device of the type's platforms can run it.
+  const noneCanRun = (type: string) => {
+    const x = supportFor(type);
+    return !!x && x.reporting > 0 && x.unsupported === x.reporting;
+  };
+  const [servicePicker, setServicePicker] = useState(false);
+  const removePolicy = async () => {
+    if (!detail) return;
+    if (!confirm(t("Delete the policy {name}? Only a policy that no device group has assigned can be deleted. Its published versions and history stay; its name can be used again.", { name: detail.name }))) return;
+    try {
+      await api.del(`/policies/${id}`);
+      location.hash = "#/policies";
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+
+  // Start from the draft when there is one, else from the latest version.
+  useEffect(() => {
+    if (!detail || loadedFrom === (detail.latest_version ?? 0)) return;
+    const latest = detail.latest_version ?? 0;
+    api
+      .get<PolicyDraft>(`/policies/${id}/draft`)
+      .then((d) => {
+        setDraft(d);
+        setSettings(d.settings);
+        setDirty(false);
+        setLoadedFrom(latest);
+      })
+      .catch(() => {
+        setDraft(null);
+        if (!latest) {
+          setLoadedFrom(0);
+          return;
+        }
+        api.get<{ policy: { settings: Setting[] } }>(`/policies/${id}/versions/${latest}`).then((v) => {
+          setSettings(v.policy.settings);
+          setDirty(false);
+          setLoadedFrom(latest);
+        });
+      });
+  }, [detail, id, loadedFrom]);
+
+  const schemaFor = (t: string) => types?.items.find((x) => x.type === t)?.schema;
+  const cleaned = () =>
+    settings.map((s) => {
+      const sch = schemaFor(s.type);
+      return { ...s, value: sch ? (prune(s.value as Json, sch) ?? {}) : s.value };
+    });
+  /** Save the editor's settings as the draft. `quiet`: an autosave, no message on success. */
+  const saveDraft = async (quiet = false, rebase = false): Promise<PolicyDraft | null> => {
+    try {
+      const d = await api.putWith<PolicyDraft>(
+        `/policies/${id}/draft`,
+        // `rebase`: the author brought an outdated draft up to date with the latest version.
+        { settings: cleaned(), base_version: (rebase ? null : draft?.base_version) ?? detail?.latest_version ?? null },
+        draft ? { "If-Match": `"${draft.etag}"` } : {},
+      );
+      setDraft(d);
+      setDirty(false);
+      if (!quiet) setMsg(d.problems.length ? t("Draft saved. Fix the problems listed above before it can be published.") : t("Draft saved. Devices get nothing until it is published."));
+      return d;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 412) setMsg({ error: t("Someone else saved this draft since you opened it. Reload the page to see their changes; yours are still in the editor.") });
+      else setMsg(fail(e));
+      return null;
+    }
+  };
+  // Autosave the draft every 30 seconds while there are unsaved changes.
+  useEffect(() => {
+    if (!dirty || detail?.managed_group_id || detail?.deleted_at) return;
+    const timer = setTimeout(() => void saveDraft(true), 30_000);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dirty, settings]);
+  const discardDraft = async () => {
+    if (!confirm(t("Discard the draft? The editor goes back to the latest published version."))) return;
+    try {
+      await api.del(`/policies/${id}/draft`);
+      setDraft(null);
+      setLoadedFrom(null);
+      setMsg(t("Draft discarded."));
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const publish = async () => {
+    try {
+      let r: { version: number } | null;
+      if (draft) {
+        // Publish through the draft, so it is closed with the publish.
+        const d = dirty ? await saveDraft(true) : draft;
+        if (!d) return;
+        r = await publishDraftWithConfirm(id);
+      } else {
+        r = await publishWithConfirm(id, cleaned());
+      }
+      if (!r) return;
+      setDraft(null);
+      setDirty(false);
+      setMsg(t("Published and signed v{version}. Assign it to a group to roll it out.", { version: r.version }));
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const update = (i: number, patch: Partial<Setting>) => edit(settings.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const shown = settings.map((s, i) => ({ s, i, sch: schemaFor(s.type) })).filter(({ s, sch }) => !only || settingPlatforms(s, sch).includes(only));
+  const policyPlatforms = platformsOf(settings, schemaFor);
+
+  if (!detail) return <Err msg={err} />;
+  return (
+    <>
+      <div className="crumbs">
+        <a href="#/policies">{t("Policies")}</a> / {detail.name}
+      </div>
+      <div className="policy-layout">
+        <nav className="policy-nav" aria-label={t("Settings in this policy")}>
+          <button className="nav-link" onClick={() => scrollToId("policy-info")}>
+            <FileSliders size={16} aria-hidden="true" /> {t("Name and description")}
+          </button>
+          {policyPlatforms.length > 1 && (
+            <div className="nav-filter" role="group" aria-label={t("Show settings for")}>
+              <button className={only === "" ? "sel" : ""} onClick={() => setOnly("")}>
+                {t("All")}
+              </button>
+              {policyPlatforms.map((p) => (
+                <button key={p} className={only === p ? "sel" : ""} title={t("Only what {v1} devices get", { v1: platformLabel(p) })} aria-label={platformLabel(p)} onClick={() => setOnly(p)}>
+                  <PlatformIcon platform={p} size={14} />
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="nav-title">{only ? t("Settings ({shown} of {total})", { shown: shown.length, total: settings.length }) : t("Settings ({total})", { total: settings.length })}</div>
+          {shown.length === 0 && <span className="muted nav-empty">{t("None")}</span>}
+          {shown.map(({ s, i, sch }) => (
+            <button key={i} className="nav-link" title={s.type} onClick={() => scrollToId(settingAnchor(i))}>
+              <CategoryIcon category={sch?.["x-category"]} />
+              <span className="nav-text">
+                {sch?.title ?? s.type}
+                {s.id && s.id !== "default" && <small>{s.id}</small>}
+                <span className="nav-platforms">
+                  {settingPlatforms(s, sch).map((p) => (
+                    <PlatformIcon key={p} platform={p} size={11} />
+                  ))}
+                </span>
+              </span>
+            </button>
+          ))}
+          <button className="nav-link" onClick={() => scrollToId("policy-add")}>
+            <Plus size={16} aria-hidden="true" /> {t("Add a setting")}
+          </button>
+          <button className="nav-link" onClick={() => scrollToId("policy-history")}>
+            <History size={16} aria-hidden="true" /> {t("History")}
+          </button>
+          {detail.latest_version && (
+            <a className="nav-link" href={`#/policy-merge/p.${id}.${detail.latest_version}/-`}>
+              <GitMerge size={16} aria-hidden="true" /> {t("Compare and merge")}
+            </a>
+          )}
+        </nav>
+        <div className="policy-main">
+          <div id="policy-info" className="anchor">
+            <Section
+              title={detail.name}
+              icon={FileSliders}
+              actions={
+                <>
+                  <span className="tag">{detail.latest_version ? t("latest v{version}", { version: String(detail.latest_version) }) : t("not published")}</span>
+                  {!detail.managed_group_id && !detail.deleted_at && (
+                    <button className="danger" onClick={removePolicy}>
+                      <Trash2 aria-hidden="true" />
+                      {t("Delete policy")}
+                    </button>
+                  )}
+                </>
+              }
+            >
+              {detail.deleted_at && <Note>{t("This policy was deleted. Its published versions stay readable, but it can't be changed or assigned.")}</Note>}
+              <PolicyInfo id={id} name={detail.name} description={detail.description} platforms={policyPlatforms} onSaved={reload} />
+            </Section>
+          </div>
+          <Section
+            title={t("Settings in the next version")}
+            icon={SlidersHorizontal}
+            actions={
+              <ExportButtons
+                label={t("Export these settings")}
+                disabled={settings.length === 0}
+                onExport={(f) => saveSheets(`${detail.name} v${(detail.latest_version ?? 0) + (loadedFrom === detail.latest_version ? 0 : 1)}`, [settingsSheet(t("Settings"), settings, schemaFor)], f)}
+              />
+            }
+          >
+            {draft && <DraftBanner draft={draft} dirty={dirty} canPublish={canPublish} onDiscard={discardDraft} onRebase={() => void saveDraft(false, true)} />}
+            {policyPlatforms.length > 1 && (
+              <Note>
+                {t("One policy can hold settings for several platforms. Each device applies only the settings for its own platform and skips the rest without reporting them. Use the platform buttons on the left to see what one platform gets.")}
+              </Note>
+            )}
+            {settings.length === 0 && <Empty icon={SlidersHorizontal}>{t("No settings yet. Add one from the list below.")}</Empty>}
+            {only && shown.length < settings.length && (
+              <p className="muted">
+                {tn(shown.length, "Showing the one setting {platform} devices get.", "Showing the {n} settings {platform} devices get.", { platform: platformLabel(only) })}{" "}
+                <button className="link" onClick={() => setOnly("")}>
+                  {t("Show all")}
+                </button>
+              </p>
+            )}
+            {shown.map(({ s, i, sch }) => (
+              <div key={i} id={settingAnchor(i)} className="setting anchor">
+                <div className="setting-head">
+                  <CategoryIcon category={sch?.["x-category"]} />
+                  <strong>{sch?.title ?? s.type}</strong>
+                  {sch?.["x-category"] && <span className="tag">{sch["x-category"]}</span>}
+                  <span className="mono muted">{s.type}</span>
+                  <input className="small" value={s.id ?? "default"} title={t("Setting id (one per network, app, certificate…)")} onChange={(e) => update(i, { id: e.target.value })} />
+                  <button className="icon-only" title={t("Remove this setting")} onClick={() => edit(settings.filter((_, j) => j !== i))}>
+                    <Trash2 aria-hidden="true" />
+                  </button>
+                </div>
+                <SettingPlatforms s={s} sch={sch} onChange={(p) => update(i, { platforms: p })} />
+                {settingPlatforms(s, sch).includes("android") && <SettingScope s={s} onChange={(scope) => update(i, { scope })} />}
+                {sch?.["x-impact"] && (
+                  <p className="impact">
+                    <strong>{t("What this does:")}</strong> {sch["x-impact"]}
+                  </p>
+                )}
+                {sch?.description && <p className="hint">{sch.description}</p>}
+                <UnsupportedNote item={supportFor(s.type)} />
+                {isServiceSetting(s.type) && <ServiceSettingInfo value={s.value} />}
+                {sch ? (
+                  <SchemaField
+                    name={s.type}
+                    schema={sch}
+                    value={s.value as Json}
+                    onChange={(v) => {
+                      // A Windows service setting's id is its service name (contract §26.1).
+                      const sid = isServiceSetting(s.type) ? serviceSettingId(v) : null;
+                      update(i, sid ? { value: v ?? {}, id: sid } : { value: v ?? {} });
+                    }}
+                  />
+                ) : (
+                  <p className="error">{t("Unknown setting type")}</p>
+                )}
+              </div>
+            ))}
+            <div id="policy-add" className="row add-setting anchor">
+              <Plus size={18} aria-hidden="true" />
+              <select
+                value=""
+                onChange={(e) => {
+                  const t = types?.items.find((x) => x.type === e.target.value);
+                  if (!t) return;
+                  if (t.schema["x-editor"] === "services") {
+                    setServicePicker(true);
+                    return;
+                  }
+                  const next = [...settings, { type: t.type, id: "default", platforms: defaultPlatforms(t.schema), value: initialValue(t.schema) }];
+                  edit(next);
+                  setOnly("");
+                  setTimeout(() => scrollToId(settingAnchor(next.length - 1)), 50);
+                }}
+              >
+                <option value="">{t("Add a setting…")}</option>
+                {Array.from(new Set(types?.items.map((t) => t.schema["x-category"] ?? "Other") ?? [])) // i18n-ignore: category from the schema
+                  .sort()
+                  .map((cat) => (
+                    <optgroup key={cat} label={cat}>
+                      {types?.items
+                        .filter((t) => (t.schema["x-category"] ?? "Other") === cat) // i18n-ignore
+                        .filter((x) => showAllTypes || !noneCanRun(x.type))
+                        .map((x) => {
+                          const n = supportFor(x.type)?.unsupported ?? 0;
+                          return (
+                            <option key={x.type} value={x.type}>
+                              {x.schema.title ?? x.type} ({(x.schema["x-platforms"] ?? ["all"]).map(platformLabel).join(", ")})
+                              {n > 0 ? ` – ${tn(n, "one device can't run it", "{n} devices can't run it")}` : ""}
+                            </option>
+                          );
+                        })}
+                    </optgroup>
+                  ))}
+              </select>
+              {!!support?.items.some((x) => noneCanRun(x.type)) && (
+                <label className="check">
+                  <input type="checkbox" checked={showAllTypes} onChange={(e) => setShowAllTypes(e.target.checked)} />
+                  {t("Also list settings none of my devices can run")}
+                </label>
+              )}
+              {detail.managed_group_id ? (
+                <Note>
+                  {tj("This policy is kept by the Settings page (Devices: agent timing) for its device group. Change the values on {settings}; each change publishes a new signed version here.", {
+                    settings: <a href="#/settings">{t("Settings")}</a>,
+                  })}
+                </Note>
+              ) : (
+                !detail.deleted_at && (
+                  <>
+                    <button onClick={() => void saveDraft()} title={t("Keep these changes without sending them to devices")}>
+                      <Save aria-hidden="true" />
+                      {dirty || !draft ? t("Save draft") : t("Draft saved")}
+                    </button>
+                    {canPublish && (
+                      <button className="primary" onClick={publish} disabled={!!draft && (draft.outdated || (!dirty && draft.problems.length > 0))}>
+                        <ShieldCheck aria-hidden="true" />
+                        {t("Publish and sign v{version}", { version: String((detail.latest_version ?? 0) + 1) })}
+                      </button>
+                    )}
+                  </>
+                )
+              )}
+            </div>
+            {servicePicker && (
+              <ServicePicker
+                existing={settings}
+                onClose={() => setServicePicker(false)}
+                onAdd={(added) => {
+                  const next = [...settings, ...added];
+                  edit(next);
+                  setServicePicker(false);
+                  setOnly("");
+                  if (added.length) setTimeout(() => scrollToId(settingAnchor(settings.length)), 50);
+                }}
+              />
+            )}
+            <Msg msg={msg} />
+          </Section>
+          <div id="policy-history" className="anchor">
+            <Section title={t("History")} icon={History}>
+              <table>
+                <tbody>
+                  {detail.versions.map((v) => (
+                    <tr key={v.version}>
+                      <td>v{v.version}</td>
+                      <td>{when(v.published_at)}</td>
+                      <td>{v.published_by}</td>
+                      <td>
+                        <button onClick={() => api.get<{ policy: { settings: Setting[] } }>(`/policies/${id}/versions/${v.version}`).then((x) => edit(x.policy.settings))}>
+                          <Undo2 aria-hidden="true" />
+                          {t("Edit from this version")}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </Section>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** What the editor says about a policy's draft: who saved it, from which version, and what
+ * stops it being published. */
+function DraftBanner({ draft, dirty, canPublish, onDiscard, onRebase }: { draft: PolicyDraft; dirty: boolean; canPublish: boolean; onDiscard: () => void; onRebase: () => void }) {
+  return (
+    <div className="draft-banner">
+      <Note>
+        {t("Draft saved by {who} {when}, started from v{version}. Devices get nothing until it is published.", {
+          who: draft.updated_by,
+          when: when(draft.updated_at),
+          version: String(draft.base_version ?? 0),
+        })}{" "}
+        {dirty && t("You have changes that are not saved in it yet.")}{" "}
+        {!canPublish && t("An administrator publishes it.")}
+      </Note>
+      {draft.outdated && (
+        <Note tone="bad">
+          {t("Version {version} was published after this draft was started. Compare the two, bring the draft up to date and save it again before publishing.", { version: String(draft.latest_version ?? 0) })}{" "}
+          <button className="link" onClick={onRebase}>
+            {t("The draft is up to date with v{version}: save it", { version: String(draft.latest_version ?? 0) })}
+          </button>
+        </Note>
+      )}
+      {draft.problems.length > 0 && (
+        <Note tone="bad">
+          {t("This draft can't be published yet:")}
+          <ul>
+            {draft.problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        </Note>
+      )}
+      <button className="link" onClick={onDiscard}>
+        <Trash2 size={14} aria-hidden="true" /> {t("Discard draft")}
+      </button>
+    </div>
+  );
+}
+
+// ---- enrollment ----
+
+export function Enrollment() {
+  const [groups] = useLoad<Group[]>("/device-groups");
+  const [group, setGroup] = useState("");
+  const [wifi, setWifi] = useState({ ssid: "", password: "" });
+  const [mode, setMode] = useState("fully_managed");
+  const [keepApps, setKeepApps] = useState(true);
+  const [qr, setQr] = useState<{ qr_svg: string; token: string } | null>(null);
+  const [byod, setByod] = useState<{ qr_svg: string; token: string; link: string; apk_url: string } | null>(null);
+  const [byodUses, setByodUses] = useState(50);
+  const [lines, setLines] = useState<{ token: string; commands: Record<string, string> } | null>(null);
+  const [msg, setMsg] = useState<Flash>(null);
+  const [show, setShow] = useState(false);
+  const isWindows = navigator.userAgent.includes("Windows");
+
+  const makeQr = async () => {
+    try {
+      setQr(
+        await api.post("/enrollment/android-qr", {
+          device_group_id: group || undefined,
+          management_mode: mode,
+          leave_system_apps: keepApps,
+          wifi: wifi.ssid ? { ssid: wifi.ssid, password: wifi.password || undefined } : undefined,
+          ttl_hours: 24,
+        }),
+      );
+      setMsg(null);
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const makeByod = async () => {
+    try {
+      setByod(
+        await api.post("/enrollment/android-byod", {
+          device_group_id: group || undefined,
+          max_uses: byodUses,
+          ttl_hours: 24 * 7,
+        }),
+      );
+      setMsg(null);
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const makeLines = async () => {
+    try {
+      setLines(await api.post("/enrollment/one-liners", { device_group_id: group || undefined, ttl_hours: 1 }));
+      setMsg(null);
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const mask = (s: string, t: string) => (show ? s : s.split(t).join("••••••••"));
+  return (
+    <>
+      <Section title={t("Where new devices go")} icon={Boxes}>
+        <label className="field">
+          <span className="label">{t("Device group")}</span>
+          <select value={group} onChange={(e) => setGroup(e.target.value)}>
+            <option value="">{t("(none)")}</option>
+            {groups?.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Msg msg={msg} />
+      </Section>
+      <div className="enroll-grid">
+      <Section title={<>Android <Platforms list={["android"]} /></>} icon={QrIcon}>
+        <p className="hint">{t("Tap the welcome screen of a factory-reset phone six times and scan. The QR holds an enrollment token and the Wi-Fi password: treat it as a secret.")}</p>
+        <label className="field">
+          <span className="label">{t("Mode")}</span>
+          <select value={mode} onChange={(e) => setMode(e.target.value)}>
+            <option value="fully_managed">{t("Fully managed")}</option>
+            <option value="cope_work_profile">{t("Company-owned work profile")}</option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="label">{t("Wi-Fi SSID (optional)")}</span>
+          <input value={wifi.ssid} onChange={(e) => setWifi({ ...wifi, ssid: e.target.value })} />
+        </label>
+        <label className="field">
+          <span className="label">{t("Wi-Fi password")}</span>
+          <input type="password" value={wifi.password} onChange={(e) => setWifi({ ...wifi, password: e.target.value })} />
+        </label>
+        <label className="field">
+          <span className="label">
+            {t("Keep the manufacturer's apps")}<small className="hint">{t("Unticked, Android turns off the vendor's non-essential apps and the QR code gets smaller.")}</small>
+          </span>
+          <input type="checkbox" checked={keepApps} onChange={(e) => setKeepApps(e.target.checked)} />
+        </label>
+        <button className="primary" onClick={makeQr}>
+          <QrIcon aria-hidden="true" />
+          {t("Generate QR (24 h, 1 use)")}
+        </button>
+        {qr && <QrCode svg={qr.qr_svg} caption={t("Valid for 24 hours, for one device.")} />}
+      </Section>
+      <Section title={<>{t("Personal Android phones")} <Platforms list={["android"]} /></>} icon={Briefcase}>
+        <p className="hint">
+          {t("People scan this code or open the link on their own phone. It installs the MyDM app and sets up a work profile: your policies and apps apply to work apps only, and you never see their personal apps, location, serial number or networks.")}
+        </p>
+        <label className="field">
+          <span className="label">{t("Phones the link can enroll")}</span>
+          <input type="number" min={1} max={10000} value={byodUses} onChange={(e) => setByodUses(Number(e.target.value) || 1)} />
+        </label>
+        <div className="row">
+          <button className="primary" onClick={makeByod}>
+            <Briefcase aria-hidden="true" />
+            {t("Generate link (7 days)")}
+          </button>
+          {byod && (
+            <button onClick={() => navigator.clipboard.writeText(byod.link)}>
+              <Copy aria-hidden="true" />
+              {t("Copy link")}
+            </button>
+          )}
+        </div>
+        {byod && (
+          <>
+            <QrCode svg={byod.qr_svg} caption={t("Valid for 7 days. The link holds an enrollment token: share it only with your staff.")} />
+            <pre className="secret">{mask(byod.link, byod.token)}</pre>
+          </>
+        )}
+      </Section>
+      <Section
+        title={
+          <>
+            {isWindows ? t("Windows and Linux") : t("Linux and Windows")} <Platforms list={isWindows ? ["windows", "linux", "freebsd"] : ["linux", "windows", "freebsd"]} />
+          </>
+        }
+        icon={Terminal}
+      >
+        <p className="hint">{t("Run one command as administrator or root on the computer. It checks the script and the agent package by their hashes before it installs anything.")}</p>
+        <div className="row">
+          <button className="primary" onClick={makeLines}>
+            <Terminal aria-hidden="true" />
+            {t("Generate commands (1 h, 1 use)")}
+          </button>
+          {lines && (
+            <button onClick={() => setShow(!show)}>
+              {show ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+              {show ? t("Hide token") : t("Show token")}
+            </button>
+          )}
+        </div>
+        {lines &&
+          Object.entries(lines.commands)
+            .sort(([a]) => ((a.includes("windows") || a.includes("powershell")) === isWindows ? -1 : 1))
+            .map(([k, v]) => (
+              <div key={k} className="oneliner">
+                <div className="oneliner-head">
+                  <PlatformIcon platform={k.includes("windows") || k.includes("powershell") ? "windows" : k.includes("freebsd") ? "freebsd" : "linux"} />
+                  <h3>{nice(k)}</h3>
+                  <button onClick={() => navigator.clipboard.writeText(String(v))}>
+                    <Copy aria-hidden="true" />
+                    {t("Copy")}
+                  </button>
+                </div>
+                <pre className="secret">{mask(String(v), lines.token)}</pre>
+              </div>
+            ))}
+      </Section>
+      </div>
+    </>
+  );
+}
+
+// ---- apps ----
+
+/** Desktop packages (MSI, EXE, .deb, .rpm): the server reads the product code or package name and
+ * version, and returns a ready desktop.applications@1 value. */
+function DesktopPackages() {
+  const [msg, setMsg] = useState<Flash>(null);
+  const [res, setRes] = useState<{ info: PkgInfo; setting: Record<string, unknown> } | null>(null);
+  const [allUsers, setAllUsers] = useState(true);
+  const [noShortcuts, setNoShortcuts] = useState(false);
+  const upload = async (file: File | undefined) => {
+    if (!file) return;
+    setMsg(t("Uploading {name}…", { name: file.name }));
+    setRes(null);
+    try {
+      const q = `?scope=${allUsers ? "machine" : "package"}&remove_desktop_shortcuts=${noShortcuts}`;
+      const r = await api.upload<{ info: PkgInfo; setting: Record<string, unknown> }>(`/apps/desktop${q}`, file, { "X-Filename": file.name });
+      setRes(r);
+      setMsg(t("Uploaded {name}.", { name: file.name }));
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const windows = !res || res.info.format === "msi" || res.info.format === "exe";
+  const setting = res ? withImportOptions(res.setting, res.info, allUsers, noShortcuts) : null;
+  return (
+    <Section title={<>{t("Desktop applications")} <Platforms list={["windows", "linux"]} /></>} icon={Package}>
+      <p className="hint">
+        {tj("Upload an MSI, an installer EXE, a .deb or an .rpm. The package goes into the content store and is read on the server; add the value below to a policy as a {type} setting. Devices download it once, check its SHA-256 and install it silently.", { type: <span className="mono">desktop.applications@1</span> })}
+      </p>
+      {windows && (
+        <>
+          <label className="field">
+            <span className="label">
+              {t("Install for all users")}<small className="hint">{t("Windows. Unticked, the package installs as it is built; the agent runs as the system account, so a per-user package would land in that account's profile.")}</small>
+            </span>
+            <input type="checkbox" checked={allUsers} onChange={(e) => setAllUsers(e.target.checked)} />
+          </label>
+          <label className="field">
+            <span className="label">
+              {t("Remove desktop shortcuts")}<small className="hint">{t("Windows. Deletes the shortcuts the installer adds to the shared desktop; ones already there stay.")}</small>
+            </span>
+            <input type="checkbox" checked={noShortcuts} onChange={(e) => setNoShortcuts(e.target.checked)} />
+          </label>
+        </>
+      )}
+      <label className="field">
+        <span className="label">{t("Upload a package")}</span>
+        <input type="file" accept=".msi,.exe,.deb,.rpm" onChange={(e) => upload(e.target.files?.[0])} />
+      </label>
+      {res && setting && (
+        <>
+          <table>
+            <tbody>
+              <tr><th>{t("Format")}</th><td>{res.info.format.toUpperCase()}{res.info.installer && ` (${INSTALLER[res.info.installer] ?? res.info.installer})`}</td></tr>
+              {res.info.name && <tr><th>{t("Name")}</th><td>{res.info.name}</td></tr>}
+              {res.info.version && <tr><th>{t("Version")}</th><td>{res.info.version}</td></tr>}
+              {res.info.product_code && <tr><th>{t("MSI product code")}</th><td className="mono">{res.info.product_code}</td></tr>}
+              {res.info.install_scope && <tr><th>{t("Package installs for")}</th><td>{MSI_SCOPE[res.info.install_scope] ?? res.info.install_scope}</td></tr>}
+              {res.info.package_name && <tr><th>{t("Package name")}</th><td className="mono">{res.info.package_name}</td></tr>}
+              {res.info.manufacturer && <tr><th>{t("Publisher")}</th><td>{res.info.manufacturer}</td></tr>}
+              {res.info.architecture && <tr><th>{t("Architecture")}</th><td>{res.info.architecture}</td></tr>}
+            </tbody>
+          </table>
+          {res.info.format === "exe" && !res.info.installer && (
+            <Note>{t("This EXE isn't a recognised installer: fill in its silent switches (install_args) and the name it shows under Apps and features (display_name).")}</Note>
+          )}
+          {res.info.format === "exe" && res.info.installer && (
+            <Note>{t("Silent switches for {installer} are filled in. The app is found by the start of its name under Apps and features (display_name_match: prefix); check the version once on a test device.", { installer: INSTALLER[res.info.installer] })}</Note>
+          )}
+          <JsonToggle value={setting} name="setting" pageKey="packageSetting" />
+        </>
+      )}
+      <Msg msg={msg} />
+    </Section>
+  );
+}
+
+/** The platforms the catalog holds apps for (uploaded APKs, and tracked Windows and Linux apps). */
+export function catalogPlatforms(apps: { platform: string }[] | null): string[] {
+  const order = ["android", "windows", "linux"];
+  const seen = new Set((apps ?? []).map((a) => a.platform));
+  const list = order.filter((p) => seen.has(p));
+  return list.length ? list : ["android"];
+}
+
+export function Apps({ go }: { go: Go }) {
+  const [apps, err, reload] = useLoad<{ id: string; name: string; identifier: string; platform: string; latest_version_code?: number; icon_sha256?: string | null }[]>("/apps");
+  const [releases, , reloadRel] = useLoad<{ platform: string; flavour: string; version: string; sha256: string; is_current: boolean }[]>("/agent-releases");
+  const pagedApps = usePaged(apps, "apps");
+  const pagedReleases = usePaged(releases, "agentReleases");
+  const [desk, setDesk] = useState({ package: "", arch: "", version: "" });
+  const [msg, setMsg] = useState<Flash>(null);
+  const [setting, setSetting] = useState<unknown>(null);
+  const upload = async (file: File | undefined, path: string, after: () => void) => {
+    if (!file) return;
+    setMsg(t("Uploading {name}…", { name: file.name }));
+    try {
+      const r = await api.upload<{ setting?: unknown; flavour?: string; version?: string }>(path, file);
+      setSetting(r.setting ?? null);
+      setMsg(r.flavour && r.version ? t("Uploaded {name} as {flavour} version {version}.", { name: file.name, flavour: r.flavour, version: r.version }) : t("Uploaded {name}.", { name: file.name }));
+      after();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  return (
+    <>
+      <InstalledApps go={go} />
+      <Section title={<>{t("App catalog")} <Platforms list={catalogPlatforms(apps)} /></>} icon={AppWindow}>
+        <Err msg={err} />
+        {apps && apps.length > 0 && (
+          <table>
+            <thead>
+              <tr>
+                <th>{t("App")}</th>
+                <th>{t("Platform")}</th>
+                <th>{t("Package")}</th>
+                <th>{t("Version code")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pagedApps.page.map((a) => (
+                <tr key={a.id}>
+                  <td>
+                    <div className="device-cell">
+                      <span className="row-icon">
+                        <AppIcon appId={a.id} sha={a.icon_sha256} size={18} />
+                      </span>
+                      <strong>{a.name}</strong>
+                    </div>
+                  </td>
+                  <td>
+                    <span className="device-cell">
+                      <PlatformIcon platform={a.platform} size={16} /> {platformLabel(a.platform)}
+                    </span>
+                  </td>
+                  <td className="mono small-text">{a.identifier}</td>
+                  <td>{a.latest_version_code ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {pagedApps.pager}
+        {apps?.length === 0 && <Empty icon={AppWindow}>{t("No apps in the catalog yet. Upload an APK to add one.")}</Empty>}
+        <label className="field">
+          <span className="label">
+            {t("Upload an APK")}
+          </span>
+          <input type="file" accept=".apk" onChange={(e) => upload(e.target.files?.[0], "/apps/android", reload)} />
+        </label>
+        {setting !== null && (
+          <>
+            <p>{tj("Add this to a policy as an {type} setting to install it:", { type: <span className="mono">android.applications@1</span> })}</p>
+            <JsonToggle value={setting} name="setting" pageKey="apkSetting" />
+          </>
+        )}
+        <Msg msg={msg} />
+      </Section>
+      <DesktopPackages />
+      <Section title={t("MyDM agent releases")} icon={PackageCheck}>
+        <table>
+          <thead>
+            <tr>
+              <th>{t("Platform")}</th>
+              <th>{t("Package")}</th>
+              <th>{t("Version")}</th>
+              <th>SHA-256</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {pagedReleases.page.map((r) => (
+              <tr key={r.platform + r.flavour + r.version}>
+                <td>
+                  <Platforms list={[r.platform]} />
+                </td>
+                <td>{r.flavour}</td>
+                <td>{r.version}</td>
+                <td className="mono small-text">{r.sha256.slice(0, 16)}</td>
+                <td>{r.is_current && <Status value="current" label={r.platform === "android" ? t("Current (used by QR codes)") : t("Current (in the install scripts)")} />}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {pagedReleases.pager}
+        <h3>
+          <Platforms list={["android"]} /> {t("Android agent")}
+        </h3>
+        <label className="field">
+          <span className="label">{t("Upload a signed agent APK (offline flavour)")}</span>
+          <input type="file" accept=".apk" onChange={(e) => upload(e.target.files?.[0], "/agent-releases/android?flavour=offline", reloadRel)} />
+        </label>
+        <h3>
+          <Platforms list={["windows", "linux"]} /> {t("Windows and Linux agent package")}
+        </h3>
+        <p className="muted">
+          {t("The current package of each type and architecture is what the one-line install installs; its SHA-256 is written into the install scripts, so commands copied before a new upload stop working.")}
+        </p>
+        <p className="hint">{t("Package type, architecture and version are read from the file. Anything you choose here is only checked against it; a mismatch is refused. Choose .rpm for SUSE yourself, and type the version of a static binary.")}</p>
+        <label className="field">
+          <span className="label">{t("Package")}</span>
+          <select value={desk.package} onChange={(e) => setDesk({ ...desk, package: e.target.value })}>
+            <option value="">{t("Read from the file")}</option>
+            <option value="deb">{t(".deb (Debian, Ubuntu)")}</option>
+            <option value="rpm">{t(".rpm (RHEL, Rocky, Fedora)")}</option>
+            <option value="suse">{t(".rpm for SUSE")}</option>
+            <option value="static">{t("static binary (other distributions)")}</option>
+            <option value="msi">{t("MSI (Windows, Authenticode-signed)")}</option>
+            <option value="msi-win7">{t("MSI for Windows 7, 8 and 8.1 (the win7 build)")}</option>
+            <option value="deb-desktop">mydm-agent-desktop .deb</option> {/* i18n-ignore */}
+            <option value="rpm-desktop">mydm-agent-desktop .rpm</option> {/* i18n-ignore */}
+            <option value="suse-desktop">mydm-agent-desktop .rpm (SUSE)</option> {/* i18n-ignore */}
+          </select>
+        </label>
+        <label className="field">
+          <span className="label">{t("Architecture")}</span>
+          <select value={desk.arch} onChange={(e) => setDesk({ ...desk, arch: e.target.value })}>
+            <option value="">{t("Read from the file")}</option>
+            <option>x86_64</option>
+            <option>aarch64</option>
+            <option>i686</option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="label">{t("Version")}</span>
+          <input value={desk.version} placeholder={t("read from the file (type it for a static binary)")} onChange={(e) => setDesk({ ...desk, version: e.target.value })} />
+        </label>
+        <label className="field">
+          <span className="label">{t("File")}</span>
+          <input
+            type="file"
+            onChange={(e) =>
+              upload(
+                e.target.files?.[0],
+                `/agent-releases/desktop?${new URLSearchParams(Object.entries({ ...desk, version: desk.version.trim(), ...(desk.package === "msi-win7" ? { package: "msi", variant: "win7" } : {}) }).filter(([, v]) => v)).toString()}`,
+                reloadRel,
+              )
+            }
+          />
+        </label>
+      </Section>
+    </>
+  );
+}
+
+interface InstalledApp {
+  platform: string;
+  app_key: string;
+  name: string;
+  publisher?: string;
+  source?: string;
+  devices: number;
+  versions: { version: string; devices: number }[];
+}
+
+/** Every app installed across the fleet, by platform (from device inventory). */
+export function InstalledApps({ go }: { go: Go }) {
+  const [platform, setPlatform] = useState("");
+  const [q, setQ] = useState("");
+  const [search, setSearch] = useState("");
+  const [os, setOs] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(q.trim()), 300);
+    return () => clearTimeout(t);
+  }, [q]);
+  const params = new URLSearchParams();
+  if (platform) params.set("platform", platform);
+  if (search) params.set("q", search);
+  if (os) params.set("include_os", "true");
+  const [rows, err] = useLoad<InstalledApp[]>(`/installed-apps?${params}`);
+  // Links to tracked apps (PLAN.md, "Installed apps linked to feed packages"); not shown to
+  // callers without app.view.
+  const [links, , reloadLinks] = useLoad<AppLink[]>("/installed-apps/links");
+  const [untracked, setUntracked] = useState(false);
+  const [linking, setLinking] = useState<InstalledApp | null>(null);
+  const linkOf = (a: InstalledApp) => links?.find((l) => l.platform === a.platform && l.app_key === a.app_key);
+  const linkable = (a: InstalledApp) => a.platform === "windows" || a.platform === "linux";
+  const shown = rows?.filter((a) => !untracked || (linkable(a) && !linkOf(a)));
+  const [holders] = useLoad<{ device_id: string; hostname?: string; platform: string; version?: string }[]>(open ? `/installed-apps/devices?app_key=${encodeURIComponent(open)}` : null);
+  const platforms = ["", "android", "windows", "linux"];
+  const counts = (p: string) => rows?.filter((r) => !p || r.platform === p).length ?? 0;
+  return (
+    <Section title={t("Installed apps on devices")} icon={Package}>
+      <div className="tabs">
+        {platforms.map((p) => (
+          <button key={p} className={platform === p ? "tab active" : "tab"} onClick={() => setPlatform(p)}>
+            {p ? (
+              <>
+                <PlatformIcon platform={p} /> {platformLabel(p)}
+              </>
+            ) : (
+              <>
+                <Laptop size={16} aria-hidden="true" /> {t("All platforms")}
+              </>
+            )}{" "}
+            {platform === p && rows ? <span className="count">{counts(p)}</span> : ""}
+          </button>
+        ))}
+      </div>
+      <div className="row">
+        <div className="searchbox">
+          <Search size={16} aria-hidden="true" />
+          <input className="search" placeholder={t("Search app name, package or publisher")} value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={os} onChange={(e) => setOs(e.target.checked)} /> {t("Include system packages")}
+        </label>
+        {links && (
+          <label className="check">
+            <input type="checkbox" checked={untracked} onChange={(e) => setUntracked(e.target.checked)} /> {t("Only apps not tracked yet")}
+          </label>
+        )}
+      </div>
+      <Err msg={err} />
+      <table>
+        <thead>
+          <tr>
+            <th>{t("App")}</th>
+            <th>{t("Platform")}</th>
+            <th>{t("Devices")}</th>
+            <th>{t("Versions")}</th>
+            {links && <th>{t("Tracked as")}</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {shown?.map((a) => (
+            <Fragment key={a.platform + a.app_key}>
+              <tr className="click" onClick={() => setOpen(open === a.app_key ? null : a.app_key)}>
+                <td>
+                  <strong>{a.name}</strong>
+                  <div className="muted small-text">
+                    {a.publisher ? `${a.publisher} · ` : ""}
+                    <span className="mono">{a.app_key}</span>
+                  </div>
+                </td>
+                <td>
+                  <Platforms list={[a.platform]} />
+                </td>
+                <td>{a.devices}</td>
+                <td>
+                  {a.versions.slice(0, 4).map((v) => (
+                    <span key={v.version} className="tag" title={`${v.devices} device(s)`}>
+                      {v.version || "unknown"} × {v.devices}
+                    </span>
+                  ))}
+                  {a.versions.length > 4 && <span className="muted">+{a.versions.length - 4} {t("more")}</span>}
+                </td>
+                {links && (
+                  <td onClick={(e) => e.stopPropagation()}>
+                    {(() => {
+                      const l = linkOf(a);
+                      if (l)
+                        return (
+                          <>
+                            <a href={`#/app-update/${l.source_id}`}>{l.tracked_name}</a>
+                            <div className="small-text muted">
+                              {l.package_id} · {l.feed_name}
+                            </div>
+                            {l.newest_approved && (
+                              <div className={l.behind ? "small-text bad-text" : "small-text"}>
+                                {l.behind ? `${l.behind} behind ${l.newest_approved}` : `all on ${l.newest_approved}`}
+                              </div>
+                            )}
+                          </>
+                        );
+                      return linkable(a) ? (
+                        <button onClick={() => setLinking(linking?.app_key === a.app_key ? null : a)}>
+                          <Link2 size={16} aria-hidden="true" /> {t("Link to package")}
+                        </button>
+                      ) : (
+                        <span className="muted">—</span>
+                      );
+                    })()}
+                  </td>
+                )}
+              </tr>
+              {linking && linking.platform === a.platform && linking.app_key === a.app_key && (
+                <tr>
+                  <td colSpan={5}>
+                    <LinkPanel
+                      app={a}
+                      onDone={() => {
+                        setLinking(null);
+                        reloadLinks();
+                      }}
+                    />
+                  </td>
+                </tr>
+              )}
+              {open === a.app_key && (
+                <tr>
+                  <td colSpan={links ? 5 : 4}>
+                    {holders?.map((h) => (
+                      <a key={h.device_id} href={`#/device/${h.device_id}`} className="tag" onClick={(e) => (e.preventDefault(), go(`device/${h.device_id}`))}>
+                        {h.hostname ?? h.device_id.slice(0, 8)} {h.version ? `(${h.version})` : ""}
+                      </a>
+                    ))}
+                  </td>
+                </tr>
+              )}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+      {rows?.length === 0 && <Empty icon={Package}>{t("No apps reported yet.")}</Empty>}
+    </Section>
+  );
+}
+
+interface AppLink {
+  platform: string;
+  app_key: string;
+  source_id: string;
+  tracked_name: string;
+  package_id: string;
+  feed_name: string;
+  newest_approved?: string;
+  devices: number;
+  behind?: number | null;
+}
+
+interface FoundPackage {
+  feed_id: string;
+  feed_name: string;
+  id: string;
+  name: string;
+  latest_version?: string;
+  publisher?: string;
+  description?: string;
+  score: number;
+  /** The blocklist pattern that covers it. */
+  blocked?: string;
+}
+
+interface Lookup {
+  id: string;
+  query: string;
+  status: "pending" | "done" | "failed";
+  results?: { packages: FoundPackage[]; feed_errors: string[] };
+  error?: string;
+}
+
+/** Find the feed package for an installed app (staging searches the feeds) and link it. */
+function LinkPanel({ app, onDone }: { app: InstalledApp; onDone: () => void }) {
+  const [lookup, setLookup] = useState<Lookup | null>(null);
+  const [query, setQuery] = useState("");
+  const [msg, setMsg] = useState<Flash>(null);
+  const [feeds] = useLoad<{ id: string; name: string }[]>("/app-feeds");
+  const [sources] = useLoad<{ id: string; name: string; package_id: string; feed_name: string }[]>("/app-updates/sources");
+  const [manual, setManual] = useState({ feed_id: "", package_id: "" });
+  const [existing, setExisting] = useState("");
+  const start = async (q?: string) => {
+    try {
+      setMsg(null);
+      setLookup(await api.post<Lookup>("/installed-apps/lookups", { platform: app.platform, app_key: app.app_key, query: q || undefined }));
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  useEffect(() => {
+    start();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app.platform, app.app_key]);
+  useEffect(() => {
+    if (!lookup || lookup.status !== "pending") return;
+    const t = setTimeout(async () => {
+      try {
+        setLookup(await api.get<Lookup>(`/installed-apps/lookups/${lookup.id}`));
+      } catch (e) {
+        setMsg(fail(e));
+      }
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [lookup]);
+  useEffect(() => {
+    if (lookup && !query) setQuery(lookup.query);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lookup?.query]);
+  const link = async (body: Record<string, unknown>) => {
+    try {
+      const r = await api.post<{ source: { name: string }; tracked_now: boolean }>("/installed-apps/links", { platform: app.platform, app_key: app.app_key, ...body });
+      setMsg(r.tracked_now ? t("Now tracking {name}: new versions wait out the quarantine, then follow its approval setting.", { name: r.source.name }) : t("Linked to {name}.", { name: r.source.name }));
+      onDone();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const pkgs = lookup?.results?.packages ?? [];
+  return (
+    <div className="link-panel">
+      <div className="row">
+        <div className="searchbox">
+          <Search size={16} aria-hidden="true" />
+          <input className="search" value={query} placeholder={t("Search the feeds")} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && start(query)} /> {/* i18n-ignore */}
+        </div>
+        <button onClick={() => start(query)}>{t("Search feeds")}</button>
+      </div>
+      {lookup?.status === "pending" && <Note>{t("Staging is searching the feeds…")}</Note>}
+      {lookup?.results?.feed_errors.map((e) => (
+        <Note key={e} tone="bad">
+          {e}
+        </Note>
+      ))}
+      {lookup?.status === "done" && pkgs.length === 0 && <Note>{t("No package on the feeds matches. Enter the package ID below, or search with other words.")}</Note>}
+      {pkgs.length > 0 && (
+        <table>
+          <thead>
+            <tr>
+              <th>{t("Package")}</th>
+              <th>{t("Feed")}</th>
+              <th>{t("Latest")}</th>
+              <th>{t("Match")}</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {pkgs.map((p) => (
+              <tr key={p.feed_id + p.id}>
+                <td>
+                  <strong>{p.name}</strong>
+                  <div className="mono small-text">{p.id}</div>
+                  {p.publisher && <div className="muted small-text">{p.publisher}</div>}
+                </td>
+                <td>{p.feed_name}</td>
+                <td className="mono">{p.latest_version ?? "—"}</td>
+                <td>{p.score}%</td>
+                <td>
+                  {p.blocked ? (
+                    <span className="muted" title={t("Blocklist: {blocked}", { blocked: p.blocked })}>
+                      {t("Blocked")}
+                    </span>
+                  ) : (
+                    <button className="primary" onClick={() => link({ feed_id: p.feed_id, package_id: p.id })}>
+                      {t("Track and link")}
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="row filters">
+        <label className="field">
+          <span className="label">{t("Or enter a package")}</span>
+          <select value={manual.feed_id} onChange={(e) => setManual({ ...manual, feed_id: e.target.value })}>
+            <option value="">{t("Feed…")}</option>
+            {feeds?.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <input value={manual.package_id} placeholder={t("Package ID, e.g. 7zip.install or 7zip.7zip")} onChange={(e) => setManual({ ...manual, package_id: e.target.value.trim() })} />
+        <button disabled={!manual.feed_id || !manual.package_id} onClick={() => link(manual)}>
+          {t("Track and link")}
+        </button>
+      </div>
+      {sources && sources.length > 0 && (
+        <div className="row filters">
+          <label className="field">
+            <span className="label">{t("Or link to a tracked app")}</span>
+            <select value={existing} onChange={(e) => setExisting(e.target.value)}>
+              <option value="">{t("Tracked app…")}</option>
+              {sources.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.package_id}, {s.feed_name})
+                </option>
+              ))}
+            </select>
+          </label>
+          <button disabled={!existing} onClick={() => link({ source_id: existing })}>
+            {t("Link")}
+          </button>
+        </div>
+      )}
+      <Msg msg={msg} />
+    </div>
+  );
+}
+
+// ---- keys ----
+
+export function Keys() {
+  const [keys, err, reload] = useLoad<SigningKey[]>("/keys");
+  const [msg, setMsg] = useState<Flash>(null);
+  // Post-quantum requirement of the next manifest (contract §29): keep the last manifest's, or set it.
+  const [require, setRequire] = useState<"keep" | "ml-dsa-65" | "none">("keep");
+  const act = async (fn: () => Promise<unknown>, ok: string) => {
+    try {
+      await fn();
+      setMsg(ok);
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const draft = async () => {
+    let d: unknown;
+    try {
+      d = await api.get<unknown>(require === "keep" ? "/key-manifests/draft" : `/key-manifests/draft?require_algs=${require}`);
+    } catch (e) {
+      setMsg(fail(e));
+      return;
+    }
+    const blob = new Blob([JSON.stringify(d, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "key-manifest-draft.json";
+    a.click();
+  };
+  const publish = async (file?: File) => {
+    if (!file) return;
+    const env = JSON.parse(await file.text());
+    await act(() => api.post("/key-manifests", { envelope: env }), t("Key manifest published; devices fetch it at their next sync."));
+  };
+  return (
+    <Section title={t("Signing keys")} icon={KeyRound}>
+      <Err msg={err} />
+      <p className="hint">
+        {tj("Online keys sign policies and commands. The trust root stays offline: download the draft manifest, sign it with {command} on the offline machine, then upload the result.", { command: <span className="mono">mdm-keytool manifest-sign</span> })}
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>kid</th>
+            <th>{t("Role")}</th>
+            <th>{t("Algorithm")}</th>
+            <th>{t("Status")}</th>
+            <th>{t("Valid until")}</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {keys?.map((k) => (
+            <tr key={k.kid}>
+              <td className="mono">{k.kid}</td>
+              <td>{nice(k.role)}</td>
+              <td className="mono">{k.algorithm ?? "ed25519"}</td>
+              <td>
+                <Status value={k.status} />
+              </td>
+              <td>{when(k.valid_until)}</td>
+              <td>
+                {k.status === "next" && (
+                  <button onClick={() => act(() => api.post(`/keys/${k.kid}/activate`), t("{kid} is active", { kid: k.kid }))}>
+                    <CircleCheck aria-hidden="true" />
+                    {t("Activate")}
+                  </button>
+                )}
+                {k.status === "retiring" && (
+                  <button onClick={() => act(() => api.post(`/keys/${k.kid}/retire`), `${k.kid} retired`)}>
+                    <Clock aria-hidden="true" />
+                    {t("Retire")}
+                  </button>
+                )}
+                {k.status !== "revoked" && k.status !== "retired" && (
+                  <button
+                    className="danger"
+                    onClick={() => {
+                      // The role's active key goes only with a replacement: a next key of the same
+                      // role that the latest manifest lists, activated in the same step.
+                      const next = k.status === "active" && k.role !== "trust_root" ? keys?.find((x) => x.role === k.role && (x.algorithm ?? "ed25519") === (k.algorithm ?? "ed25519") && x.status === "next") : undefined;
+                      if (next && !confirm(t("{kid} is the active {role} key. Revoke it and activate {next} in its place?", { kid: k.kid, role: nice(k.role), next: next.kid }))) return;
+                      const reason = prompt(t("Revoke {kid} at once? Reason:", { kid: k.kid }));
+                      if (reason)
+                        act(
+                          () => api.post(`/keys/${k.kid}/revoke`, { reason, replacement_kid: next?.kid }),
+                          next ? t("{kid} revoked and {next} active; publish a new manifest now.", { kid: k.kid, next: next.kid }) : t("{kid} revoked; publish a new manifest now.", { kid: k.kid }),
+                        );
+                    }}
+                  >
+                    <CircleX aria-hidden="true" />
+                    {t("Revoke")}
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="buttons">
+        <button onClick={() => act(() => api.post("/keys", { role: "policy" }), t("New policy key announced as next"))}>
+          <Plus aria-hidden="true" />
+          {t("New policy key")}
+        </button>
+        <button onClick={() => act(() => api.post("/keys", { role: "command" }), t("New command key announced as next"))}>
+          <Plus aria-hidden="true" />
+          {t("New command key")}
+        </button>
+        <button onClick={() => act(() => api.post("/keys", { role: "policy", algorithm: "ml-dsa-65" }), t("New ML-DSA-65 policy key announced as next"))}>
+          <Plus aria-hidden="true" />
+          {t("New ML-DSA-65 policy key")}
+        </button>
+        <button onClick={() => act(() => api.post("/keys", { role: "command", algorithm: "ml-dsa-65" }), t("New ML-DSA-65 command key announced as next"))}>
+          <Plus aria-hidden="true" />
+          {t("New ML-DSA-65 command key")}
+        </button>
+      </div>
+      <p className="hint">
+        {t("Post-quantum dual signing: once a manifest lists ML-DSA-65 keys, everything is signed with both algorithms. Require ML-DSA-65 only when every agent verifies it; agents then refuse anything signed with Ed25519 alone.")}
+      </p>
+      <div className="buttons">
+        <label className="field">
+          <span className="label">{t("Post-quantum signatures in the next manifest")}</span>
+          <select value={require} onChange={(e) => setRequire(e.target.value as typeof require)}>
+            <option value="keep">{t("As in the last manifest")}</option>
+            <option value="ml-dsa-65">{t("Required (ML-DSA-65)")}</option>
+            <option value="none">{t("Not required")}</option>
+          </select>
+        </label>
+        <button onClick={draft}>
+          <Download aria-hidden="true" />
+          {t("Download draft manifest")}
+        </button>
+        <label className="button">
+          <Upload aria-hidden="true" />
+          {t("Upload signed manifest")}
+
+          <input type="file" accept=".json" hidden onChange={(e) => publish(e.target.files?.[0])} />
+        </label>
+      </div>
+      <Msg msg={msg} />
+    </Section>
+  );
+}
+
+/**
+ * Publish a policy version; when the server asks for a confirmation (a Windows service setting
+ * turns off a service Windows or MyDM relies on, contract §26), show its warning and publish again
+ * with `confirm_warnings` if the admin agrees. `null` when they don't.
+ */
+export async function publishWithConfirm(id: string, settings: unknown[]): Promise<{ version: number } | null> {
+  try {
+    return await api.post<{ version: number }>(`/policies/${id}/versions`, { settings });
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 400 && e.message.includes("confirm_warnings")) {
+      if (!window.confirm(`${e.message}
+
+${t("Publish anyway?")}`)) return null;
+      return await api.post<{ version: number }>(`/policies/${id}/versions`, { settings, confirm_warnings: true });
+    }
+    throw e;
+  }
+}
+
+/** Publish a policy's draft, with the same confirmation as {@link publishWithConfirm}. */
+export async function publishDraftWithConfirm(id: string): Promise<{ version: number } | null> {
+  try {
+    return await api.post<{ version: number }>(`/policies/${id}/draft/publish`, {});
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 400 && e.message.includes("confirm_warnings")) {
+      if (!window.confirm(`${e.message}\n\n${t("Publish anyway?")}`)) return null;
+      return await api.post<{ version: number }>(`/policies/${id}/draft/publish`, { confirm_warnings: true });
+    }
+    throw e;
+  }
+}

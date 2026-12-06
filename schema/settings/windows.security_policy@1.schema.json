@@ -1,0 +1,450 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/windows.security_policy@1",
+  "title": "Security settings (Windows)",
+  "description": "The Security Settings part of local group policy: password and account lockout policy, local account options, user rights assignment, advanced audit policy and registry-based security options. Applied with Windows' own tools (secedit, auditpol) on the PC; no domain is needed. Only what is set here is changed; everything else keeps its value.",
+  "x-category": "Security",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-impact": "Takes effect at once: password rules apply at the next password change, user rights at the next sign-in. A wrong user right can lock users or services out (for example removing Administrators from 'Allow log on locally'), so try a change on a test group first. Values are checked at every sync and put back if changed; removing an item puts back the value the PC had before. desktop.password@1 sets the same password policy: don't set both.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "properties": {
+    "account": {
+      "type": "object",
+      "title": "Account policies and local accounts",
+      "description": "Security Settings, Account Policies, and the account options under Local Policies, Security Options. Leave a field out to keep the PC's value.",
+      "properties": {
+        "MinimumPasswordLength": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 14,
+          "title": "Minimum password length",
+          "description": "Characters; 0 allows an empty password."
+        },
+        "PasswordComplexity": {
+          "type": "boolean",
+          "title": "Password must meet complexity requirements"
+        },
+        "MaximumPasswordAge": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 999,
+          "title": "Maximum password age (days)",
+          "description": "-1: passwords never expire."
+        },
+        "MinimumPasswordAge": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 998,
+          "title": "Minimum password age (days)"
+        },
+        "PasswordHistorySize": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 24,
+          "title": "Enforce password history (passwords remembered)"
+        },
+        "ClearTextPassword": {
+          "type": "boolean",
+          "title": "Store passwords using reversible encryption",
+          "description": "Never needed on a stand-alone PC; leave off."
+        },
+        "LockoutBadCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999,
+          "title": "Account lockout threshold (failed attempts)",
+          "description": "0: accounts are never locked out."
+        },
+        "LockoutDuration": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 99999,
+          "title": "Account lockout duration",
+          "x-unit": "minutes",
+          "description": "-1: until an administrator unlocks the account."
+        },
+        "ResetLockoutCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99999,
+          "title": "Reset account lockout counter after (minutes)"
+        },
+        "AllowAdministratorLockout": {
+          "type": "boolean",
+          "title": "Allow Administrator account lockout"
+        },
+        "EnableAdminAccount": {
+          "type": "boolean",
+          "title": "Accounts: Administrator account status (enabled)"
+        },
+        "EnableGuestAccount": {
+          "type": "boolean",
+          "title": "Accounts: Guest account status (enabled)"
+        },
+        "NewAdministratorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "^[^\"\\\\/\\[\\]:;|=,+*?<>@]+$",
+          "title": "Accounts: Rename administrator account"
+        },
+        "NewGuestName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "^[^\"\\\\/\\[\\]:;|=,+*?<>@]+$",
+          "title": "Accounts: Rename guest account"
+        },
+        "LSAAnonymousNameLookup": {
+          "type": "boolean",
+          "title": "Network access: Allow anonymous SID/Name translation"
+        },
+        "ForceLogoffWhenHourExpire": {
+          "type": "boolean",
+          "title": "Network security: Force logoff when logon hours expire"
+        }
+      }
+    },
+    "user_rights": {
+      "type": "array",
+      "maxItems": 60,
+      "title": "User rights assignment",
+      "description": "Each right is given to exactly the listed accounts and groups, replacing the PC's list. Use SIDs: *S-1-5-32-544 Administrators, *S-1-5-32-545 Users, *S-1-5-32-546 Guests, *S-1-5-32-555 Remote Desktop Users, *S-1-5-19 Local Service, *S-1-5-20 Network Service, *S-1-1-0 Everyone, *S-1-5-113 Local account.",
+      "items": {
+        "type": "object",
+        "required": [
+          "right",
+          "principals"
+        ],
+        "properties": {
+          "right": {
+            "type": "string",
+            "enum": [
+              "SeTrustedCredManAccessPrivilege",
+              "SeNetworkLogonRight",
+              "SeTcbPrivilege",
+              "SeMachineAccountPrivilege",
+              "SeIncreaseQuotaPrivilege",
+              "SeInteractiveLogonRight",
+              "SeRemoteInteractiveLogonRight",
+              "SeBackupPrivilege",
+              "SeChangeNotifyPrivilege",
+              "SeSystemtimePrivilege",
+              "SeTimeZonePrivilege",
+              "SeCreatePagefilePrivilege",
+              "SeCreateTokenPrivilege",
+              "SeCreateGlobalPrivilege",
+              "SeCreatePermanentPrivilege",
+              "SeCreateSymbolicLinkPrivilege",
+              "SeDebugPrivilege",
+              "SeDenyNetworkLogonRight",
+              "SeDenyBatchLogonRight",
+              "SeDenyServiceLogonRight",
+              "SeDenyInteractiveLogonRight",
+              "SeDenyRemoteInteractiveLogonRight",
+              "SeEnableDelegationPrivilege",
+              "SeRemoteShutdownPrivilege",
+              "SeAuditPrivilege",
+              "SeImpersonatePrivilege",
+              "SeIncreaseWorkingSetPrivilege",
+              "SeIncreaseBasePriorityPrivilege",
+              "SeLoadDriverPrivilege",
+              "SeLockMemoryPrivilege",
+              "SeBatchLogonRight",
+              "SeServiceLogonRight",
+              "SeSecurityPrivilege",
+              "SeRelabelPrivilege",
+              "SeSystemEnvironmentPrivilege",
+              "SeDelegateSessionUserImpersonatePrivilege",
+              "SeManageVolumePrivilege",
+              "SeProfileSingleProcessPrivilege",
+              "SeSystemProfilePrivilege",
+              "SeUndockPrivilege",
+              "SeAssignPrimaryTokenPrivilege",
+              "SeRestorePrivilege",
+              "SeShutdownPrivilege",
+              "SeSyncAgentPrivilege",
+              "SeTakeOwnershipPrivilege"
+            ],
+            "title": "Right",
+            "x-enum-descriptions": {
+              "SeTrustedCredManAccessPrivilege": "Access Credential Manager as a trusted caller",
+              "SeNetworkLogonRight": "Access this computer from the network",
+              "SeTcbPrivilege": "Act as part of the operating system",
+              "SeMachineAccountPrivilege": "Add workstations to domain",
+              "SeIncreaseQuotaPrivilege": "Adjust memory quotas for a process",
+              "SeInteractiveLogonRight": "Allow log on locally",
+              "SeRemoteInteractiveLogonRight": "Allow log on through Remote Desktop Services",
+              "SeBackupPrivilege": "Back up files and directories",
+              "SeChangeNotifyPrivilege": "Bypass traverse checking",
+              "SeSystemtimePrivilege": "Change the system time",
+              "SeTimeZonePrivilege": "Change the time zone",
+              "SeCreatePagefilePrivilege": "Create a pagefile",
+              "SeCreateTokenPrivilege": "Create a token object",
+              "SeCreateGlobalPrivilege": "Create global objects",
+              "SeCreatePermanentPrivilege": "Create permanent shared objects",
+              "SeCreateSymbolicLinkPrivilege": "Create symbolic links",
+              "SeDebugPrivilege": "Debug programs",
+              "SeDenyNetworkLogonRight": "Deny access to this computer from the network",
+              "SeDenyBatchLogonRight": "Deny log on as a batch job",
+              "SeDenyServiceLogonRight": "Deny log on as a service",
+              "SeDenyInteractiveLogonRight": "Deny log on locally",
+              "SeDenyRemoteInteractiveLogonRight": "Deny log on through Remote Desktop Services",
+              "SeEnableDelegationPrivilege": "Enable computer and user accounts to be trusted for delegation",
+              "SeRemoteShutdownPrivilege": "Force shutdown from a remote system",
+              "SeAuditPrivilege": "Generate security audits",
+              "SeImpersonatePrivilege": "Impersonate a client after authentication",
+              "SeIncreaseWorkingSetPrivilege": "Increase a process working set",
+              "SeIncreaseBasePriorityPrivilege": "Increase scheduling priority",
+              "SeLoadDriverPrivilege": "Load and unload device drivers",
+              "SeLockMemoryPrivilege": "Lock pages in memory",
+              "SeBatchLogonRight": "Log on as a batch job",
+              "SeServiceLogonRight": "Log on as a service",
+              "SeSecurityPrivilege": "Manage auditing and security log",
+              "SeRelabelPrivilege": "Modify an object label",
+              "SeSystemEnvironmentPrivilege": "Modify firmware environment values",
+              "SeDelegateSessionUserImpersonatePrivilege": "Obtain an impersonation token for another user in the same session",
+              "SeManageVolumePrivilege": "Perform volume maintenance tasks",
+              "SeProfileSingleProcessPrivilege": "Profile single process",
+              "SeSystemProfilePrivilege": "Profile system performance",
+              "SeUndockPrivilege": "Remove computer from docking station",
+              "SeAssignPrimaryTokenPrivilege": "Replace a process level token",
+              "SeRestorePrivilege": "Restore files and directories",
+              "SeShutdownPrivilege": "Shut down the system",
+              "SeSyncAgentPrivilege": "Synchronize directory service data",
+              "SeTakeOwnershipPrivilege": "Take ownership of files or other objects"
+            }
+          },
+          "principals": {
+            "type": "array",
+            "maxItems": 64,
+            "uniqueItems": true,
+            "title": "Granted to (SIDs)",
+            "description": "Empty: nobody.",
+            "items": {
+              "type": "string",
+              "minLength": 7,
+              "maxLength": 200,
+              "pattern": "^\\*?S-1-[0-9]+(-[0-9]+)+$"
+            }
+          }
+        }
+      }
+    },
+    "audit": {
+      "type": "array",
+      "maxItems": 60,
+      "title": "Advanced audit policy",
+      "description": "What goes into the Security event log, per audit subcategory (Advanced Audit Policy Configuration).",
+      "items": {
+        "type": "object",
+        "required": [
+          "subcategory",
+          "audit"
+        ],
+        "properties": {
+          "subcategory": {
+            "type": "string",
+            "enum": [
+              "0cce9210-69ae-11d9-bed3-505054503030",
+              "0cce9211-69ae-11d9-bed3-505054503030",
+              "0cce9212-69ae-11d9-bed3-505054503030",
+              "0cce9213-69ae-11d9-bed3-505054503030",
+              "0cce9214-69ae-11d9-bed3-505054503030",
+              "0cce9215-69ae-11d9-bed3-505054503030",
+              "0cce9216-69ae-11d9-bed3-505054503030",
+              "0cce9217-69ae-11d9-bed3-505054503030",
+              "0cce9218-69ae-11d9-bed3-505054503030",
+              "0cce9219-69ae-11d9-bed3-505054503030",
+              "0cce921a-69ae-11d9-bed3-505054503030",
+              "0cce921b-69ae-11d9-bed3-505054503030",
+              "0cce921c-69ae-11d9-bed3-505054503030",
+              "0cce9243-69ae-11d9-bed3-505054503030",
+              "0cce9247-69ae-11d9-bed3-505054503030",
+              "0cce9249-69ae-11d9-bed3-505054503030",
+              "0cce921d-69ae-11d9-bed3-505054503030",
+              "0cce921e-69ae-11d9-bed3-505054503030",
+              "0cce921f-69ae-11d9-bed3-505054503030",
+              "0cce9220-69ae-11d9-bed3-505054503030",
+              "0cce9221-69ae-11d9-bed3-505054503030",
+              "0cce9222-69ae-11d9-bed3-505054503030",
+              "0cce9223-69ae-11d9-bed3-505054503030",
+              "0cce9224-69ae-11d9-bed3-505054503030",
+              "0cce9225-69ae-11d9-bed3-505054503030",
+              "0cce9226-69ae-11d9-bed3-505054503030",
+              "0cce9227-69ae-11d9-bed3-505054503030",
+              "0cce9244-69ae-11d9-bed3-505054503030",
+              "0cce9245-69ae-11d9-bed3-505054503030",
+              "0cce9246-69ae-11d9-bed3-505054503030",
+              "0cce9228-69ae-11d9-bed3-505054503030",
+              "0cce9229-69ae-11d9-bed3-505054503030",
+              "0cce922a-69ae-11d9-bed3-505054503030",
+              "0cce922b-69ae-11d9-bed3-505054503030",
+              "0cce922c-69ae-11d9-bed3-505054503030",
+              "0cce922d-69ae-11d9-bed3-505054503030",
+              "0cce922e-69ae-11d9-bed3-505054503030",
+              "0cce9248-69ae-11d9-bed3-505054503030",
+              "0cce924a-69ae-11d9-bed3-505054503030",
+              "0cce922f-69ae-11d9-bed3-505054503030",
+              "0cce9230-69ae-11d9-bed3-505054503030",
+              "0cce9231-69ae-11d9-bed3-505054503030",
+              "0cce9232-69ae-11d9-bed3-505054503030",
+              "0cce9233-69ae-11d9-bed3-505054503030",
+              "0cce9234-69ae-11d9-bed3-505054503030",
+              "0cce9235-69ae-11d9-bed3-505054503030",
+              "0cce9236-69ae-11d9-bed3-505054503030",
+              "0cce9237-69ae-11d9-bed3-505054503030",
+              "0cce9238-69ae-11d9-bed3-505054503030",
+              "0cce9239-69ae-11d9-bed3-505054503030",
+              "0cce923a-69ae-11d9-bed3-505054503030",
+              "0cce923b-69ae-11d9-bed3-505054503030",
+              "0cce923c-69ae-11d9-bed3-505054503030",
+              "0cce923d-69ae-11d9-bed3-505054503030",
+              "0cce923e-69ae-11d9-bed3-505054503030",
+              "0cce923f-69ae-11d9-bed3-505054503030",
+              "0cce9240-69ae-11d9-bed3-505054503030",
+              "0cce9241-69ae-11d9-bed3-505054503030",
+              "0cce9242-69ae-11d9-bed3-505054503030"
+            ],
+            "title": "Subcategory",
+            "x-enum-descriptions": {
+              "0cce9210-69ae-11d9-bed3-505054503030": "Security State Change",
+              "0cce9211-69ae-11d9-bed3-505054503030": "Security System Extension",
+              "0cce9212-69ae-11d9-bed3-505054503030": "System Integrity",
+              "0cce9213-69ae-11d9-bed3-505054503030": "IPsec Driver",
+              "0cce9214-69ae-11d9-bed3-505054503030": "Other System Events",
+              "0cce9215-69ae-11d9-bed3-505054503030": "Logon",
+              "0cce9216-69ae-11d9-bed3-505054503030": "Logoff",
+              "0cce9217-69ae-11d9-bed3-505054503030": "Account Lockout",
+              "0cce9218-69ae-11d9-bed3-505054503030": "IPsec Main Mode",
+              "0cce9219-69ae-11d9-bed3-505054503030": "IPsec Quick Mode",
+              "0cce921a-69ae-11d9-bed3-505054503030": "IPsec Extended Mode",
+              "0cce921b-69ae-11d9-bed3-505054503030": "Special Logon",
+              "0cce921c-69ae-11d9-bed3-505054503030": "Other Logon/Logoff Events",
+              "0cce9243-69ae-11d9-bed3-505054503030": "Network Policy Server",
+              "0cce9247-69ae-11d9-bed3-505054503030": "User / Device Claims",
+              "0cce9249-69ae-11d9-bed3-505054503030": "Group Membership",
+              "0cce921d-69ae-11d9-bed3-505054503030": "File System",
+              "0cce921e-69ae-11d9-bed3-505054503030": "Registry",
+              "0cce921f-69ae-11d9-bed3-505054503030": "Kernel Object",
+              "0cce9220-69ae-11d9-bed3-505054503030": "SAM",
+              "0cce9221-69ae-11d9-bed3-505054503030": "Certification Services",
+              "0cce9222-69ae-11d9-bed3-505054503030": "Application Generated",
+              "0cce9223-69ae-11d9-bed3-505054503030": "Handle Manipulation",
+              "0cce9224-69ae-11d9-bed3-505054503030": "File Share",
+              "0cce9225-69ae-11d9-bed3-505054503030": "Filtering Platform Packet Drop",
+              "0cce9226-69ae-11d9-bed3-505054503030": "Filtering Platform Connection",
+              "0cce9227-69ae-11d9-bed3-505054503030": "Other Object Access Events",
+              "0cce9244-69ae-11d9-bed3-505054503030": "Detailed File Share",
+              "0cce9245-69ae-11d9-bed3-505054503030": "Removable Storage",
+              "0cce9246-69ae-11d9-bed3-505054503030": "Central Policy Staging",
+              "0cce9228-69ae-11d9-bed3-505054503030": "Sensitive Privilege Use",
+              "0cce9229-69ae-11d9-bed3-505054503030": "Non Sensitive Privilege Use",
+              "0cce922a-69ae-11d9-bed3-505054503030": "Other Privilege Use Events",
+              "0cce922b-69ae-11d9-bed3-505054503030": "Process Creation",
+              "0cce922c-69ae-11d9-bed3-505054503030": "Process Termination",
+              "0cce922d-69ae-11d9-bed3-505054503030": "DPAPI Activity",
+              "0cce922e-69ae-11d9-bed3-505054503030": "RPC Events",
+              "0cce9248-69ae-11d9-bed3-505054503030": "Plug and Play Events",
+              "0cce924a-69ae-11d9-bed3-505054503030": "Token Right Adjusted Events",
+              "0cce922f-69ae-11d9-bed3-505054503030": "Audit Policy Change",
+              "0cce9230-69ae-11d9-bed3-505054503030": "Authentication Policy Change",
+              "0cce9231-69ae-11d9-bed3-505054503030": "Authorization Policy Change",
+              "0cce9232-69ae-11d9-bed3-505054503030": "MPSSVC Rule-Level Policy Change",
+              "0cce9233-69ae-11d9-bed3-505054503030": "Filtering Platform Policy Change",
+              "0cce9234-69ae-11d9-bed3-505054503030": "Other Policy Change Events",
+              "0cce9235-69ae-11d9-bed3-505054503030": "User Account Management",
+              "0cce9236-69ae-11d9-bed3-505054503030": "Computer Account Management",
+              "0cce9237-69ae-11d9-bed3-505054503030": "Security Group Management",
+              "0cce9238-69ae-11d9-bed3-505054503030": "Distribution Group Management",
+              "0cce9239-69ae-11d9-bed3-505054503030": "Application Group Management",
+              "0cce923a-69ae-11d9-bed3-505054503030": "Other Account Management Events",
+              "0cce923b-69ae-11d9-bed3-505054503030": "Directory Service Access",
+              "0cce923c-69ae-11d9-bed3-505054503030": "Directory Service Changes",
+              "0cce923d-69ae-11d9-bed3-505054503030": "Directory Service Replication",
+              "0cce923e-69ae-11d9-bed3-505054503030": "Detailed Directory Service Replication",
+              "0cce923f-69ae-11d9-bed3-505054503030": "Credential Validation",
+              "0cce9240-69ae-11d9-bed3-505054503030": "Kerberos Service Ticket Operations",
+              "0cce9241-69ae-11d9-bed3-505054503030": "Other Account Logon Events",
+              "0cce9242-69ae-11d9-bed3-505054503030": "Kerberos Authentication Service"
+            }
+          },
+          "audit": {
+            "type": "string",
+            "enum": [
+              "success",
+              "failure",
+              "success_and_failure",
+              "none"
+            ],
+            "title": "Audit",
+            "x-enum-descriptions": {
+              "success": "Success",
+              "failure": "Failure",
+              "success_and_failure": "Success and failure",
+              "none": "No auditing"
+            }
+          }
+        }
+      }
+    },
+    "security_options": {
+      "type": "array",
+      "maxItems": 200,
+      "title": "Security options (registry)",
+      "description": "Security Options that Windows keeps in the registry, as listed in sceregvl.inf, e.g. key System\\CurrentControlSet\\Control\\Lsa, name LimitBlankPasswordUse, dword 1.",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "type",
+          "data"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "title": "Key below HKLM",
+            "description": "Without the hive, e.g. Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "title": "Value name"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "dword",
+              "string",
+              "multi_string"
+            ],
+            "title": "Type",
+            "x-enum-descriptions": {
+              "dword": "Number (REG_DWORD)",
+              "string": "Text (REG_SZ)",
+              "multi_string": "List of texts (REG_MULTI_SZ)"
+            }
+          },
+          "data": {
+            "type": [
+              "integer",
+              "string",
+              "array"
+            ],
+            "title": "Data"
+          }
+        }
+      }
+    }
+  }
+}

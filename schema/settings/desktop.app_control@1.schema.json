@@ -1,0 +1,724 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.app_control@1",
+  "title": "App control: allow and block lists (Windows, Linux)",
+  "description": "Decides which programs may run. An allow list lets only the listed apps run; a block list stops only the listed ones. Lists are built on the App control page from apps your devices reported; training records what runs and suggests a list; audit reports what a list would block before you enforce it.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "windows",
+    "linux"
+  ],
+  "x-editor": "app_control",
+  "x-impact": "In enforce mode, programs the list doesn't allow stop starting (Windows: App Control for Business or AppLocker; Linux: eBPF or fanotify, and blocked packages pinned). Users see a notification, a dialog box or the tray's Blocked list, as chosen, and may ask for approval. Train and audit block nothing. Dropping the setting removes every rule it added.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "off",
+        "train",
+        "audit",
+        "enforce"
+      ],
+      "default": "off",
+      "title": "Mode",
+      "x-enum-descriptions": {
+        "off": "Off",
+        "train": "Train: record what runs, block nothing",
+        "audit": "Audit: report what would be blocked",
+        "enforce": "Enforce: block"
+      }
+    },
+    "list_kind": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "block"
+      ],
+      "default": "block",
+      "title": "List type",
+      "x-enum-descriptions": {
+        "allow": "Allow list: only listed apps run",
+        "block": "Block list: listed apps are stopped"
+      }
+    },
+    "lists": {
+      "type": "array",
+      "maxItems": 20,
+      "title": "App lists",
+      "items": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "List"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "title": "Version",
+            "description": "Empty = the latest published version when the policy is published."
+          }
+        }
+      },
+      "x-editor": "app_lists",
+      "x-list-platforms": [
+        "windows",
+        "linux"
+      ]
+    },
+    "entries": {
+      "type": "array",
+      "maxItems": 5000,
+      "title": "Entries",
+      "description": "Filled in by the server from the app lists when the policy is published.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "match"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "title": "Entry"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "title": "Name"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "block"
+            ],
+            "default": "allow",
+            "title": "Action",
+            "x-enum-descriptions": {
+              "allow": "Allow",
+              "block": "Block"
+            }
+          },
+          "match": {
+            "type": "object",
+            "title": "Match",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "publisher",
+                  "package_family",
+                  "hash",
+                  "path",
+                  "package",
+                  "android_package"
+                ],
+                "title": "Match by",
+                "x-enum-descriptions": {
+                  "publisher": "Publisher (signer) and product (Windows)",
+                  "package_family": "Store app package family (Windows)",
+                  "hash": "File hash (SHA-256)",
+                  "path": "Protected path (Windows, Linux)",
+                  "package": "Package and repository (Linux)",
+                  "android_package": "Package name and signing certificate (Android)"
+                }
+              },
+              "publisher": {
+                "type": "string",
+                "maxLength": 400,
+                "title": "Publisher",
+                "description": "The signer as the certificate names it, e.g. Mozilla Corporation."
+              },
+              "product": {
+                "type": "string",
+                "maxLength": 400,
+                "title": "Product",
+                "description": "Empty = any product of this publisher."
+              },
+              "file_name": {
+                "type": "string",
+                "maxLength": 260,
+                "title": "Original file name"
+              },
+              "min_version": {
+                "type": "string",
+                "maxLength": 64,
+                "title": "Lowest version"
+              },
+              "package_family": {
+                "type": "string",
+                "maxLength": 400,
+                "title": "Package family name"
+              },
+              "sha256": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64,
+                "pattern": "^[0-9a-fA-F]+$",
+                "title": "SHA-256"
+              },
+              "path": {
+                "type": "string",
+                "maxLength": 1024,
+                "title": "Path",
+                "description": "A file, a folder ending in / or \\, or a prefix ending in *. Only folders standard users can't write."
+              },
+              "package": {
+                "type": "string",
+                "maxLength": 255,
+                "title": "Package"
+              },
+              "repo_key": {
+                "type": "string",
+                "maxLength": 128,
+                "title": "Repository key fingerprint",
+                "description": "Empty = from any repository."
+              },
+              "signing_cert_sha256": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64,
+                "pattern": "^[0-9a-fA-F]+$",
+                "title": "Signing certificate SHA-256"
+              }
+            }
+          },
+          "app_key": {
+            "type": "string",
+            "maxLength": 512,
+            "title": "Inventory app"
+          },
+          "notify_on_use": {
+            "type": "boolean",
+            "default": false,
+            "title": "Tell admins when it is used"
+          },
+          "notify_on_block": {
+            "type": "boolean",
+            "default": true,
+            "title": "Tell admins when it is blocked"
+          }
+        }
+      },
+      "readOnly": true
+    },
+    "always_allow": {
+      "type": "array",
+      "maxItems": 500,
+      "title": "Always allow",
+      "description": "Entries that are never blocked, written into this policy.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "match"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "title": "Entry"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "title": "Name"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "block"
+            ],
+            "default": "allow",
+            "title": "Action",
+            "x-enum-descriptions": {
+              "allow": "Allow",
+              "block": "Block"
+            }
+          },
+          "match": {
+            "type": "object",
+            "title": "Match",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "publisher",
+                  "package_family",
+                  "hash",
+                  "path",
+                  "package",
+                  "android_package"
+                ],
+                "title": "Match by",
+                "x-enum-descriptions": {
+                  "publisher": "Publisher (signer) and product (Windows)",
+                  "package_family": "Store app package family (Windows)",
+                  "hash": "File hash (SHA-256)",
+                  "path": "Protected path (Windows, Linux)",
+                  "package": "Package and repository (Linux)",
+                  "android_package": "Package name and signing certificate (Android)"
+                }
+              },
+              "publisher": {
+                "type": "string",
+                "maxLength": 400,
+                "title": "Publisher",
+                "description": "The signer as the certificate names it, e.g. Mozilla Corporation."
+              },
+              "product": {
+                "type": "string",
+                "maxLength": 400,
+                "title": "Product",
+                "description": "Empty = any product of this publisher."
+              },
+              "file_name": {
+                "type": "string",
+                "maxLength": 260,
+                "title": "Original file name"
+              },
+              "min_version": {
+                "type": "string",
+                "maxLength": 64,
+                "title": "Lowest version"
+              },
+              "package_family": {
+                "type": "string",
+                "maxLength": 400,
+                "title": "Package family name"
+              },
+              "sha256": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64,
+                "pattern": "^[0-9a-fA-F]+$",
+                "title": "SHA-256"
+              },
+              "path": {
+                "type": "string",
+                "maxLength": 1024,
+                "title": "Path",
+                "description": "A file, a folder ending in / or \\, or a prefix ending in *. Only folders standard users can't write."
+              },
+              "package": {
+                "type": "string",
+                "maxLength": 255,
+                "title": "Package"
+              },
+              "repo_key": {
+                "type": "string",
+                "maxLength": 128,
+                "title": "Repository key fingerprint",
+                "description": "Empty = from any repository."
+              },
+              "signing_cert_sha256": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64,
+                "pattern": "^[0-9a-fA-F]+$",
+                "title": "Signing certificate SHA-256"
+              }
+            }
+          },
+          "app_key": {
+            "type": "string",
+            "maxLength": 512,
+            "title": "Inventory app"
+          },
+          "notify_on_use": {
+            "type": "boolean",
+            "default": false,
+            "title": "Tell admins when it is used"
+          },
+          "notify_on_block": {
+            "type": "boolean",
+            "default": true,
+            "title": "Tell admins when it is blocked"
+          }
+        }
+      }
+    },
+    "training": {
+      "type": "object",
+      "title": "Training",
+      "properties": {
+        "duration_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 90,
+          "default": 14,
+          "title": "Training duration",
+          "x-unit": "days"
+        },
+        "then": {
+          "type": "string",
+          "enum": [
+            "audit",
+            "off"
+          ],
+          "default": "audit",
+          "title": "Afterwards",
+          "x-enum-descriptions": {
+            "audit": "Switch to audit",
+            "off": "Switch off"
+          }
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time",
+          "readOnly": true,
+          "title": "Started",
+          "description": "Set by the server when the policy is published."
+        }
+      }
+    },
+    "notify": {
+      "type": "object",
+      "title": "Messages",
+      "properties": {
+        "user_style": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 3,
+          "default": [
+            "notification",
+            "tray"
+          ],
+          "title": "Tell the user with",
+          "items": {
+            "type": "string",
+            "enum": [
+              "notification",
+              "dialog",
+              "tray"
+            ],
+            "x-enum-descriptions": {
+              "notification": "A notification",
+              "dialog": "A dialog box with Request approval",
+              "tray": "The Blocked list in the tray"
+            }
+          },
+          "description": "Empty = users are not told."
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500,
+          "title": "Message to users"
+        },
+        "include_user": {
+          "type": "boolean",
+          "default": true,
+          "title": "Name the signed-in user in events"
+        },
+        "min_interval_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 10,
+          "title": "Collapse repeats within",
+          "x-unit": "minutes"
+        },
+        "admin_on_block": {
+          "type": "boolean",
+          "default": true,
+          "title": "Send blocks to admins at once"
+        }
+      }
+    },
+    "exceptions_allowed": {
+      "type": "boolean",
+      "default": true,
+      "title": "Users may request approval"
+    },
+    "request_durations_minutes": {
+      "type": "array",
+      "maxItems": 8,
+      "default": [
+        60,
+        1440,
+        10080
+      ],
+      "title": "Durations users may ask for",
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 129600,
+        "x-unit": "minutes"
+      }
+    },
+    "enforcement": {
+      "type": "object",
+      "title": "Enforcement",
+      "properties": {
+        "windows": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "wdac",
+            "applocker"
+          ],
+          "default": "auto",
+          "title": "Windows",
+          "x-enum-descriptions": {
+            "auto": "Best available (App Control for Business)",
+            "wdac": "App Control for Business (WDAC)",
+            "applocker": "AppLocker (Windows 11 every edition; Windows 10 Enterprise, Education)"
+          }
+        },
+        "linux": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "ebpf",
+            "fanotify",
+            "packages_only"
+          ],
+          "default": "auto",
+          "title": "Linux",
+          "x-enum-descriptions": {
+            "auto": "Best available",
+            "ebpf": "eBPF (BPF LSM)",
+            "fanotify": "fanotify",
+            "packages_only": "Package pins only"
+          }
+        }
+      }
+    },
+    "linux": {
+      "type": "object",
+      "title": "Linux options",
+      "properties": {
+        "trust_distribution_packages": {
+          "type": "boolean",
+          "default": true,
+          "title": "Allow lists trust the distribution's packages"
+        },
+        "fail_closed": {
+          "type": "boolean",
+          "default": false,
+          "title": "Block when the agent doesn't answer (fanotify, allow lists)"
+        },
+        "remove_blocked_packages": {
+          "type": "boolean",
+          "default": false,
+          "title": "Remove blocked packages"
+        }
+      }
+    },
+    "windows": {
+      "type": "object",
+      "title": "Windows options",
+      "properties": {
+        "uninstall_blocked": {
+          "type": "boolean",
+          "default": false,
+          "title": "Uninstall blocked apps"
+        }
+      }
+    },
+    "report_handling": {
+      "type": "object",
+      "title": "Quiet reporting",
+      "description": "Programs that change all the time in harmless ways (developer builds, self-updating apps, installer helpers, package-manager tools) are grouped on the device and reported only on first sight, after continued use, when they leave their folder, run elevated or as another account, or are blocked. This changes only what is reported, never what is blocked.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "title": "Group noisy programs",
+          "description": "Off reports every program as before."
+        },
+        "presets": {
+          "type": "object",
+          "title": "Built-in groups",
+          "properties": {
+            "developer_builds": {
+              "type": "boolean",
+              "default": true,
+              "title": "Developer builds",
+              "description": "Unsigned programs in a project's build output folder in the user's own profile, grouped per project and file."
+            },
+            "self_updating_apps": {
+              "type": "boolean",
+              "default": true,
+              "title": "Self-updating apps",
+              "description": "Signed apps that install each version in a new folder under the user's profile (Discord, Teams, Slack, per-user browsers)."
+            },
+            "installers": {
+              "type": "boolean",
+              "default": true,
+              "title": "Installer helpers",
+              "description": "Programs a signed installer unpacks to a temporary folder; counted only."
+            },
+            "package_manager_tools": {
+              "type": "boolean",
+              "default": true,
+              "title": "Package-manager tools",
+              "description": "Tools that npm, pip, cargo, go or dotnet put into the user's folders."
+            },
+            "inventory_churn": {
+              "type": "boolean",
+              "default": true,
+              "title": "Version churn in the inventory",
+              "description": "Apps that update themselves record one change per day."
+            }
+          }
+        },
+        "rules": {
+          "type": "array",
+          "maxItems": 50,
+          "title": "Your own rules",
+          "description": "For in-house tools, lab instruments or build agents. Paths start at {profile}, {project} or a full path; {version}, {random}, * and ** are allowed. System folders, Program Files and whole drives are refused.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "match",
+              "group_by"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9_-]{1,40}$",
+                "title": "Rule name"
+              },
+              "match": {
+                "type": "object",
+                "title": "Covers",
+                "properties": {
+                  "paths": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                      "type": "string",
+                      "maxLength": 300
+                    },
+                    "title": "Paths"
+                  },
+                  "markers": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "title": "Project markers",
+                    "description": "Files or folders that mark a project for {project}; default the developer-builds list."
+                  },
+                  "signer": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "title": "Signer contains"
+                  },
+                  "product": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "title": "Product contains"
+                  },
+                  "file_name": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "title": "File name",
+                    "description": "With * wildcards."
+                  },
+                  "unsigned_only": {
+                    "type": "boolean",
+                    "default": false,
+                    "title": "Only unsigned programs"
+                  }
+                }
+              },
+              "group_by": {
+                "type": "string",
+                "enum": [
+                  "project_file",
+                  "folder_without_version",
+                  "signer_product",
+                  "file_name",
+                  "package"
+                ],
+                "title": "Group by",
+                "x-enum-descriptions": {
+                  "project_file": "Project and file name",
+                  "folder_without_version": "Folder without its version",
+                  "signer_product": "Signer and product",
+                  "file_name": "File name",
+                  "package": "Package"
+                }
+              },
+              "report_after_days": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 90,
+                "title": "Report after",
+                "x-unit": "days"
+              },
+              "summary_only": {
+                "type": "boolean",
+                "default": false,
+                "title": "Count only",
+                "description": "Report nothing but the daily summary (blocks and elevated runs are still reported)."
+              }
+            }
+          }
+        },
+        "report_after_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 90,
+          "default": 3,
+          "title": "Report after",
+          "description": "A group still in use after this long is reported once a day.",
+          "x-unit": "days"
+        },
+        "max_groups_per_day": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 50,
+          "title": "Groups reported per device per day",
+          "description": "The rest only count in the daily summary."
+        },
+        "dev_builds_allow": {
+          "type": "string",
+          "enum": [
+            "never",
+            "audit",
+            "allow"
+          ],
+          "default": "never",
+          "title": "Developer builds under an allow list",
+          "description": "Only builds in the user's own project folders, never elevated, never as another account, never once copied elsewhere.",
+          "x-enum-descriptions": {
+            "never": "Blocked like any unknown program",
+            "audit": "Allowed, reported once per project and day",
+            "allow": "Allowed"
+          }
+        }
+      }
+    }
+  }
+}

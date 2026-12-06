@@ -1,0 +1,121 @@
+{
+  "format": "user_sync_app@1",
+  "id": "npm",
+  "name": "npm registries",
+  "version": 1,
+  "description": "Registries and scopes from your .npmrc, with their tokens (a token both PCs changed is asked about), and a few init and save options. Not scripts, proxies, certificate or TLS settings, or the cache and prefix folders.",
+  "platforms": [
+    "windows",
+    "linux"
+  ],
+  "detect": {
+    "processes": [],
+    "installed_if": [
+      "${HOME}/.npmrc"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "ini",
+      "platform": "windows",
+      "location": "${HOME}/.npmrc",
+      "allow": [
+        "registry",
+        "@*:registry",
+        "*:_authToken",
+        "*:_auth",
+        "*:username",
+        "*:_password",
+        "*:email",
+        "*:always-auth",
+        "save-exact",
+        "save-prefix",
+        "init-author-*",
+        "init-license",
+        "fund",
+        "audit"
+      ],
+      "merge": "per_key",
+      "secrets": [
+        {
+          "key": "*:_authToken",
+          "decoder": "none"
+        },
+        {
+          "key": "*:_auth",
+          "decoder": "none"
+        },
+        {
+          "key": "*:_password",
+          "decoder": "none"
+        }
+      ],
+      "deny": [
+        "script-shell",
+        "*proxy*",
+        "strict-ssl",
+        "cafile",
+        "ca",
+        "cert",
+        "key",
+        "prefix",
+        "cache",
+        "globalconfig",
+        "userconfig",
+        "node-options"
+      ],
+      "max_file_bytes": 65536
+    },
+    {
+      "kind": "ini",
+      "platform": "linux",
+      "location": "${HOME}/.npmrc",
+      "allow": [
+        "registry",
+        "@*:registry",
+        "*:_authToken",
+        "*:_auth",
+        "*:username",
+        "*:_password",
+        "*:email",
+        "*:always-auth",
+        "save-exact",
+        "save-prefix",
+        "init-author-*",
+        "init-license",
+        "fund",
+        "audit"
+      ],
+      "merge": "per_key",
+      "secrets": [
+        {
+          "key": "*:_authToken",
+          "decoder": "none"
+        },
+        {
+          "key": "*:_auth",
+          "decoder": "none"
+        },
+        {
+          "key": "*:_password",
+          "decoder": "none"
+        }
+      ],
+      "deny": [
+        "script-shell",
+        "*proxy*",
+        "strict-ssl",
+        "cafile",
+        "ca",
+        "cert",
+        "key",
+        "prefix",
+        "cache",
+        "globalconfig",
+        "userconfig",
+        "node-options"
+      ],
+      "max_file_bytes": 65536
+    }
+  ]
+}

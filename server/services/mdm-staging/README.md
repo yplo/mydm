@@ -1,0 +1,62 @@
+# mdm-staging: the only internet client
+
+The one process that reaches the internet. It polls the app feeds and catalogs of tracked apps (Chocolatey and NuGet, winget, apt, yum/dnf, Alpine, F-Droid), copies whole feed catalogs for offline search, looks the fleet's hardware up in the Microsoft Update Catalog for drivers, downloads agent packages listed in the publisher's signed index, and scans converted packages with ClamAV and VirusTotal when the malware scan is on. Everything it fetches is checked against its source's signature and hash, written to disk and adopted into the content store; `mdm-api` then quarantines, approves and rolls it out.
+
+It runs in the `staging` role on its own, or inside the server with `MDM_STAGING=connected`. By default it waits for `mdm-api`'s migrations and connects as the restricted role `mdm_staging` (grants in `mdm_db::roles`; a new table staging uses needs a grant there).
+
+<!-- toc:begin -->
+**Contents**
+
+- [Run and test](#run-and-test)
+- [Configuration](#configuration)
+- [See also](#see-also)
+- [Modules](#modules)
+- [Routes](#routes)
+<!-- toc:end -->
+
+## Run and test
+
+```sh
+cd server
+cargo run -p mdm-staging                       # polls every MDM_STAGING_TICK_SECS (default 300)
+cargo run -p mdm-staging -- --new-feed-key k2  # a new feed-credential key pair
+cargo run -p mdm-staging -- --db-grants mdm_staging   # print the restricted role's grants
+DATABASE_URL=… cargo test -p mdm-staging
+```
+
+Tests run as the restricted role against mock feeds: `app_updates_flow`, `package_browser`, `catalog_cache`, `rpm_feed`, `alpine_feed`, `android_sources`, `drivers`, `malware_scan`.
+
+## Configuration
+
+`MDM_DATABASE_URL` or `MDM_STAGING_DATABASE_URL`, `MDM_STAGING_MIGRATE`, `MDM_STAGING_TICK_SECS`, `MDM_CONTENT_DIR`, `MDM_FEED_KEYS`, `MDM_PROXY`, `MDM_NO_PROXY`, `MDM_PROXY_USER`, `MDM_PROXY_PASSWORD`, `MDM_PROXY_CA`, `MDM_CLAMD`, `MDM_VIRUSTOTAL_URL`, `MDM_DRIVER_CATALOG_URL`, `MDM_AGENT_INDEX_URL`, `MDM_AGENT_INDEX_KEYS`. Every variable is described in [`AGENTS.md`](../../../AGENTS.md) §5 and [`server/README.md`](../../../server/README.md); numbers an admin may change are server settings (Settings page), not variables.
+
+Rules: fetch only through `mdm-feeds` (network rules, signatures), never another HTTP client; installers go to disk, never into memory; an approved version's installer is never replaced.
+
+## See also
+
+[`docs/APP-STORE.md`](../../../docs/APP-STORE.md); `PLAN.md` "Upstream updates: quarantine, then automatic or manual approval", "Driver updates from Windows Update", "Malware scan of staged packages before approval". [`ARCHITECTURE.md`](../../../ARCHITECTURE.md) §9.2.
+
+## Modules
+
+Generated from each file's own doc comment by `python3 scripts/doc-tables.py --write` (CI checks it with `--check`).
+
+<!-- modules:begin -->
+| File | What it holds |
+| --- | --- |
+| `agent_source.rs` | Agent packages from the publisher's signed index (PLAN.md, "Agent and server updates from the console"). |
+| `drivers.rs` | Driver updates on staging (PLAN.md, "Driver updates from Windows Update"): the only place that talks to the Microsoft Update Catalog. |
+| `lib.rs` | Staging: the only process that talks to app feeds (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"; ARCHITECTURE.md §5.2). |
+| `main.rs` | Binary entry point: reads the environment and starts the program. |
+| `pass_through.rs` | Pass-through downloads on staging (PLAN.md, "Pass-through downloads (proxy instead of storing)"): whether pass-through is in effect (the setting `content.pass_through`, or low free space on the content volume, with hysteresis; each … |
+| `scan.rs` | Malware scan of converted packages (PLAN.md "Malware scan of staged packages before approval"): which scanners run (settings `scan.*`), what a feed may send VirusTotal (public or private), and what the results do to the version (review … |
+<!-- modules:end -->
+
+## Routes
+
+The pass-through fetch endpoint (loopback only, with the per-start key `MDM_STAGING_FETCH_KEY`; called by `mdm-device`).
+
+<!-- routes:begin -->
+| Path | Methods | Handler module |
+| --- | --- | --- |
+| `/fetch/v1/{tenant}/{sha256}` | GET | `pass_through` |
+<!-- routes:end -->

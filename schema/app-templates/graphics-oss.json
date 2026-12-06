@@ -1,0 +1,202 @@
+{
+  "app_template_format": 1,
+  "id": "graphics-oss",
+  "name": "Graphics and design (open source)",
+  "category": "graphics",
+  "licensing": "open_source",
+  "description": "Photo editing, painting, vector drawing, page layout and 3D: the ArtCraft design apps (PhotoCraft, VectorCraft, DesignCraft; alpha), GIMP, Krita, darktable, Inkscape, Scribus and Blender.",
+  "apps": [
+    {
+      "key": "photocraft",
+      "name": "PhotoCraft (ArtCraft)",
+      "homepage": "https://getartcraft.com/apps/photocraft",
+      "licence": "MIT OR Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Photo and painting",
+      "windows": {
+        "winget": "ArtCraft.PhotoCraft"
+      },
+      "maturity": "alpha",
+      "note": "ArtCraft apps are published for Windows through winget; on Linux only as release downloads and snaps, which MyDM feeds can't track yet."
+    },
+    {
+      "key": "lightcraft",
+      "name": "LightCraft (ArtCraft)",
+      "homepage": "https://getartcraft.com/apps/lightcraft",
+      "licence": "MIT OR Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Photo and painting",
+      "windows": {
+        "winget": "ArtCraft.LightCraft"
+      },
+      "maturity": "alpha",
+      "note": "Photo library and raw developer. ArtCraft apps are published for Windows through winget; on Linux only as release downloads and snaps, which MyDM feeds can't track yet."
+    },
+    {
+      "key": "vectorcraft",
+      "name": "VectorCraft (ArtCraft)",
+      "homepage": "https://getartcraft.com/apps/vectorcraft",
+      "licence": "MIT OR Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Vector and layout",
+      "windows": {
+        "winget": "ArtCraft.VectorCraft"
+      },
+      "maturity": "alpha",
+      "note": "ArtCraft apps are published for Windows through winget; on Linux only as release downloads and snaps, which MyDM feeds can't track yet."
+    },
+    {
+      "key": "designcraft",
+      "name": "DesignCraft (ArtCraft)",
+      "homepage": "https://getartcraft.com/apps/designcraft",
+      "licence": "MIT OR Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Vector and layout",
+      "windows": {
+        "winget": "ArtCraft.DesignCraft"
+      },
+      "maturity": "alpha",
+      "note": "ArtCraft apps are published for Windows through winget; on Linux only as release downloads and snaps, which MyDM feeds can't track yet."
+    },
+    {
+      "key": "texturecraft",
+      "name": "TextureCraft (ArtCraft)",
+      "homepage": "https://getartcraft.com/apps/texturecraft",
+      "licence": "MIT OR Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "3D",
+      "windows": {
+        "winget": "ArtCraft.TextureCraft"
+      },
+      "maturity": "alpha",
+      "note": "3D texture painting. ArtCraft apps are published for Windows through winget; on Linux only as release downloads and snaps, which MyDM feeds can't track yet."
+    },
+    {
+      "key": "materialcraft",
+      "name": "MaterialCraft (ArtCraft)",
+      "homepage": "https://getartcraft.com/apps/materialcraft",
+      "licence": "MIT OR Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "3D",
+      "windows": {
+        "winget": "ArtCraft.MaterialCraft"
+      },
+      "maturity": "alpha",
+      "note": "Node-based procedural materials. ArtCraft apps are published for Windows through winget; on Linux only as release downloads and snaps, which MyDM feeds can't track yet."
+    },
+    {
+      "key": "gimp",
+      "name": "GIMP",
+      "homepage": "https://www.gimp.org/",
+      "licence": "GPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Photo and painting",
+      "windows": {
+        "winget": "GIMP.GIMP.3"
+      },
+      "linux": {
+        "apt": [
+          "gimp"
+        ],
+        "dnf": [
+          "gimp"
+        ]
+      }
+    },
+    {
+      "key": "krita",
+      "name": "Krita",
+      "homepage": "https://krita.org/",
+      "licence": "GPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Photo and painting",
+      "windows": {
+        "winget": "KDE.Krita"
+      },
+      "linux": {
+        "apt": [
+          "krita"
+        ],
+        "dnf": [
+          "krita"
+        ]
+      }
+    },
+    {
+      "key": "darktable",
+      "name": "darktable",
+      "homepage": "https://www.darktable.org/",
+      "licence": "GPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Photo and painting",
+      "windows": {
+        "winget": "darktable.darktable"
+      },
+      "linux": {
+        "apt": [
+          "darktable"
+        ],
+        "dnf": [
+          "darktable"
+        ]
+      }
+    },
+    {
+      "key": "inkscape",
+      "name": "Inkscape",
+      "homepage": "https://inkscape.org/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Vector and layout",
+      "windows": {
+        "winget": "Inkscape.Inkscape"
+      },
+      "linux": {
+        "apt": [
+          "inkscape"
+        ],
+        "dnf": [
+          "inkscape"
+        ]
+      }
+    },
+    {
+      "key": "scribus",
+      "name": "Scribus",
+      "homepage": "https://www.scribus.net/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Vector and layout",
+      "windows": {
+        "winget": "Scribus.Scribus"
+      },
+      "linux": {
+        "apt": [
+          "scribus"
+        ],
+        "dnf": [
+          "scribus"
+        ]
+      }
+    },
+    {
+      "key": "blender",
+      "name": "Blender",
+      "homepage": "https://www.blender.org/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "3D",
+      "windows": {
+        "winget": "BlenderFoundation.Blender"
+      },
+      "linux": {
+        "apt": [
+          "blender"
+        ],
+        "dnf": [
+          "blender"
+        ]
+      }
+    }
+  ]
+}

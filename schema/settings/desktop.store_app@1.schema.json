@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.store_app@1",
+  "title": "App store app (Windows and Linux)",
+  "description": "Offers one application in the MyDM App Store (opened from the tray), from a package in the MDM's content store: an MSI or a silent EXE on Windows, a .deb or .rpm on Linux. Nothing is downloaded or installed until someone on the device chooses it; then the agent downloads the package, checks its SHA-256 and installs it silently like a required app. When the offered version changes, users who have it installed see an update. One setting id per application.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "windows",
+    "linux"
+  ],
+  "x-impact": "Users see the app in the App Store (opened from the tray) and can install it themselves, without admin rights. Nothing changes on devices where nobody installs it. Removing the setting removes the app from the store; with \"uninstall when removed\", copies installed from the store are uninstalled too. Agents older than 0.3.1 report this setting as unsupported and stay compliant. Use \"Application\" instead to install an app on every device.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android; use android.applications@1"
+  },
+  "type": "object",
+  "required": [
+    "name",
+    "format"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "title": "Name",
+      "description": "Shown in reports and the console, e.g. \"7-Zip\"."
+    },
+    "category": {
+      "type": "string",
+      "maxLength": 60,
+      "title": "Category",
+      "description": "Where the app is filed in the store, e.g. Office, Development or Utilities. People can filter the store by category. Empty: no category."
+    },
+    "publisher": {
+      "type": "string",
+      "maxLength": 100,
+      "title": "Publisher",
+      "description": "Shown under the name in the store."
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Description",
+      "description": "A sentence or two shown in the store. Filled in from the app catalogue when empty."
+    },
+    "format": {
+      "type": "string",
+      "enum": [
+        "msi",
+        "exe",
+        "deb",
+        "rpm"
+      ],
+      "title": "Package format",
+      "x-enum-descriptions": {
+        "msi": "Windows Installer package (.msi)",
+        "exe": "Windows installer program with silent switches (.exe)",
+        "deb": "Debian or Ubuntu package (.deb)",
+        "rpm": "RHEL, Rocky, Fedora or SUSE package (.rpm)"
+      }
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9.+~:_-]{1,64}$",
+      "title": "Version",
+      "description": "The version this package installs. When set, a device with a different version installed is updated. Leave empty to only check that the application is there."
+    },
+    "product_code": {
+      "type": "string",
+      "pattern": "^\\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\}$",
+      "title": "MSI product code",
+      "description": "MSI only: the product code, e.g. {23170F69-40C1-2702-2301-000001000000}. It tells whether this version is installed and how to remove it."
+    },
+    "msi_properties": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9_.]{0,63}=[^\"\\r\\n]{0,256}$"
+      },
+      "title": "MSI properties",
+      "description": "MSI only: public properties for the installation, e.g. INSTALLDIR=C:\\Tools\\App or ALLUSERS=1."
+    },
+    "install_args": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "string",
+        "pattern": "^[^\"\\r\\n]{0,256}$"
+      },
+      "title": "Silent install switches",
+      "description": "EXE only: the installer's silent switches, e.g. /S or /quiet /norestart."
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "title": "Installed name",
+      "description": "EXE only: the name under Apps and features (the DisplayName in the registry's Uninstall list) that shows the application is installed; its DisplayVersion is compared with Version."
+    },
+    "package_name": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9+._-]{0,127}$",
+      "title": "Package name",
+      "description": ".deb and .rpm only: the package's name, e.g. htop, to check and remove it."
+    },
+    "uninstall_on_removal": {
+      "type": "boolean",
+      "default": false,
+      "title": "Uninstall when this setting is removed",
+      "description": "Off: dropping the setting from the policy leaves the application installed. On: the agent uninstalls what it installed."
+    },
+    "mdm": {
+      "type": "object",
+      "title": "Package",
+      "description": "The package in the MDM's content store.",
+      "required": [
+        "sha256"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Package SHA-256",
+          "description": "Filled in when you upload the package under Apps."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "Size (bytes)"
+        },
+        "architectures": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "x86_64",
+              "aarch64",
+              "i686"
+            ]
+          },
+          "title": "Processor architectures",
+          "description": "What the package is built for. Devices with another processor skip it and report it as not for this device (not a failure); Windows on Arm also runs x64 and x86 packages, and 64-bit Windows runs x86 ones. Empty: every processor. Filled in from the package when the policy is published (MSI, .deb, .rpm); for an EXE, set it yourself or let the feed fill it.",
+          "x-enum-descriptions": {
+            "x86_64": "x64 (64-bit Intel and AMD)",
+            "aarch64": "Arm64",
+            "i686": "x86 (32-bit)"
+          }
+        },
+        "app_id": {
+          "type": "string",
+          "maxLength": 64,
+          "title": "Catalogue app",
+          "description": "The tracked app this offer comes from; filled in by Add to a policy. Approved versions roll out to it."
+        },
+        "icon": {
+          "type": "object",
+          "title": "Icon",
+          "description": "Filled in from the app catalogue when the policy is published (apps tracked from a feed, named in mdm.app_id); never set it yourself.",
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "media_type": {
+              "type": "string",
+              "maxLength": 40
+            }
+          }
+        }
+      }
+    }
+  }
+}

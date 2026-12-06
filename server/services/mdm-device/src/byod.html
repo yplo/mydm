@@ -1,0 +1,82 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+SPDX-License-Identifier: LGPL-3.0-only
+Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+-->
+<!-- Personal phone enrollment page (contract §31). Static: nothing from the request is written into
+     it. The enrollment details stay in the address's fragment, which browsers never send. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Set up a work profile</title>
+<style>
+  :root { color-scheme: light dark; --accent: #1f6feb; }
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; padding: 24px; max-width: 640px; margin-inline: auto; }
+  h1 { font-size: 1.5rem; margin: 0 0 8px; }
+  h2 { font-size: 1.1rem; margin: 24px 0 8px; }
+  .card { border: 1px solid rgba(127,127,127,.35); border-radius: 12px; padding: 16px; margin: 16px 0; }
+  .button { display: inline-block; background: var(--accent); color: #fff; text-decoration: none; padding: 12px 20px; border-radius: 24px; font-weight: 600; }
+  .button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+  ul { padding-left: 20px; margin: 4px 0; }
+  .muted { opacity: .75; font-size: .9rem; }
+  .error { color: #c62828; }
+  footer { margin-top: 32px; font-size: .8rem; opacity: .7; }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+<h1>Set up a work profile</h1>
+<p>Your organisation manages work apps on this phone in a separate <strong>work profile</strong>.
+Your personal apps, photos and messages stay on the personal side, where your organisation can't see them.</p>
+
+<div class="card">
+  <h2>What your organisation can see and do</h2>
+  <ul>
+    <li>The work apps and work settings in the work profile</li>
+    <li>The phone's make, model, Android version, security patch level and whether it is encrypted and locked with a passcode</li>
+    <li>Require a passcode for work apps and a minimum screen lock for the phone</li>
+    <li>Remove the work profile and everything in it</li>
+  </ul>
+  <h2>What your organisation can't see or do</h2>
+  <ul>
+    <li>Your personal apps, files, photos, messages, calls or browsing</li>
+    <li>Your location, the phone's serial number or IMEI, or the networks you use</li>
+    <li>Erase your personal data or reset the phone</li>
+  </ul>
+  <p class="muted">You can remove the work profile yourself at any time in Settings, Accounts or Work profile.</p>
+</div>
+
+<h2>1. Install the MyDM app</h2>
+<p><a class="button secondary" id="apk" href="/mdm/byod/app.apk">Download the app</a></p>
+<p class="muted">If Android asks, allow your browser to install apps, then open the downloaded file.</p>
+
+<h2>2. Set up the work profile</h2>
+<p><a class="button" id="setup" href="#">Set up work profile</a></p>
+<p class="muted" id="hint">The app shows which server it will connect to and asks you to confirm before anything changes.</p>
+<p class="error" id="missing" hidden>This page needs the full enrollment link from your organisation. Open the link or scan the QR code again.</p>
+
+<footer>Based on <a href="https://github.com/yplo/mydm">MyDM</a> · © 2026 MyDM contributors · LGPL-3.0-only</footer>
+<script>
+(function () {
+  var f = new URLSearchParams(location.hash.slice(1));
+  var s = f.get("s"), t = f.get("t");
+  var setup = document.getElementById("setup");
+  if (!s || !t) {
+    setup.hidden = true;
+    document.getElementById("hint").hidden = true;
+    document.getElementById("missing").hidden = false;
+    return;
+  }
+  var q = new URLSearchParams();
+  q.set("s", s);
+  q.set("t", t);
+  if (f.get("p")) q.set("p", f.get("p"));
+  // Only the MyDM app may receive the details (package), never another app claiming the scheme.
+  setup.href = "intent://enroll?" + q.toString() + "#Intent;scheme=mydm;package=net.yplo.mydm.agent;end";
+})();
+</script>
+</body>
+</html>

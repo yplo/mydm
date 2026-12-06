@@ -1,0 +1,866 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! OIDC sign-in for the console (PLAN.md, "Role-based access control for admins": roles bound to
+//! identity-provider groups). Authorization code flow with PKCE, state and nonce; the ID token is
+//! checked against the provider's JWKS (RS256 or ES256), audience and issuer. The admin's groups map
+//! to a built-in role and optional device-group scope; the first matching mapping wins and a user
+//! with no mapping gets no access.
+//!
+//! Microsoft Entra ID (docs/design/identity-sso-and-sign-in-security.md, "Admin console"): with
+//! `subject_mode = entra_oid` (the default for issuers on `login.microsoftonline.com`) a person is
+//! keyed by the token's `tid` + `oid`, which are the same in every app registration, instead of
+//! `sub`, which differs per app. App roles (`roles_claim`, default `roles`) are matched against the
+//! role mappings like groups. When Entra leaves the groups out of the token (group overage:
+//! `_claim_names.groups` or `hasgroups`), they are read from Microsoft Graph
+//! (`/v1.0/users/{oid}/transitiveMemberOf`) with a client-credentials token from the provider's
+//! token endpoint and the sealed client secret; without a secret the sign-in is refused with a
+//! message naming the fixes. The audit entry says where the groups came from.
+//!
+//! The session is a random bearer secret (`mdmses_…`, stored hashed, 12 hours). It reaches the
+//! console in the URL fragment of the final redirect, which browsers never send to a server, so it
+//! can't land in access logs.
+
+use crate::rbac::{actor, Role};
+use crate::AppState;
+use axum::{
+    extract::{Query, State},
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Redirect, Response},
+    Json,
+};
+use base64::Engine;
+use chrono::{Duration, Utc};
+use mdm_core::secrets;
+use mdm_db::{audit, oidc};
+use mdm_http::{bearer, check_len, ApiError, ApiResult};
+use rand::RngCore;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+/// Default of `auth.session_hours`; the effective value comes from the global settings.
+pub const SESSION_HOURS: i64 = 12;
+
+fn random_b64(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    rand::rngs::OsRng.fill_bytes(&mut b);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
+}
+
+fn http() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .expect("http client")
+}
+
+#[derive(Debug, Deserialize)]
+struct Discovery {
+    issuer: String,
+    authorization_endpoint: String,
+    token_endpoint: String,
+    jwks_uri: String,
+}
+
+async fn discover(issuer: &str) -> ApiResult<Discovery> {
+    let url = format!(
+        "{}/.well-known/openid-configuration",
+        issuer.trim_end_matches('/')
+    );
+    let d: Discovery = http()
+        .get(&url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| ApiError::Unavailable(format!("identity provider unreachable: {e}")))?
+        .json()
+        .await
+        .map_err(|e| ApiError::Unavailable(format!("bad discovery document: {e}")))?;
+    if d.issuer.trim_end_matches('/') != issuer.trim_end_matches('/') {
+        return Err(ApiError::Unavailable(
+            "discovery issuer does not match the configured issuer".into(),
+        ));
+    }
+    Ok(d)
+}
+
+// ---- configuration (Owner) ----
+
+#[derive(Deserialize)]
+pub struct ProviderIn {
+    issuer: String,
+    client_id: String,
+    #[serde(default)]
+    client_secret: Option<String>,
+    /// The console's callback: `https://<server>/api/v1/auth/oidc/callback`.
+    redirect_uri: String,
+    #[serde(default)]
+    groups_claim: Option<String>,
+    /// `[{"group": "...", "role": "helpdesk", "device_group_ids": [...]}]`; `group` matches a
+    /// value of the groups claim or of the roles claim.
+    role_mappings: Vec<Value>,
+    /// `oidc` only for now (`saml` is a later build step).
+    #[serde(default)]
+    kind: Option<String>,
+    /// `sub` or `entra_oid`. Not given: kept as it is; for a new provider or a new issuer,
+    /// `entra_oid` when the issuer is on `login.microsoftonline.com`, else `sub`.
+    #[serde(default)]
+    subject_mode: Option<String>,
+    /// Claim with app roles (default `roles`). Not given: kept.
+    #[serde(default)]
+    roles_claim: Option<String>,
+    /// Only look up overage groups for tokens of this tenant; `""` clears it. Not given: kept.
+    #[serde(default)]
+    graph_tenant_id: Option<String>,
+    /// Microsoft Graph's address (default `https://graph.microsoft.com`). Not given: kept.
+    #[serde(default)]
+    graph_base_url: Option<String>,
+}
+
+/// Microsoft Entra ID's sign-in host: its issuers default to `subject_mode = entra_oid`.
+const ENTRA_HOST: &str = "login.microsoftonline.com";
+pub const DEFAULT_GRAPH_URL: &str = "https://graph.microsoft.com";
+
+fn is_entra(issuer: &str) -> bool {
+    reqwest::Url::parse(issuer)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.eq_ignore_ascii_case(ENTRA_HOST)))
+        .unwrap_or(false)
+}
+
+/// `https://…`, or `http://` only on the loopback (tests, lab).
+fn https_or_loopback(url: &str) -> bool {
+    url.starts_with("https://")
+        || url.starts_with("http://127.0.0.1")
+        || url.starts_with("http://localhost")
+}
+
+pub async fn get_provider(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+    let p = oidc::get(&st.pool, st.tenant_id).await?;
+    Ok(Json(json!({"provider": p})))
+}
+
+pub async fn put_provider(
+    State(st): State<AppState>,
+    Json(b): Json<ProviderIn>,
+) -> ApiResult<Json<oidc::Provider>> {
+    for (k, v) in [
+        ("issuer", &b.issuer),
+        ("client_id", &b.client_id),
+        ("redirect_uri", &b.redirect_uri),
+    ] {
+        if v.trim().is_empty() {
+            return Err(ApiError::BadRequest(format!("`{k}` is required")));
+        }
+        check_len(k, Some(v), 500)?;
+    }
+    if !https_or_loopback(&b.issuer) {
+        return Err(ApiError::BadRequest(
+            "`issuer` must be https (http only for localhost)".into(),
+        ));
+    }
+    for m in &b.role_mappings {
+        let role = m.get("role").and_then(Value::as_str).unwrap_or_default();
+        if m.get("group").and_then(Value::as_str).is_none() || Role::parse(role).is_none() {
+            return Err(ApiError::BadRequest(
+                "each role mapping needs `group` and a valid `role`".into(),
+            ));
+        }
+    }
+    if b.kind.as_deref().is_some_and(|k| k != "oidc") {
+        return Err(ApiError::BadRequest(
+            "only `kind` = `oidc` is supported so far".into(),
+        ));
+    }
+    let old = oidc::get(&st.pool, st.tenant_id).await?;
+    let same_issuer = old.as_ref().is_some_and(|o| o.issuer == b.issuer);
+    let subject_mode = match (&b.subject_mode, &old) {
+        (Some(m), _) => m.clone(),
+        (None, Some(o)) if same_issuer => o.subject_mode.clone(),
+        (None, _) if is_entra(&b.issuer) => "entra_oid".into(),
+        (None, _) => "sub".into(),
+    };
+    if !matches!(subject_mode.as_str(), "sub" | "entra_oid") {
+        return Err(ApiError::BadRequest(
+            "`subject_mode` must be `sub` or `entra_oid`".into(),
+        ));
+    }
+    let roles_claim = b
+        .roles_claim
+        .clone()
+        .or_else(|| old.as_ref().map(|o| o.roles_claim.clone()))
+        .filter(|c| !c.trim().is_empty())
+        .unwrap_or_else(|| "roles".into());
+    let graph_tenant_id = match &b.graph_tenant_id {
+        Some(t) if t.trim().is_empty() => None,
+        Some(t) => Some(t.trim().to_string()),
+        None => old.as_ref().and_then(|o| o.graph_tenant_id.clone()),
+    };
+    let graph_base_url = b
+        .graph_base_url
+        .clone()
+        .or_else(|| old.as_ref().map(|o| o.graph_base_url.clone()))
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_GRAPH_URL.into())
+        .trim_end_matches('/')
+        .to_string();
+    for (k, v) in [
+        ("roles_claim", Some(&roles_claim)),
+        ("graph_tenant_id", graph_tenant_id.as_ref()),
+        ("graph_base_url", Some(&graph_base_url)),
+    ] {
+        check_len(k, v.map(String::as_str), 500)?;
+    }
+    if !https_or_loopback(&graph_base_url) {
+        return Err(ApiError::BadRequest(
+            "`graph_base_url` must be https (http only for localhost)".into(),
+        ));
+    }
+    let sealed = match &b.client_secret {
+        Some(s) => {
+            let kek = &st
+                .signer
+                .as_ref()
+                .ok_or_else(|| ApiError::Unavailable("MDM_KEK is not set".into()))?
+                .kek;
+            Some(kek.seal(
+                &format!("oidc_client_secret:{}", st.tenant_id),
+                s.as_bytes(),
+            ))
+        }
+        None => None,
+    };
+    let mut tx = st.pool.begin().await?;
+    let mappings = json!(b.role_mappings);
+    let p = oidc::upsert(
+        &mut tx,
+        st.tenant_id,
+        &oidc::ProviderValues {
+            issuer: &b.issuer,
+            client_id: &b.client_id,
+            redirect_uri: &b.redirect_uri,
+            groups_claim: b.groups_claim.as_deref().unwrap_or("groups"),
+            role_mappings: &mappings,
+            subject_mode: &subject_mode,
+            roles_claim: &roles_claim,
+            graph_tenant_id: graph_tenant_id.as_deref(),
+            graph_base_url: &graph_base_url,
+        },
+        sealed.as_deref(),
+        &actor(),
+    )
+    .await?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &actor(),
+        "oidc.configure",
+        "oidc",
+        json!({"issuer": b.issuer, "client_id": b.client_id, "mappings": b.role_mappings,
+            "subject_mode": subject_mode, "roles_claim": roles_claim,
+            "graph_tenant_id": graph_tenant_id, "graph_base_url": graph_base_url}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(p))
+}
+
+// ---- sign-in (public) ----
+
+pub async fn login(State(st): State<AppState>) -> ApiResult<Response> {
+    Ok(Redirect::to(authorize_url(&st, None).await?.as_str()).into_response())
+}
+
+/// How long a step-up at the identity provider stays usable (once).
+/// Default of `auth.step_up_minutes`; the effective value comes from the global settings.
+pub const STEP_UP_MINUTES: i32 = 5;
+
+/// The identity provider's sign-in page for a new login, or (with `step_up`) for re-authenticating
+/// the session `step_up`: `prompt=login` and `max_age=0` make the provider ask again, and the
+/// callback checks `auth_time`.
+pub async fn authorize_url(st: &AppState, step_up: Option<Uuid>) -> ApiResult<reqwest::Url> {
+    let p = oidc::get(&st.pool, st.tenant_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let d = discover(&p.issuer).await?;
+    let (state, nonce, verifier) = (random_b64(24), random_b64(24), random_b64(48));
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(Sha256::digest(verifier.as_bytes()));
+    match step_up {
+        Some(sid) => {
+            oidc::start_step_up(&st.pool, st.tenant_id, &state, &nonce, &verifier, sid).await?
+        }
+        None => oidc::start_login(&st.pool, st.tenant_id, &state, &nonce, &verifier).await?,
+    }
+    let mut url = reqwest::Url::parse(&d.authorization_endpoint)
+        .map_err(|e| ApiError::Unavailable(e.to_string()))?;
+    url.query_pairs_mut()
+        .append_pair("response_type", "code")
+        .append_pair("client_id", &p.client_id)
+        .append_pair("redirect_uri", &p.redirect_uri)
+        .append_pair("scope", "openid profile email")
+        .append_pair("state", &state)
+        .append_pair("nonce", &nonce)
+        .append_pair("code_challenge", &challenge)
+        .append_pair("code_challenge_method", "S256");
+    if step_up.is_some() {
+        url.query_pairs_mut()
+            .append_pair("prompt", "login")
+            .append_pair("max_age", "0");
+    }
+    Ok(url)
+}
+
+#[derive(Deserialize)]
+pub struct Callback {
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+fn fail(msg: &str) -> Response {
+    // Back to the console's sign-in page with a reason it can show.
+    Redirect::to(&format!("/#/signin?error={}", urlencode(msg))).into_response()
+}
+
+fn urlencode(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+pub async fn callback(State(st): State<AppState>, Query(q): Query<Callback>) -> Response {
+    let mut broker = None;
+    let done = finish(&st, q, &mut broker).await;
+    // A sign-in from the sign-in broker's page goes back to that page, whatever happened.
+    if let Some(rid) = broker {
+        return match done {
+            Ok(Finished::Broker(who)) => crate::signin_page::authenticated(&st, rid, who).await,
+            Ok(_) => crate::signin_page::failed(&st, rid, "sign-in failed").await,
+            Err(ApiError::Forbidden { message, .. }) => {
+                crate::signin_page::failed(&st, rid, message).await
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "OIDC sign-in for the sign-in broker failed");
+                crate::signin_page::failed(&st, rid, "sign-in failed").await
+            }
+        };
+    }
+    match done {
+        Ok(Finished::StepUp) => axum::response::Html(
+            "<!doctype html><meta charset=utf-8><title>MyDM</title><p>Confirmed. Close this window and \
+             go back to the console.</p><script>window.close()</script>",
+        )
+        .into_response(),
+        Ok(Finished::Session(token)) => Redirect::to(&format!("/#/auth/{token}")).into_response(),
+        Ok(Finished::Broker(_)) => fail("sign-in failed"),
+        Err(ApiError::Forbidden { message, .. }) => fail(message),
+        Err(e) => {
+            tracing::warn!(error = %e, "OIDC sign-in failed");
+            fail("sign-in failed")
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    id_token: String,
+}
+
+enum Finished {
+    Session(String),
+    StepUp,
+    /// Signed in on the sign-in broker's page: the person, for the request.
+    Broker(Person),
+}
+
+/// A person the identity provider signed in, as MyDM names them (console sessions, the sign-in
+/// broker's tickets). Protocol-neutral, so a SAML sign-in can produce the same.
+#[derive(Debug, Clone)]
+pub struct Person {
+    /// `sub`, or `oid:<tid>:<oid>` for Entra ID.
+    pub subject: String,
+    /// Email, preferred username or name, for the audit log and pages.
+    pub display: String,
+    /// User principal name (`upn`, else `preferred_username`).
+    pub upn: Option<String>,
+    pub email: Option<String>,
+    pub groups: Vec<String>,
+    pub roles: Vec<String>,
+    /// `token` or `graph` (overage).
+    pub groups_source: &'static str,
+}
+
+impl Person {
+    /// Groups and app roles in one list, without repeats.
+    pub fn groups_and_roles(&self) -> Vec<String> {
+        let mut all = self.groups.clone();
+        for r in &self.roles {
+            if !all.contains(r) {
+                all.push(r.clone());
+            }
+        }
+        all
+    }
+}
+
+/// Who the claims name, with groups (read from Graph on overage) and app roles.
+async fn person(
+    st: &AppState,
+    p: &oidc::Provider,
+    d: &Discovery,
+    claims: &Value,
+    subject: &str,
+) -> ApiResult<Person> {
+    let claim = |k: &str| {
+        claims
+            .get(k)
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+            .map(String::from)
+    };
+    let display = ["email", "preferred_username", "name"]
+        .iter()
+        .find_map(|k| claim(k))
+        .unwrap_or_else(|| subject.to_string());
+    let (groups, groups_source) = if overage(claims, &p.groups_claim) {
+        (graph_groups(st, p, d, claims).await?, "graph")
+    } else {
+        (strings(claims, &p.groups_claim), "token")
+    };
+    Ok(Person {
+        subject: subject.to_string(),
+        display,
+        upn: claim("upn").or_else(|| claim("preferred_username")),
+        email: claim("email"),
+        groups,
+        roles: strings(claims, &p.roles_claim),
+        groups_source,
+    })
+}
+
+/// Start a sign-in at the tenant's identity provider for the sign-in broker's request `rid`
+/// (page `/s/<code>`): the callback continues that request instead of making a session.
+pub async fn broker_authorize_url(
+    st: &AppState,
+    tenant_id: Uuid,
+    rid: Uuid,
+) -> ApiResult<reqwest::Url> {
+    let p = oidc::get(&st.pool, tenant_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let d = discover(&p.issuer).await?;
+    let (state, nonce, verifier) = (random_b64(24), random_b64(24), random_b64(48));
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(Sha256::digest(verifier.as_bytes()));
+    oidc::start_broker_login(&st.pool, tenant_id, &state, &nonce, &verifier, Some(rid)).await?;
+    let mut url = reqwest::Url::parse(&d.authorization_endpoint)
+        .map_err(|e| ApiError::Unavailable(e.to_string()))?;
+    url.query_pairs_mut()
+        .append_pair("response_type", "code")
+        .append_pair("client_id", &p.client_id)
+        .append_pair("redirect_uri", &p.redirect_uri)
+        .append_pair("scope", "openid profile email")
+        .append_pair("state", &state)
+        .append_pair("nonce", &nonce)
+        .append_pair("code_challenge", &challenge)
+        .append_pair("code_challenge_method", "S256")
+        // The person is at the page in front of a device: always ask who they are.
+        .append_pair("prompt", "select_account");
+    Ok(url)
+}
+
+async fn finish(st: &AppState, q: Callback, broker: &mut Option<Uuid>) -> ApiResult<Finished> {
+    // Tie the callback to its request before anything else, so errors go back to the right page.
+    let login = match &q.state {
+        Some(state) => oidc::take_login(&st.pool, state).await?,
+        None => None,
+    };
+    *broker = login.as_ref().and_then(|l| l.signin_request_id);
+    if q.error.is_some() {
+        return Err(ApiError::Forbidden {
+            code: "oidc",
+            message: "the identity provider refused the sign-in",
+        });
+    }
+    let code = q.code.ok_or(ApiError::BadRequest("no code".into()))?;
+    let login = login.ok_or(ApiError::Forbidden {
+        code: "oidc",
+        message: "this sign-in link expired; try again",
+    })?;
+    let (tenant_id, nonce, verifier, step_up) = (
+        login.tenant_id,
+        login.nonce,
+        login.pkce_verifier,
+        login.step_up_session,
+    );
+    let p = oidc::get(&st.pool, tenant_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let d = discover(&p.issuer).await?;
+    let mut form = vec![
+        ("grant_type", "authorization_code".to_string()),
+        ("code", code),
+        ("redirect_uri", p.redirect_uri.clone()),
+        ("client_id", p.client_id.clone()),
+        ("code_verifier", verifier),
+    ];
+    if let Some(secret) = client_secret(st, &p)? {
+        form.push(("client_secret", secret));
+    }
+    let tok: TokenResponse = http()
+        .post(&d.token_endpoint)
+        .form(&form)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| ApiError::Unavailable(format!("token exchange failed: {e}")))?
+        .json()
+        .await
+        .map_err(|e| ApiError::Unavailable(format!("bad token response: {e}")))?;
+    let claims = verify_id_token(&tok.id_token, &d, &p.client_id).await?;
+    if claims.get("nonce").and_then(Value::as_str) != Some(nonce.as_str()) {
+        return Err(ApiError::Forbidden {
+            code: "oidc",
+            message: "sign-in response did not match this request",
+        });
+    }
+    let subject = subject_of(&p, &claims)?;
+    if broker.is_some() {
+        return Ok(Finished::Broker(
+            person(st, &p, &d, &claims, &subject).await?,
+        ));
+    }
+    let limits = crate::settings::values(st).await?;
+    if let Some(sid) = step_up {
+        // Re-authentication of a live session: same person, and the provider really asked again.
+        let fresh = claims
+            .get("auth_time")
+            .and_then(Value::as_i64)
+            .is_some_and(|t| Utc::now().timestamp() - t <= limits.int("auth.step_up_minutes") * 60);
+        let same = oidc::session_subject(&st.pool, sid).await?.as_deref() == Some(subject.as_str());
+        let mut tx = st.pool.begin().await?;
+        if same && fresh && !subject.is_empty() {
+            oidc::mark_stepped_up(&mut tx, sid).await?;
+        }
+        audit::append(
+            &mut tx,
+            tenant_id,
+            &format!("oidc:{subject}"),
+            if same && fresh {
+                "admin.step_up"
+            } else {
+                "admin.step_up_failed"
+            },
+            &format!("session:{sid}"),
+            json!({"method": "oidc", "same_subject": same, "fresh_auth_time": fresh}),
+        )
+        .await?;
+        tx.commit().await?;
+        if !(same && fresh) {
+            return Err(ApiError::Forbidden {
+                code: "oidc",
+                message:
+                    "the identity provider did not confirm a fresh sign-in by the same account",
+            });
+        }
+        return Ok(Finished::StepUp);
+    }
+    let Person {
+        display,
+        groups,
+        roles,
+        groups_source,
+        ..
+    } = person(st, &p, &d, &claims, &subject).await?;
+    let mapping = p.role_mappings.as_array().into_iter().flatten().find(|m| {
+        m.get("group")
+            .and_then(Value::as_str)
+            .is_some_and(|g| groups.iter().chain(&roles).any(|x| x == g))
+    });
+    let Some(m) = mapping else {
+        let mut tx = st.pool.begin().await?;
+        audit::append(
+            &mut tx,
+            tenant_id,
+            &format!("user:{display}"),
+            "admin.sign_in_denied",
+            "oidc",
+            json!({"subject": subject, "groups": groups, "roles": roles,
+                "groups_source": groups_source}),
+        )
+        .await?;
+        tx.commit().await?;
+        return Err(ApiError::Forbidden {
+            code: "oidc",
+            message: "your account has no MyDM role; ask an administrator",
+        });
+    };
+    let role = Role::parse(m.get("role").and_then(Value::as_str).unwrap_or_default()).ok_or(
+        ApiError::Forbidden {
+            code: "oidc",
+            message: "bad role mapping",
+        },
+    )?;
+    let scope: Option<Vec<Uuid>> = m
+        .get("device_group_ids")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().and_then(|s| s.parse().ok()))
+                .collect()
+        });
+    let token = secrets::generate_secret("mdmses");
+    let mut tx = st.pool.begin().await?;
+    let s = oidc::create_session(
+        &mut tx,
+        tenant_id,
+        &secrets::hash_secret(&token),
+        &subject,
+        &display,
+        role.as_str(),
+        scope.as_deref(),
+        Utc::now() + Duration::hours(limits.int("auth.session_hours")),
+    )
+    .await?;
+    audit::append(
+        &mut tx,
+        tenant_id,
+        &format!("user:{display}"),
+        "admin.sign_in",
+        &format!("session:{}", s.id),
+        json!({"subject": subject, "role": role, "groups": groups, "roles": roles,
+            "groups_source": groups_source}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Finished::Session(token))
+}
+
+/// The provider's client secret, opened from its KEK seal; `None` when none is set.
+fn client_secret(st: &AppState, p: &oidc::Provider) -> ApiResult<Option<String>> {
+    let Some(sealed) = &p.client_secret_enc else {
+        return Ok(None);
+    };
+    let kek = &st
+        .signer
+        .as_ref()
+        .ok_or_else(|| ApiError::Unavailable("MDM_KEK is not set".into()))?
+        .kek;
+    let secret = kek
+        .open(&format!("oidc_client_secret:{}", p.tenant_id), sealed)
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
+    Ok(Some(String::from_utf8_lossy(&secret).into_owned()))
+}
+
+/// The string values of claim `name` (an array of strings, or one string).
+fn strings(claims: &Value, name: &str) -> Vec<String> {
+    match claims.get(name) {
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(|g| g.as_str().map(String::from))
+            .collect(),
+        Some(Value::String(s)) => vec![s.clone()],
+        _ => Vec::new(),
+    }
+}
+
+/// Whether the provider left the groups out of the token because there are too many (Entra's
+/// group overage: `_claim_names` names the groups claim, or `hasgroups` is true).
+fn overage(claims: &Value, groups_claim: &str) -> bool {
+    if claims.get(groups_claim).is_some_and(Value::is_array) {
+        return false;
+    }
+    let named = claims
+        .get("_claim_names")
+        .and_then(|c| c.get(groups_claim).or_else(|| c.get("groups")))
+        .is_some();
+    named || claims.get("hasgroups").and_then(Value::as_bool) == Some(true)
+}
+
+/// Who signed in: `sub`, or for `entra_oid` the token's tenant and object ID (`oid:<tid>:<oid>`).
+fn subject_of(p: &oidc::Provider, claims: &Value) -> ApiResult<String> {
+    let claim = |k: &str| {
+        claims
+            .get(k)
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+    };
+    if p.subject_mode == "entra_oid" {
+        let (Some(tid), Some(oid)) = (claim("tid"), claim("oid")) else {
+            return Err(ApiError::Forbidden {
+                code: "oidc",
+                message:
+                    "the ID token has no tid and oid claims; add them in the app registration \
+                          or set the provider's subject_mode to sub",
+            });
+        };
+        return Ok(format!("oid:{tid}:{oid}"));
+    }
+    Ok(claim("sub").unwrap_or_default().to_string())
+}
+
+#[derive(Deserialize)]
+struct AccessToken {
+    access_token: String,
+}
+
+/// The most pages of group memberships read from Microsoft Graph (100 per page by default).
+const GRAPH_MAX_PAGES: usize = 50;
+
+/// The person's groups (object IDs, nested groups included) from Microsoft Graph, for a token
+/// with group overage. Needs the client secret (the app needs `GroupMember.Read.All` as an
+/// application permission); without one the sign-in is refused with what to change.
+async fn graph_groups(
+    st: &AppState,
+    p: &oidc::Provider,
+    d: &Discovery,
+    claims: &Value,
+) -> ApiResult<Vec<String>> {
+    let refuse = |message| ApiError::Forbidden {
+        code: "oidc",
+        message,
+    };
+    let Some(secret) = client_secret(st, p)? else {
+        return Err(refuse(
+            "too many groups to fit in the sign-in token, and no client secret is set to read them \
+             from Microsoft Graph: map app roles instead of groups, or give the app a client secret \
+             and the GroupMember.Read.All application permission",
+        ));
+    };
+    let oid = claims
+        .get("oid")
+        .and_then(Value::as_str)
+        .filter(|o| !o.is_empty() && o.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+        .ok_or_else(|| refuse("the ID token has too many groups and no oid claim"))?;
+    if let Some(want) = &p.graph_tenant_id {
+        if claims.get("tid").and_then(Value::as_str) != Some(want.as_str()) {
+            return Err(refuse(
+                "the ID token's tenant is not the one MyDM reads groups for",
+            ));
+        }
+    }
+    let base = p.graph_base_url.trim_end_matches('/');
+    let scope = format!("{base}/.default");
+    let tok: AccessToken = http()
+        .post(&d.token_endpoint)
+        .form(&[
+            ("grant_type", "client_credentials"),
+            ("client_id", p.client_id.as_str()),
+            ("client_secret", secret.as_str()),
+            ("scope", scope.as_str()),
+        ])
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| ApiError::Unavailable(format!("Graph token request failed: {e}")))?
+        .json()
+        .await
+        .map_err(|e| ApiError::Unavailable(format!("bad Graph token response: {e}")))?;
+    let mut url = format!("{base}/v1.0/users/{oid}/transitiveMemberOf?$select=id");
+    let mut groups = Vec::new();
+    for _ in 0..GRAPH_MAX_PAGES {
+        let page: Value = http()
+            .get(&url)
+            .bearer_auth(&tok.access_token)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| ApiError::Unavailable(format!("Microsoft Graph refused: {e}")))?
+            .json()
+            .await
+            .map_err(|e| ApiError::Unavailable(format!("bad Microsoft Graph answer: {e}")))?;
+        for item in page["value"].as_array().into_iter().flatten() {
+            let kind = item.get("@odata.type").and_then(Value::as_str);
+            if kind.is_none_or(|k| k == "#microsoft.graph.group") {
+                if let Some(id) = item.get("id").and_then(Value::as_str) {
+                    groups.push(id.to_string());
+                }
+            }
+        }
+        // Follow the next page only on the same Graph address.
+        match page.get("@odata.nextLink").and_then(Value::as_str) {
+            Some(next) if next.starts_with(&format!("{base}/")) => url = next.to_string(),
+            _ => return Ok(groups),
+        }
+    }
+    Ok(groups)
+}
+
+/// Verify an ID token's signature (provider JWKS), issuer, audience and expiry; return its claims.
+async fn verify_id_token(id_token: &str, d: &Discovery, client_id: &str) -> ApiResult<Value> {
+    use jsonwebtoken::{decode, decode_header, jwk::JwkSet, Algorithm, DecodingKey, Validation};
+    let header = decode_header(id_token).map_err(|_| ApiError::Forbidden {
+        code: "oidc",
+        message: "malformed ID token",
+    })?;
+    if !matches!(
+        header.alg,
+        Algorithm::RS256 | Algorithm::ES256 | Algorithm::PS256 | Algorithm::ES384
+    ) {
+        return Err(ApiError::Forbidden {
+            code: "oidc",
+            message: "unsupported ID token algorithm",
+        });
+    }
+    let jwks: JwkSet = http()
+        .get(&d.jwks_uri)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| ApiError::Unavailable(format!("JWKS unreachable: {e}")))?
+        .json()
+        .await
+        .map_err(|e| ApiError::Unavailable(format!("bad JWKS: {e}")))?;
+    let jwk = match &header.kid {
+        Some(kid) => jwks.find(kid),
+        None => jwks.keys.first(),
+    }
+    .ok_or(ApiError::Forbidden {
+        code: "oidc",
+        message: "ID token signed by an unknown key",
+    })?;
+    let key = DecodingKey::from_jwk(jwk).map_err(|_| ApiError::Forbidden {
+        code: "oidc",
+        message: "unusable signing key",
+    })?;
+    let mut v = Validation::new(header.alg);
+    v.set_audience(&[client_id]);
+    v.set_issuer(&[d.issuer.as_str()]);
+    v.leeway = 60;
+    let data = decode::<Value>(id_token, &key, &v).map_err(|_| ApiError::Forbidden {
+        code: "oidc",
+        message: "the ID token did not verify",
+    })?;
+    Ok(data.claims)
+}
+
+pub async fn logout(State(st): State<AppState>, headers: HeaderMap) -> ApiResult<StatusCode> {
+    if let Some(t) = bearer(&headers) {
+        if t.starts_with("mdmses_") {
+            oidc::end_session(&st.pool, &secrets::hash_secret_all(t)).await?;
+        }
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Whether OIDC sign-in is configured (public: the sign-in page shows the button).
+pub async fn status(State(st): State<AppState>) -> ApiResult<Response> {
+    let on = oidc::get(&st.pool, st.tenant_id).await?.is_some();
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"oidc": on})),
+    )
+        .into_response())
+}

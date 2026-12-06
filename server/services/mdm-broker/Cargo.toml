@@ -1,0 +1,31 @@
+[package]
+name = "mdm-broker"
+description = "MQTT 3.1.1 push for devices: mTLS identity, per-device topic ACLs, nudges from PostgreSQL NOTIFY"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+mdm-core.workspace = true
+mdm-db.workspace = true
+mdm-device.workspace = true
+mdm-http.workspace = true
+mdm-pki.workspace = true
+mdm-signer.workspace = true
+rumqttc.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
+rcgen.workspace = true

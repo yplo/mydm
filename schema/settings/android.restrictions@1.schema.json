@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/android.restrictions@1",
+  "title": "Device restrictions (Android)",
+  "description": "Device hardening switches. Each key is the AMAPI Policy field of the same name; omitted keys leave that restriction unmanaged.",
+  "x-category": "Device",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "Turns device features off for the user. \"Not set\" leaves a feature as it is; a later policy that drops a restriction lifts it again.",
+  "x-amapi": {
+    "field": "top-level booleans of the same name",
+    "checked_against": "androidmanagement v1, 2026-11"
+  },
+  "type": "object",
+  "properties": {
+    "cameraDisabled": {
+      "type": "boolean",
+      "title": "Block camera",
+      "description": "All cameras, for every app."
+    },
+    "screenCaptureDisabled": {
+      "type": "boolean",
+      "title": "Block screenshots and screen recording"
+    },
+    "factoryResetDisabled": {
+      "type": "boolean",
+      "title": "Block factory reset from Settings",
+      "description": "The MDM can still wipe the device."
+    },
+    "safeBootDisabled": {
+      "type": "boolean",
+      "title": "Block safe mode",
+      "description": "Safe mode starts without the MDM's restrictions on some devices."
+    },
+    "addUserDisabled": {
+      "type": "boolean",
+      "title": "Block adding users"
+    },
+    "usbFileTransferDisabled": {
+      "type": "boolean",
+      "title": "Block USB file transfer",
+      "description": "Charging still works."
+    },
+    "mountPhysicalMediaDisabled": {
+      "type": "boolean",
+      "title": "Block SD cards and USB storage"
+    },
+    "bluetoothDisabled": {
+      "type": "boolean",
+      "title": "Turn Bluetooth off"
+    },
+    "bluetoothConfigDisabled": {
+      "type": "boolean",
+      "title": "Block Bluetooth settings",
+      "description": "Bluetooth stays as it is but users can't pair or unpair."
+    },
+    "outgoingCallsDisabled": {
+      "type": "boolean",
+      "title": "Block outgoing calls",
+      "description": "Emergency calls still work."
+    },
+    "smsDisabled": {
+      "type": "boolean",
+      "title": "Block SMS"
+    },
+    "adjustVolumeDisabled": {
+      "type": "boolean",
+      "title": "Block volume changes",
+      "description": "Mutes the device and locks the volume."
+    },
+    "modifyAccountsDisabled": {
+      "type": "boolean",
+      "title": "Block adding or removing accounts"
+    },
+    "installAppsDisabled": {
+      "type": "boolean",
+      "title": "Block installing apps",
+      "description": "The MDM can still install apps."
+    },
+    "uninstallAppsDisabled": {
+      "type": "boolean",
+      "title": "Block uninstalling apps"
+    },
+    "networkResetDisabled": {
+      "type": "boolean",
+      "title": "Block network settings reset"
+    },
+    "funDisabled": {
+      "type": "boolean",
+      "title": "Block Easter eggs",
+      "description": "Hides the Android version game."
+    },
+    "statusBarDisabled": {
+      "type": "boolean",
+      "title": "Hide the status bar",
+      "description": "Notifications and quick settings can't be opened. Mostly for kiosks."
+    },
+    "keyguardDisabled": {
+      "type": "boolean",
+      "title": "Turn the lock screen off",
+      "description": "Only when no passcode is required. Mostly for kiosks."
+    },
+    "wifiConfigDisabled": {
+      "type": "boolean",
+      "title": "Block Wi-Fi settings",
+      "description": "Users can't add or change Wi-Fi networks; the MDM still can."
+    },
+    "shareLocationDisabled": {
+      "type": "boolean",
+      "title": "Block location sharing"
+    },
+    "setWallpaperDisabled": {
+      "type": "boolean",
+      "title": "Block changing the wallpaper"
+    },
+    "setUserIconDisabled": {
+      "type": "boolean",
+      "title": "Block changing the user picture"
+    },
+    "createWindowsDisabled": {
+      "type": "boolean",
+      "title": "Block pop-up windows",
+      "description": "Apps can't draw over others (toasts, chat heads)."
+    },
+    "credentialsConfigDisabled": {
+      "type": "boolean",
+      "title": "Block certificate and credential settings"
+    },
+    "cellBroadcastsConfigDisabled": {
+      "type": "boolean",
+      "title": "Block emergency broadcast settings"
+    },
+    "tetheringConfigDisabled": {
+      "type": "boolean",
+      "title": "Block hotspot and tethering"
+    },
+    "vpnConfigDisabled": {
+      "type": "boolean",
+      "title": "Block VPN settings"
+    },
+    "dataRoamingDisabled": {
+      "type": "boolean",
+      "title": "Block data roaming"
+    },
+    "unmuteMicrophoneDisabled": {
+      "type": "boolean",
+      "title": "Mute the microphone"
+    },
+    "mobileNetworksConfigDisabled": {
+      "type": "boolean",
+      "title": "Block mobile network settings"
+    },
+    "outgoingBeamDisabled": {
+      "type": "boolean",
+      "title": "Block NFC sharing"
+    },
+    "debuggingFeaturesAllowed": {
+      "type": "boolean",
+      "title": "Allow developer options and USB debugging",
+      "description": "Off by default on managed devices; turn on only for test devices."
+    }
+  }
+}

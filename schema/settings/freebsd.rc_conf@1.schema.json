@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/freebsd.rc_conf@1",
+  "title": "System services and rc.conf (FreeBSD)",
+  "description": "Sets variables in /etc/rc.conf with sysrc and turns rc.d services on or off, starting or stopping them at once. Values changed by hand are put back.",
+  "x-category": "Device",
+  "x-platforms": [
+    "freebsd"
+  ],
+  "x-impact": "Changes /etc/rc.conf and starts, stops or restarts the services named. When the setting is dropped, every variable gets its old value back and each service is put back the way it was running.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "properties": {
+    "variables": {
+      "type": "object",
+      "maxProperties": 200,
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_]{1,128}$"
+      },
+      "additionalProperties": {
+        "type": [
+          "string",
+          "integer",
+          "boolean"
+        ],
+        "pattern": "^[^\\n\\r\"]{0,1024}$"
+      },
+      "title": "rc.conf variables",
+      "description": "Name and value, e.g. clear_tmp_enable = YES, sendmail_enable = NONE. true and false are written as YES and NO."
+    },
+    "services": {
+      "type": "object",
+      "maxProperties": 100,
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_]{1,64}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "enable": {
+            "type": "boolean",
+            "default": true,
+            "title": "Enabled",
+            "description": "On: <name>_enable=YES and the service is started. Off: NO and the service is stopped."
+          },
+          "flags": {
+            "type": "string",
+            "maxLength": 1024,
+            "pattern": "^[^\\n\\r\"]*$",
+            "title": "Flags",
+            "description": "Written as <name>_flags; the service is restarted when they change."
+          }
+        }
+      },
+      "title": "Services",
+      "description": "rc.d services by name, e.g. sshd, ntpd, syslogd."
+    }
+  },
+  "anyOf": [
+    {
+      "required": [
+        "variables"
+      ]
+    },
+    {
+      "required": [
+        "services"
+      ]
+    }
+  ]
+}

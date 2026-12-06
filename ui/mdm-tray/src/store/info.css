@@ -1,0 +1,28 @@
+/* SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm> */
+/* SPDX-License-Identifier: LGPL-3.0-only */
+/* Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE. */
+body.info { display: block; overflow: auto; }
+.tabs { display: flex; gap: 4px; padding: 0 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.tabs button {
+  font: inherit; border: 0; background: none; color: var(--muted); padding: 10px 14px; cursor: pointer;
+  border-bottom: 2px solid transparent;
+}
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.page { max-width: 760px; padding: 20px 24px; }
+.headline { font-size: 17px; font-weight: 600; margin: 0 0 16px; }
+.tone-good { color: var(--ok); }
+.tone-attention { color: var(--warn); }
+.tone-busy { color: var(--accent); }
+.tone-off { color: var(--muted); }
+.section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin: 0 0 16px; box-shadow: var(--shadow); }
+.section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0; padding: 10px 14px 0; }
+.section dl { display: grid; grid-template-columns: minmax(140px, 2fr) 3fr; margin: 0; padding: 6px 14px 10px; }
+.section dt, .section dd { margin: 0; padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.section dt:first-of-type, .section dd:first-of-type { border-top: 0; }
+.section dt { color: var(--muted); }
+.buttons { display: flex; gap: 8px; }
+.buttons button, .buttons a {
+  font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel);
+  color: var(--text); cursor: pointer; text-decoration: none;
+}
+.buttons .primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }

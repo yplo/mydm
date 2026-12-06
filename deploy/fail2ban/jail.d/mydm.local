@@ -1,0 +1,22 @@
+# Example jail for MyDM (copy to /etc/fail2ban/jail.d/ and adjust).
+#
+# MyDM already decided the ban; one MDM-BAN line is enough (maxretry = 1). Its own bans grow
+# from 15 minutes to a day; this keeps the firewall ban for an hour.
+#
+# Where the log comes from:
+# - Podman or Docker with the journald log driver: backend = systemd and the journalmatch below
+#   (set CONTAINER_NAME to the mdm container's name as `podman ps` or `docker ps` shows it,
+#   e.g. deploy_mdm_1 or deploy-mdm-1 for deploy/compose.yml).
+# - The json-file log driver: backend = auto and logpath = the container's log file, e.g.
+#   /var/lib/docker/containers/*/*-json.log.
+# Ports: the console (8080), device API (8081, 8443) and MQTT (8883).
+
+[mydm]
+enabled      = true
+filter       = mydm
+backend      = systemd
+journalmatch = CONTAINER_NAME=deploy-mdm-1
+maxretry     = 1
+findtime     = 600
+bantime      = 3600
+port         = 8080,8081,8443,8883

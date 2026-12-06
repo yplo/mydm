@@ -1,0 +1,421 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! The CIS hardening templates (schema/templates/cis-*.json, built by
+//! schema/templates/cis/build.mjs; PLAN.md, "CIS hardening templates") are consistent:
+//!
+//! - every rule names its CIS recommendation and level, and every profile its benchmark;
+//! - Level 2 holds every Level 1 rule unchanged;
+//! - every remediation is part of a setting the template itself sets, so enforced and tested
+//!   values can't drift apart;
+//! - a device that holds exactly what the template's settings write passes every rule that has a
+//!   remediation (a simulated probe answers from the settings), which catches a check expectation
+//!   or regular expression that doesn't match the value MyDM writes.
+//!
+//! The last two checks also run over the Microsoft security baseline templates
+//! (schema/templates/ms-baseline-*.json, built by `cargo run -p mdm-admx --example msbaseline --
+//! build`; docs/design/compliance-configuration.md, Microsoft security baselines).
+//!
+//! Every template also goes through the publish validation in `policy::schema_tests`.
+
+use chrono::Utc;
+use mdm_api::policy::POLICY_TEMPLATES;
+use mdm_core::compliance::{
+    evaluate, FileInfo, Observed, Probe, ProbeError, Profile, RegistryHive, RuleOutcome,
+    ServiceInfo, ServiceState, StartMode,
+};
+use mdm_core::platform::Platform;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+fn cis_templates() -> Vec<(&'static str, Value)> {
+    let out: Vec<_> = POLICY_TEMPLATES
+        .iter()
+        .filter(|(id, _)| id.starts_with("cis-"))
+        .map(|(id, text)| (*id, serde_json::from_str::<Value>(text).expect(id)))
+        .collect();
+    assert!(out.len() >= 14, "CIS templates missing: {}", out.len());
+    out
+}
+
+/// CIS and Microsoft security baseline templates: everything a check against enforced values
+/// applies to.
+fn hardening_templates() -> Vec<(&'static str, Value)> {
+    let mut out = cis_templates();
+    let ms: Vec<_> = POLICY_TEMPLATES
+        .iter()
+        .filter(|(id, _)| id.starts_with("ms-baseline-"))
+        .map(|(id, text)| (*id, serde_json::from_str::<Value>(text).expect(id)))
+        .collect();
+    assert!(
+        ms.len() >= 3,
+        "Microsoft baseline templates missing: {}",
+        ms.len()
+    );
+    out.extend(ms);
+    out
+}
+
+fn profile(t: &Value) -> Option<Profile> {
+    t["settings"]
+        .as_array()?
+        .iter()
+        .find(|s| s["type"] == "desktop.compliance_profile@1")
+        .map(|s| serde_json::from_value(s["value"]["profile"].clone()).unwrap())
+}
+
+#[test]
+fn rules_name_their_recommendation_and_level() {
+    for (id, t) in cis_templates() {
+        let Some(p) = profile(&t) else {
+            assert_eq!(
+                t["platforms"][0], "android",
+                "{id}: desktop templates carry a profile"
+            );
+            continue;
+        };
+        p.validate().unwrap_or_else(|e| panic!("{id}: {e}"));
+        assert_eq!(p.id, id);
+        assert!(
+            p.benchmark
+                .as_ref()
+                .is_some_and(|b| b.title.starts_with("CIS ")),
+            "{id}"
+        );
+        let max = if id.ends_with("-l1") { 1 } else { 2 };
+        for r in &p.rules {
+            let lvl = r.level.unwrap_or_else(|| panic!("{id}/{}: no level", r.id));
+            assert!((1..=max).contains(&lvl), "{id}/{}: level {lvl}", r.id);
+            let cis = r
+                .reference
+                .as_deref()
+                .unwrap_or_else(|| panic!("{id}/{}", r.id));
+            assert!(
+                cis.split('.').all(|n| n.parse::<u32>().is_ok()),
+                "{id}/{}: `{cis}` is not a recommendation number",
+                r.id
+            );
+            assert!(r
+                .references
+                .iter()
+                .any(|x| x.framework == "cis" && x.id == cis));
+        }
+    }
+}
+
+#[test]
+fn level_2_contains_level_1() {
+    let all: BTreeMap<_, _> = cis_templates().into_iter().collect();
+    let mut pairs = 0;
+    for (id, l1) in &all {
+        let Some(base) = id.strip_suffix("-l1") else {
+            continue;
+        };
+        let l2 = &all[format!("{base}-l2").as_str()];
+        pairs += 1;
+        let (Some(p1), Some(p2)) = (profile(l1), profile(l2)) else {
+            continue;
+        };
+        assert!(
+            p2.rules.len() > p1.rules.len(),
+            "{base}: Level 2 adds rules"
+        );
+        for r in &p1.rules {
+            let r2 = p2.rules.iter().find(|x| x.id == r.id);
+            assert_eq!(
+                r2,
+                Some(r),
+                "{base}: Level 1 rule {} differs in Level 2",
+                r.id
+            );
+        }
+    }
+    assert_eq!(pairs, 7);
+}
+
+/// `small` is contained in `big`: objects key by key, arrays element by element.
+fn contains(big: &Value, small: &Value) -> bool {
+    match (big, small) {
+        (Value::Object(b), Value::Object(s)) => s
+            .iter()
+            .all(|(k, v)| b.get(k).is_some_and(|bv| contains(bv, v))),
+        (Value::Array(b), Value::Array(s)) => s.iter().all(|v| b.contains(v)),
+        _ => big == small,
+    }
+}
+
+#[test]
+fn every_remediation_is_enforced_by_the_template() {
+    for (id, t) in hardening_templates() {
+        let Some(p) = profile(&t) else { continue };
+        let settings = t["settings"].as_array().unwrap();
+        for r in &p.rules {
+            let Some(fix) = &r.remediation else { continue };
+            assert!(
+                settings
+                    .iter()
+                    .any(|s| s["type"] == fix.setting_type && contains(&s["value"], &fix.value)),
+                "{id}/{}: remediation {} is not in the template's settings",
+                r.id,
+                fix.setting_type
+            );
+        }
+    }
+}
+
+/// A device that holds exactly what the template's settings write, as the agent's plugins write
+/// it (secedit export, auditpol, registry, sysctl, the password plugin's files).
+#[derive(Default)]
+struct Simulated {
+    registry: BTreeMap<String, Observed>,
+    secpol: BTreeMap<(String, String), String>,
+    audit: BTreeMap<String, u8>,
+    sysctl: BTreeMap<String, String>,
+    files: BTreeMap<String, String>,
+    disabled_services: BTreeSet<String>,
+}
+
+fn reg_value(ty: &str, data: &Value) -> Observed {
+    match ty {
+        "dword" | "qword" => Observed::Int(data.as_i64().unwrap()),
+        "multi_string" => Observed::Multi(
+            data.as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect(),
+        ),
+        _ => Observed::Text(data.as_str().unwrap().to_string()),
+    }
+}
+
+fn reg_key(key: &str, name: &str) -> String {
+    let key = key.strip_prefix("HKLM\\").unwrap_or(key);
+    format!(
+        "{}\\{}",
+        key.to_ascii_lowercase(),
+        name.to_ascii_lowercase()
+    )
+}
+
+impl Simulated {
+    fn from_settings(settings: &[Value]) -> Self {
+        let mut s = Simulated::default();
+        for set in settings {
+            let v = &set["value"];
+            match set["type"].as_str().unwrap() {
+                "windows.security_policy@1" => {
+                    for (k, val) in v["account"].as_object().into_iter().flatten() {
+                        let text = match val {
+                            Value::Bool(b) => (*b as u8).to_string(),
+                            Value::String(t) => format!("\"{t}\""),
+                            other => other.to_string(),
+                        };
+                        s.secpol
+                            .insert(("system access".into(), k.to_ascii_lowercase()), text);
+                    }
+                    for r in v["user_rights"].as_array().into_iter().flatten() {
+                        let p: Vec<&str> = r["principals"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|x| x.as_str().unwrap())
+                            .collect();
+                        s.secpol.insert(
+                            (
+                                "privilege rights".into(),
+                                r["right"].as_str().unwrap().to_ascii_lowercase(),
+                            ),
+                            p.join(","),
+                        );
+                    }
+                    for a in v["audit"].as_array().into_iter().flatten() {
+                        let bits = match a["audit"].as_str().unwrap() {
+                            "success" => 1,
+                            "failure" => 2,
+                            "success_and_failure" => 3,
+                            _ => 0,
+                        };
+                        s.audit.insert(
+                            a["subcategory"].as_str().unwrap().to_ascii_lowercase(),
+                            bits,
+                        );
+                    }
+                    for o in v["security_options"].as_array().into_iter().flatten() {
+                        s.registry.insert(
+                            reg_key(o["key"].as_str().unwrap(), o["name"].as_str().unwrap()),
+                            reg_value(o["type"].as_str().unwrap(), &o["data"]),
+                        );
+                    }
+                }
+                "windows.group_policy@1"
+                    if v["scope"].as_str().unwrap_or("machine") == "machine" =>
+                {
+                    for o in v["values"].as_array().unwrap() {
+                        let k = reg_key(o["key"].as_str().unwrap(), o["name"].as_str().unwrap());
+                        // `delete` removes the value, as the Group Policy editor's Disabled does.
+                        if o["type"] == "delete" {
+                            s.registry.remove(&k);
+                            continue;
+                        }
+                        s.registry
+                            .insert(k, reg_value(o["type"].as_str().unwrap(), &o["data"]));
+                    }
+                }
+                "windows.registry@1" => {
+                    for o in v["values"].as_array().unwrap() {
+                        let (key, name) = (o["key"].as_str().unwrap(), o["name"].as_str().unwrap());
+                        s.registry.insert(
+                            reg_key(key, name),
+                            reg_value(o["type"].as_str().unwrap(), &o["data"]),
+                        );
+                        if let Some(svc) =
+                            key.strip_prefix("HKLM\\SYSTEM\\CurrentControlSet\\Services\\")
+                        {
+                            if name == "Start" && o["data"] == 4 {
+                                s.disabled_services.insert(svc.to_ascii_lowercase());
+                            }
+                        }
+                    }
+                }
+                "windows.service@1" => {
+                    if v["startup"] == "disabled" {
+                        s.disabled_services
+                            .insert(v["name"].as_str().unwrap().to_ascii_lowercase());
+                    }
+                }
+                "linux.sysctl@1" => {
+                    for (k, val) in v["values"].as_object().unwrap() {
+                        let text = val
+                            .as_str()
+                            .map(String::from)
+                            .unwrap_or_else(|| val.to_string());
+                        s.sysctl.insert(k.clone(), text);
+                    }
+                }
+                "desktop.password@1" => {
+                    let mut pwq =
+                        String::from("# Managed by the MyDM agent (desktop.password@1)\n");
+                    if let Some(n) = v["min_length"].as_i64() {
+                        pwq += &format!("minlen = {n}\n");
+                    }
+                    if v["complexity"] == true {
+                        pwq += "minclass = 3\n";
+                    }
+                    s.files
+                        .insert("/etc/security/pwquality.conf.d/90-mydm.conf".into(), pwq);
+                    if let Some(n) = v["history"].as_i64() {
+                        s.files.insert(
+                            "/etc/security/pwhistory.conf".into(),
+                            format!("remember = {n}\nenforce_for_root\n"),
+                        );
+                    }
+                    if let Some(n) = v["lockout_threshold"].as_i64() {
+                        let unlock = v["lockout_minutes"].as_i64().unwrap_or(15) * 60;
+                        s.files.insert(
+                            "/etc/security/faillock.conf".into(),
+                            format!("deny = {n}\nunlock_time = {unlock}\nfail_interval = 900\n"),
+                        );
+                    }
+                    let mut defs = String::from("#mydm# PASS_MAX_DAYS\t99999\n");
+                    if let Some(n) = v["max_age_days"].as_i64() {
+                        defs += &format!("PASS_MAX_DAYS {n}\n");
+                    }
+                    if let Some(n) = v["min_age_days"].as_i64() {
+                        defs += &format!("PASS_MIN_DAYS {n}\n");
+                    }
+                    s.files.insert("/etc/login.defs".into(), defs);
+                }
+                _ => {}
+            }
+        }
+        s
+    }
+}
+
+impl Probe for Simulated {
+    fn registry(
+        &mut self,
+        hive: RegistryHive,
+        key: &str,
+        value_name: Option<&str>,
+    ) -> Result<Option<Observed>, ProbeError> {
+        assert_eq!(hive, RegistryHive::LocalMachine);
+        Ok(self
+            .registry
+            .get(&reg_key(key, value_name.unwrap_or("")))
+            .cloned())
+    }
+    fn file(&mut self, path: &str, _: bool) -> Result<Option<FileInfo>, ProbeError> {
+        Ok(self.files.get(path).map(|c| FileInfo {
+            mode: Some(0o644),
+            owner: Some("root".into()),
+            group: Some("root".into()),
+            content: Some(c.clone()),
+        }))
+    }
+    fn service(&mut self, name: &str) -> Result<Option<ServiceInfo>, ProbeError> {
+        Ok(self
+            .disabled_services
+            .contains(&name.to_ascii_lowercase())
+            .then_some(ServiceInfo {
+                state: ServiceState::Stopped,
+                start: StartMode::Disabled,
+            }))
+    }
+    fn sysctl(&mut self, key: &str) -> Result<Option<String>, ProbeError> {
+        Ok(self.sysctl.get(key).cloned())
+    }
+    fn package(&mut self, _: &str) -> Result<Option<String>, ProbeError> {
+        Ok(None)
+    }
+    fn security_policy(&mut self, section: &str, key: &str) -> Result<Option<String>, ProbeError> {
+        Ok(self
+            .secpol
+            .get(&(section.to_ascii_lowercase(), key.to_ascii_lowercase()))
+            .cloned())
+    }
+    fn audit_policy(&mut self, subcategory: &str) -> Result<Option<u8>, ProbeError> {
+        let g = subcategory
+            .trim_matches(|c| c == '{' || c == '}')
+            .to_ascii_lowercase();
+        Ok(Some(self.audit.get(&g).copied().unwrap_or(0)))
+    }
+}
+
+#[test]
+fn enforced_values_pass_their_own_checks() {
+    for (id, t) in hardening_templates() {
+        let Some(p) = profile(&t) else { continue };
+        let platform = if t["platforms"][0] == "windows" {
+            Platform::Windows
+        } else {
+            Platform::Linux
+        };
+        let mut probe = Simulated::from_settings(t["settings"].as_array().unwrap());
+        let report = evaluate(&p, platform, &mut probe, &[], Utc::now());
+        let fixed: BTreeSet<&str> = p
+            .rules
+            .iter()
+            .filter(|r| r.remediation.is_some())
+            .map(|r| r.id.as_str())
+            .collect();
+        assert!(!fixed.is_empty(), "{id}: nothing is enforced");
+        let bad: Vec<String> = report
+            .results
+            .iter()
+            .filter(|r| fixed.contains(r.rule_id.as_str()) && r.outcome != RuleOutcome::Pass)
+            .map(|r| {
+                format!(
+                    "{} {:?} actual {:?} {:?}",
+                    r.rule_id, r.outcome, r.actual, r.detail
+                )
+            })
+            .collect();
+        assert!(
+            bad.is_empty(),
+            "{id}: enforced rules fail their checks:\n{}",
+            bad.join("\n")
+        );
+    }
+}

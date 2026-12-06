@@ -1,0 +1,49 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+// When the Settings page warns about storage (storagePanel.tsx).
+
+import { describe, expect, it } from "vitest";
+import { budgetPercent, storageWarnings, type StorageCheck } from "./storagePanel";
+
+const GB = 1 << 30;
+const base: StorageCheck = {
+  at: "2026-12-06T10:00:00Z",
+  actor: "system",
+  mode: "report",
+  volume: { total_bytes: 100 * GB, free_bytes: 50 * GB },
+  budget: { limit_bytes: 10 * GB, start_bytes: 9 * GB, stop_bytes: 8 * GB, min_free_bytes: 2 * GB },
+  content_bytes: 5 * GB,
+  content_files: 10,
+  unused_bytes: 0,
+  unused_files: 0,
+  over: false,
+  still_over: false,
+  low_space: false,
+  planned_files: 0,
+  planned_bytes: 0,
+  deleted_files: 0,
+  deleted_bytes: 0,
+};
+
+describe("storageWarnings", () => {
+  it("is quiet under the budget", () => {
+    expect(storageWarnings(base)).toEqual([]);
+    expect(budgetPercent(base)).toBe(50);
+  });
+  it("suggests pruning in report mode when over", () => {
+    const w = storageWarnings({ ...base, over: true, planned_files: 3, planned_bytes: GB });
+    expect(w).toHaveLength(1);
+    expect(w[0].tone).toBe("info");
+    expect(w[0].text).toMatch(/3 unused files/);
+  });
+  it("says so when files in use alone pass the budget, and when space is low", () => {
+    const w = storageWarnings({ ...base, over: true, still_over: true, low_space: true });
+    expect(w.map((x) => x.tone)).toEqual(["bad", "bad"]);
+    expect(w[1].text).toMatch(/in use/);
+  });
+  it("warns when the volume can't be measured", () => {
+    expect(storageWarnings({ ...base, volume: null, budget: null })[0].tone).toBe("info");
+    expect(budgetPercent({ ...base, budget: null })).toBeNull();
+  });
+});

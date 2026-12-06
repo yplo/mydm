@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.compliance_profile@1",
+  "title": "Compliance profile",
+  "description": "A compliance profile (for example built from a CIS Benchmark or imported from XCCDF/OVAL): rules that test registry values, files, services, kernel parameters and packages. Devices test themselves after every policy change, on a schedule and on request, and report a pass or fail per rule, a score and an overall state.",
+  "x-category": "Security",
+  "x-platforms": [
+    "windows",
+    "linux",
+    "freebsd"
+  ],
+  "x-impact": "Audit mode changes nothing on the device. Enforce mode applies the fix each failing rule names (a setting of another type) and keeps it in place; a setting the policy itself sets wins over a fix. Agents too old for compliance profiles report this setting as unsupported.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "required": [
+    "profile"
+  ],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "audit",
+        "enforce"
+      ],
+      "default": "audit",
+      "title": "Mode",
+      "x-enum-descriptions": {
+        "audit": "Test and report only",
+        "enforce": "Test, fix failing rules through their remediation setting, test again"
+      }
+    },
+    "check_interval_hours": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 168,
+      "default": 24,
+      "title": "Test every (hours)",
+      "description": "Devices also test after every policy change and when asked from the console."
+    },
+    "profile": {
+      "type": "object",
+      "x-editor": "compliance_profile",
+      "title": "Profile",
+      "description": "The rules (compliance_profile@1). Build it with the compliance import or paste it as JSON; the server checks rule ids, check types and tailoring at publish.",
+      "required": [
+        "id",
+        "version",
+        "name",
+        "rules"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "title": "Profile ID"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "Profile version"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "title": "Name"
+        },
+        "benchmark": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "title": "Benchmark"
+        },
+        "rules": {
+          "type": "array",
+          "maxItems": 5000,
+          "title": "Rules",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "title",
+              "check"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "title": "Rule ID"
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 1000,
+                "title": "Title"
+              },
+              "check": {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "title": "Check"
+              }
+            }
+          }
+        },
+        "tailoring": {
+          "type": "array",
+          "maxItems": 5000,
+          "title": "Tailoring",
+          "items": {
+            "type": "object",
+            "required": [
+              "rule_id",
+              "reason"
+            ]
+          }
+        }
+      }
+    },
+    "exceptions": {
+      "type": "array",
+      "maxItems": 1000,
+      "title": "Exceptions",
+      "description": "Rules that may fail without counting, with a reason, an approver and an end date; for every device of the policy or only the listed devices.",
+      "items": {
+        "type": "object",
+        "required": [
+          "rule_id",
+          "reason",
+          "approved_by",
+          "expires_at"
+        ],
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "title": "Rule ID"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "title": "Reason"
+          },
+          "approved_by": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "title": "Approved by"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Ends"
+          },
+          "device_ids": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "string"
+            },
+            "title": "Only these devices"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,261 @@
+# Managing Android devices
+
+What you can control on an enrolled, fully managed Android device today, and how it reaches the
+phone. Everything below works offline: the phone only needs your server, never the internet.
+
+<!-- toc:begin -->
+**Contents**
+
+- [How a change reaches the phone](#how-a-change-reaches-the-phone)
+- [Policies](#policies)
+- [Groups, assignment and rollback](#groups-assignment-and-rollback)
+- [Apps](#apps)
+  - [Apps from F-Droid](#apps-from-f-droid)
+  - [Apps from Google Play](#apps-from-google-play)
+- [Kiosk](#kiosk)
+- [Wallpaper](#wallpaper)
+- [Work profiles](#work-profiles)
+- [Remote actions](#remote-actions)
+- [Offline unlock (no network needed)](#offline-unlock-no-network-needed)
+- [Helpdesk details](#helpdesk-details)
+- [Changing passwords](#changing-passwords)
+- [Compliance and inventory](#compliance-and-inventory)
+- [Business hours and update timing](#business-hours-and-update-timing)
+- [Not available yet](#not-available-yet)
+<!-- toc:end -->
+
+## How a change reaches the phone
+
+1. You publish a **policy version** (signed once with the policy key) and assign it to a **group**
+   (which signs a new group manifest).
+2. The server nudges connected phones over **MQTT** (port 8883, device certificate). Phones without
+   MQTT pick the change up at their next **HTTPS sync** (every 15 minutes, with backoff).
+3. The agent verifies every signature against its key manifest, refuses anything older than what it
+   holds, applies the merged policy, and reports each setting's state.
+
+## Policies
+
+**Policies → (policy)** edits the next version with forms generated from the setting schemas.
+**Publish** signs it; nothing changes on phones until it is assigned to a group.
+
+![Editing a policy](images/web-policy.png)
+
+| Setting | What it does on Android |
+| --- | --- |
+| `android.password@1` | Passcode rules (quality or complexity, length, history, expiry, wipe after failed attempts) |
+| `android.screen_lock@1` | Screen timeout, lock-screen features (camera, notifications, …) |
+| `android.restrictions@1` | Camera, screen capture, factory reset, safe boot, add user, USB file transfer, Bluetooth, Wi-Fi config, VPN config, wallpaper, debugging… (AMAPI field names) |
+| `android.system_update@1` | Automatic, windowed or postponed OS updates |
+| `android.wifi@1` | Saved Wi-Fi networks (open, WPA2 and WPA3 personal) |
+| `android.ca_certificate@1` | Trusted CA certificates |
+| `android.applications@1` | Required, available, blocked apps from the content store |
+| `android.kiosk@1` | Single-app or multi-app kiosk |
+| `mdm.kiosk_unlock@1` | Which offline unlock actions are allowed; unenroll by wipe or release |
+| `mdm.agent_config@1`, `mdm.agent_ui@1` | Agent intervals and on-device UI options |
+
+Settings a later version drops are **undone** on the phone (restrictions lifted, Wi-Fi removed,
+certificates uninstalled). Setting types or versions the agent doesn't know are reported
+`unsupported`, never applied half-way.
+
+## Groups, assignment and rollback
+
+**Groups** lists device groups; pick one to assign policy versions with a priority (higher wins when
+two policies set the same thing). **Save and sign** publishes a new group manifest. To roll back,
+pick an older version and save again.
+
+![Group policy assignment](images/web-groups.png)
+
+## Apps
+
+Upload an APK in **Apps**. The server reads the package name, version and signing certificate and
+keeps every version. Add the returned `android.applications@1` value to a policy:
+
+- `FORCE_INSTALLED` installs silently and keeps it at the policy's version.
+- `AVAILABLE` lists it in the phone's **App store** for the user to install (a walkthrough with
+  screenshots: [From a feed to the app store](WEB-ADMIN.md#from-a-feed-to-the-app-store-step-by-step)).
+- `BLOCKED` removes it.
+
+The agent checks the file's SHA-256, package name and signer against the signed policy before
+installing anything.
+
+The **App store** (from the agent's status screen) lists every app you offer, installed or not,
+with a search box, **All / Installed / Available / Updates** with counts, and categories (`category`
+under `mdm` in `android.applications@1`). The list only draws what is on screen, so it stays quick
+with thousands of apps. Where **Let people list unapproved apps** is on (`mdm.agent_ui@1`), a
+**Show unapproved apps** switch lists F-Droid apps from your feeds that the phone isn't offered; the
+user can only **Request** one, with a reason, and sees your answer there (see
+[App store management](APP-STORE.md#what-users-see)).
+
+<p>
+<img src="images/android-store.png" alt="The app store with four approved apps" width="24%">
+<img src="images/android-store-unapproved.png" alt="Unapproved apps from F-Droid" width="24%">
+<img src="images/android-store-request.png" alt="Requesting an unapproved app" width="24%">
+</p>
+
+In landscape and on tablets the store shows its apps in two or three columns:
+
+![The app store on a tablet](images/android-store-tablet.png)
+
+While an app downloads and installs, the phone shows a notification with a progress bar: the
+download with its size ("75 MB of 157 MB") and percent, then checking the file and installing with a
+moving bar. It uses its own **Downloads** notification channel, which never makes a sound, so users
+can turn it down without losing messages from IT. When the user asked for the app in the store, a
+short notice says it is installed (or why it didn't install); the store button then says **Open**.
+As device owner the agent allows its own notifications on Android 13 and later, so nobody has to
+answer a permission prompt.
+
+<p>
+<img src="images/android-install-progress.png" alt="Install progress notification with a progress bar" width="32%">
+<img src="images/android-install-done.png" alt="The notice that the app is installed" width="32%">
+<img src="images/android-store-installed.png" alt="The app store after the install: Open" width="32%">
+</p>
+
+### Apps from F-Droid
+
+Add an F-Droid repository under **App updates → Feeds** (type *F-Droid repository*; the address and
+key fingerprint of f-droid.org are filled in, other repositories publish theirs). The MDM reads the
+repository's index only when it is signed by that key, so the **Package browser** can then list and
+search its apps by name. Tick the apps you allow and **Track** them: the MDM downloads each APK,
+checks it against the signed index (SHA-256, package name, version code and signing certificate)
+and offers it as an `android.applications@1` value under the tracked app. Put that value in a
+policy (any install type); approved new versions then replace the APK in the policy automatically or
+when you roll them out, as for desktop apps. Apps that ship one APK per processor type get the one
+for the ABI you pick on the tracked app (most phones: arm64-v8a). Phones install them from the MDM,
+without Google Play.
+
+### Apps from Google Play
+
+On the **Google Play** tab of the Package browser, paste package names or Google Play links. The
+MDM never contacts Google: it records the package name and gives you an `android.play_app@1`
+value. In a policy:
+
+- `AVAILABLE` lists it in the phone's **App store**; **Install** opens its Google Play page.
+- `FORCE_INSTALLED` asks the user (a notification, at most once a day) to install it from Google
+  Play until it is there; the device reports it as pending meanwhile. Silent installs from Google
+  Play need AMAPI mode (managed Google Play).
+- `BLOCKED` removes it.
+
+The phone needs the Play Store and a Google account; without the Play Store the setting is
+reported unsupported. Older agents report the setting unsupported too.
+
+## Kiosk
+
+`android.kiosk@1` with `mode: multi_app` turns the agent into the home screen in lock task, showing
+only the allowed apps (`single_app` starts one app and keeps it in front). The kiosk comes back
+locked after a reboot. Seven quick taps on the left of the top bar open the admin unlock screen.
+The app grid has more columns in landscape and on tablets. The full guide for every platform is
+[Kiosks](KIOSK.md).
+
+![Kiosk home screen (earlier design)](images/android-kiosk.png)
+
+## Wallpaper
+
+`android.branding@1` sets the home screen and lock screen wallpaper from images in the content
+store (upload one or create one in the console). Without a lock screen image the home image is used
+on both. The agent keeps the images, so a wallpaper the user changed is put back at the next sync
+even offline. **Users can't change them** blocks the wallpaper picker (device owner only; the
+AMAPI name is `setWallpaperDisabled`). Removing the setting brings back the system's default.
+
+![Home screen with a generated wallpaper](images/android-branding-home.png)
+
+The boot animation can't be changed: it is part of the phone's system image, which only the maker
+(or a custom ROM) can change, not a device owner app.
+
+## Work profiles
+
+On phones with a work profile ([enrollment option A or C](ANDROID-ENROLLMENT.md)) each Android setting
+in a policy has **On Android phones with a work profile** in the policy editor:
+
+| Choice | Fully managed phone | Personal phone (BYOD) | Company-owned with a work profile |
+| --- | --- | --- | --- |
+| **Device** (default) | The phone | The work profile | The work profile; system updates for the whole phone |
+| **Work profile** | Not allowed | The work profile | The work profile |
+| **Personal side and device lock** | Not allowed | The phone's screen lock and passcode only | The phone's lock, restrictions and system updates for the personal side |
+
+A setting that has no place in a phone's mode (kiosk, branding, Wi-Fi and sign-in on work-profile
+phones; anything personal on a fully managed phone) is reported **not allowed** and counts as
+compliant. Apps are installed into the work profile; where Android asks the person to confirm an
+install, the phone shows a notification. The setting type **Work profile (Android)**
+(`android.work_profile@1`) controls copy and paste and sharing between work and personal apps, work
+contacts on the personal side, the profile's name and organisation, and how long the work profile of
+a company-owned phone may stay off before personal apps are suspended.
+
+The device page shows the mode, and for personal phones a note on what is not collected.
+
+## Remote actions
+
+On a device's page in **Devices**: sync, lock, reboot, message, wipe, unenroll, and on phones with a
+work profile **Remove work profile**. On a personal phone, wipe and unenroll remove only the work
+profile and never touch personal data; the console hides **Wipe** for these phones and **Reboot**
+for every work-profile phone. Commands are signed
+with the command key and expire (wipe and unenroll: 90 days); the phone verifies, runs and
+acknowledges each one once. Wipe and unenroll need the Admin role or higher.
+
+![Device page](images/web-device.png)
+
+## Offline unlock (no network needed)
+
+When a kiosk must be exited or a device released and the phone is offline:
+
+1. On the phone, open the unlock screen (kiosk: seven taps on the left of the top bar; otherwise **Admin unlock…**).
+   It shows the device ID and an 8-digit challenge.
+2. The user reads both to IT. In the console, on the device's page, choose the action and enter the
+   challenge, then **Get code**. The request is audited with your name.
+3. The user types the 8-digit code. Exit kiosk lasts the profile's exit time, then the kiosk returns.
+
+![Offline unlock screen](images/android-unlock.png)
+
+In landscape the challenge and the code field sit side by side, so the keyboard doesn't cover the
+challenge; on a tablet in portrait the screen is a centred column.
+
+![Offline unlock screen on a tablet](images/android-unlock-tablet.png)
+
+**Reset passcode** (when the policy's unlock actions allow it) removes a forgotten passcode; the user
+then sets a new one. It uses a reset token the agent keeps on the phone and in the MDM's credential
+vault (shown on the device page as **Passcode reset token (Android)**, with its history and **Rotate
+now**). It works on fully managed phones once the user has unlocked the phone after the token was set.
+
+Codes work once, for one device, action and challenge; challenges expire after 15 minutes; wrong
+codes lock the screen with growing delays; every attempt is reported at the next sync, and the
+device's secret is replaced after a code is used.
+
+## Helpdesk details
+
+A policy with **Helpdesk details** (`mdm.helpdesk@1`: name, phone, email, website, opening hours)
+shows them in the **Help** card of the MyDM status screen. Tapping the phone number opens the dialler,
+the email address the mail app and the website the browser (https addresses only). Fields left empty
+are not shown; without the setting the card shows the free-text support contact of **Agent app**
+(`mdm.agent_ui@1`). Agents older than this change report the setting `unsupported`, which counts as
+compliant.
+
+![The Help card with the helpdesk details](images/android-status-help.png)
+
+## Changing passwords
+
+The MyDM status screen has a **Passwords** card. **Screen lock** opens Android's own screen to
+change the PIN, pattern or password (the screen lock never goes to MyDM; your passcode policy still
+applies). On a phone where a person signed in with **Sign in with a MyDM account**
+(`android.user_signin@1`), **MyDM password** shows their username: they type the current password
+and the new one twice, and MyDM checks the current password, the password rules and the lockout on
+the server. The new password works wherever they sign in with MyDM. It needs the network; without it
+the screen says the server can't be reached and nothing changes.
+
+## Compliance and inventory
+
+Each sync reports every setting's state (compliant, applied, pending, failed, unsupported). The
+device page shows the latest report, command history and inventory (hardware, OS, apps, security
+posture, network), and the **Audit** page shows every admin and device action in a hash chain.
+
+![Audit log](images/web-audit.png)
+
+## Business hours and update timing
+
+**Update schedule** (`mdm.update_schedule@1`) works on Android too ([design](design/business-hours-and-activity-aware-updates.md)): app updates from the content store wait outside business hours (the MDM's quiet hours) and maintenance windows, while the screen is on and unlocked, during a phone or video call and on battery, up to the deferral limit (72 hours, 24 for security). **Restart when allowed** restarts the phone at a later sync once the schedule allows it. Android installs its own system updates: for those use **System updates** with the window type `WINDOWED` and the same hours.
+
+## Not available yet
+
+Pausing compliance while a work profile is turned off, Wi-Fi for work apps only, sign-in with
+single sign-on during work profile setup, WPA-Enterprise and client certificates for Wi-Fi, an online
+passcode reset command and lost mode, location, the Launcher3-based kiosk, AMAPI mode (with silent
+installs from managed Google Play and searching Google Play in the console). See README phases 3, 4
+and 13.

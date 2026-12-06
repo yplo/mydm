@@ -1,0 +1,88 @@
+# mdm-db: PostgreSQL schema and queries
+
+The database: sqlx migrations in `migrations/` (expand-only, never edited once pushed) and one module per area. Functions take `&mut PgConnection` when they must run inside the caller's transaction and `&PgPool` for plain reads; a change and its audit row (`audit::append`, hash-chained) are written in the same transaction. Every tenant-owned table has `tenant_id` and every query filters by it.
+
+`settings` holds the server settings registry (`REGISTRY`), `roles` the restricted database role of staging, `cleanup` what the nightly cleanup may release.
+
+<!-- toc:begin -->
+**Contents**
+
+- [Use and test](#use-and-test)
+- [Modules](#modules)
+<!-- toc:end -->
+
+## Use and test
+
+Used by: `mdm-api`, `mdm-device`, `mdm-broker`, `mdm-staging`, `mdm-http`, `mdm-signer`.
+
+```sh
+cd server
+DATABASE_URL=postgres://mdm:mdm@127.0.0.1:5432/mdm cargo test -p mdm-db
+```
+
+## Modules
+
+Generated from each file's own doc comment by `python3 scripts/doc-tables.py --write` (CI checks it with `--check`).
+
+<!-- modules:begin -->
+| File | What it holds |
+| --- | --- |
+| `admin_access.rs` | Temporary admin rights requests (PLAN.md, "Temporary admin rights"; docs/contracts/v1.md §18). |
+| `admx.rs` | Imported Administrative Templates (docs/contracts/v1.md §16). |
+| `agent_updates.rs` | Agent and server updates from the console (PLAN.md, "Agent and server updates from the console"): the publisher's agent index and its packages (downloaded only when first needed), per-group rollout rules, Update now targets, halted … |
+| `api_tokens.rs` | API tokens with a role and scope (PLAN.md, "Role-based access control for admins"). |
+| `app_control.rs` | Application allow and block lists (PLAN.md, "Application allow and block lists (app control)"). |
+| `app_discovery.rs` | Installed apps linked to feed packages, and the package searches staging runs for them (PLAN.md, "Installed apps linked to feed packages"). |
+| `app_templates.rs` | Application templates applied to device groups (PLAN.md, "Application templates (pre-approved app bundles)"): the tracked apps a template put on a group, waiting for their first approved version and then offered through the template's … |
+| `app_updates.rs` | Upstream app updates: feeds, tracked apps, versions in quarantine, per-group rules and the rollout history (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"). |
+| `approval_rules.rs` | Automatic approval rules for Windows updates (PLAN.md, "App and update management in the console"). |
+| `apps.rs` | Content-store index, app catalog and agent releases (PLAN.md "Offline content", "App lifecycle and internal app store"). |
+| `audit.rs` | Append-only audit log with a per-tenant hash chain (PLAN.md, Security design). |
+| `backups.rs` | Backup runs (docs/design/backup-upgrade-and-rollback.md, "First build"): table `backups`, one row per run, finished in place once. |
+| `bans.rs` | Banned client addresses (PLAN.md, "Quiet answers to unrecognised traffic"). |
+| `boot.rs` | Network boot installs and recovery: boot images, profiles, hosts, pairings, enrolment codes and install sessions (PLAN.md, Network boot installs and recovery (PXE)). |
+| `cleanup.rs` | Nightly cleanup (PLAN.md, "One place for apps and updates": retention): what to revoke, retire and delete. |
+| `commands.rs` | Per-device command outbox and compliance reports (docs/contracts/v1.md §6-7; ARCHITECTURE.md §9.3). |
+| `compliance.rs` | Compliance profile results (PLAN.md, Compliance configuration; docs/contracts/v1.md §20). |
+| `compliance_actions.rs` | Compliance actions (docs/design/compliance-configuration.md, "Actions when a device isn't compliant"): each device group's plan of steps, every device's current non-compliance and quarantine, and the lookups network access control systems … |
+| `compliance_refs.rs` | Compliance by framework (PLAN.md, "Compliance configuration", Microsoft security baselines): the framework controls each rule of a published `desktop.compliance_profile@1` serves (its `references`, e.g. |
+| `deployments.rs` | Trial, A/B and gradual deployment of approved app versions (`app`) and Windows updates (`os_update`), with the phases of agent releases (`mdm_core::updates`; PLAN.md, "Agent and server updates from the console"). |
+| `devices.rs` | Device registry. |
+| `drivers.rs` | Driver updates from the MDM's cache (PLAN.md, "Driver updates from Windows Update"): the fleet's hardware IDs to look up (`driver_lookups`), candidate drivers found in the Microsoft Update Catalog with their cached file once approved … |
+| `edges.rs` | Sites and their edges (docs/design/network-edge-and-staging-sites.md, phase 1): a site is a branch location with the device groups it serves; an edge is a content cache there that joins with a one-time token and then authenticates with its … |
+| `end_users.rs` | Device users: the people who use managed devices, as opposed to console accounts (`users.rs`). |
+| `envelope_signatures.rs` | Signatures added to envelopes after they were stored (dual signing, docs/contracts/v1.md §29): insert-only, keyed by payload type, payload SHA-256 and key, attached when an envelope is served. |
+| `feed_packages.rs` | Package lists of feeds, for the console's package browser and name suggestions (PLAN.md, "Upstream updates", package browser and offline search cache): the full index of apt and F-Droid repositories (checked against their signature), and … |
+| `groups.rs` | Device groups (PLAN.md, "Groups and targeting"): create, list, check, and `archive`, which deletes a group by marking it deleted and renaming it so its history is kept. |
+| `install_plans.rs` | Install plans (docs/contracts/v1.md §38): the lookups the plan check makes per item, all by index, and the latest plan of each device (`device_install_plans`, one row per device). |
+| `inventory.rs` | Device inventory: current copy per section, current app list, and the append-only change log (PLAN.md, Device inventory and change history). |
+| `keys.rs` | Signing-key inventory and key manifests (see `mdm_core::keys`). |
+| `lib.rs` | PostgreSQL access for the MDM server: migrations and one module per area. |
+| `oidc.rs` | Identity provider settings (`identity_providers`, one per tenant), OIDC login state and admin sessions (PLAN.md, "Role-based access control for admins": "OIDC and LDAP groups map to admin roles"; … |
+| `os_updates.rs` | Windows update catalog (PLAN.md, "One place for apps and updates"): the updates of the imported wsusscn2.cab, their payload files and which content-store blob holds each file. |
+| `pass_through.rs` | Pass-through downloads (PLAN.md, "Pass-through downloads (proxy instead of storing)"): blobs that live upstream instead of in the content store (`content_blobs.location = 'upstream'`), whether pass-through is on (the setting, or switched … |
+| `passwords.rs` | Argon2id password hashes with a scheme prefix (`a2id$<PHC string>`), so the parameters can be raised later and old hashes still verify. |
+| `pki.rs` | Certificate authorities and issued certificates (PLAN.md, "Built-in certificate authority"). |
+| `policies.rs` | Policies, immutable signed versions, group assignments and group manifests (PLAN.md, "Policy model"; docs/contracts/v1.md §5). |
+| `preferences.rs` | Per-admin console preferences (PLAN.md, "Languages and translations"): today only the console language. |
+| `releases.rs` | Signed desktop agent releases (`agent_release@1`, signed offline with the release key; README phase 5, "signed self-update with rollback"). |
+| `roles.rs` | Restricted PostgreSQL roles for services that don't own the schema (staging hardening, 30 Nov 2026 security review; PLAN.md, per-service DB roles). |
+| `scans.rs` | Malware scan results of staged packages (PLAN.md "Malware scan of staged packages before approval"): insert-only, one row per scanner and scan, written by staging. |
+| `scripts.rs` | Script library, versions, runs and run output (docs/design/remote-commands-and-scripts.md). |
+| `security_tools.rs` | Fleet views of the security tools inventory (PLAN.md, Device inventory and change history: security tools). |
+| `services.rs` | Windows services across the fleet (contract §26.4; PLAN.md, Windows service hardening): read from the `services` inventory section each Windows agent reports (`device_inventory`), so no table of its own. |
+| `settings.rs` | Global server settings: the registry, validation, storage and a short per-process cache (PLAN.md, Configurable settings -> Global server settings page). |
+| `setup.rs` | One-time setup steps at the first start (default feeds, demo data; `mdm-api` `setup.rs`): `setup_steps` records each step once per tenant with what it did, so a step never runs twice and an admin deleting what it made doesn't see it come … |
+| `signin.rs` | Sign-in requests of the sign-in broker (docs/design/identity-sso-and-sign-in-security.md, "One web sign-in for every device flow (the sign-in broker)"): a device asks, the person signs in on `/s/<code>` and approves or denies, the device … |
+| `signin_factors.rs` | Sign-in factors (docs/design/identity-sso-and-sign-in-security.md, "Second factors at the OS sign-in"; contract §35): holders, the local accounts they cover on each device, their factors and recovery codes. |
+| `store.rs` | App store requests and the unapproved catalogue devices may search (PLAN.md, "App lifecycle and internal app store": full-screen store, unapproved apps; `mdm_core::store`). |
+| `tenant_scope.rs` | Row-level security's tenant (docs/design/multi-tenancy.md, "Row-level security"; owner, 5 Dec 2026). |
+| `tokens.rs` | One-time, expiring enrollment tokens tied to a device group (PLAN.md, Security design). |
+| `update_approvals.rs` | Approvals with delivery (required or optional, WSUS or agent) for Windows updates and app versions (PLAN.md, "App and update management in the console"). |
+| `user_signin.rs` | Device users signing in on enrolled devices (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"): MyDM passwords of device users, lockout, the attempt history per device and the local accounts the sign-in created. |
+| `user_sync.rs` | User settings sync storage (docs/design/user-settings-sync.md, "Policy, server, API and RBAC"; contract docs/contracts/v1.md §36): which OS accounts are linked to which device user, each person's vault header, their encrypted items with a … |
+| `users.rs` | Local console accounts, their second factors and pending sign-ins (PLAN.md, "Console sign-in: local accounts and second factors"). |
+| `vault.rs` | Credential vault storage (PLAN.md, "Credential vault: rotating device admin accounts"). |
+| `web_apps.rs` | Web app catalogue (docs/contracts/v1.md §28.1; PLAN.md "Web apps as installable apps"). |
+| `wsus.rs` | Built-in WSUS endpoint: Windows Update clients and their reports (PLAN.md, "Distribution through the WSUS channel"; build plan phase 14). |
+<!-- modules:end -->

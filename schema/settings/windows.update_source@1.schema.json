@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/windows.update_source@1",
+  "title": "Windows Update from the MDM (WSUS channel)",
+  "description": "Points Windows Update at the MDM's built-in WSUS endpoint, the same way Group Policy would point it at a WSUS server. Windows Update then finds, downloads and installs the updates approved in this group's \"Windows updates\" setting from the MDM, and reports the results back. Nothing else is offered, and with \"Block Microsoft's servers\" on, Windows Update never contacts Microsoft. The agent keeps scanning offline as a check and installs approved updates itself if they are still missing. Removing the setting puts Windows Update's previous settings back.",
+  "x-category": "Updates",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-impact": "Windows Update shows \"Some settings are managed by your organization\", and the Check for updates button asks the MDM instead of Microsoft. Updates install in the background and restart the PC at the scheduled hour when needed. Microsoft Store app updates and Defender definitions that come through Windows Update may also stop while \"Block Microsoft's servers\" is on.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "required": [
+    "server_url"
+  ],
+  "properties": {
+    "server_url": {
+      "type": "string",
+      "pattern": "^https?://[^/\\s]+(/[^\\s]*)?$",
+      "maxLength": 300,
+      "title": "MDM address for Windows Update",
+      "description": "The device API address as the PCs reach it, e.g. https://mdm.example:8443. With https, the server certificate must be trusted by Windows (add the MDM's root under \"Trusted certificates\"). The WSUS paths are added by Windows."
+    },
+    "content_url": {
+      "type": "string",
+      "pattern": "^https?://[^/\\s]+(/[^\\s]*)?$",
+      "maxLength": 300,
+      "title": "Download address (optional)",
+      "description": "Where PCs download update files from, e.g. a nearby edge cache. Empty: the MDM address."
+    },
+    "block_internet": {
+      "type": "boolean",
+      "default": true,
+      "title": "Block Microsoft's servers",
+      "description": "Windows Update never falls back to Microsoft, even when the MDM can't be reached."
+    },
+    "install": {
+      "type": "string",
+      "enum": [
+        "automatic",
+        "download_notify",
+        "notify"
+      ],
+      "default": "automatic",
+      "title": "Install",
+      "x-enum-descriptions": {
+        "automatic": "Download and install automatically at the scheduled hour",
+        "download_notify": "Download automatically, let the user install",
+        "notify": "Tell the user, let them download and install"
+      }
+    },
+    "install_hour": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 23,
+      "default": 3,
+      "title": "Scheduled install hour",
+      "description": "Local time, every day."
+    }
+  }
+}

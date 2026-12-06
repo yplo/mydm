@@ -1,0 +1,508 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! HTTPS to the device API (PLAN.md, "Agent core": pinning, mTLS). The server is trusted only
+//! through the tenant root CA: before enrollment by the SHA-256 pin from the one-liner, afterwards
+//! by the root certificates stored at enrollment. Once the device has a certificate it logs in
+//! with it and stops sending the bearer credential.
+
+use anyhow::{bail, Context, Result};
+use mdm_core::secrets::sha256_hex;
+use reqwest::{header, Method, StatusCode};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
+use rustls::{DigitallySignedStruct, SignatureScheme};
+use serde::{de::DeserializeOwned, Serialize};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// The agent's version: the crate version, or `MDM_AGENT_VERSION` at build time (lab builds that
+/// test self-update with a version of their own).
+pub const AGENT_VERSION: &str = match option_env!("MDM_AGENT_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+pub fn install_crypto() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+pub fn pem_certs(pems: &[String]) -> Result<Vec<CertificateDer<'static>>> {
+    let mut out = vec![];
+    for p in pems {
+        for c in CertificateDer::pem_slice_iter(p.as_bytes()) {
+            out.push(c.context("bad certificate PEM")?);
+        }
+    }
+    Ok(out)
+}
+
+/// TLS settings for one client.
+pub struct Tls<'a> {
+    pub roots: &'a [String],
+    /// Device certificate chain and its PKCS#8 key, for mTLS.
+    pub identity: Option<(&'a [String], &'a str)>,
+}
+
+/// rustls settings trusting only `roots`, with the device certificate when there is one. Returns
+/// whether a client certificate is configured. Shared by HTTPS and MQTT.
+pub fn tls_config(tls: &Tls) -> Result<(rustls::ClientConfig, bool)> {
+    let mut roots = rustls::RootCertStore::empty();
+    for c in pem_certs(tls.roots)? {
+        roots.add(c).context("unusable root CA")?;
+    }
+    // Certificate dates are checked against the agent's time (crate::clock::now): the system
+    // clock, or the known floor while that is impossible (contract §33).
+    let builder = rustls::ClientConfig::builder_with_details(provider(), Arc::new(AgentTime))
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots);
+    Ok(match tls.identity {
+        Some((chain, key)) if !chain.is_empty() => {
+            let key = PrivateKeyDer::from_pem_slice(key.as_bytes()).context("bad device key")?;
+            (builder.with_client_auth_cert(pem_certs(chain)?, key)?, true)
+        }
+        _ => (builder.with_no_client_auth(), false),
+    })
+}
+
+/// rustls' clock: the agent's time.
+#[derive(Debug)]
+struct AgentTime;
+
+impl rustls::time_provider::TimeProvider for AgentTime {
+    fn current_time(&self) -> Option<UnixTime> {
+        let t = crate::clock::now().timestamp();
+        Some(UnixTime::since_unix_epoch(Duration::from_secs(
+            t.max(0) as u64
+        )))
+    }
+}
+
+/// Checks the server's chain against the pinned roots like any other connection, except that a
+/// certificate outside its dates is accepted: for signed time only, whose answer is trusted by
+/// its signature, nonce and device ID, never by TLS (contract §33).
+#[derive(Debug)]
+struct IgnoreDates(Arc<rustls::client::WebPkiServerVerifier>);
+
+impl ServerCertVerifier for IgnoreDates {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp: &[u8],
+        now: UnixTime,
+    ) -> std::result::Result<ServerCertVerified, rustls::Error> {
+        match self
+            .0
+            .verify_server_cert(end_entity, intermediates, server_name, ocsp, now)
+        {
+            Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::Expired
+                | rustls::CertificateError::NotValidYet
+                | rustls::CertificateError::ExpiredContext { .. }
+                | rustls::CertificateError::NotValidYetContext { .. },
+            )) => Ok(ServerCertVerified::assertion()),
+            other => other,
+        }
+    }
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        self.0.verify_tls12_signature(message, cert, dss)
+    }
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        self.0.verify_tls13_signature(message, cert, dss)
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.supported_verify_schemes()
+    }
+}
+
+/// The client for signed time (`crate::clock::signed`): pinned roots and the device
+/// certificate as usual, certificate dates ignored.
+pub fn time_client_for(st: &crate::state::State, device_key: Option<&str>) -> Result<Client> {
+    if !st.server.starts_with("https://") {
+        return client_for(st, device_key);
+    }
+    let (mut cfg, with_cert) = tls_config(&Tls {
+        roots: &st.root_cas,
+        identity: device_key.map(|k| (st.cert_chain.as_slice(), k)),
+    })?;
+    let mut roots = rustls::RootCertStore::empty();
+    for c in pem_certs(&st.root_cas)? {
+        roots.add(c).context("unusable root CA")?;
+    }
+    let inner =
+        rustls::client::WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider())
+            .build()
+            .context("server certificate verifier")?;
+    cfg.dangerous()
+        .set_certificate_verifier(Arc::new(IgnoreDates(inner)));
+    Client::with_config(&st.server, cfg, (!with_cert).then(|| st.credential.clone()))
+}
+
+#[derive(Clone)]
+pub struct Client {
+    http: reqwest::Client,
+    base: String,
+    bearer: Option<String>,
+}
+
+impl Client {
+    /// The same client for another address (a branch edge, `mdm.content_sources@1`), without the
+    /// device's credential: edges don't check it, and it shouldn't leave for another host.
+    pub fn at(&self, base: &str) -> Client {
+        Client {
+            http: self.http.clone(),
+            base: base.trim_end_matches('/').to_string(),
+            bearer: None,
+        }
+    }
+}
+
+pub struct Resp {
+    pub status: StatusCode,
+    pub etag: Option<String>,
+    pub body: Vec<u8>,
+}
+
+impl Resp {
+    pub fn json<T: DeserializeOwned>(&self) -> Result<T> {
+        serde_json::from_slice(&self.body)
+            .with_context(|| format!("bad response ({})", self.status))
+    }
+    /// Error unless 2xx, with the server's `{"error":{"message"}}` when there is one.
+    pub fn ok(self) -> Result<Self> {
+        if self.status.is_success() {
+            return Ok(self);
+        }
+        let msg = serde_json::from_slice::<serde_json::Value>(&self.body)
+            .ok()
+            .and_then(|v| v["error"]["message"].as_str().map(String::from))
+            .unwrap_or_else(|| {
+                String::from_utf8_lossy(&self.body)
+                    .chars()
+                    .take(300)
+                    .collect()
+            });
+        bail!("server answered {}: {msg}", self.status)
+    }
+}
+
+impl Client {
+    pub fn new(base: &str, tls: Option<Tls>, bearer: Option<String>) -> Result<Self> {
+        let base = base.trim_end_matches('/').to_string();
+        let mut b = reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .connect_timeout(Duration::from_secs(15))
+            .user_agent(format!("mydm-agent/{AGENT_VERSION}"));
+        let mut bearer = bearer;
+        if base.starts_with("https://") {
+            let tls = tls.context("HTTPS needs the pinned root CA")?;
+            let (cfg, with_cert) = tls_config(&tls)?;
+            if with_cert {
+                // With a certificate the bearer credential is never sent (it could be replayed).
+                bearer = None;
+            }
+            b = b.use_preconfigured_tls(cfg);
+        } else if !base.starts_with("http://") {
+            bail!("the server address must start with https://");
+        }
+        Ok(Client {
+            http: b.build()?,
+            base,
+            bearer,
+        })
+    }
+
+    /// A client over an already built TLS configuration.
+    pub fn with_config(
+        base: &str,
+        cfg: rustls::ClientConfig,
+        bearer: Option<String>,
+    ) -> Result<Self> {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .connect_timeout(Duration::from_secs(15))
+            .user_agent(format!("mydm-agent/{AGENT_VERSION}"))
+            .use_preconfigured_tls(cfg)
+            .build()?;
+        Ok(Client {
+            http,
+            base: base.trim_end_matches('/').to_string(),
+            bearer,
+        })
+    }
+
+    pub async fn send<B: Serialize>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&B>,
+        etag: Option<&str>,
+    ) -> Result<Resp> {
+        let mut r = self
+            .http
+            .request(method, format!("{}{path}", self.base))
+            .header(
+                "Mdm-Agent-Version",
+                format!("{AGENT_VERSION}; device-api=1"),
+            );
+        if let Some(t) = &self.bearer {
+            r = r.bearer_auth(t);
+        }
+        if let Some(e) = etag {
+            r = r.header(header::IF_NONE_MATCH, e);
+        }
+        if let Some(b) = body {
+            r = r.json(b);
+        }
+        let resp = r
+            .send()
+            .await
+            .with_context(|| format!("cannot reach {}", self.base))?;
+        let status = resp.status();
+        let etag = resp
+            .headers()
+            .get(header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(String::from);
+        let body = resp.bytes().await?.to_vec();
+        Ok(Resp { status, etag, body })
+    }
+
+    /// Download a large body in pieces, telling `progress` (bytes so far, size when the server
+    /// sent one) as it goes; refuses more than `max` bytes. Used for packages, whose progress the
+    /// user's apps show (`crate::progress`).
+    pub async fn download(
+        &self,
+        path: &str,
+        max: usize,
+        mut progress: impl FnMut(u64, Option<u64>),
+    ) -> Result<Vec<u8>> {
+        let mut r = self
+            .http
+            .get(format!("{}{path}", self.base))
+            // A package may take far longer than an API call.
+            .timeout(Duration::from_secs(3600))
+            .header(
+                "Mdm-Agent-Version",
+                format!("{AGENT_VERSION}; device-api=1"),
+            );
+        if let Some(t) = &self.bearer {
+            r = r.bearer_auth(t);
+        }
+        let mut resp = r
+            .send()
+            .await
+            .with_context(|| format!("cannot reach {}", self.base))?;
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.bytes().await.unwrap_or_default().to_vec();
+            // Not 2xx, so this is the server's error.
+            return Resp {
+                status,
+                etag: None,
+                body,
+            }
+            .ok()
+            .map(|r| r.body);
+        }
+        let total = resp.content_length();
+        if total.is_some_and(|t| t > max as u64) {
+            bail!("larger than {max} bytes");
+        }
+        let mut body = Vec::with_capacity(total.unwrap_or(0).min(max as u64) as usize);
+        progress(0, total);
+        while let Some(chunk) = resp.chunk().await? {
+            if body.len() + chunk.len() > max {
+                bail!("larger than {max} bytes");
+            }
+            body.extend_from_slice(&chunk);
+            progress(body.len() as u64, total);
+        }
+        Ok(body)
+    }
+
+    /// Like [`Client::download`], but written to `out` as it arrives (packages can be larger than
+    /// memory should hold, e.g. graphics drivers over 1 GB), hashing as it goes. Returns the
+    /// SHA-256 (hex) and the size.
+    pub async fn download_to(
+        &self,
+        path: &str,
+        max: u64,
+        out: &mut std::fs::File,
+        mut progress: impl FnMut(u64, Option<u64>),
+    ) -> Result<(String, u64)> {
+        use sha2::Digest;
+        use std::io::Write;
+        let mut r = self
+            .http
+            .get(format!("{}{path}", self.base))
+            .timeout(Duration::from_secs(4 * 3600))
+            .header(
+                "Mdm-Agent-Version",
+                format!("{AGENT_VERSION}; device-api=1"),
+            );
+        if let Some(t) = &self.bearer {
+            r = r.bearer_auth(t);
+        }
+        let mut resp = r
+            .send()
+            .await
+            .with_context(|| format!("cannot reach {}", self.base))?;
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.bytes().await.unwrap_or_default().to_vec();
+            return Resp {
+                status,
+                etag: None,
+                body,
+            }
+            .ok()
+            .map(|_| (String::new(), 0));
+        }
+        let total = resp.content_length();
+        if total.is_some_and(|t| t > max) {
+            bail!("larger than {max} bytes");
+        }
+        let mut h = sha2::Sha256::new();
+        let mut done = 0u64;
+        progress(0, total);
+        while let Some(chunk) = resp.chunk().await? {
+            if done + chunk.len() as u64 > max {
+                bail!("larger than {max} bytes");
+            }
+            h.update(&chunk);
+            out.write_all(&chunk).context("saving the package")?;
+            done += chunk.len() as u64;
+            progress(done, total);
+        }
+        out.sync_all().context("saving the package")?;
+        Ok((hex::encode(h.finalize()), done))
+    }
+
+    pub async fn get(&self, path: &str, etag: Option<&str>) -> Result<Resp> {
+        self.send::<()>(Method::GET, path, None, etag).await
+    }
+
+    pub async fn post<B: Serialize>(&self, path: &str, body: &B) -> Result<Resp> {
+        self.send(Method::POST, path, Some(body), None).await
+    }
+}
+
+/// Before enrollment: connect once, take the chain the server presents, and return the root
+/// certificate whose SHA-256 matches the pin. Nothing from this connection is trusted; the real
+/// client then verifies the server normally against that root (including the host name).
+pub async fn fetch_pinned_root(base: &str, pin: &str) -> Result<String> {
+    let seen = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let cfg = rustls::ClientConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(Capture(seen.clone())))
+        .with_no_client_auth();
+    let http = reqwest::Client::builder()
+        .use_preconfigured_tls(cfg)
+        .timeout(Duration::from_secs(20))
+        .build()?;
+    // Any path will do: only the handshake matters.
+    let _ = http
+        .get(format!("{}/healthz", base.trim_end_matches('/')))
+        .send()
+        .await;
+    let pin = pin.trim().to_ascii_lowercase().replace(':', "");
+    let chain = seen.lock().unwrap().clone();
+    if chain.is_empty() {
+        bail!("cannot reach {base} over TLS");
+    }
+    for der in &chain {
+        if sha256_hex(der) == pin {
+            return Ok(CertificateDer::from(der.clone()).into_owned().to_pem());
+        }
+    }
+    bail!("the server's certificate chain does not include the pinned root CA ({pin}); refusing to enroll")
+}
+
+trait ToPem {
+    fn to_pem(&self) -> String;
+}
+
+impl ToPem for CertificateDer<'_> {
+    fn to_pem(&self) -> String {
+        use base64::Engine;
+        let b = base64::engine::general_purpose::STANDARD.encode(self.as_ref());
+        let lines: Vec<&str> = b
+            .as_bytes()
+            .chunks(64)
+            .map(|c| std::str::from_utf8(c).unwrap())
+            .collect();
+        format!(
+            "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+            lines.join("\n")
+        )
+    }
+}
+
+/// Records the presented chain and accepts it, for [`fetch_pinned_root`] only.
+#[derive(Debug)]
+struct Capture(Arc<Mutex<Vec<Vec<u8>>>>);
+
+impl ServerCertVerifier for Capture {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        let mut v = self.0.lock().unwrap();
+        v.push(end_entity.to_vec());
+        v.extend(intermediates.iter().map(|c| c.to_vec()));
+        Ok(ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(
+        &self,
+        _: &[u8],
+        _: &CertificateDer<'_>,
+        _: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Ok(HandshakeSignatureValid::assertion())
+    }
+    fn verify_tls13_signature(
+        &self,
+        _: &[u8],
+        _: &CertificateDer<'_>,
+        _: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Ok(HandshakeSignatureValid::assertion())
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        rustls::crypto::ring::default_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+/// The client for an enrolled device.
+pub fn client_for(st: &crate::state::State, device_key: Option<&str>) -> Result<Client> {
+    let tls = (!st.allow_http || st.server.starts_with("https://")).then(|| Tls {
+        roots: &st.root_cas,
+        identity: device_key.map(|k| (st.cert_chain.as_slice(), k)),
+    });
+    Client::new(&st.server, tls, Some(st.credential.clone()))
+}

@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/android.web_app@1",
+  "title": "Web app (Android)",
+  "description": "Installs one web site from the web app catalogue as an app with its own icon and task. In offline mode the MyDM agent opens it in a Custom Tab or its own locked-down web view and adds a home screen shortcut; in AMAPI mode Android Device Policy installs it as a WebAPK. One setting per web app; the setting id is the web app's id.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "Users get an app icon that opens the site in its own window. Required apps are put back if removed; available ones are offered in the agent's app store. Agents without this setting type report it unsupported and stay compliant.",
+  "x-amapi": {
+    "field": "webApps[] and applications[]",
+    "type": "WebApp",
+    "checked_against": "androidmanagement v1, 2026-11"
+  },
+  "type": "object",
+  "required": [
+    "installType",
+    "mdm"
+  ],
+  "properties": {
+    "installType": {
+      "type": "string",
+      "enum": [
+        "FORCE_INSTALLED",
+        "AVAILABLE"
+      ],
+      "default": "FORCE_INSTALLED",
+      "title": "Install",
+      "x-enum-descriptions": {
+        "FORCE_INSTALLED": "Required: installed and put back if removed",
+        "AVAILABLE": "Offered in the app store"
+      }
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 100,
+      "title": "Title",
+      "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+      "readOnly": true
+    },
+    "startUrl": {
+      "type": "string",
+      "maxLength": 2048,
+      "title": "Start address",
+      "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+      "readOnly": true
+    },
+    "displayMode": {
+      "type": "string",
+      "enum": [
+        "MINIMAL_UI",
+        "STANDALONE",
+        "FULL_SCREEN"
+      ],
+      "title": "Window",
+      "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+      "readOnly": true
+    },
+    "versionCode": {
+      "type": "integer",
+      "minimum": 0,
+      "title": "Version",
+      "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+      "readOnly": true
+    },
+    "mdm": {
+      "type": "object",
+      "required": [
+        "app_id"
+      ],
+      "title": "Catalogue entry",
+      "description": "MDM-only: which catalogue entry this setting installs.",
+      "properties": {
+        "app_id": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F-]{36}$",
+          "title": "Web app",
+          "description": "The web app from the catalogue (Apps, Web apps). Its name, address, icons and colors come from there.",
+          "x-editor": "web_app"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "Catalogue version",
+          "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+          "readOnly": true
+        },
+        "icons": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": [
+              "sha256",
+              "size",
+              "px",
+              "format",
+              "purpose"
+            ],
+            "properties": {
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "SHA-256"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "title": "Size in bytes"
+              },
+              "px": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1024,
+                "title": "Pixels"
+              },
+              "format": {
+                "type": "string",
+                "enum": [
+                  "png",
+                  "ico",
+                  "svg"
+                ],
+                "title": "Format"
+              },
+              "purpose": {
+                "type": "string",
+                "enum": [
+                  "any",
+                  "maskable"
+                ],
+                "title": "Purpose"
+              }
+            }
+          },
+          "title": "Icons",
+          "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+          "readOnly": true
+        },
+        "container": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "custom_tab",
+            "webview"
+          ],
+          "default": "auto",
+          "title": "Container (offline mode)",
+          "description": "How the agent shows the site. AMAPI mode always installs a WebAPK.",
+          "x-enum-descriptions": {
+            "auto": "Custom Tab where a browser supports it, otherwise MyDM's web view",
+            "custom_tab": "Custom Tab of the default browser",
+            "webview": "MyDM's own web view, kept to the app's addresses"
+          }
+        },
+        "scope": {
+          "type": "string",
+          "maxLength": 2048,
+          "title": "Scope",
+          "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+          "readOnly": true
+        },
+        "themeColor": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$",
+          "title": "Theme color",
+          "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+          "readOnly": true
+        }
+      }
+    }
+  }
+}

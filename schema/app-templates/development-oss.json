@@ -1,0 +1,371 @@
+{
+  "app_template_format": 1,
+  "id": "development-oss",
+  "name": "Development (open source)",
+  "category": "development",
+  "licensing": "open_source",
+  "description": "Editors, IDEs, compilers, build tools, language runtimes, diff and hex tools for software developers. Every app is open source.",
+  "apps": [
+    {
+      "key": "vscodium",
+      "name": "VSCodium",
+      "homepage": "https://vscodium.com/",
+      "licence": "MIT",
+      "licence_kind": "open_source",
+      "group": "Editors and IDEs",
+      "windows": {
+        "winget": "VSCodium.VSCodium"
+      },
+      "note": "The open-source build of Visual Studio Code without Microsoft's telemetry and licence. On Linux it comes from its own repository: add it as a feed to offer it there."
+    },
+    {
+      "key": "intellij",
+      "name": "IntelliJ IDEA Community Edition",
+      "homepage": "https://www.jetbrains.com/idea/",
+      "licence": "Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Editors and IDEs",
+      "windows": {
+        "winget": "JetBrains.IntelliJIDEA.Community"
+      },
+      "note": "Windows only: JetBrains ships Linux builds outside the distributions' repositories."
+    },
+    {
+      "key": "eclipse-java",
+      "name": "Eclipse IDE for Java Developers",
+      "homepage": "https://eclipseide.org/",
+      "licence": "EPL-2.0",
+      "licence_kind": "open_source",
+      "group": "Editors and IDEs",
+      "windows": {
+        "winget": "EclipseFoundation.Eclipse.Java"
+      },
+      "note": "Other editions in winget: EclipseFoundation.Eclipse.CPP, .JEE, .PHP, .EmbedCPP. Windows only: Debian and Ubuntu no longer package Eclipse."
+    },
+    {
+      "key": "eclipse-cpp",
+      "name": "Eclipse IDE for C/C++ Developers",
+      "homepage": "https://eclipseide.org/",
+      "licence": "EPL-2.0",
+      "licence_kind": "open_source",
+      "group": "Editors and IDEs",
+      "windows": {
+        "winget": "EclipseFoundation.Eclipse.CPP"
+      },
+      "note": "Windows only."
+    },
+    {
+      "key": "notepadpp",
+      "name": "Notepad++ (Linux: Geany)",
+      "homepage": "https://notepad-plus-plus.org/",
+      "homepage_linux": "https://www.geany.org/",
+      "licence": "GPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Editors and IDEs",
+      "windows": {
+        "winget": "Notepad++.Notepad++"
+      },
+      "linux": {
+        "apt": [
+          "geany"
+        ],
+        "dnf": [
+          "geany"
+        ]
+      },
+      "note": "Notepad++ is Windows only; Geany is the light editor offered on Linux instead."
+    },
+    {
+      "key": "llvm",
+      "name": "LLVM and Clang",
+      "homepage": "https://llvm.org/",
+      "licence": "Apache-2.0 WITH LLVM-exception",
+      "licence_kind": "open_source",
+      "group": "Compilers and build tools",
+      "windows": {
+        "winget": "LLVM.LLVM"
+      },
+      "linux": {
+        "apt": [
+          "clang",
+          "lld",
+          "llvm"
+        ],
+        "dnf": [
+          "clang",
+          "lld",
+          "llvm"
+        ]
+      }
+    },
+    {
+      "key": "build-tools",
+      "name": "Build essentials (Windows: MSYS2)",
+      "homepage": "https://www.msys2.org/",
+      "homepage_linux": "https://gcc.gnu.org/",
+      "licence": "BSD-3-Clause",
+      "licence_kind": "open_source",
+      "group": "Compilers and build tools",
+      "windows": {
+        "winget": "MSYS2.MSYS2"
+      },
+      "linux": {
+        "apt": [
+          "build-essential"
+        ],
+        "dnf": [
+          "gcc",
+          "gcc-c++",
+          "make"
+        ]
+      },
+      "note": "Linux: GCC, G++ and make. Windows: the MSYS2 environment, from which gcc and make are installed with pacman."
+    },
+    {
+      "key": "cmake",
+      "name": "CMake",
+      "homepage": "https://cmake.org/",
+      "licence": "BSD-3-Clause",
+      "licence_kind": "open_source",
+      "group": "Compilers and build tools",
+      "windows": {
+        "winget": "Kitware.CMake"
+      },
+      "linux": {
+        "apt": [
+          "cmake"
+        ],
+        "dnf": [
+          "cmake"
+        ]
+      }
+    },
+    {
+      "key": "ninja",
+      "name": "Ninja",
+      "homepage": "https://ninja-build.org/",
+      "licence": "Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Compilers and build tools",
+      "windows": {
+        "winget": "Ninja-build.Ninja"
+      },
+      "linux": {
+        "apt": [
+          "ninja-build"
+        ],
+        "dnf": [
+          "ninja-build"
+        ]
+      }
+    },
+    {
+      "key": "git",
+      "name": "Git",
+      "homepage": "https://git-scm.com/",
+      "licence": "GPL-2.0-only",
+      "licence_kind": "open_source",
+      "group": "Compilers and build tools",
+      "windows": {
+        "winget": "Git.Git"
+      },
+      "linux": {
+        "apt": [
+          "git"
+        ],
+        "dnf": [
+          "git"
+        ]
+      }
+    },
+    {
+      "key": "python",
+      "name": "Python 3",
+      "homepage": "https://www.python.org/",
+      "licence": "PSF-2.0",
+      "licence_kind": "open_source",
+      "group": "Languages and runtimes",
+      "windows": {
+        "winget": "Python.Python.3.13"
+      },
+      "linux": {
+        "apt": [
+          "python3"
+        ],
+        "dnf": [
+          "python3"
+        ]
+      }
+    },
+    {
+      "key": "jdk",
+      "name": "Java 21 (Eclipse Temurin / OpenJDK)",
+      "homepage": "https://adoptium.net/",
+      "homepage_linux": "https://openjdk.org/",
+      "licence": "GPL-2.0-only WITH Classpath-exception-2.0",
+      "licence_kind": "open_source",
+      "group": "Languages and runtimes",
+      "windows": {
+        "winget": "EclipseAdoptium.Temurin.21.JDK"
+      },
+      "linux": {
+        "apt": [
+          "openjdk-21-jdk"
+        ],
+        "dnf": [
+          "java-21-openjdk-devel"
+        ]
+      }
+    },
+    {
+      "key": "nodejs",
+      "name": "Node.js LTS",
+      "homepage": "https://nodejs.org/",
+      "licence": "MIT",
+      "licence_kind": "open_source",
+      "group": "Languages and runtimes",
+      "windows": {
+        "winget": "OpenJS.NodeJS.LTS"
+      },
+      "linux": {
+        "apt": [
+          "nodejs"
+        ],
+        "dnf": [
+          "nodejs"
+        ]
+      }
+    },
+    {
+      "key": "go",
+      "name": "Go",
+      "homepage": "https://go.dev/",
+      "licence": "BSD-3-Clause",
+      "licence_kind": "open_source",
+      "group": "Languages and runtimes",
+      "windows": {
+        "winget": "GoLang.Go"
+      },
+      "linux": {
+        "apt": [
+          "golang"
+        ],
+        "dnf": [
+          "golang"
+        ]
+      }
+    },
+    {
+      "key": "rustup",
+      "name": "Rust (rustup)",
+      "homepage": "https://rustup.rs/",
+      "licence": "MIT OR Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Languages and runtimes",
+      "windows": {
+        "winget": "Rustlang.Rustup"
+      },
+      "linux": {
+        "apt": [
+          "rustup"
+        ],
+        "dnf": [
+          "rustup"
+        ]
+      }
+    },
+    {
+      "key": "winmerge",
+      "name": "WinMerge (Linux: Meld)",
+      "homepage": "https://winmerge.org/",
+      "homepage_linux": "https://meldmerge.org/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Diff, hex and data",
+      "windows": {
+        "winget": "WinMerge.WinMerge"
+      },
+      "linux": {
+        "apt": [
+          "meld"
+        ],
+        "dnf": [
+          "meld"
+        ]
+      },
+      "note": "WinMerge is Windows only; Meld is the Linux equivalent."
+    },
+    {
+      "key": "imhex",
+      "name": "ImHex (Debian, Ubuntu: Okteta)",
+      "homepage": "https://imhex.werwolv.net/",
+      "homepage_linux": "https://apps.kde.org/okteta/",
+      "licence": "GPL-2.0-only",
+      "licence_kind": "open_source",
+      "group": "Diff, hex and data",
+      "windows": {
+        "winget": "WerWolv.ImHex"
+      },
+      "linux": {
+        "apt": [
+          "okteta"
+        ],
+        "dnf": [
+          "imhex"
+        ]
+      },
+      "note": "Debian and Ubuntu don't package ImHex; Okteta is offered there instead."
+    },
+    {
+      "key": "dbeaver",
+      "name": "DBeaver Community",
+      "homepage": "https://dbeaver.io/",
+      "licence": "Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Diff, hex and data",
+      "windows": {
+        "winget": "DBeaver.DBeaver.Community"
+      },
+      "note": "Windows only from winget; on Linux it comes from its own repository."
+    },
+    {
+      "key": "podman",
+      "name": "Podman (Windows: Podman Desktop)",
+      "homepage": "https://podman-desktop.io/",
+      "homepage_linux": "https://podman.io/",
+      "licence": "Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Containers and network",
+      "windows": {
+        "winget": "RedHat.Podman-Desktop"
+      },
+      "linux": {
+        "apt": [
+          "podman"
+        ],
+        "dnf": [
+          "podman"
+        ]
+      }
+    },
+    {
+      "key": "wireshark",
+      "name": "Wireshark",
+      "homepage": "https://www.wireshark.org/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Containers and network",
+      "windows": {
+        "winget": "WiresharkFoundation.Wireshark"
+      },
+      "linux": {
+        "apt": [
+          "wireshark"
+        ],
+        "dnf": [
+          "wireshark"
+        ]
+      }
+    }
+  ]
+}
