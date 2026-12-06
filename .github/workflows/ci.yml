@@ -48,6 +48,11 @@ jobs:
       - if: steps.affected.outputs.pkgs != ''
         run: cargo clippy ${{ steps.affected.outputs.pkgs }} --all-targets --locked -- -D warnings
         working-directory: server
+      # The tests migrate many databases at once and the row-level security migration creates the
+      # cluster-wide role mdm_app; made here first (each job has a new database server) so parallel
+      # migrations never race to create it.
+      - if: steps.affected.outputs.pkgs != ''
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE ROLE mdm_app NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE'
       - if: steps.affected.outputs.pkgs != ''
         run: cargo test ${{ steps.affected.outputs.pkgs }} --locked
         working-directory: server
