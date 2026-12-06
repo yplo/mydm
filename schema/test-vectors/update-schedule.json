@@ -1,0 +1,642 @@
+{
+  "cases": [
+    {
+      "activity": {},
+      "expected": {
+        "decision": "go"
+      },
+      "kind": "os",
+      "local_minute": 540,
+      "now": "2026-12-07T12:00:00Z",
+      "security": false,
+      "setting": null,
+      "since": null
+    },
+    {
+      "activity": {},
+      "expected": {
+        "deadline": "2026-12-10T12:00:00Z",
+        "decision": "hold",
+        "minutes_left": 540,
+        "reason": "business_hours"
+      },
+      "kind": "os",
+      "local_minute": 540,
+      "now": "2026-12-07T12:00:00Z",
+      "security": false,
+      "setting": {
+        "business_hours": [
+          {
+            "days": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri"
+            ],
+            "end": "18:00",
+            "start": "08:00"
+          },
+          {
+            "days": [
+              "sat"
+            ],
+            "end": "02:00",
+            "start": "22:00"
+          }
+        ]
+      },
+      "since": null
+    },
+    {
+      "activity": {},
+      "expected": {
+        "deadline": "2026-12-10T12:00:00Z",
+        "decision": "hold",
+        "minutes_left": 1,
+        "reason": "business_hours"
+      },
+      "kind": "app",
+      "local_minute": 6839,
+      "now": "2026-12-07T12:00:00Z",
+      "security": false,
+      "setting": {
+        "business_hours": [
+          {
+            "days": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri"
+            ],
+            "end": "18:00",
+            "start": "08:00"
+          },
+          {
+            "days": [
+              "sat"
+            ],
+            "end": "02:00",
+            "start": "22:00"
+          }
+        ]
+      },
+      "since": null
+    },
+    {
+      "activity": {},
+      "expected": {
+        "decision": "go"
+      },
+      "kind": "app",
+      "local_minute": 6840,
+      "now": "2026-12-07T12:00:00Z",
+      "security": false,
+      "setting": {
+        "business_hours": [
+          {
+            "days": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri"
+            ],
+            "end": "18:00",
+            "start": "08:00"
+          },
+          {
+            "days": [
+              "sat"
+            ],
+            "end": "02:00",
+            "start": "22:00"
+          }
+        ]
+      },
+      "since": null
+    },
+    {
+      "activity": {},
+      "expected": {
+        "deadline": "2026-12-10T12:00:00Z",
+        "decision": "hold",
+        "minutes_left": 30,
+        "reason": "business_hours"
+      },
+      "kind": "restart",
+      "local_minute": 8730,
+      "now": "2026-12-07T12:00:00Z",
+      "security": false,
+      "setting": {
+        "business_hours": [
+          {
+            "days": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri"
+            ],
+            "end": "18:00",
+            "start": "08:00"
+          },
+          {
+            "days": [
+              "sat"
+            ],
+            "end": "02:00",
+            "start": "22:00"
+          }
+        ]
+      },
+      "since": null
+    },
+    {
+      "activity": {},
+      "expected": {
+        "decision": "deadline"
+      },
+      "kind": "driver",
+      "local_minute": 540,
+      "now": "2026-12-07T12:00:00Z",
+      "security": false,
+      "setting": {
+        "business_hours": [
+          {
+            "days": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri"
+            ],
+            "end": "18:00",
+            "start": "08:00"
+          },
+          {
+            "days": [
+              "sat"
+            ],
+            "end": "02:00",
+            "start": "22:00"
+          }
+        ]
+      },
+      "since": "2026-12-04T11:00:00Z"
+    },
+    {
+      "activity": {},
+      "expected": {
+        "decision": "deadline"
+      },
+      "kind": "os",
+      "local_minute": 540,
+      "now": "2026-12-07T12:00:00Z",
+      "security": true,
+      "setting": {
+        "business_hours": [
+          {
+            "days": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri"
+            ],
+            "end": "18:00",
+            "start": "08:00"
+          },
+          {
+            "days": [
+              "sat"
+            ],
+            "end": "02:00",
+            "start": "22:00"
+          }
+        ]
+      },
+      "since": "2026-12-06T11:00:00Z"
+    },
+    {
+      "activity": {},
+      "expected": {
+        "deadline": "2026-12-09T11:00:00Z",
+        "decision": "hold",
+        "minutes_left": 540,
+        "reason": "business_hours"
+      },
+      "kind": "os",
+      "local_minute": 540,
+      "now": "2026-12-07T12:00:00Z",
+      "security": false,
+      "setting": {
+        "business_hours": [
+          {
+            "days": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri"
+            ],
+            "end": "18:00",
+            "start": "08:00"
+          },
+          {
+            "days": [
+              "sat"
+            ],
+            "end": "02:00",
+            "start": "22:00"
+          }
+        ]
+      },
+      "since": "2026-12-06T11:00:00Z"
+    },
+    {
+      "activity": {
+        "idle_secs": 120
+      },
+      "expected": {
+        "deadline": "2026-12-10T12:00:00Z",
+        "decision": "hold",
+        "reason": "user_active"
+      },
+      "kind": "app",
+      "local_minute": 1200,
+      "now": "2026-12-07T12:00:00Z",
+      "security": false,
+      "setting": {
+        "business_hours": [
+          {
+            "days": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri"
+            ],
+            "end": "18:00",
+            "start": "08:00"
+          },
+          {
+            "days": [
+              "sat"
+            ],
+            "end": "02:00",
+            "start": "22:00"
+          }
+        ]
+      },
+      "since": null
+    },
+    {
+      "activity": {
+        "fullscreen": true,
+        "idle_secs": 1200
+      },
+      "expected": {
+        "deadline": "2026-12-10T12:00:00Z",
+        "decision": "hold",
+        "reason": "fullscreen"
+      },
+      "kind": "app",
+      "local_minute": 1200,
+      "now": "2026-12-07T12:00:00Z",
+      "security": false,
+      "setting": {
+        "business_hours": [
+          {
+            "days": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri"
+            ],
+            "end": "18:00",
+            "start": "08:00"
+          },
+          {
+            "days": [
+              "sat"
+            ],
+            "end": "02:00",
+            "start": "22:00"
+          }
+        ]
+      },
+      "since": null
+    },
+    {
+      "activity": {
+        "call": true
+      },
+      "expected": {
+        "deadline": "2026-12-10T12:00:00Z",
+        "decision": "hold",
+        "reason": "call"
+      },
+      "kind": "app",
+      "local_minute": 1200,
+      "now": "2026-12-07T12:00:00Z",
+      "security": false,
+      "setting": {
+        "business_hours": [
+          {
+            "days": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri"
+            ],
+            "end": "18:00",
+            "start": "08:00"
+          },
+          {
+            "days": [
+              "sat"
+            ],
+            "end": "02:00",
+            "start": "22:00"
+          }
+        ]
+      },
+      "since": null
+    },
+    {
+      "activity": {
+        "on_battery": true
+      },
+      "expected": {
+        "deadline": "2026-12-10T12:00:00Z",
+        "decision": "hold",
+        "reason": "on_battery"
+      },
+      "kind": "app",
+      "local_minute": 1200,
+      "now": "2026-12-07T12:00:00Z",
+      "security": false,
+      "setting": {
+        "business_hours": [
+          {
+            "days": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri"
+            ],
+            "end": "18:00",
+            "start": "08:00"
+          },
+          {
+            "days": [
+              "sat"
+            ],
+            "end": "02:00",
+            "start": "22:00"
+          }
+        ]
+      },
+      "since": null
+    },
+    {
+      "activity": {
+        "call": false,
+        "fullscreen": false,
+        "idle_secs": 1200,
+        "on_battery": false
+      },
+      "expected": {
+        "decision": "go"
+      },
+      "kind": "app",
+      "local_minute": 1200,
+      "now": "2026-12-07T12:00:00Z",
+      "security": false,
+      "setting": {
+        "business_hours": [
+          {
+            "days": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri"
+            ],
+            "end": "18:00",
+            "start": "08:00"
+          },
+          {
+            "days": [
+              "sat"
+            ],
+            "end": "02:00",
+            "start": "22:00"
+          }
+        ]
+      },
+      "since": null
+    },
+    {
+      "activity": {},
+      "expected": {
+        "deadline": "2026-12-09T12:00:00Z",
+        "decision": "hold",
+        "minutes_left": 120,
+        "reason": "outside_maintenance_window"
+      },
+      "kind": "os",
+      "local_minute": 8580,
+      "now": "2026-12-07T12:00:00Z",
+      "security": false,
+      "setting": {
+        "applies_to": {
+          "agent_updates": false
+        },
+        "hold_while": {
+          "fullscreen": false,
+          "user_active_minutes": 15
+        },
+        "maintenance_windows": [
+          {
+            "days": [
+              "sun"
+            ],
+            "end": "05:00",
+            "start": "01:00"
+          }
+        ],
+        "max_deferral_hours": 48,
+        "security_max_deferral_hours": 6
+      },
+      "since": null
+    },
+    {
+      "activity": {},
+      "expected": {
+        "decision": "go"
+      },
+      "kind": "os",
+      "local_minute": 8760,
+      "now": "2026-12-07T12:00:00Z",
+      "security": false,
+      "setting": {
+        "applies_to": {
+          "agent_updates": false
+        },
+        "hold_while": {
+          "fullscreen": false,
+          "user_active_minutes": 15
+        },
+        "maintenance_windows": [
+          {
+            "days": [
+              "sun"
+            ],
+            "end": "05:00",
+            "start": "01:00"
+          }
+        ],
+        "max_deferral_hours": 48,
+        "security_max_deferral_hours": 6
+      },
+      "since": null
+    },
+    {
+      "activity": {
+        "idle_secs": 600
+      },
+      "expected": {
+        "deadline": "2026-12-09T12:00:00Z",
+        "decision": "hold",
+        "reason": "user_active"
+      },
+      "kind": "os",
+      "local_minute": 8760,
+      "now": "2026-12-07T12:00:00Z",
+      "security": false,
+      "setting": {
+        "applies_to": {
+          "agent_updates": false
+        },
+        "hold_while": {
+          "fullscreen": false,
+          "user_active_minutes": 15
+        },
+        "maintenance_windows": [
+          {
+            "days": [
+              "sun"
+            ],
+            "end": "05:00",
+            "start": "01:00"
+          }
+        ],
+        "max_deferral_hours": 48,
+        "security_max_deferral_hours": 6
+      },
+      "since": null
+    },
+    {
+      "activity": {
+        "fullscreen": true,
+        "idle_secs": 1200
+      },
+      "expected": {
+        "decision": "go"
+      },
+      "kind": "os",
+      "local_minute": 8760,
+      "now": "2026-12-07T12:00:00Z",
+      "security": false,
+      "setting": {
+        "applies_to": {
+          "agent_updates": false
+        },
+        "hold_while": {
+          "fullscreen": false,
+          "user_active_minutes": 15
+        },
+        "maintenance_windows": [
+          {
+            "days": [
+              "sun"
+            ],
+            "end": "05:00",
+            "start": "01:00"
+          }
+        ],
+        "max_deferral_hours": 48,
+        "security_max_deferral_hours": 6
+      },
+      "since": null
+    },
+    {
+      "activity": {},
+      "expected": {
+        "decision": "go"
+      },
+      "kind": "agent",
+      "local_minute": 8580,
+      "now": "2026-12-07T12:00:00Z",
+      "security": false,
+      "setting": {
+        "applies_to": {
+          "agent_updates": false
+        },
+        "hold_while": {
+          "fullscreen": false,
+          "user_active_minutes": 15
+        },
+        "maintenance_windows": [
+          {
+            "days": [
+              "sun"
+            ],
+            "end": "05:00",
+            "start": "01:00"
+          }
+        ],
+        "max_deferral_hours": 48,
+        "security_max_deferral_hours": 6
+      },
+      "since": null
+    },
+    {
+      "activity": {},
+      "expected": {
+        "decision": "deadline"
+      },
+      "kind": "os",
+      "local_minute": 8580,
+      "now": "2026-12-07T12:00:00Z",
+      "security": true,
+      "setting": {
+        "applies_to": {
+          "agent_updates": false
+        },
+        "hold_while": {
+          "fullscreen": false,
+          "user_active_minutes": 15
+        },
+        "maintenance_windows": [
+          {
+            "days": [
+              "sun"
+            ],
+            "end": "05:00",
+            "start": "01:00"
+          }
+        ],
+        "max_deferral_hours": 48,
+        "security_max_deferral_hours": 6
+      },
+      "since": "2026-12-07T05:00:00Z"
+    }
+  ]
+}

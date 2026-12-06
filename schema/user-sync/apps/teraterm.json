@@ -1,0 +1,54 @@
+{
+  "format": "user_sync_app@1",
+  "id": "teraterm",
+  "name": "Tera Term",
+  "version": 1,
+  "description": "Terminal, window, font, colour and SSH options, the key map and the known hosts.",
+  "platforms": [
+    "windows"
+  ],
+  "detect": {
+    "processes": [
+      "ttermpro"
+    ],
+    "installed_if": []
+  },
+  "stores": [
+    {
+      "kind": "ini",
+      "platform": "windows",
+      "location": "${APPDATA}/teraterm5/TERATERM.INI",
+      "allow": [
+        "Tera Term/*",
+        "TTSSH/*"
+      ],
+      "merge": "per_key",
+      "deny": [
+        "Tera Term/LogDefaultPath",
+        "Tera Term/FileDir",
+        "Tera Term/HistoryFile",
+        "TTSSH/KnownHostsFiles"
+      ],
+      "apply_when_closed": true
+    },
+    {
+      "kind": "plain",
+      "platform": "windows",
+      "location": "${APPDATA}/teraterm5/KEYMAP.CNF",
+      "allow": [
+        "KEYMAP.CNF"
+      ],
+      "merge": "whole_file",
+      "apply_when_closed": true
+    },
+    {
+      "kind": "plain",
+      "platform": "windows",
+      "location": "${APPDATA}/teraterm5/ssh_known_hosts",
+      "allow": [
+        "ssh_known_hosts"
+      ],
+      "merge": "set"
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "format": "user_sync_app@1",
+  "id": "termix",
+  "name": "Termix",
+  "version": 1,
+  "description": "The desktop app's server address and window settings. Hosts, credentials and snippets live on your Termix server.",
+  "platforms": [
+    "windows",
+    "linux"
+  ],
+  "detect": {
+    "processes": [
+      "termix",
+      "Termix"
+    ],
+    "installed_if": []
+  },
+  "stores": [
+    {
+      "kind": "json",
+      "platform": "windows",
+      "location": "${APPDATA}/termix/config.json",
+      "allow": [
+        "/serverUrl",
+        "/theme",
+        "/window"
+      ],
+      "merge": "json_merge"
+    },
+    {
+      "kind": "json",
+      "platform": "linux",
+      "location": "${CONFIG}/termix/config.json",
+      "allow": [
+        "/serverUrl",
+        "/theme",
+        "/window"
+      ],
+      "merge": "json_merge"
+    }
+  ]
+}

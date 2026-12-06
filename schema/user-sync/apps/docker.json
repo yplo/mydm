@@ -1,0 +1,73 @@
+{
+  "format": "user_sync_app@1",
+  "id": "docker",
+  "name": "Docker registry logins",
+  "version": 1,
+  "description": "Registry logins stored in ~/.docker/config.json (secret) and the list formats. Logins kept by a credential helper or Docker Desktop's store stay there, and the store settings, proxies and plugins never sync.",
+  "platforms": [
+    "windows",
+    "linux"
+  ],
+  "detect": {
+    "processes": [],
+    "installed_if": [
+      "${HOME}/.docker/config.json"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "json",
+      "platform": "windows",
+      "location": "${HOME}/.docker/config.json",
+      "allow": [
+        "/auths",
+        "/psFormat",
+        "/imagesFormat",
+        "/detachKeys"
+      ],
+      "merge": "per_key",
+      "secrets": [
+        {
+          "key": "/auths",
+          "decoder": "none"
+        }
+      ],
+      "deny": [
+        "/credsStore",
+        "/credHelpers",
+        "/proxies",
+        "/plugins",
+        "/cliPluginsExtraDirs",
+        "/currentContext"
+      ],
+      "max_file_bytes": 262144
+    },
+    {
+      "kind": "json",
+      "platform": "linux",
+      "location": "${HOME}/.docker/config.json",
+      "allow": [
+        "/auths",
+        "/psFormat",
+        "/imagesFormat",
+        "/detachKeys"
+      ],
+      "merge": "per_key",
+      "secrets": [
+        {
+          "key": "/auths",
+          "decoder": "none"
+        }
+      ],
+      "deny": [
+        "/credsStore",
+        "/credHelpers",
+        "/proxies",
+        "/plugins",
+        "/cliPluginsExtraDirs",
+        "/currentContext"
+      ],
+      "max_file_bytes": 262144
+    }
+  ]
+}

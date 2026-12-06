@@ -1,0 +1,115 @@
+{
+  "app_template_format": 1,
+  "id": "science-oss",
+  "name": "Science and data (open source)",
+  "category": "science",
+  "licensing": "open_source",
+  "description": "Statistics, numerical computing, notebooks and maps: Python, R and RStudio, GNU Octave, Jupyter and QGIS.",
+  "apps": [
+    {
+      "key": "python",
+      "name": "Python 3",
+      "homepage": "https://www.python.org/",
+      "licence": "PSF-2.0",
+      "licence_kind": "open_source",
+      "group": "Languages and runtimes",
+      "windows": {
+        "winget": "Python.Python.3.13"
+      },
+      "linux": {
+        "apt": [
+          "python3"
+        ],
+        "dnf": [
+          "python3"
+        ]
+      }
+    },
+    {
+      "key": "r",
+      "name": "R",
+      "homepage": "https://www.r-project.org/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Statistics",
+      "windows": {
+        "winget": "RProject.R"
+      },
+      "linux": {
+        "apt": [
+          "r-base"
+        ],
+        "dnf": [
+          "R"
+        ]
+      }
+    },
+    {
+      "key": "rstudio",
+      "name": "RStudio Desktop",
+      "homepage": "https://posit.co/products/open-source/rstudio/",
+      "licence": "AGPL-3.0-only",
+      "licence_kind": "open_source",
+      "group": "Statistics",
+      "windows": {
+        "winget": "Posit.RStudio"
+      },
+      "note": "Windows only from winget; on Linux Posit ships packages outside the repositories."
+    },
+    {
+      "key": "octave",
+      "name": "GNU Octave",
+      "homepage": "https://octave.org/",
+      "licence": "GPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Numerical",
+      "windows": {
+        "winget": "GNU.Octave"
+      },
+      "linux": {
+        "apt": [
+          "octave"
+        ],
+        "dnf": [
+          "octave"
+        ]
+      }
+    },
+    {
+      "key": "jupyter",
+      "name": "Jupyter Notebook",
+      "homepage": "https://jupyter.org/",
+      "licence": "BSD-3-Clause",
+      "licence_kind": "open_source",
+      "group": "Numerical",
+      "linux": {
+        "apt": [
+          "jupyter-notebook"
+        ],
+        "dnf": [
+          "python3-notebook"
+        ]
+      },
+      "note": "Linux only from the repositories; on Windows install it with pip in Python."
+    },
+    {
+      "key": "qgis",
+      "name": "QGIS",
+      "homepage": "https://qgis.org/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Maps",
+      "windows": {
+        "winget": "OSGeo.QGIS"
+      },
+      "linux": {
+        "apt": [
+          "qgis"
+        ],
+        "dnf": [
+          "qgis"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "format": "user_sync_app@1",
+  "id": "pip",
+  "name": "pip package indexes",
+  "version": 1,
+  "description": "The package index and extra indexes from your pip configuration (secret, since the address may carry a login). Not trusted hosts, certificates or proxies.",
+  "platforms": [
+    "windows",
+    "linux"
+  ],
+  "detect": {
+    "processes": [],
+    "installed_if": [
+      "${APPDATA}/pip",
+      "${CONFIG}/pip"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "ini",
+      "platform": "windows",
+      "location": "${APPDATA}/pip/pip.ini",
+      "allow": [
+        "global/index-url",
+        "global/extra-index-url",
+        "global/timeout",
+        "global/disable-pip-version-check"
+      ],
+      "merge": "per_key",
+      "secrets": [
+        {
+          "key": "global/index-url",
+          "decoder": "none"
+        },
+        {
+          "key": "global/extra-index-url",
+          "decoder": "none"
+        }
+      ],
+      "max_file_bytes": 65536
+    },
+    {
+      "kind": "ini",
+      "platform": "linux",
+      "location": "${CONFIG}/pip/pip.conf",
+      "allow": [
+        "global/index-url",
+        "global/extra-index-url",
+        "global/timeout",
+        "global/disable-pip-version-check"
+      ],
+      "merge": "per_key",
+      "secrets": [
+        {
+          "key": "global/index-url",
+          "decoder": "none"
+        },
+        {
+          "key": "global/extra-index-url",
+          "decoder": "none"
+        }
+      ],
+      "max_file_bytes": 65536
+    }
+  ]
+}

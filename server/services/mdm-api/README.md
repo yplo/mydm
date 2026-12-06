@@ -1,0 +1,420 @@
+# mdm-api: admin API and console
+
+The admin REST API `/api/v1` (plus `/api/versions` and the public sign-in routes) and the web console's static files. The console, `mydmctl` and scripts all use the same public API; there is no private route ([`ARCHITECTURE.md`](../../../ARCHITECTURE.md) §6).
+
+It also runs the server's background engines: the app-update engine (quarantine, approval, rollout), deployments (trial, A/B and gradual stages for app versions and Windows updates), agent-update rollouts, app-control housekeeping and the nightly cleanup. Signing, the CAs and the content store are linked in as libraries (`mdm-signer`, `mdm-pki`, `mdm-content`) until they become services.
+
+<!-- toc:begin -->
+**Contents**
+
+- [Requests](#requests)
+- [Run and test](#run-and-test)
+- [Configuration](#configuration)
+- [See also](#see-also)
+- [Modules](#modules)
+- [Routes](#routes)
+<!-- toc:end -->
+
+## Requests
+
+Every request passes the quiet-answer guard (`mdm_http::guard`), then `authenticate` (session, API token or bootstrap token), then `rbac::required()`, which names the permission for the exact route pattern; a route missing from that table is refused with `403`. Device and group routes also check the caller's device-group scope. Writes go to the database together with their audit row, in one transaction.
+
+When the supervisor owns the console port it starts `mdm-api` on `MDM_API_INTERNAL_LISTEN` (default `127.0.0.1:8079`) with a fresh `MDM_INTERNAL_KEY`, and `mdm-api` answers only requests that carry it.
+
+**Adding a route:** declare it in `lib.rs` (`v1()`), give it a permission in `rbac.rs`, add or adjust its `mydmctl` command (`server/tools/mdmctl`), list a public route in `PLAN.md` "Quiet answers to unrecognised traffic", then run `python3 scripts/doc-tables.py --write`.
+
+## Run and test
+
+```sh
+cd server
+export MDM_DATABASE_URL=postgres://mdm:mdm@127.0.0.1:5432/mdm
+MDM_ADMIN_TOKENS=<32+ chars> MDM_PUBLIC_URL=https://mdm.lan cargo run -p mdm-api   # 127.0.0.1:8080
+DATABASE_URL=$MDM_DATABASE_URL cargo test -p mdm-api
+```
+
+The end-to-end flows that exercise this API together with the device API are in [`mdm-device/tests`](../mdm-device/tests) (`policy_flow`, `apps_flow`, `rbac_flow`, …); `tests/cis_templates.rs` checks the CIS policy templates.
+
+## Configuration
+
+Main variables: `MDM_DATABASE_URL`, `MDM_API_LISTEN`, `MDM_ADMIN_TOKENS`, `MDM_PUBLIC_URL`, `MDM_BOOTSTRAP_URL`, `MDM_CA_SHA256`, `MDM_KEK`, `MDM_CONSOLE_DIR`, `MDM_CONSOLE_URL`, `MDM_CONTENT_DIR`, `MDM_CONTENT_MAX_MB`, `MDM_VAULT_APPROVAL`, `MDM_FEED_SEAL_KEY`, `MDM_AGENT_INDEX_URL`, `MDM_AGENT_INDEX_KEYS`, `MDM_AGENT_BUNDLE_DIR`, `MDM_APP_UPDATES_TICK_SECS`, `MDM_STAGING_DB_PASSWORD`, `MDM_TRUSTED_PROXIES`, `MDM_DIAGNOSTIC_KEYS`, `MDM_INTERNAL_KEY` (set by the supervisor). Every variable is described in [`AGENTS.md`](../../../AGENTS.md) §5 and [`server/README.md`](../../../server/README.md); numbers an admin may change are server settings (Settings page), not variables.
+
+Setting schemas (`schema/settings`) and policy templates (`schema/templates`) are embedded at build time by `build.rs`.
+
+## See also
+
+[`ARCHITECTURE.md`](../../../ARCHITECTURE.md) §5 and §6, [`docs/WEB-ADMIN.md`](../../../docs/WEB-ADMIN.md), [`docs/ADMIN-CLI.md`](../../../docs/ADMIN-CLI.md), [`server/README.md`](../../../server/README.md) (endpoints in prose).
+
+## Modules
+
+Generated from each file's own doc comment by `python3 scripts/doc-tables.py --write` (CI checks it with `--check`).
+
+<!-- modules:begin -->
+| File | What it holds |
+| --- | --- |
+| `accounts.rs` | Local console accounts with second factors (PLAN.md, "Console sign-in: local accounts and second factors"). |
+| `admin_access.rs` | Temporary admin rights in the admin API (PLAN.md, "Temporary admin rights"; docs/contracts/v1.md §18). |
+| `admx.rs` | Administrative Templates (docs/contracts/v1.md §16; PLAN.md, "Windows group policy without a domain"): import ADMX/ADML files, search the policies they define, and resolve `windows.admin_templates@1` settings into registry values when a … |
+| `agent_settings.rs` | Device-side settings and group levels (PLAN.md, Device-side settings and group levels). |
+| `agent_updates.rs` | Agent and server updates from the console (PLAN.md, "Agent and server updates from the console"; docs/contracts/v1.md §14). |
+| `app_arch.rs` | Processor architectures of app packages, written into the settings at publish (`mdm_core::arch`; PLAN.md, "App catalog": packages for another CPU). |
+| `app_control.rs` | App control in the admin API (PLAN.md, "Application allow and block lists (app control)"). |
+| `app_discovery.rs` | Apps found on devices, linked to Chocolatey, NuGet or winget packages so they become tracked apps (PLAN.md, "Installed apps linked to feed packages"). |
+| `app_templates.rs` | Application templates (PLAN.md, "Application templates (pre-approved app bundles)"): ready-made sets of free apps (`schema/app-templates`, embedded) that an admin applies to a device group. |
+| `app_updates.rs` | Upstream app updates on the server: feeds, tracked apps, approval and rollout (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"). |
+| `apps.rs` | Content uploads, the Android app catalog, agent releases and QR provisioning (PLAN.md "Offline content", "App lifecycle and internal app store", "Android kiosk mode and QR provisioning"). |
+| `backups.rs` | Nightly encrypted backups (docs/design/backup-upgrade-and-rollback.md, "First build"): at `backup.hour_utc`, and on request (`POST /api/v1/backups/run`), `pg_dump` the database, check the dump restores into a scratch database (weekly, or … |
+| `bans.rs` | Banned client addresses (PLAN.md, "Quiet answers to unrecognised traffic"): the list on the Settings page and unbanning. |
+| `baselines.rs` | Microsoft security baselines and compliance by framework (PLAN.md, "Compliance configuration", Microsoft security baselines). |
+| `boot.rs` | `/api/v1/boot`: network boot images, profiles, hardware, pairing approvals, enrolment codes, install sessions, and arming a reinstall of a device (PLAN.md, Network boot installs and recovery (PXE)). |
+| `branding.rs` | Branding images (PLAN.md, "Branding images"): the wallpapers, lock screens, screensaver and logos of `desktop.branding@1` and `android.branding@1`. |
+| `cleanup.rs` | Nightly cleanup (PLAN.md, "One place for apps and updates": retention). |
+| `compliance.rs` | Compliance profiles in the admin API (PLAN.md, Compliance configuration; docs/contracts/v1.md §20): XCCDF/OVAL import into a draft profile, the fleet summary and per-device results. |
+| `compliance_actions.rs` | Compliance actions (docs/design/compliance-configuration.md, "Actions when a device isn't compliant"): per device group, steps that run once a device has been non-compliant for a while (tell the user, quarantine it, lock it), quarantine by … |
+| `deployments.rs` | Trial, A/B and gradual deployment of approved app versions and Windows updates (PLAN.md, "Agent and server updates from the console"). |
+| `drivers.rs` | `/api/v1/drivers`: driver updates delivered from the MDM's cache (PLAN.md, "Driver updates from Windows Update"). |
+| `effective.rs` | Effective policy of a device or a device group (docs/design/policy-model.md, "Effective policy"): the group's signed manifest merged for one platform exactly as the agents merge it (`mdm_core::policy::merge`), with every kept setting … |
+| `end_users.rs` | `/api/v1/end-users`: device users, the people who use managed devices (PLAN.md, "Device users"). |
+| `evidence.rs` | Signed compliance evidence reports (docs/design/compliance-configuration.md, "Signed evidence reports"; contract §30). |
+| `handlers.rs` | Core admin handlers: device groups, enrollment tokens and one-liners, and the device list and detail (paging, filters, search, retired devices hidden on request). |
+| `lib.rs` | Admin REST API, `/api/v1` (PLAN.md, REST API and webhooks). |
+| `main.rs` | Binary entry point: reads the environment and starts the program. |
+| `oidc.rs` | OIDC sign-in for the console (PLAN.md, "Role-based access control for admins": roles bound to identity-provider groups). |
+| `os_updates.rs` | `/api/v1/os-updates`: the Windows update catalog (PLAN.md, "One place for apps and updates"; build plan phase 14). |
+| `otp.rs` | One-time passwords for console second factors: the shared code in `mdm_core::otp`. |
+| `pass_through.rs` | Pass-through downloads in the admin API (PLAN.md, "Pass-through downloads (proxy instead of storing)"): whether pass-through is in effect and why, how much lives upstream, the items whose upstream changed or failed, and Store (keep a copy … |
+| `pdf.rs` | A small PDF writer for text reports (docs/design/compliance-configuration.md, "Signed evidence reports"): A4 pages of left-aligned text lines in the standard Helvetica fonts, with page numbers. |
+| `pki.rs` | PKI administration (PLAN.md, "Built-in certificate authority"): register the offline root, create intermediates (key wrapped under the KEK, CSR signed offline by the root), list the CAs. |
+| `play.rs` | Google Play apps in the app catalog (PLAN.md, "App catalog import from Google Play and F-Droid"): by package name only. |
+| `policy.rs` | Policies, group assignments, commands, offline unlock codes and signing keys (PLAN.md "Policy model", "Key inventory and rotation"; contracts v1). |
+| `policy_drafts.rs` | Policy drafts (docs/design/policy-drafts-and-install-plans.md, "A. |
+| `rbac.rs` | Role-based access control for admins (PLAN.md, "Role-based access control for admins"). |
+| `releases.rs` | Offline release keys and signed agent releases (README phase 5, "signed self-update with rollback"; docs/contracts/v1.md §14). |
+| `scripts.rs` | Remote commands and scripts (docs/design/remote-commands-and-scripts.md): the script library with versions and two-admin approval, on-demand runs on a device or a group (signed `run_script` commands), free commands, run history and output. |
+| `security_tools.rs` | Security tools across the fleet (PLAN.md, Device inventory and change history: security tools): which anti-malware, EDR, SIEM, vulnerability and NAC agents run where, and whose signatures are stale. |
+| `services.rs` | Windows services across the fleet and the service catalogue (contract §26.4; PLAN.md, Windows service hardening). |
+| `setting_support.rs` | `GET /api/v1/setting-types/support`: which setting types devices can't carry out (PLAN.md "Windows 7, 8 and 8.1 agent"). |
+| `settings.rs` | `/api/v1/settings`: global server settings, including the console's own sign-in settings (PLAN.md, Configurable settings -> Global server settings page). |
+| `setup.rs` | Setup at the first start of a new installation (owner, 4 Dec 2026), run by `mdm-api` after its migrations, each step once per tenant (`mdm_db::setup`): |
+| `signin_factors.rs` | A device user's sign-in factors in the console (contract §35; docs/design/ identity-sso-and-sign-in-security.md, "Registering and removing factors", "Admin reset"): |
+| `signin_page.rs` | The sign-in broker's web page `/s/<code>` (docs/design/identity-sso-and-sign-in-security.md, "One web sign-in for every device flow (the sign-in broker)"; contract §34). |
+| `signin_tokens.rs` | Hardware OTP tokens for second factors at the OS sign-in (contract §35.8; docs/design/identity-sso-and-sign-in-security.md, "Add a hardware HOTP or TOTP token"). |
+| `sites.rs` | Sites and edges (docs/design/network-edge-and-staging-sites.md, phase 1): `/api/v1/sites` (a branch location and the device groups it serves) and `/api/v1/edges` (its content caches). |
+| `storage.rs` | Storage budget on the server (docs/design/storage-limits-and-logging-controls.md, "Storage budget" and "What goes first"), over the shared planner `mdm_core::storage`. |
+| `store_requests.rs` | App store requests for unapproved apps (PLAN.md, "App lifecycle and internal app store": full-screen store, unapproved apps; `mdm_db::store`). |
+| `token_import.rs` | Reading hardware OTP token seeds from a vendor file (contract §35.8; docs/design/identity-sso-and-sign-in-security.md, "Add a hardware HOTP or TOTP token"): PSKC (RFC 6030) with plain seeds, seeds encrypted with a pre-shared AES key, or … |
+| `tokens.rs` | `/api/v1/me`, API tokens and the audit view (PLAN.md, "Role-based access control for admins"). |
+| `update_approvals.rs` | `/api/v1/update-approvals`: which Windows updates and app versions go to which groups, required or optional, through WSUS or the agent (PLAN.md, "App and update management in the console"). |
+| `updates.rs` | Windows update deferral at publish (docs/contracts/v1.md §17): every approved update in a `windows.updates@1` install list gets `approved_at`, kept from the policy's previous version when the same update was approved there, so republishing … |
+| `user_sync.rs` | `/api/v1/user-sync`: settings sync as admins see it (docs/design/user-settings-sync.md, "Policy, server, API and RBAC"; contract docs/contracts/v1.md §36). |
+| `user_sync_apps.rs` | `/api/v1/user-sync/apps`: settings sync app definitions (docs/design/user-settings-sync.md, "Adding apps: definitions uploaded by admins"; contract docs/contracts/v1.md §36). |
+| `vault.rs` | Admin side of the credential vault (PLAN.md, "Credential vault: rotating device admin accounts"): list managed accounts and their versions (no secrets), view one version with a fresh second factor and a stated reason, and ask for a … |
+| `web_app_icons.rs` | Icon sets of web apps (docs/contracts/v1.md §28.3): from one square PNG (at least 512 px) or SVG (at most 1 MB) the server makes every PNG size, the maskable sizes with a 20 % safe zone and a Windows `.ico`. |
+| `web_apps.rs` | Web app catalogue and the server-filled fields of `desktop.web_app@1` / `android.web_app@1` (docs/contracts/v1.md §28; PLAN.md "Web apps as installable apps"). |
+| `webauthn.rs` | WebAuthn / FIDO2 security keys and passkeys for console sign-in (PLAN.md, "Console sign-in": phishing-resistant factor; older U2F keys work through WebAuthn). |
+<!-- modules:end -->
+
+## Routes
+
+Generated from the service's routers (and, for `mdm-api`, the permissions in `rbac.rs`) by `python3 scripts/doc-tables.py --write`.
+
+<!-- routes:begin -->
+| Path | Methods | Handler module | Permission |
+| --- | --- | --- | --- |
+| `/api/versions` | GET | `lib` | public |
+| `/api/v1/auth/oidc` | GET | `oidc` | public |
+| `/api/v1/auth/oidc/login` | GET | `oidc` | public |
+| `/api/v1/auth/oidc/callback` | GET | `oidc` | public |
+| `/api/v1/auth/logout` | POST | `oidc` | public |
+| `/api/v1/auth/login` | POST | `accounts` | public |
+| `/api/v1/auth/login/verify` | POST | `accounts` | public |
+| `/api/v1/auth/branding` | GET | `settings` | public |
+| `/api/v1/openapi.json` | GET | `lib` | public |
+| `/healthz` | GET | `lib` | public |
+| `/api/v1/enrollment/one-liners` | POST | `handlers` | `enrollment.create` |
+| `/api/v1/device-groups` | GET/POST | `handlers` | `group.view` (GET), `group.edit` (others) |
+| `/api/v1/device-groups/{id}` | DELETE | `handlers` | `group.edit` |
+| `/api/v1/sites` | GET/POST | `sites` | `site.view` (GET), `site.manage` (others) |
+| `/api/v1/sites/{id}` | PATCH/DELETE | `sites` | `site.view` (GET), `site.manage` (others) |
+| `/api/v1/sites/{id}/edges` | POST | `sites` | `site.view` (GET), `site.manage` (others) |
+| `/api/v1/edges/{id}` | DELETE | `sites` | `site.manage` |
+| `/api/v1/edges/{id}/join-token` | POST | `sites` | `site.manage` |
+| `/api/v1/enrollment-tokens` | GET/POST | `handlers` | `enrollment.view` (GET), `enrollment.create` (others) |
+| `/api/v1/enrollment-tokens/{id}` | DELETE | `handlers` | `enrollment.create` |
+| `/api/v1/devices` | GET | `handlers` | `device.view` |
+| `/api/v1/devices/{id}` | GET/PATCH | `handlers` | `device.command` (not GET); `device.view` |
+| `/api/v1/end-users` | GET/POST | `end_users` | `user.view` (GET), `user.manage` (others) |
+| `/api/v1/end-users/import` | POST | `end_users` | `user.manage` |
+| `/api/v1/end-users/{id}/password` | GET/POST/DELETE | `end_users` | `user.view` (GET), `user.manage` (others) |
+| `/api/v1/devices/{id}/user-signin` | GET | `end_users` | `device.view` |
+| `/api/v1/end-users/{id}/signin-factors` | GET | `signin_factors` | `user.view` |
+| `/api/v1/signin-tokens` | GET | `signin_tokens` | `user.view` |
+| `/api/v1/signin-tokens/import` | POST | `signin_tokens` | `end_user.tokens.import` |
+| `/api/v1/signin-tokens/{id}/assign` | POST | `signin_tokens` | `end_user.factors.manage` |
+| `/api/v1/signin-tokens/{id}/unassign` | POST | `signin_tokens` | `end_user.factors.manage` |
+| `/api/v1/signin-tokens/{id}/retire` | POST | `signin_tokens` | `end_user.factors.manage` |
+| `/api/v1/devices/{id}/signin-factors` | GET | `signin_factors` | `device.view` |
+| `/api/v1/devices/{id}/signin-factors/reset` | POST | `signin_factors` | `end_user.factors.manage` |
+| `/api/v1/end-users/{id}/signin-factors/reset` | POST | `signin_factors` | `end_user.factors.manage` |
+| `/api/v1/user-sync` | GET | `user_sync` | `user_sync.view` |
+| `/api/v1/user-sync/apps` | GET/POST | `user_sync_apps` | `user_sync.view` (GET), `user_sync.manage_apps` (others) |
+| `/api/v1/user-sync/apps/{id}` | GET/DELETE | `user_sync_apps` | `user_sync.view` (GET), `user_sync.manage_apps` (others) |
+| `/api/v1/end-users/{id}/user-sync` | GET/DELETE | `user_sync` | `user_sync.view` (GET), `user_sync.manage` (others) |
+| `/api/v1/end-users/{id}/user-sync/limit` | PUT | `user_sync` | `user_sync.manage` |
+| `/api/v1/end-users/{id}/user-sync/link-codes` | POST | `user_sync` | `user_sync.manage` |
+| `/api/v1/device-groups/{id}/user-sync/limit` | PUT | `user_sync` | `user_sync.manage` |
+| `/api/v1/devices/{id}/user-sync/links` | GET/POST/DELETE | `user_sync` | `user_sync.view` (GET), `user_sync.manage` (others) |
+| `/api/v1/end-users/{id}` | GET/PATCH/DELETE | `end_users` | `user.view` (GET), `user.manage` (others) |
+| `/api/v1/devices/{id}/inventory` | GET | `handlers` | `device.view` |
+| `/api/v1/devices/{id}/inventory/changes` | GET | `handlers` | `device.view` |
+| `/api/v1/devices/{id}/apps` | GET | `handlers` | `device.view` |
+| `/api/v1/devices/{id}/commands` | GET/POST | `policy` | `device.view` (GET), `device.command` (others) |
+| `/api/v1/devices/{id}/reports` | GET | `policy` | `device.view` |
+| `/api/v1/devices/{id}/effective-policy` | GET | `effective` | `device.view` |
+| `/api/v1/devices/{id}/install-plan` | GET | `effective` | `device.view` |
+| `/api/v1/devices/{id}/unlock-codes` | POST | `policy` | `device.offline_code` |
+| `/api/v1/devices/{id}/credentials` | GET | `vault` | `device.view` |
+| `/api/v1/recovery-keys` | GET | `vault` | `device.view` |
+| `/api/v1/devices/{id}/credentials/{account}/view` | POST | `vault` | `secret.view_admin_password` |
+| `/api/v1/devices/{id}/credentials/{account}/rotate` | POST | `vault` | `device.command` |
+| `/api/v1/devices/{id}/credentials/{account}/checkin` | POST | `vault` | `secret.view_admin_password` |
+| `/api/v1/devices/{id}/credentials/{account}/requests` | POST | `vault` | `secret.view_admin_password` |
+| `/api/v1/scripts` | GET/POST | `scripts` | `script.view` (GET), `script.edit` (others) |
+| `/api/v1/scripts/pending-approvals` | GET | `scripts` | `script.approve` |
+| `/api/v1/scripts/runs` | GET | `scripts` | `script.view` |
+| `/api/v1/scripts/runs/{run_id}` | GET | `scripts` | `script.view` |
+| `/api/v1/scripts/runs/{run_id}/cancel` | POST | `scripts` | `script.run` |
+| `/api/v1/scripts/{id}` | GET/PATCH/DELETE | `scripts` | `script.view` (GET), `script.edit` (others) |
+| `/api/v1/scripts/{id}/versions` | POST | `scripts` | `script.edit` |
+| `/api/v1/scripts/{id}/versions/{version}` | GET | `scripts` | `script.view` |
+| `/api/v1/scripts/{id}/versions/{version}/approve` | POST | `scripts` | `script.approve` |
+| `/api/v1/scripts/{id}/versions/{version}/reject` | POST | `scripts` | `script.approve` |
+| `/api/v1/scripts/{id}/run` | POST | `scripts` | `script.run` |
+| `/api/v1/devices/{id}/run-command` | POST | `scripts` | `script.run_adhoc` |
+| `/api/v1/device-groups/{id}/run-command` | POST | `scripts` | `script.run_adhoc` |
+| `/api/v1/admin-access` | GET | `admin_access` | `device.view` |
+| `/api/v1/admin-access/{rid}/approve` | POST | `admin_access` | `device.admin_access` |
+| `/api/v1/admin-access/{rid}/deny` | POST | `admin_access` | `device.admin_access` |
+| `/api/v1/admin-access/{rid}/revoke` | POST | `admin_access` | `device.admin_access` |
+| `/api/v1/devices/{id}/admin-access` | POST | `admin_access` | `device.admin_access` |
+| `/api/v1/app-lists` | GET/POST | `app_control` | `app_control.view` (GET); `app_control.manage` |
+| `/api/v1/app-lists/{id}` | GET/PATCH/DELETE | `app_control` | `app_control.view` (GET); `app_control.manage` |
+| `/api/v1/app-lists/{id}/entries` | POST | `app_control` | `app_control.manage` |
+| `/api/v1/app-lists/{id}/entries/{eid}` | PATCH/DELETE | `app_control` | `app_control.manage` |
+| `/api/v1/app-lists/{id}/entries/{eid}/link` | POST | `app_control` | `app_control.manage` |
+| `/api/v1/app-lists/{id}/entries/{eid}/feed` | POST | `app_control` | `app_control.manage` |
+| `/api/v1/app-lists/{id}/publish` | POST | `app_control` | `app_control.manage` |
+| `/api/v1/app-lists/{id}/versions/{version}` | GET | `app_control` | `app_control.view` (GET) |
+| `/api/v1/app-lists/{id}/rules` | POST | `app_control` | `app_control.manage` |
+| `/api/v1/app-lists/{id}/rules/{rid}` | DELETE | `app_control` | `app_control.manage` |
+| `/api/v1/app-lists/{id}/decisions` | POST | `app_control` | `app_control.manage` |
+| `/api/v1/app-lists/{id}/auto-approve` | POST | `app_control` | `app_control.manage` |
+| `/api/v1/app-control/catalog` | GET | `app_control` | `app_control.view` (GET) |
+| `/api/v1/app-control/suggest` | GET | `app_control` | `app_control.view` (GET) |
+| `/api/v1/app-control/replay` | GET | `app_control` | `app_control.view` (GET) |
+| `/api/v1/app-control/quiet` | GET | `app_control` | `app_control.view` (GET) |
+| `/api/v1/app-control/events` | GET | `app_control` | `app_control.view` (GET) |
+| `/api/v1/app-control/training` | GET | `app_control` | `app_control.view` (GET) |
+| `/api/v1/app-control/requests` | GET | `app_control` | `app_control.view` (GET) |
+| `/api/v1/store-requests` | GET | `store_requests` | `app.view` |
+| `/api/v1/store-requests/{id}/approve` | POST | `store_requests` | `app.feed.manage` |
+| `/api/v1/store-requests/{id}/deny` | POST | `store_requests` | `app.feed.manage` |
+| `/api/v1/app-control/requests/{rid}/approve` | POST | `app_control` | `app_control.exception` |
+| `/api/v1/app-control/requests/{rid}/deny` | POST | `app_control` | `app_control.exception` |
+| `/api/v1/devices/{id}/app-control` | GET | `app_control` | `app_control.view` (GET) |
+| `/api/v1/devices/{id}/app-control/training` | POST/DELETE | `app_control` | `app_control.train` |
+| `/api/v1/devices/{id}/app-control/suspend` | POST | `app_control` | `app_control.train` |
+| `/api/v1/credential-requests` | GET | `vault` | `secret.view_admin_password` |
+| `/api/v1/credential-requests/{rid}/approve` | POST | `vault` | `secret.view_admin_password` |
+| `/api/v1/credential-requests/{rid}/deny` | POST | `vault` | `secret.view_admin_password` |
+| `/api/v1/me/step-up` | POST | `accounts` | `session` |
+| `/api/v1/web-apps` | GET/POST | `web_apps` | `app.view` (GET), `app.upload` (others) |
+| `/api/v1/web-apps/{id}` | GET/PATCH/DELETE | `web_apps` | `app.view` (GET), `app.upload` (others) |
+| `/api/v1/web-apps/{id}/icon` | POST | `web_apps` | `app.view` (GET), `app.upload` (others) |
+| `/api/v1/web-apps/{id}/manifest` | GET | `web_apps` | `app.view` (GET), `app.upload` (others) |
+| `/api/v1/policies` | GET/POST | `policy` | `policy.view` (GET), `policy.edit` (others) |
+| `/api/v1/policies/{id}` | GET/PATCH/DELETE | `policy` | `policy.view` (GET), `policy.edit` (others) |
+| `/api/v1/policies/{id}/versions` | POST | `policy` | `policy.publish` |
+| `/api/v1/policies/{id}/draft` | GET/PUT/DELETE | `policy_drafts` | `policy.view` (GET), `policy.edit` (others) |
+| `/api/v1/policies/{id}/draft/publish` | POST | `policy_drafts` | `policy.publish` |
+| `/api/v1/policies/{id}/setting-history` | GET | `effective` | `policy.view` |
+| `/api/v1/policies/{id}/versions/{version}` | GET | `policy` | `policy.view` (GET), `policy.edit` (others) |
+| `/api/v1/device-groups/{id}/policies` | GET/PUT | `policy` | `group.view` (GET), `group.assign` (others) |
+| `/api/v1/device-groups/{id}/effective-policy` | GET | `effective` | `group.view` |
+| `/api/v1/keys` | GET/POST | `policy` | `key.view` (GET), `key.manage` (others) |
+| `/api/v1/keys/{kid}/activate` | POST | `policy` | `key.manage` |
+| `/api/v1/keys/{kid}/retire` | POST | `policy` | `key.manage` |
+| `/api/v1/keys/{kid}/revoke` | POST | `policy` | `key.manage` |
+| `/api/v1/key-manifests` | GET/POST | `policy` | `key.view` (GET), `key.manage` (others) |
+| `/api/v1/key-manifests/draft` | GET | `policy` | `key.view` (GET), `key.manage` (others) |
+| `/api/v1/key-manifests/trust-roots` | POST | `policy` | `key.manage` |
+| `/api/v1/key-manifests/offline-keys` | POST | `releases` | `key.manage` |
+| `/api/v1/agent-releases/signed` | GET/POST | `releases` | `app.view` (GET), `agent_release.upload` (others) |
+| `/api/v1/content` | GET/POST | `apps` | `app.view` (GET), `content.upload` (others) |
+| `/api/v1/content/images` | POST | `branding` | `policy.edit` |
+| `/api/v1/content/images/{sha256}` | GET | `branding` | `policy.view` |
+| `/api/v1/store-icons` | GET | `branding` | `policy.view` |
+| `/api/v1/store-icons/{set}/{kind}` | GET | `branding` | `policy.view` |
+| `/api/v1/store-icons/packs/{set}` | GET | `branding` | `policy.view` |
+| `/api/v1/content/pass-through` | GET | `pass_through` | `app.view` |
+| `/api/v1/content/{sha256}/store` | POST | `pass_through` | `content.upload` |
+| `/api/v1/apps` | GET | `apps` | `app.view` |
+| `/api/v1/app-feeds` | GET/POST | `app_updates` | `app.view` (GET), `app.feed.manage` (others) |
+| `/api/v1/app-feeds/{id}` | PATCH | `app_updates` | `app.view` (GET), `app.feed.manage` (others) |
+| `/api/v1/app-feeds/{id}/packages` | GET | `app_discovery` | `app.view` |
+| `/api/v1/app-feeds/{id}/refresh` | POST | `app_discovery` | `app.feed.manage` |
+| `/api/v1/app-feeds/presets` | GET | `app_discovery` | `app.view` |
+| `/api/v1/app-updates/suggest` | GET | `app_discovery` | `app.view` |
+| `/api/v1/app-updates/sources` | GET/POST | `app_updates` | `app.view` (GET), `app.feed.manage` (others) |
+| `/api/v1/app-updates/sources/{id}` | GET/PATCH | `app_updates` | `app.view` (GET), `app.feed.manage` (others) |
+| `/api/v1/app-updates/sources/{id}/versions/{version}/approve` | POST | `app_updates` | `app.update.approve` |
+| `/api/v1/app-updates/sources/{id}/versions/{version}/reject` | POST | `app_updates` | `app.update.approve` |
+| `/api/v1/app-updates/sources/{id}/rules/{group_id}` | PUT/DELETE | `app_updates` | `policy.publish` |
+| `/api/v1/app-updates/sources/{id}/rollout` | POST | `app_updates` | `policy.publish` |
+| `/api/v1/app-updates/sources/{id}/versions/{version}/urgent` | POST | `app_updates` | `policy.publish` |
+| `/api/v1/app-updates/sources/{id}/versions/{version}/scans` | GET | `app_updates` | `app.view` |
+| `/api/v1/app-updates/run` | POST | `app_updates` | `app.update.approve` |
+| `/api/v1/app-updates/sources/{id}/pause` | POST | `app_updates` | `app.update.approve` |
+| `/api/v1/app-updates/sources/{id}/resume` | POST | `app_updates` | `app.update.approve` |
+| `/api/v1/app-updates/sources/{id}/versions/{version}/rollback` | POST | `app_updates` | `app.update.approve` |
+| `/api/v1/app-updates/versions` | GET | `app_updates` | `app.view` |
+| `/api/v1/app-updates/versions/rescan` | POST | `app_updates` | `app.update.approve` |
+| `/api/v1/update-approvals` | GET/POST | `update_approvals` | `app.view` (GET), `app.update.approve` (others) |
+| `/api/v1/update-approvals/{id}` | DELETE | `update_approvals` | `app.update.approve` |
+| `/api/v1/backups` | GET | `backups` | `setting.view` |
+| `/api/v1/backups/run` | POST | `backups` | `setting.edit_security` |
+| `/api/v1/cleanup` | GET | `cleanup` | `setting.view` |
+| `/api/v1/cleanup/preview` | GET | `cleanup` | `setting.view` |
+| `/api/v1/cleanup/run` | POST | `cleanup` | `setting.edit` |
+| `/api/v1/storage` | GET | `storage` | `setting.view` |
+| `/api/v1/storage/check` | POST | `storage` | `setting.edit` |
+| `/api/v1/drivers` | GET | `drivers` | `app.view` |
+| `/api/v1/drivers/lookups` | GET | `drivers` | `app.view` |
+| `/api/v1/drivers/manual` | POST | `drivers` | `app.update.approve` |
+| `/api/v1/drivers/{update_id}` | GET | `drivers` | `app.view` |
+| `/api/v1/drivers/{update_id}/approve` | POST | `drivers` | `app.update.approve` |
+| `/api/v1/os-updates` | GET | `os_updates` | `app.view` |
+| `/api/v1/os-updates/import` | POST | `os_updates` | `app.update.approve` |
+| `/api/v1/os-updates/catalogs` | GET | `os_updates` | `app.view` |
+| `/api/v1/os-updates/products` | GET | `os_updates` | `app.view` |
+| `/api/v1/os-updates/files` | POST | `os_updates` | `app.update.approve` |
+| `/api/v1/os-updates/{update_id}` | GET | `os_updates` | `app.view` |
+| `/api/v1/approval-rules` | GET/POST | `update_approvals` | `app.view` (GET), `app.feed.manage` (others) |
+| `/api/v1/approval-rules/{id}` | PUT/DELETE | `update_approvals` | `app.view` (GET), `app.feed.manage` (others) |
+| `/api/v1/app-updates/versions/decide` | POST | `app_updates` | `app.update.approve` |
+| `/api/v1/apps/android` | POST | `apps` | `app.upload` |
+| `/api/v1/apps/desktop` | POST | `apps` | `app.upload` |
+| `/api/v1/apps/play` | GET/POST | `play` | `app.view` (GET), `app.upload` (others) |
+| `/api/v1/apps/{id}` | GET | `apps` | `app.view` |
+| `/api/v1/apps/{id}/icon` | GET | `apps` | `app.view` |
+| `/api/v1/installed-apps` | GET | `apps` | `device.view` |
+| `/api/v1/installed-apps/devices` | GET | `apps` | `device.view` |
+| `/api/v1/compliance/import` | POST | `compliance` | `policy.edit` |
+| `/api/v1/compliance/summary` | GET | `compliance` | `device.view` |
+| `/api/v1/compliance/results` | GET | `compliance` | `device.view` |
+| `/api/v1/compliance/failing-rules` | GET | `compliance` | `device.view` |
+| `/api/v1/compliance/baselines/import` | POST | `baselines` | `policy.edit` |
+| `/api/v1/compliance/frameworks` | GET | `baselines` | `device.view` |
+| `/api/v1/compliance/evidence` | POST | `evidence` | `device.view` |
+| `/api/v1/compliance/actions` | GET | `compliance_actions` | `device.view` |
+| `/api/v1/compliance/actions/run` | POST | `compliance_actions` | `device.command` |
+| `/api/v1/device-groups/{id}/compliance-actions` | GET/PUT/DELETE | `compliance_actions` | `group.view` (GET), `group.edit` (others) |
+| `/api/v1/devices/{id}/quarantine` | POST/DELETE | `compliance_actions` | `device.command` |
+| `/api/v1/nac/lookup` | GET | `compliance_actions` | `device.view` |
+| `/api/v1/nac/quarantined` | GET | `compliance_actions` | `device.view` |
+| `/api/v1/compliance/frameworks/{framework}` | GET | `baselines` | `device.view` |
+| `/api/v1/installed-apps/links` | GET/POST/DELETE | `app_discovery` | `app.view` (GET), `app.feed.manage` (others) |
+| `/api/v1/app-updates/blocklist` | GET/POST | `app_discovery` | `app.view` (GET), `app.feed.manage` (others) |
+| `/api/v1/app-updates/blocklist/{id}` | DELETE | `app_discovery` | `app.feed.manage` |
+| `/api/v1/app-updates/sources/import` | POST | `app_discovery` | `app.feed.manage` |
+| `/api/v1/app-templates` | GET | `app_templates` | `app.view` |
+| `/api/v1/app-templates/{id}` | GET | `app_templates` | `app.view` |
+| `/api/v1/app-templates/{id}/apply` | POST | `app_templates` | `app.feed.manage` |
+| `/api/v1/device-groups/{id}/app-templates` | GET | `app_templates` | `group.view` |
+| `/api/v1/app-updates/sources/{id}/add-to-policy` | POST | `app_discovery` | `policy.publish` |
+| `/api/v1/installed-apps/lookups` | POST | `app_discovery` | `app.view` (GET), `app.feed.manage` (others) |
+| `/api/v1/installed-apps/lookups/{id}` | GET | `app_discovery` | `app.view` |
+| `/api/v1/services` | GET | `services` | `device.view` |
+| `/api/v1/services/{name}/devices` | GET | `services` | `device.view` |
+| `/api/v1/service-catalog` | GET | `services` | `policy.view` |
+| `/api/v1/security-tools` | GET | `security_tools` | `device.view` |
+| `/api/v1/security-tools/devices` | GET | `security_tools` | `device.view` |
+| `/api/v1/security-tools/gaps` | GET | `security_tools` | `device.view` |
+| `/api/v1/deployments` | GET | `deployments` | `app.view` |
+| `/api/v1/deployments/{kind}/{item}/promote` | POST | `deployments` | `app.update.approve` |
+| `/api/v1/deployments/{kind}/{item}/rollout-now` | POST | `deployments` | `app.update.approve` |
+| `/api/v1/agent-updates` | GET | `agent_updates` | `app.view` |
+| `/api/v1/agent-updates/groups/{id}` | PUT | `agent_updates` | `agent_update.manage` |
+| `/api/v1/agent-updates/now` | POST | `agent_updates` | `agent_update.manage` |
+| `/api/v1/agent-updates/releases/{version}/halt` | POST | `agent_updates` | `agent_update.manage` |
+| `/api/v1/agent-updates/releases/{version}/resume` | POST | `agent_updates` | `agent_update.manage` |
+| `/api/v1/agent-updates/releases/{version}/promote` | POST | `agent_updates` | `agent_update.manage` |
+| `/api/v1/agent-updates/releases/{version}/rollout-now` | POST | `agent_updates` | `agent_update.manage` |
+| `/api/v1/agent-source/refresh` | POST | `agent_updates` | `agent_update.manage` |
+| `/api/v1/agent-source/bundle` | POST | `agent_updates` | `agent_update.manage` |
+| `/api/v1/agent-source/packages/{sha256}/fetch` | POST | `agent_updates` | `agent_update.manage` |
+| `/api/v1/server-update` | GET/POST | `agent_updates` | `setting.view` (GET), `server.update` (others) |
+| `/api/v1/server-update/{id}/cancel` | POST | `agent_updates` | `server.update` |
+| `/api/v1/server-update/plan` | GET | `agent_updates` | `server.update` |
+| `/api/v1/server-update/{id}/report` | POST | `agent_updates` | `server.update` |
+| `/api/v1/agent-releases` | GET | `apps` | `app.view` (GET), `agent_release.upload` (others) |
+| `/api/v1/agent-releases/android` | POST | `apps` | `agent_release.upload` |
+| `/api/v1/agent-releases/desktop` | POST | `apps` | `agent_release.upload` |
+| `/api/v1/enrollment/android-qr` | POST | `apps` | `enrollment.create` |
+| `/api/v1/enrollment/android-byod` | POST | `apps` | `enrollment.create` |
+| `/api/v1/setting-types` | GET | `policy` | `setting.view` |
+| `/api/v1/setting-types/support` | GET | `setting_support` | `device.view` |
+| `/api/v1/policy-templates` | GET | `policy` | `setting.view` |
+| `/api/v1/policy-templates/{id}` | GET | `policy` | `setting.view` |
+| `/api/v1/boot/images` | GET/POST | `boot` | `boot.view` (GET), `boot.manage` (others) |
+| `/api/v1/boot/images/{id}` | DELETE/PATCH | `boot` | `boot.view` (GET), `boot.manage` (others) |
+| `/api/v1/boot/profiles` | GET/POST | `boot` | `boot.view` (GET), `boot.manage` (others) |
+| `/api/v1/boot/profiles/{id}` | PUT/DELETE | `boot` | `boot.view` (GET), `boot.manage` (others) |
+| `/api/v1/boot/hosts` | GET/POST | `boot` | `boot.view` (GET), `boot.manage` (others) |
+| `/api/v1/boot/hosts/{id}` | PUT/DELETE | `boot` | `boot.view` (GET), `boot.manage` (others) |
+| `/api/v1/boot/pairings` | GET | `boot` | `boot.view` |
+| `/api/v1/boot/pairings/{id}/approve` | POST | `boot` | `boot.approve` |
+| `/api/v1/boot/pairings/{id}/reject` | POST | `boot` | `boot.approve` |
+| `/api/v1/boot/codes` | GET/POST | `boot` | `boot.view` (GET), `boot.manage` (others) |
+| `/api/v1/boot/codes/{id}` | DELETE | `boot` | `boot.view` (GET), `boot.manage` (others) |
+| `/api/v1/boot/sessions` | GET | `boot` | `boot.view` |
+| `/api/v1/boot/sessions/{id}` | GET | `boot` | `boot.view` |
+| `/api/v1/boot/sessions/{id}/cancel` | POST | `boot` | `boot.approve` |
+| `/api/v1/devices/{id}/reinstall` | POST/DELETE | `boot` | `boot.approve` |
+| `/api/v1/admx` | GET | `admx` | `policy.view` (GET), `policy.edit` (others) |
+| `/api/v1/admx/{file}` | PUT/DELETE | `admx` | `policy.view` (GET), `policy.edit` (others) |
+| `/api/v1/admx/policies` | GET | `admx` | `policy.view` |
+| `/api/v1/admx/policies/{id}` | GET | `admx` | `policy.view` |
+| `/api/v1/admx/categories` | GET | `admx` | `policy.view` |
+| `/api/v1/admx/resolve` | POST | `admx` | `policy.view` |
+| `/api/v1/settings` | GET/PATCH | `settings` | `setting.view` (GET), `setting.edit` (others) |
+| `/api/v1/settings/history` | GET | `settings` | `setting.view` |
+| `/api/v1/settings/export` | GET | `settings` | `setting.edit` |
+| `/api/v1/settings/import` | POST | `settings` | `setting.edit` |
+| `/api/v1/settings/requests` | GET | `settings` | `setting.view` |
+| `/api/v1/settings/groups/{id}` | GET/PATCH | `agent_settings` | `setting.view` (GET), `setting.edit` (others) |
+| `/api/v1/settings/devices/{id}` | GET | `agent_settings` | `setting.view` |
+| `/api/v1/settings/requests/{id}/approve` | POST | `settings` | `setting.edit_security` |
+| `/api/v1/settings/requests/{id}/deny` | POST | `settings` | `setting.edit_security` |
+| `/api/v1/me` | GET | `tokens` | `session` |
+| `/api/v1/me/preferences` | PUT | `tokens` | `session` |
+| `/api/v1/audit` | GET | `tokens` | `audit.view` |
+| `/api/v1/api-tokens` | GET/POST | `tokens` | `token.manage` |
+| `/api/v1/api-tokens/{id}` | DELETE | `tokens` | `token.manage` |
+| `/api/v1/oidc` | GET/PUT | `oidc` | `token.manage` |
+| `/api/v1/users` | GET/POST | `accounts` | `token.manage` |
+| `/api/v1/users/import` | POST | `accounts` | `token.manage` |
+| `/api/v1/users/{id}` | PATCH/DELETE | `accounts` | `token.manage` |
+| `/api/v1/users/{id}/reset` | POST | `accounts` | `token.manage` |
+| `/api/v1/me/factors` | GET/POST | `accounts` | `session` |
+| `/api/v1/me/factors/{id}` | DELETE | `accounts` | `session` |
+| `/api/v1/me/factors/{id}/confirm` | POST | `accounts` | `session` |
+| `/api/v1/pki` | GET | `pki` | `key.view` |
+| `/api/v1/pki/roots` | POST | `pki` | `key.manage` |
+| `/api/v1/pki/intermediates` | POST | `pki` | `key.manage` |
+| `/api/v1/pki/intermediates/{id}/certificate` | POST | `pki` | `key.manage` |
+| `/api/v1/blocked-addresses` | GET | `bans` | `setting.view` |
+| `/api/v1/blocked-addresses/{address}` | DELETE | `bans` | `setting.edit` |
+| `/s/{code}` | GET | `signin_page` | public |
+| `/s/{code}/login` | GET | `signin_page` | public |
+| `/s/{code}/decision` | POST | `signin_page` | public |
+<!-- routes:end -->

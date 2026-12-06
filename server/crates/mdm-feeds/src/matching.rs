@@ -1,0 +1,343 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! Ranking feed packages against an app found on devices (PLAN.md, "Installed apps linked to
+//! feed packages"). Installed names carry versions, architectures and editions ("7-Zip 24.08
+//! (x64)", "Mozilla Firefox (x64 en-US)"); package names don't, so both are reduced to words first.
+
+use crate::FeedPackage;
+use std::collections::BTreeSet;
+
+/// Words that say nothing about which app it is.
+const NOISE: &[&str] = &[
+    "x64",
+    "x86",
+    "64",
+    "32",
+    "bit",
+    "64-bit",
+    "32-bit",
+    "amd64",
+    "arm64",
+    "win64",
+    "win32",
+    "en",
+    "us",
+    "en-us",
+    "setup",
+    "installer",
+    "install",
+    "version",
+    "the",
+    "for",
+    "and",
+    "edition",
+    "inc",
+    "ltd",
+    "llc",
+    "gmbh",
+    "corporation",
+    "corp",
+    "co",
+    "foundation",
+    "project",
+    "team",
+];
+
+/// Lower-case words of a name without versions, architectures and filler.
+pub fn words(s: &str) -> BTreeSet<String> {
+    s.to_lowercase()
+        .split(|c: char| !(c.is_alphanumeric() || c == '+' || c == '#'))
+        .filter(|w| !w.is_empty())
+        .filter(|w| !NOISE.contains(w))
+        // Version and build numbers ("24", "08"); "7zip" stays.
+        .filter(|w| !w.chars().all(|c| c.is_ascii_digit()))
+        .map(str::to_string)
+        .collect()
+}
+
+fn jaccard(a: &BTreeSet<String>, b: &BTreeSet<String>) -> f64 {
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    a.intersection(b).count() as f64 / a.union(b).count() as f64
+}
+
+/// `VisualStudioCode` → `Visual Studio Code` (winget ids).
+fn split_camel(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    let mut prev_lower = false;
+    for c in s.chars() {
+        if c.is_uppercase() && prev_lower {
+            out.push(' ');
+        }
+        prev_lower = c.is_lowercase() || c.is_ascii_digit();
+        out.push(c);
+    }
+    out
+}
+
+/// 0–100: how likely `pkg` is the app installed as `name` by `publisher`.
+pub fn score(name: &str, publisher: Option<&str>, pkg: &FeedPackage) -> u32 {
+    let pub_words = publisher.map(words).unwrap_or_default();
+    let want = words(name);
+    // Installed names often start with the publisher ("Microsoft Visual Studio Code").
+    let want_bare: BTreeSet<String> = want.difference(&pub_words).cloned().collect();
+    let mut by_name = words(&pkg.name);
+    by_name.remove("portable");
+    // A package id such as `7zip.install` or `Microsoft.VisualStudioCode` is also evidence.
+    let mut by_id = words(&split_camel(&pkg.id).replace(['.', '-', '_'], " "));
+    by_id.remove("portable");
+    let mut sim: f64 = 0.0;
+    let mut subset = false;
+    for w in [&want, &want_bare] {
+        if w.is_empty() {
+            continue;
+        }
+        for have in [&by_name, &by_id] {
+            sim = sim.max(jaccard(w, have));
+            // Every installed word found in the package: a strong sign (e.g. "notepad++").
+            subset |= w.is_subset(have);
+        }
+    }
+    let mut s = sim * 70.0;
+    if subset {
+        s += 15.0;
+    }
+    if let Some(q) = pkg.publisher.as_deref() {
+        let q = words(q);
+        if !pub_words.is_empty() && !pub_words.is_disjoint(&q) {
+            s += 15.0;
+        }
+    }
+    // Portable and "virtual" packages rarely match what an installer put in Programs and Features.
+    let id = pkg.id.to_ascii_lowercase();
+    if id.ends_with(".portable") || id.ends_with(".commandline") {
+        s -= 10.0;
+    }
+    // Chocolatey keeps retired packages with "[Deprecated]" in the title.
+    if pkg.name.to_ascii_lowercase().contains("deprecated") {
+        s -= 30.0;
+    }
+    s.clamp(0.0, 100.0).round() as u32
+}
+
+/// Rank packages, best first, dropping those that share nothing with the name.
+pub fn rank(
+    name: &str,
+    publisher: Option<&str>,
+    pkgs: Vec<FeedPackage>,
+) -> Vec<(FeedPackage, u32)> {
+    let mut v: Vec<(FeedPackage, u32)> = pkgs
+        .into_iter()
+        .map(|p| {
+            let s = score(name, publisher, &p);
+            (p, s)
+        })
+        .filter(|(_, s)| *s > 0)
+        .collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.id.cmp(&b.0.id)));
+    v
+}
+
+/// What to search a feed for: the installed name without versions and architectures.
+pub fn query_for(name: &str) -> String {
+    let w: Vec<String> = name
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| c == '(' || c == ')' || c == '[' || c == ']'))
+        .filter(|w| !w.is_empty())
+        // Version numbers such as 24.08 or 1.2.3-beta.
+        .filter(|w| !(w.chars().next().is_some_and(|c| c.is_ascii_digit()) && w.contains('.')))
+        .filter(|w| !w.chars().all(|c| c.is_ascii_digit()))
+        .filter(|w| !NOISE.contains(&w.to_lowercase().as_str()))
+        .map(str::to_string)
+        .take(4)
+        .collect();
+    if w.is_empty() {
+        name.chars().take(100).collect()
+    } else {
+        w.join(" ")
+    }
+}
+
+/// The winget community repository can only be looked up by exact id (`Publisher.App`), so
+/// guess a few from the installed name and publisher: `Mozilla.Firefox`, `Notepad++.Notepad++`,
+/// `Microsoft.VisualStudioCode`, `7zip.7zip`. At most six, best guesses first.
+pub fn winget_candidates(name: &str, publisher: Option<&str>) -> Vec<String> {
+    let title = |w: &str| {
+        let mut c = w.chars();
+        c.next()
+            .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+            .unwrap_or_default()
+    };
+    let keep = |c: char| c.is_alphanumeric() || c == '+' || c == '-';
+    let clean: Vec<String> = query_for(name)
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !keep(c)).to_string())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if clean.is_empty() {
+        return vec![];
+    }
+    let joined: String = clean.iter().map(|w| title(&w.replace('-', ""))).collect();
+    let lower: String = clean
+        .iter()
+        .map(|w| w.replace('-', ""))
+        .collect::<String>()
+        .to_lowercase();
+    let rest: String = clean
+        .iter()
+        .skip(1)
+        .map(|w| title(&w.replace('-', "")))
+        .collect();
+    let mut pubs: Vec<String> = Vec::new();
+    if let Some(first) = publisher.and_then(|p| p.split_whitespace().next()) {
+        pubs.push(title(first.trim_matches(|c: char| !keep(c))));
+    }
+    // The name's first word is often the publisher too ("Mozilla Firefox").
+    pubs.push(title(&clean[0].replace('-', "")));
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |s: String| {
+        let ok = !s.starts_with('.') && !s.ends_with('.');
+        if ok && !out.contains(&s) {
+            out.push(s);
+        }
+    };
+    for p in &pubs {
+        if !rest.is_empty() {
+            add(format!("{p}.{rest}"));
+        }
+        add(format!("{p}.{joined}"));
+    }
+    add(format!("{joined}.{joined}"));
+    add(format!("{lower}.{lower}"));
+    out.truncate(6);
+    out
+}
+
+/// The media type of an icon file, judged by its first bytes; only raster formats a browser
+/// shows safely (never SVG, which can carry script).
+pub fn icon_type(b: &[u8]) -> Option<&'static str> {
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if b.len() > 12 && b.starts_with(b"RIFF") && &b[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if b.starts_with(&[0, 0, 1, 0]) {
+        Some("image/x-icon")
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pkg(id: &str, name: &str, publisher: Option<&str>) -> FeedPackage {
+        FeedPackage {
+            id: id.into(),
+            name: name.into(),
+            latest_version: None,
+            publisher: publisher.map(str::to_string),
+            description: None,
+        }
+    }
+
+    #[test]
+    fn installed_names_match_their_packages() {
+        assert_eq!(query_for("7-Zip 24.08 (x64)"), "7-Zip");
+        assert_eq!(query_for("Mozilla Firefox (x64 en-US)"), "Mozilla Firefox");
+        assert_eq!(query_for("Notepad++ (64-bit x64)"), "Notepad++");
+        let r = rank(
+            "7-Zip 24.08 (x64)",
+            Some("Igor Pavlov"),
+            vec![
+                pkg("7zip.portable", "7-Zip (Portable)", Some("Igor Pavlov")),
+                pkg("7zip.install", "7-Zip (Install)", Some("Igor Pavlov")),
+                pkg("peazip", "PeaZip", None),
+            ],
+        );
+        assert_eq!(r[0].0.id, "7zip.install");
+        assert!(r[0].1 > r[1].1);
+        assert!(r.iter().all(|(p, _)| p.id != "peazip"));
+        let r = rank(
+            "Notepad++ (64-bit x64)",
+            Some("Notepad++ Team"),
+            vec![
+                pkg("Notepad++.Notepad++", "Notepad++", Some("Notepad++ Team")),
+                pkg("notepadplusplus.install", "Notepad++ (Install)", None),
+            ],
+        );
+        assert!(r[0].1 >= 85, "{r:?}");
+        assert!(rank(
+            "Visual Studio Code",
+            None,
+            vec![pkg("vlc", "VLC media player", None)]
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn winget_ids_and_publisher_prefixes() {
+        let r = rank(
+            "Microsoft Visual Studio Code",
+            Some("Microsoft Corporation"),
+            vec![
+                pkg(
+                    "vscode-mssql",
+                    "Visual Studio Code Microsoft SQL Server Extension",
+                    Some("Microsoft"),
+                ),
+                pkg(
+                    "Microsoft.VisualStudioCode",
+                    "Microsoft.VisualStudioCode",
+                    Some("Microsoft"),
+                ),
+                pkg("vscode", "Visual Studio Code", Some("Microsoft")),
+                pkg(
+                    "VisualStudioCode",
+                    "[Deprecated] Visual Studio Code",
+                    Some("Microsoft"),
+                ),
+            ],
+        );
+        assert_ne!(r[0].0.id, "vscode-mssql", "{r:?}");
+        assert!(
+            r.iter().find(|x| x.0.id == "vscode-mssql").unwrap().1 < r[1].1,
+            "{r:?}"
+        );
+        assert!(r[0].1 >= 90, "{r:?}");
+        assert!(r.iter().find(|x| x.0.id == "VisualStudioCode").unwrap().1 < r[0].1);
+    }
+
+    #[test]
+    fn icons_by_their_bytes() {
+        assert_eq!(icon_type(b"\x89PNG\r\n\x1a\n...."), Some("image/png"));
+        assert_eq!(icon_type(&[0, 0, 1, 0, 1, 0]), Some("image/x-icon"));
+        assert_eq!(icon_type(b"<svg xmlns=..."), None);
+        assert_eq!(icon_type(b"<html>"), None);
+    }
+
+    #[test]
+    fn winget_ids_guessed_from_names() {
+        let c = winget_candidates("Mozilla Firefox (x64 en-US)", Some("Mozilla"));
+        assert!(c.contains(&"Mozilla.Firefox".to_string()), "{c:?}");
+        let c = winget_candidates(
+            "Microsoft Visual Studio Code",
+            Some("Microsoft Corporation"),
+        );
+        assert!(
+            c.contains(&"Microsoft.VisualStudioCode".to_string()),
+            "{c:?}"
+        );
+        let c = winget_candidates("Notepad++ (64-bit x64)", Some("Notepad++ Team"));
+        assert!(c.contains(&"Notepad++.Notepad++".to_string()), "{c:?}");
+        let c = winget_candidates("7-Zip 24.08 (x64 edition)", Some("Igor Pavlov"));
+        assert!(c.contains(&"7zip.7zip".to_string()), "{c:?}");
+        assert!(c.len() <= 6);
+    }
+}

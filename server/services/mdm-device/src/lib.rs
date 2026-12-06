@@ -1,0 +1,908 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! Device API, `/device/v1` (PLAN.md, REST API: "Devices use a separate path").
+//!
+//! Scaffold scope: enrollment with a one-time token, check-in, and inventory
+//! reports. Devices authenticate with an interim bearer credential issued at
+//! enrollment. That is replaced by mTLS with a certificate from `mdm-pki`
+//! (checked by `mdm-gateway`) before any real deployment. Credentials can be
+//! rotated at any time with `POST /device/v1/credential/rotate`.
+//!
+//! Versioning: each major version is its own router nested under
+//! `/device/v<N>`. `GET /device/discovery` (unversioned) lists the supported
+//! versions so agents pick the highest shared one and fall back on
+//! 404/410/426 (see `mdm_core::versions`). Enrollment, recovery and unenroll
+//! stay served on every device API version ever released.
+
+mod admin_access;
+mod app_control;
+pub mod boot;
+mod byod;
+pub mod certs;
+mod compliance;
+mod content;
+mod edge;
+mod factors;
+mod install_plans;
+pub mod pass_through;
+pub mod recover;
+mod scripts;
+mod signin;
+mod store;
+mod sync;
+mod time;
+pub mod tls;
+pub mod user_signin;
+pub mod user_sync;
+mod vault;
+pub mod wsus;
+
+use axum::{
+    extract::{FromRequestParts, State},
+    http::{request::Parts, HeaderMap, StatusCode},
+    middleware,
+    routing::{get, post},
+    Json, Router,
+};
+use chrono::{Duration, Utc};
+use mdm_core::{
+    api::{
+        CheckinResponse, EnrollRequest, EnrollResponse, InventoryReport, InventoryReportResponse,
+        RotateCredentialResponse,
+    },
+    secrets,
+    versions::{
+        negotiate, parse_agent_version, versions_response, DiscoveryDocument, AGENT_VERSION_HEADER,
+        DEVICE_API_VERSIONS, DISCOVERY_FORMAT, ENVELOPE_FORMATS, MQTT_TOPIC_VERSIONS,
+    },
+    DeviceStatus,
+};
+use mdm_db::{audit, devices, inventory, keys, tokens};
+use mdm_http::{bearer, check_len, version_header, ApiError, ApiResult};
+use serde_json::{json, Value};
+use sqlx::{PgConnection, PgPool};
+use std::collections::BTreeMap;
+use uuid::Uuid;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: PgPool,
+    /// Key-encryption key for sealing offline secrets at enrollment. `None`
+    /// when `MDM_KEK` is unset: devices then enroll without offline unlock.
+    pub kek: Option<mdm_signer::Kek>,
+    /// Content store devices download from (`MDM_CONTENT_DIR`).
+    pub content: Option<mdm_content::ContentStore>,
+    /// Credential vault history kept per account, as an explicit override (tests): days and the
+    /// newest versions always kept. `None`: the `vault.retention_days` and `vault.keep_min`
+    /// settings (locked by `MDM_VAULT_RETENTION_DAYS` / `MDM_VAULT_KEEP_MIN` when set).
+    pub vault_retention: Option<(i32, i64)>,
+    /// Network boot (`/boot/v1`); `None` when `MDM_NETBOOT_URL` is unset.
+    pub boot: Option<boot::BootConfig>,
+    /// Global server settings, cached per process (`mdm_db::settings`).
+    pub settings: mdm_db::settings::Cache,
+    /// Built-in WSUS endpoint: loaded catalogs.
+    pub wsus: std::sync::Arc<wsus::WsusState>,
+    /// Base URL for WSUS file locations (`MDM_WSUS_URL`); default: the address the client used.
+    pub wsus_url: Option<String>,
+    /// Quiet answers, rate limits and bans (`mdm_http::guard`).
+    pub shield: std::sync::Arc<mdm_http::guard::Shield>,
+    /// Pass-through downloads through staging (`MDM_STAGING_FETCH_URL`); `None`: upstream blobs
+    /// are not served.
+    pub pass_through: Option<std::sync::Arc<pass_through::PassThrough>>,
+    /// Address of the console as browsers reach it (`MDM_CONSOLE_URL`, else `MDM_PUBLIC_URL`):
+    /// sign-in requests point people at `<it>/s/<code>`. `None`: no sign-in requests.
+    pub signin_url: Option<String>,
+}
+
+impl AppState {
+    pub fn new(pool: PgPool) -> Self {
+        let shield = mdm_http::guard::Shield::new(pool.clone(), mdm_core::DEFAULT_TENANT_ID);
+        AppState {
+            shield: std::sync::Arc::new(shield),
+            pool,
+            kek: None,
+            content: None,
+            vault_retention: None,
+            boot: None,
+            settings: Default::default(),
+            wsus: Default::default(),
+            wsus_url: None,
+            pass_through: None,
+            signin_url: None,
+        }
+    }
+    pub fn with_pass_through(mut self, p: pass_through::PassThrough) -> Self {
+        self.pass_through = Some(std::sync::Arc::new(p));
+        self
+    }
+    /// Credential vault history retention: days and minimum versions kept per account.
+    pub fn with_vault_retention(mut self, days: i32, keep_min: i64) -> Self {
+        self.vault_retention = Some((days.max(1), keep_min.max(1)));
+        self
+    }
+    pub fn with_content(mut self, store: mdm_content::ContentStore) -> Self {
+        self.content = Some(store);
+        self
+    }
+    pub fn with_boot(mut self, cfg: boot::BootConfig) -> Self {
+        self.boot = Some(cfg);
+        self
+    }
+    pub fn with_wsus_url(mut self, url: String) -> Self {
+        self.wsus_url = Some(url);
+        self
+    }
+    /// Use this shield (main: `Shield::from_env`).
+    pub fn with_shield(mut self, shield: mdm_http::guard::Shield) -> Self {
+        self.shield = std::sync::Arc::new(shield);
+        self
+    }
+    /// Where people open sign-in requests (`<url>/s/<code>`).
+    pub fn with_signin_url(mut self, url: &str) -> Self {
+        self.signin_url = Some(url.trim_end_matches('/').to_string());
+        self
+    }
+    pub fn with_kek(mut self, kek: mdm_signer::Kek) -> Self {
+        self.kek = Some(kek);
+        self
+    }
+}
+
+/// Default HTTPS poll interval while MQTT is down (PLAN.md settings table); the effective value
+/// is the `devices.poll_secs` setting ([`poll_secs`]).
+pub const DEFAULT_POLL_SECS: u32 = 300;
+
+/// The tenant's check-in interval (`devices.poll_secs`).
+pub async fn poll_secs(st: &AppState, tenant_id: Uuid) -> ApiResult<u32> {
+    let v = st.settings.get(&st.pool, tenant_id).await?;
+    Ok(u32::try_from(v.int("devices.poll_secs")).unwrap_or(DEFAULT_POLL_SECS))
+}
+
+/// How long a rotated-out credential keeps working if the device never
+/// picks up its new one (for example the rotate response was lost).
+pub const CREDENTIAL_GRACE: Duration = Duration::days(7);
+
+pub fn router(state: AppState) -> Router {
+    let routes = Router::new()
+        .nest("/device/v1", v1(state.clone()))
+        // Branch-site edges (docs/design/network-edge-and-staging-sites.md).
+        .nest("/edge/v1", edge::router(state.clone()))
+        .route(
+            "/device/discovery",
+            get(discovery).layer(middleware::from_fn(mdm_http::guard::limit_public)),
+        )
+        .merge(bootstrap())
+        // Built-in WSUS endpoint: at the root (WUServer = the server's address) and versioned.
+        .merge(wsus::routes())
+        .nest("/wsus/v1", wsus::routes())
+        .route("/healthz", get(|| async { "ok" }))
+        .fallback(mdm_http::guard::unrecognised_fallback);
+    // The guards wrap the whole router as one service (`Router::layer` would wrap each route
+    // inside axum's method routing, which adds `Allow` after them).
+    Router::new()
+        .fallback_service(routes.with_state(state.clone()))
+        .layer(middleware::from_fn(mdm_http::guard::hide_405))
+        .layer(middleware::from_fn_with_state(state, shield))
+}
+
+/// Outermost layer: bans, diagnostics keys and strikes (`mdm_http::guard::shield`), with the
+/// default tenant's `protection.*` settings (bans are decided before any tenant is known).
+async fn shield(
+    State(st): State<AppState>,
+    req: axum::extract::Request,
+    next: middleware::Next,
+) -> axum::response::Response {
+    let p = match st.settings.get(&st.pool, mdm_core::DEFAULT_TENANT_ID).await {
+        Ok(v) => mdm_http::guard::Protection::from_settings(&v),
+        Err(e) => {
+            tracing::warn!(error = %e, "reading the protection settings failed; using defaults");
+            mdm_http::guard::Protection::default()
+        }
+    };
+    mdm_http::guard::shield(st.shield.clone(), p, req, next).await
+}
+
+/// The device the gate in front of `/device/v1` resolved (request extension).
+#[derive(Clone)]
+struct GatedDevice(devices::DeviceIdentity);
+
+/// Gate in front of `/device/v1`, before routing (PLAN.md, "Quiet answers to unrecognised
+/// traffic"): enrollment is open; certificate recovery needs a client certificate (checked by its
+/// handlers, which accept expired ones); everything else needs a device credential. A caller with
+/// neither a bearer credential nor a client certificate gets the bare 404 whether the route exists
+/// or not; a wrong credential or certificate gets 401 as before, which agents use to start
+/// certificate recovery. Both count as probes.
+async fn device_gate(
+    State(st): State<AppState>,
+    mut req: axum::extract::Request,
+    next: middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let path = req.uri().path();
+    let path = path.strip_prefix("/device/v1").unwrap_or(path).to_string();
+    // Enrollment and the sign-in requests made before it (their handlers check the token or
+    // poll key) are open.
+    if path == "/enroll" || path.starts_with("/enroll/") {
+        return next.run(req).await;
+    }
+    let cert = req.extensions().get::<certs::PeerCertSha256>().cloned();
+    if path.starts_with("/recover/") {
+        return match cert {
+            Some(_) => next.run(req).await,
+            None if mdm_http::guard::diagnostics(&req) => {
+                mdm_http::guard::as_probe(ApiError::Unauthorized.into_response())
+            }
+            None => mdm_http::guard::unrecognised(),
+        };
+    }
+    // Owned before any await: a request body isn't `Sync`.
+    let credential = bearer(req.headers()).map(str::to_string);
+    let diag = mdm_http::guard::diagnostics(&req);
+    let found = async {
+        if let Some(c) = &cert {
+            if let Some(d) = certs::device_by_cert(&st, &c.0).await? {
+                return Ok(Some(d));
+            }
+        }
+        match &credential {
+            Some(credential) => Ok(devices::find_by_credential(
+                &st.pool,
+                &secrets::hash_secret_all(credential),
+            )
+            .await?),
+            None => Ok::<_, ApiError>(None),
+        }
+    }
+    .await;
+    match found {
+        Ok(Some(d)) => {
+            // Row-level security: the device's own tenant, from its credential.
+            let tenant = d.tenant_id;
+            req.extensions_mut().insert(GatedDevice(d));
+            mdm_db::tenant_scope::scope(tenant, next.run(req)).await
+        }
+        Ok(None) if cert.is_none() && credential.is_none() && !diag => {
+            mdm_http::guard::unrecognised()
+        }
+        Ok(None) => mdm_http::guard::as_probe(ApiError::Unauthorized.into_response()),
+        Err(e) => e.into_response(),
+    }
+}
+
+/// Bootstrap scripts behind the console's one-line commands
+/// (`mdm_core::install`). Readable fixed paths serve the current release;
+/// `/mdm/v1/…` copies are for pinned automation. Unauthenticated on purpose:
+/// they hold no secrets and take the server and token as arguments, and the
+/// one-liner checks their SHA-256 before running them.
+fn bootstrap() -> Router<AppState> {
+    use mdm_core::install::*;
+    let public = || middleware::from_fn(mdm_http::guard::limit_public);
+    Router::new()
+        .route(LINUX_PATH, get(linux_script).layer(public()))
+        .route(LINUX_PATH_V1, get(linux_script).layer(public()))
+        .route(WINDOWS_PATH, get(windows_script).layer(public()))
+        .route(WINDOWS_PATH_V1, get(windows_script).layer(public()))
+        .route("/mdm/agent/android/{file}", get(content::agent_apk))
+        .route("/mdm/a/{prefix}", get(content::agent_apk_short))
+        .route("/mdm/byod", get(byod::page).layer(public()))
+        .route("/mdm/byod/app.apk", get(byod::apk).layer(public()))
+        // Windows and Linux agent packages, by hash (the install scripts check it).
+        .route("/mdm/agent/{sha256}", get(content::agent_package))
+        .route("/pki/crl/{ca_id}", get(recover::crl))
+        .merge(boot::routes())
+}
+
+/// The scripts with the current agent package hashes written in (single tenant until phase 11:
+/// the default tenant's releases).
+async fn scripts(st: &AppState) -> ApiResult<mdm_core::install::Scripts> {
+    let p = mdm_db::apps::current_desktop_packages(&st.pool, mdm_core::DEFAULT_TENANT_ID).await?;
+    Ok(mdm_core::install::render(&p))
+}
+
+async fn linux_script(State(st): State<AppState>) -> ApiResult<impl axum::response::IntoResponse> {
+    Ok((
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "text/x-shellscript; charset=utf-8",
+            ),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        scripts(&st).await?.linux,
+    ))
+}
+
+async fn windows_script(
+    State(st): State<AppState>,
+) -> ApiResult<impl axum::response::IntoResponse> {
+    Ok((
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "text/plain; charset=utf-8",
+            ),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        scripts(&st).await?.windows,
+    ))
+}
+
+/// Unversioned discovery document. Agents call it first and cache it.
+/// Device auth is optional here so an agent can always learn the versions;
+/// with a credential, the tenant's key manifest version is included.
+// TODO(mdm-signer): sign with the tenant's command key (kid + signature).
+async fn discovery(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<DiscoveryDocument>> {
+    let device_api = versions_response("/device", DEVICE_API_VERSIONS, &[]);
+    let selected_device_api = headers
+        .get(AGENT_VERSION_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(parse_agent_version)
+        .and_then(|a| negotiate(&a.device_api, &device_api));
+    let key_manifest_version = match bearer(&headers) {
+        Some(cred) => match devices::find_by_credential(&st.pool, &secrets::hash_secret_all(cred))
+            .await?
+        {
+            Some(dev) => {
+                keys::latest_manifest_version(&mut *st.pool.acquire().await?, dev.tenant_id).await?
+            }
+            None => None,
+        },
+        None => None,
+    };
+    Ok(Json(DiscoveryDocument {
+        format: DISCOVERY_FORMAT.into(),
+        server_time: Utc::now(),
+        device_api,
+        mqtt_topic_versions: MQTT_TOPIC_VERSIONS.to_vec(),
+        envelope_formats: ENVELOPE_FORMATS.iter().map(|s| s.to_string()).collect(),
+        setting_types: BTreeMap::new(), // filled from the schema registry once mdm-device embeds it
+        key_manifest_version,
+        selected_device_api,
+        kid: None,
+        signature: None,
+    }))
+}
+
+fn v1(state: AppState) -> Router<AppState> {
+    let enroll_limit = || middleware::from_fn(mdm_http::guard::limit_enroll);
+    Router::new()
+        .route("/enroll", post(enroll).layer(enroll_limit()))
+        // Sign-in broker (contract §34): before enrollment with a token, after it as the device.
+        .route(
+            "/enroll/signin-requests",
+            post(signin::create_for_enrollment).layer(enroll_limit()),
+        )
+        .route(
+            "/enroll/signin-requests/{id}",
+            get(signin::poll_for_enrollment).layer(enroll_limit()),
+        )
+        .route("/signin-requests", post(signin::create))
+        .route("/signin-requests/{id}", get(signin::poll))
+        .route("/signin-tickets", post(signin::use_ticket))
+        // Second factors at the OS sign-in (contract §35).
+        .route("/factors", get(factors::list).post(factors::start))
+        .route("/factors/usage", post(factors::usage))
+        .route("/factors/{id}", axum::routing::delete(factors::remove))
+        .route("/factors/{id}/confirm", post(factors::confirm))
+        .route("/checkin", post(checkin))
+        .route("/credential/rotate", post(rotate_credential))
+        .route("/inventory", post(report_inventory))
+        .route("/inventory/hashes", get(inventory_hashes))
+        .route("/sync", get(sync::sync))
+        .route("/acks", post(sync::acks))
+        .route("/reports", post(sync::reports))
+        .route("/key-manifests", get(sync::key_manifests))
+        .route("/agent-release", get(sync::agent_release))
+        .route("/content/{sha256}", get(content::device_download))
+        // Devices report misbehaving branch edges (edge.rs).
+        .route("/edge-reports", post(edge::device_reports))
+        .route("/offline-secret/rotate", post(sync::rotate_offline_secret))
+        .route("/certificate/renew", post(certs::renew))
+        // Credential vault: escrow before change, outcome, per-round state (rollback detection).
+        .route("/credentials/escrow", post(vault::escrow))
+        .route("/credentials/applied", post(vault::applied))
+        .route("/credentials/status", post(vault::status))
+        // Temporary admin rights: requests, grants and removals; answers pending requests.
+        .route("/admin-access/report", post(admin_access::report))
+        .route("/script-runs", post(scripts::report))
+        // App control: what training and audit saw, blocks and users' approval requests.
+        .route(
+            "/app-control/observations",
+            post(app_control::observations)
+                .layer(axum::extract::DefaultBodyLimit::max(app_control::MAX_BODY)),
+        )
+        .route(
+            "/app-control/events",
+            post(app_control::events)
+                .layer(axum::extract::DefaultBodyLimit::max(app_control::MAX_BODY)),
+        )
+        // The app store's unapproved apps: catalogue search and requests (crate::store).
+        .route("/store/catalog", get(store::catalog))
+        .route("/store/requests", post(store::request))
+        // Device users signing in with their MyDM account (PLAN.md, User sign-in on enrolled devices).
+        .route("/user-signin", post(user_signin::signin))
+        .route("/user-password", post(user_signin::change_password))
+        // Settings sync, end-to-end encrypted (docs/contracts/v1.md §36).
+        .route(
+            "/user-sync/link",
+            post(user_sync::link).delete(user_sync::unlink),
+        )
+        .route(
+            "/user-sync/vault",
+            get(user_sync::get_vault)
+                .put(user_sync::put_vault)
+                .delete(user_sync::reset_vault),
+        )
+        .route(
+            "/user-sync/items",
+            get(user_sync::pull)
+                .post(user_sync::push)
+                .layer(axum::extract::DefaultBodyLimit::max(user_sync::MAX_BODY)),
+        )
+        // Compliance profiles: per-rule results (docs/contracts/v1.md §20).
+        .route(
+            "/compliance/results",
+            post(compliance::results)
+                .layer(axum::extract::DefaultBodyLimit::max(compliance::MAX_BODY)),
+        )
+        // Expired certificates: renew within the grace window, collect unenroll and wipe.
+        .route("/recover/renew", post(recover::renew).layer(enroll_limit()))
+        .route(
+            "/recover/commands",
+            get(recover::commands_).layer(enroll_limit()),
+        )
+        .route("/recover/acks", post(recover::acks).layer(enroll_limit()))
+        // Signed server time for wrong device clocks (docs/contracts/v1.md §33).
+        .route("/time", post(time::time))
+        // Install plans and short-lived approvals (docs/contracts/v1.md §38).
+        .route("/install-plans", post(install_plans::plan))
+        .route(
+            "/recover/time",
+            post(time::recover_time).layer(enroll_limit()),
+        )
+        // Its own fallback, so unknown paths pass the gate below like known ones.
+        .fallback(mdm_http::guard::unrecognised_fallback)
+        .layer(middleware::map_response(version_header::<1>))
+        .layer(middleware::from_fn_with_state(state, device_gate))
+}
+
+/// Retire a device and revoke its certificates, audited (unenroll, wipe, re-enrollment).
+pub async fn retire(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    actor: &str,
+    why: Value,
+) -> ApiResult<()> {
+    if devices::retire(conn, tenant_id, id).await? {
+        let revoked = mdm_db::pki::revoke_device(conn, id, "cessation_of_operation").await?;
+        let mut detail = why;
+        detail["certificates_revoked"] = json!(revoked);
+        audit::append(
+            conn,
+            tenant_id,
+            actor,
+            "device.retire",
+            &format!("device:{id}"),
+            detail,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// The new record of re-enrolled or reinstalled hardware keeps the old record's device user
+/// (PLAN.md, Device users), audited. Enrollment itself never names a user.
+async fn keep_user(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    new: Uuid,
+    old: Uuid,
+) -> ApiResult<()> {
+    if let Some(user) = devices::inherit_primary_user(conn, tenant_id, new, old).await? {
+        audit::append(
+            conn,
+            tenant_id,
+            &format!("device:{new}"),
+            "device.assign_user",
+            &format!("device:{new}"),
+            json!({"primary_user_id": user, "reason": "replaces", "replaces": old}),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// An authenticated, non-retired device.
+pub struct AuthedDevice(pub devices::DeviceIdentity);
+
+impl FromRequestParts<AppState> for AuthedDevice {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        // A TLS client certificate from the device identity CA wins; the bearer credential is the
+        // interim path for agents enrolled before the CA existed (removed once mTLS is mandatory).
+        // Resolved once by the gate in front of /device/v1.
+        if let Some(GatedDevice(d)) = parts.extensions.get::<GatedDevice>() {
+            if d.status == DeviceStatus::Retired.as_str() {
+                return Err(ApiError::Forbidden {
+                    code: "device_retired",
+                    message: "this device has been retired",
+                });
+            }
+            return Ok(AuthedDevice(d.clone()));
+        }
+        let by_cert = match parts.extensions.get::<certs::PeerCertSha256>() {
+            Some(c) => certs::device_by_cert(state, &c.0).await?,
+            None => None,
+        };
+        let device = match by_cert {
+            Some(d) => d,
+            None => {
+                let credential = bearer(&parts.headers).ok_or(ApiError::Unauthorized)?;
+                devices::find_by_credential(&state.pool, &secrets::hash_secret_all(credential))
+                    .await?
+                    .ok_or(ApiError::Unauthorized)?
+            }
+        };
+        if device.status == DeviceStatus::Retired.as_str() {
+            return Err(ApiError::Forbidden {
+                code: "device_retired",
+                message: "this device has been retired",
+            });
+        }
+        Ok(AuthedDevice(device))
+    }
+}
+
+async fn enroll(
+    State(st): State<AppState>,
+    Json(mut req): Json<EnrollRequest>,
+) -> ApiResult<(StatusCode, Json<EnrollResponse>)> {
+    if req.platform == mdm_core::Platform::Unknown {
+        return Err(ApiError::BadRequest(
+            "`platform` must be windows, linux, android or freebsd".into(),
+        ));
+    }
+    let ticket = req.signin_ticket.as_deref().filter(|t| !t.is_empty());
+    if ticket.is_none() && (req.token.is_empty() || req.token.len() > 200) {
+        return Err(ApiError::BadRequest("`token` is required".into()));
+    }
+    check_len("hostname", req.hostname.as_deref(), 255)?;
+    check_len("serial", req.serial.as_deref(), 255)?;
+    check_len("os_version", req.os_version.as_deref(), 255)?;
+    check_len("agent_version", req.agent_version.as_deref(), 100)?;
+    if let Some(report) = &req.inventory {
+        inventory::validate(report).map_err(ApiError::BadRequest)?;
+    }
+    if let Some(mode) = req.management_mode.as_deref() {
+        if !mdm_core::android_privacy::is_mode(mode) {
+            return Err(ApiError::BadRequest("unknown `management_mode`".into()));
+        }
+    }
+    // A personal phone's hardware IDs and networks are never kept (contract §31), whatever the
+    // agent sent: drop them before anything is stored or audited.
+    if mdm_core::android_privacy::is_personal(req.management_mode.as_deref()) {
+        req.serial = None;
+        if let Some(report) = req.inventory.as_mut() {
+            mdm_core::android_privacy::strip_inventory(req.management_mode.as_deref(), report);
+        }
+    }
+
+    check_len("detected", req.detected.as_deref(), 1000)?;
+    let detected = req
+        .detected
+        .as_deref()
+        .map(|d| Value::Object(mdm_core::install::parse_detected(d)));
+
+    let mut tx = st.pool.begin().await?;
+    // Enrollment by sign-in ticket (contract §34): the ticket names the request, which names the
+    // token it was made with; that token is used now. Otherwise the token itself.
+    let signed_in = match ticket {
+        Some(t) => {
+            let r = signin::take_ticket(&mut tx, t).await?;
+            signin::ticket_fits_enrollment(
+                &r,
+                req.platform.as_str(),
+                req.serial.as_deref(),
+                req.hostname.as_deref(),
+            )?;
+            Some(r)
+        }
+        None => None,
+    };
+    let token = match &signed_in {
+        Some(r) => match r.enrollment_token_id {
+            Some(id) => tokens::consume_by_id(&mut tx, id, req.platform.as_str()).await?,
+            None => None,
+        },
+        None => {
+            tokens::consume(
+                &mut tx,
+                &secrets::hash_secret_all(&req.token),
+                req.platform.as_str(),
+            )
+            .await?
+        }
+    }
+    .ok_or(ApiError::Forbidden {
+        code: "enrollment_denied",
+        message: "the enrollment token is not valid for this device",
+    })?;
+    // A token made for one Android management mode enrolls only that mode (contract §31).
+    if !mdm_core::android_privacy::token_allows(
+        token.management_mode.as_deref(),
+        req.management_mode.as_deref(),
+    ) {
+        return Err(ApiError::Forbidden {
+            code: "enrollment_denied",
+            message: "the enrollment token is not valid for this device",
+        });
+    }
+    // A network-install token works only for the hardware that booted (PLAN.md, Network boot
+    // installs and recovery): the enrolling device must report the same serial.
+    if let Some(bound) = token.bound_serial.as_deref() {
+        if req.serial.as_deref().map(str::trim) != Some(bound) {
+            return Err(ApiError::Forbidden {
+                code: "enrollment_denied",
+                message: "the enrollment token is not valid for this device",
+            });
+        }
+    }
+
+    let credential = secrets::generate_secret("mdmdev");
+    let device = devices::insert(
+        &mut tx,
+        &devices::NewDevice {
+            tenant_id: token.tenant_id,
+            platform: req.platform.as_str(),
+            hostname: req.hostname.as_deref(),
+            serial: req.serial.as_deref(),
+            os_version: req.os_version.as_deref(),
+            agent_version: req.agent_version.as_deref(),
+            device_group_id: token.device_group_id,
+            enrollment_token_id: token.id,
+            credential_hash: &secrets::hash_secret(&credential),
+            enrollment_detected: detected.clone(),
+        },
+    )
+    .await?;
+
+    // The same hardware enrolling again (reinstall, re-enrollment, reimage) replaces its old record
+    // instead of showing twice: the old one is retired and its certificates revoked.
+    if let Some(serial) = req
+        .serial
+        .as_deref()
+        .filter(|s| devices::meaningful_serial(s))
+    {
+        for old in devices::earlier_records(
+            &mut tx,
+            token.tenant_id,
+            req.platform.as_str(),
+            serial,
+            device.id,
+        )
+        .await?
+        {
+            keep_user(&mut tx, token.tenant_id, device.id, old).await?;
+            retire(
+                &mut tx,
+                token.tenant_id,
+                old,
+                &format!("device:{}", device.id),
+                json!({"reason": "re-enrolled", "replaced_by": device.id}),
+            )
+            .await?;
+        }
+    }
+    // A network reinstall replaces the device it was armed for, even without a matching serial.
+    if let Some(old) = token.replaces_device_id.filter(|o| *o != device.id) {
+        keep_user(&mut tx, token.tenant_id, device.id, old).await?;
+        retire(
+            &mut tx,
+            token.tenant_id,
+            old,
+            &format!("device:{}", device.id),
+            json!({"reason": "reinstalled", "replaced_by": device.id}),
+        )
+        .await?;
+    }
+    if let Some(session_id) = token.boot_session_id {
+        boot::enrolled(&mut tx, token.tenant_id, session_id, device.id).await?;
+    }
+    if let Some(report) = &req.inventory {
+        inventory::apply_report(&mut tx, token.tenant_id, device.id, report).await?;
+        update_device_facts(&mut tx, device.id, report).await?;
+    }
+    if let Some(mode) = req.management_mode.as_deref() {
+        devices::set_management_mode(&mut tx, device.id, mode).await?;
+    }
+    // The person who signed in becomes the device's user (after any user taken over from an
+    // earlier record of the same hardware).
+    let user = match &signed_in {
+        Some(r) => Some(signin::assign_user(&mut tx, token.tenant_id, device.id, r).await?),
+        None => None,
+    };
+    // Device identity certificate from the device's own key, when it sent a CSR.
+    let issued = match req.csr.as_deref() {
+        Some(csr) => certs::issue(&st, &mut tx, token.tenant_id, device.id, csr).await?,
+        None => None,
+    };
+    // Per-device offline secret (contract §10), sealed under the KEK.
+    let offline_secret = match &st.kek {
+        Some(kek) => {
+            let mut secret = [0u8; 32];
+            rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut secret);
+            let sealed = kek.seal(&format!("offline_secret:{}", device.id), &secret);
+            devices::set_offline_secret(&mut tx, device.id, &sealed).await?;
+            Some(mdm_core::envelope::b64(&secret))
+        }
+        None => None,
+    };
+    audit::append(
+        &mut tx,
+        token.tenant_id,
+        &format!("device:{}", device.id),
+        "device.enroll",
+        &format!("device:{}", device.id),
+        json!({ "enrollment_token_id": token.id, "platform": device.platform, "serial": device.serial, "hostname": device.hostname, "detected": detected,
+            "signin_request_id": signed_in.as_ref().map(|r| r.id) }),
+    )
+    .await?;
+    tx.commit().await?;
+    tracing::info!(device_id = %device.id, platform = %device.platform, "device enrolled");
+    let (trust_roots, key_manifest) = sync::trust_bundle(&st.pool, token.tenant_id).await?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(EnrollResponse {
+            device_id: device.id,
+            tenant_id: token.tenant_id,
+            status: DeviceStatus::Active,
+            device_credential: credential,
+            trust_roots,
+            key_manifest,
+            offline_secret,
+            poll_interval_secs: Some(poll_secs(&st, token.tenant_id).await?),
+            certificate_chain: issued.map(|(c, _)| c).unwrap_or_default(),
+            root_cas: certs::root_pems(&st, token.tenant_id).await?,
+            user,
+        }),
+    ))
+}
+
+async fn checkin(
+    State(st): State<AppState>,
+    AuthedDevice(dev): AuthedDevice,
+) -> ApiResult<Json<CheckinResponse>> {
+    let mut conn = st.pool.acquire().await?;
+    devices::touch(&mut conn, dev.id).await?;
+    let inventory_hashes = inventory::hashes(&mut conn, dev.id).await?;
+    let key_manifest_version = keys::latest_manifest_version(&mut conn, dev.tenant_id).await?;
+    Ok(Json(CheckinResponse {
+        device_id: dev.id,
+        status: dev.status.parse().unwrap_or(DeviceStatus::Unknown),
+        server_time: Utc::now(),
+        inventory_hashes,
+        key_manifest_version,
+        rotate_credential: false,
+    }))
+}
+
+async fn rotate_credential(
+    State(st): State<AppState>,
+    AuthedDevice(dev): AuthedDevice,
+) -> ApiResult<Json<RotateCredentialResponse>> {
+    let credential = secrets::generate_secret("mdmdev");
+    let grace_until = Utc::now() + CREDENTIAL_GRACE;
+    let mut tx = st.pool.begin().await?;
+    devices::rotate_credential(
+        &mut tx,
+        dev.id,
+        &secrets::hash_secret(&credential),
+        grace_until,
+    )
+    .await?;
+    audit::append(
+        &mut tx,
+        dev.tenant_id,
+        &format!("device:{}", dev.id),
+        "device.credential_rotate",
+        &format!("device:{}", dev.id),
+        json!({ "previous_valid_until": grace_until }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(RotateCredentialResponse {
+        device_credential: credential,
+        previous_valid_until: grace_until,
+    }))
+}
+
+async fn inventory_hashes(
+    State(st): State<AppState>,
+    AuthedDevice(dev): AuthedDevice,
+) -> ApiResult<Json<BTreeMap<String, String>>> {
+    let mut conn = st.pool.acquire().await?;
+    Ok(Json(inventory::hashes(&mut conn, dev.id).await?))
+}
+
+async fn report_inventory(
+    State(st): State<AppState>,
+    AuthedDevice(dev): AuthedDevice,
+    Json(mut report): Json<InventoryReport>,
+) -> ApiResult<Json<InventoryReportResponse>> {
+    inventory::validate(&report).map_err(ApiError::BadRequest)?;
+    let mut tx = st.pool.begin().await?;
+    // Personal phones: hardware IDs and networks are never kept (contract §31).
+    let mode = devices::management_mode(&mut tx, dev.id).await?;
+    mdm_core::android_privacy::strip_inventory(mode.as_deref(), &mut report);
+    let resp = inventory::apply_report(&mut tx, dev.tenant_id, dev.id, &report).await?;
+    update_device_facts(&mut tx, dev.id, &report).await?;
+    devices::touch(&mut tx, dev.id).await?;
+    tx.commit().await?;
+    Ok(Json(resp))
+}
+
+/// Keep the device record's headline fields in step with inventory:
+/// `os.hostname`, `os.version` and `mdm.agent_version`.
+async fn update_device_facts(
+    conn: &mut PgConnection,
+    id: Uuid,
+    report: &InventoryReport,
+) -> sqlx::Result<()> {
+    let field = |section: &str, key: &str| -> Option<String> {
+        report
+            .sections
+            .get(section)?
+            .get(key)
+            .and_then(Value::as_str)
+            .map(|s| s.chars().take(255).collect())
+    };
+    // Identity: serial, asset tag (BIOS/chassis tag) and IMEIs from the hardware section.
+    let hw = report.sections.get("hardware");
+    let imeis: Option<Vec<String>> = hw
+        .and_then(|h| h.get("imeis"))
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().chars().take(20).collect::<String>())
+                .filter(|s| s.len() >= 14 && s.chars().all(|c| c.is_ascii_digit()))
+                .take(8)
+                .collect()
+        });
+    let serial = field("hardware", "serial").filter(|s| devices::meaningful_serial(s));
+    let asset_tag = field("hardware", "asset_tag").filter(|s| devices::meaningful_serial(s));
+    if serial.is_some() || imeis.is_some() || asset_tag.is_some() {
+        devices::update_identity(
+            conn,
+            id,
+            serial.as_deref(),
+            imeis.as_deref(),
+            asset_tag.as_deref(),
+        )
+        .await?;
+    }
+    let hostname = field("os", "hostname");
+    let os_version = field("os", "version");
+    let agent_version = field("mdm", "agent_version");
+    if hostname.is_none() && os_version.is_none() && agent_version.is_none() {
+        return Ok(());
+    }
+    devices::update_facts(
+        conn,
+        id,
+        hostname.as_deref(),
+        os_version.as_deref(),
+        agent_version.as_deref(),
+    )
+    .await
+}

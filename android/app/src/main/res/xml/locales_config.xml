@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Languages the agent ships, for Android 13+ per-app language settings. Keep in step with
+     values-*/strings.xml and Lang.SUPPORTED. -->
+<locale-config xmlns:android="http://schemas.android.com/apk/res/android">
+    <locale android:name="en" />
+    <locale android:name="en-GB" />
+    <locale android:name="en-SG" />
+    <locale android:name="zh-Hans" />
+    <locale android:name="zh-Hant" />
+    <locale android:name="ja" />
+    <locale android:name="ko" />
+    <locale android:name="ms" />
+    <locale android:name="id" />
+    <locale android:name="de" />
+</locale-config>

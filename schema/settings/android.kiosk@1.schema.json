@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/android.kiosk@1",
+  "title": "Kiosk (Android)",
+  "description": "Single- or multi-app kiosk. AMAPI mode maps to kioskCustomization plus applications[].installType KIOSK (single app), or the MDM launcher as kiosk custom launcher (multi-app).",
+  "x-category": "Device",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "Locks the device to one app or a home screen of allowed apps (lock task). An admin can leave it with an offline unlock code.",
+  "x-amapi": {
+    "field": [
+      "kioskCustomization",
+      "applications[].installType=KIOSK",
+      "kioskCustomLauncherEnabled"
+    ],
+    "checked_against": "androidmanagement v1, 2026-11"
+  },
+  "type": "object",
+  "required": [
+    "mode",
+    "apps"
+  ],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "single_app",
+        "multi_app"
+      ],
+      "title": "Kiosk type",
+      "x-enum-descriptions": {
+        "single_app": "One app, started and kept in front",
+        "multi_app": "A home screen with the allowed apps"
+      }
+    },
+    "apps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      },
+      "title": "Allowed apps",
+      "description": "Package names; the first is the app in single-app mode."
+    },
+    "kioskCustomization": {
+      "type": "object",
+      "properties": {
+        "powerButtonActions": {
+          "type": "string",
+          "enum": [
+            "POWER_BUTTON_ACTIONS_UNSPECIFIED",
+            "POWER_BUTTON_AVAILABLE",
+            "POWER_BUTTON_BLOCKED"
+          ],
+          "title": "Power button menu",
+          "x-enum-descriptions": {
+            "POWER_BUTTON_ACTIONS_UNSPECIFIED": "Not managed",
+            "POWER_BUTTON_AVAILABLE": "Available",
+            "POWER_BUTTON_BLOCKED": "Blocked (power off by holding the button)"
+          }
+        },
+        "systemErrorWarnings": {
+          "type": "string",
+          "enum": [
+            "SYSTEM_ERROR_WARNINGS_UNSPECIFIED",
+            "ERROR_AND_WARNINGS_ENABLED",
+            "ERROR_AND_WARNINGS_MUTED"
+          ],
+          "title": "App error dialogs",
+          "x-enum-descriptions": {
+            "SYSTEM_ERROR_WARNINGS_UNSPECIFIED": "Not managed",
+            "ERROR_AND_WARNINGS_ENABLED": "Shown",
+            "ERROR_AND_WARNINGS_MUTED": "Hidden (the app restarts)"
+          }
+        },
+        "systemNavigation": {
+          "type": "string",
+          "enum": [
+            "SYSTEM_NAVIGATION_UNSPECIFIED",
+            "NAVIGATION_ENABLED",
+            "NAVIGATION_DISABLED",
+            "HOME_BUTTON_ONLY"
+          ],
+          "title": "Navigation buttons",
+          "x-enum-descriptions": {
+            "SYSTEM_NAVIGATION_UNSPECIFIED": "Not managed",
+            "NAVIGATION_ENABLED": "Home and overview",
+            "NAVIGATION_DISABLED": "None",
+            "HOME_BUTTON_ONLY": "Home only"
+          }
+        },
+        "statusBar": {
+          "type": "string",
+          "enum": [
+            "STATUS_BAR_UNSPECIFIED",
+            "NOTIFICATIONS_AND_SYSTEM_INFO_ENABLED",
+            "NOTIFICATIONS_AND_SYSTEM_INFO_DISABLED",
+            "SYSTEM_INFO_ONLY"
+          ],
+          "title": "Status bar",
+          "x-enum-descriptions": {
+            "STATUS_BAR_UNSPECIFIED": "Not managed",
+            "NOTIFICATIONS_AND_SYSTEM_INFO_ENABLED": "Notifications and system info",
+            "NOTIFICATIONS_AND_SYSTEM_INFO_DISABLED": "Hidden",
+            "SYSTEM_INFO_ONLY": "System info only (clock, battery)"
+          }
+        },
+        "deviceSettings": {
+          "type": "string",
+          "enum": [
+            "DEVICE_SETTINGS_UNSPECIFIED",
+            "SETTINGS_ACCESS_ALLOWED",
+            "SETTINGS_ACCESS_BLOCKED"
+          ],
+          "title": "Settings app",
+          "x-enum-descriptions": {
+            "DEVICE_SETTINGS_UNSPECIFIED": "Not managed",
+            "SETTINGS_ACCESS_ALLOWED": "Allowed",
+            "SETTINGS_ACCESS_BLOCKED": "Blocked"
+          }
+        }
+      },
+      "title": "System UI"
+    },
+    "mdm": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 64,
+          "title": "Home screen title"
+        },
+        "keepScreenOnWhileCharging": {
+          "type": "boolean",
+          "title": "Keep the screen on while charging"
+        },
+        "exitMinutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440,
+          "default": 30,
+          "title": "Minutes an unlock code opens the kiosk for",
+          "x-unit": "minutes",
+          "description": "The kiosk comes back afterwards."
+        }
+      },
+      "title": "Kiosk options"
+    }
+  }
+}

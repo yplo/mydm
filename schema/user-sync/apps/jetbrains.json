@@ -1,0 +1,198 @@
+{
+  "format": "user_sync_app@1",
+  "id": "jetbrains",
+  "name": "IntelliJ IDEA and other JetBrains IDEs",
+  "version": 1,
+  "description": "Look and feel, editor options and fonts, colour schemes, keymaps, code styles, live templates and inspection profiles, matched by product and given to the newest installed version. Recent projects, paths, licences and the IDE's password store stay on each PC.",
+  "platforms": [
+    "windows",
+    "linux"
+  ],
+  "detect": {
+    "processes": [
+      "idea64",
+      "idea",
+      "pycharm64",
+      "webstorm64",
+      "goland64",
+      "rider64",
+      "clion64",
+      "phpstorm64",
+      "rubymine64",
+      "datagrip64"
+    ],
+    "installed_if": []
+  },
+  "stores": [
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${APPDATA}/JetBrains/*/options",
+      "allow": [
+        "laf.xml",
+        "ui.lnf.xml",
+        "editor.xml",
+        "editor-font.xml",
+        "console-font.xml",
+        "colors.scheme.xml",
+        "keymap.xml",
+        "code.style.schemes.xml"
+      ],
+      "merge": "xml_element",
+      "pattern": "*.xml",
+      "max_file_bytes": 262144,
+      "deny": [
+        "recentProjects.xml",
+        "jdk.table.xml",
+        "path.macros.xml",
+        "trusted-paths.xml",
+        "other.xml",
+        "security.xml",
+        "updates.xml",
+        "usage.statistics.xml",
+        "window.state.xml"
+      ],
+      "apply_when_closed": true
+    },
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${APPDATA}/JetBrains/*/colors",
+      "allow": [
+        "*.icls"
+      ],
+      "merge": "whole_file",
+      "pattern": "*.icls",
+      "apply_when_closed": true
+    },
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${APPDATA}/JetBrains/*/keymaps",
+      "allow": [
+        "*.xml"
+      ],
+      "merge": "xml_element",
+      "pattern": "*.xml",
+      "apply_when_closed": true
+    },
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${APPDATA}/JetBrains/*/codestyles",
+      "allow": [
+        "*.xml"
+      ],
+      "merge": "xml_element",
+      "pattern": "*.xml",
+      "apply_when_closed": true
+    },
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${APPDATA}/JetBrains/*/templates",
+      "allow": [
+        "*.xml"
+      ],
+      "merge": "xml_element",
+      "pattern": "*.xml",
+      "apply_when_closed": true
+    },
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${APPDATA}/JetBrains/*/inspection",
+      "allow": [
+        "*.xml"
+      ],
+      "merge": "xml_element",
+      "pattern": "*.xml",
+      "apply_when_closed": true
+    },
+    {
+      "kind": "folder",
+      "platform": "linux",
+      "location": "${CONFIG}/JetBrains/*/options",
+      "allow": [
+        "laf.xml",
+        "ui.lnf.xml",
+        "editor.xml",
+        "editor-font.xml",
+        "console-font.xml",
+        "colors.scheme.xml",
+        "keymap.xml",
+        "code.style.schemes.xml"
+      ],
+      "merge": "xml_element",
+      "pattern": "*.xml",
+      "max_file_bytes": 262144,
+      "deny": [
+        "recentProjects.xml",
+        "jdk.table.xml",
+        "path.macros.xml",
+        "trusted-paths.xml",
+        "other.xml",
+        "security.xml",
+        "updates.xml",
+        "usage.statistics.xml",
+        "window.state.xml"
+      ],
+      "apply_when_closed": true
+    },
+    {
+      "kind": "folder",
+      "platform": "linux",
+      "location": "${CONFIG}/JetBrains/*/colors",
+      "allow": [
+        "*.icls"
+      ],
+      "merge": "whole_file",
+      "pattern": "*.icls",
+      "apply_when_closed": true
+    },
+    {
+      "kind": "folder",
+      "platform": "linux",
+      "location": "${CONFIG}/JetBrains/*/keymaps",
+      "allow": [
+        "*.xml"
+      ],
+      "merge": "xml_element",
+      "pattern": "*.xml",
+      "apply_when_closed": true
+    },
+    {
+      "kind": "folder",
+      "platform": "linux",
+      "location": "${CONFIG}/JetBrains/*/codestyles",
+      "allow": [
+        "*.xml"
+      ],
+      "merge": "xml_element",
+      "pattern": "*.xml",
+      "apply_when_closed": true
+    },
+    {
+      "kind": "folder",
+      "platform": "linux",
+      "location": "${CONFIG}/JetBrains/*/templates",
+      "allow": [
+        "*.xml"
+      ],
+      "merge": "xml_element",
+      "pattern": "*.xml",
+      "apply_when_closed": true
+    },
+    {
+      "kind": "folder",
+      "platform": "linux",
+      "location": "${CONFIG}/JetBrains/*/inspection",
+      "allow": [
+        "*.xml"
+      ],
+      "merge": "xml_element",
+      "pattern": "*.xml",
+      "apply_when_closed": true
+    }
+  ]
+}

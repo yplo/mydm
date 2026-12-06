@@ -1,0 +1,20 @@
+{
+  "License": "Licence",
+  "License: {license}": "Licence: {license}",
+  "No settings from your organization yet": "No settings from your organisation yet",
+  "Source code and license on GitHub": "Source code and licence on GitHub",
+  "Syncing with your organization…": "Syncing with your organisation…",
+  "This device meets your organization's policy": "This device meets your organisation's policy",
+  "This screensaver is set by your organization and has no options.": "This screensaver is set by your organisation and has no options.",
+  "Unenroll this device": "Unenrol this device",
+  "Unenroll this device (break-glass code)": "Unenrol this device (break-glass code)",
+  "Your organization asks for a second factor when you sign in to this device. Add an authenticator app before {date}.": "Your organisation asks for a second factor when you sign in to this device. Add an authenticator app before {date}.",
+  "Your organization asks for a second factor when you sign in to this device. Add an authenticator app now: until you do, you can't sign in.": "Your organisation asks for a second factor when you sign in to this device. Add an authenticator app now: until you do, you can't sign in.",
+  "Your organization asks for a second factor when you sign in to this device. Add an authenticator app soon.": "Your organisation asks for a second factor when you sign in to this device. Add an authenticator app soon.",
+  "Your organization lets you add an authenticator app. You would then type a code from it when you sign in to this device.": "Your organisation lets you add an authenticator app. You would then type a code from it when you sign in to this device.",
+  "Your organization wants a PIN on the security key, and it has none. Set one with the key maker's tool, then try again.": "Your organisation wants a PIN on the security key, and it has none. Set one with the key maker's tool, then try again.",
+  "Your organization wants a security key with a PIN, and this key can't check one.": "Your organisation wants a security key with a PIN, and this key can't check one.",
+  "Your organization will soon ask for a second factor at sign-in. Add one now: MyDM in the notification area, Sign-in security.": "Your organisation will soon ask for a second factor at sign-in. Add one now: MyDM in the notification area, Sign-in security.",
+  "{name} is blocked by your organization.": "{name} is blocked by your organisation.",
+  "{name} isn't on your organization's list of allowed apps.": "{name} isn't on your organisation's list of allowed apps."
+}

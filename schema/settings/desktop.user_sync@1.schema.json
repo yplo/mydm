@@ -1,0 +1,315 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.user_sync@1",
+  "title": "Sync my settings and credentials (Windows and Linux)",
+  "description": "People can sync their own credentials and settings between their devices, end-to-end encrypted with a sync password only they know: the server stores only ciphertext and nobody else, admins included, can read it. Each kind of data is a provider; only the files and keys on each provider's allow-list are ever read. The person turns sync on and picks what to sync in the tray.",
+  "x-category": "Security",
+  "x-platforms": [
+    "windows",
+    "linux"
+  ],
+  "x-impact": "The tray gets a Sync my settings window. Nothing syncs until the person sets a sync password. Dropping the setting stops syncing; what is on each device stays, and the encrypted copy on the server stays until reset.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android; use android.user_sync@1"
+  },
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean",
+      "default": true,
+      "title": "Turned on"
+    },
+    "providers": {
+      "type": "array",
+      "title": "What may be synced",
+      "description": "The person picks from these. Leave empty for everything.",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "git.credentials@1",
+          "cli.tokens@1",
+          "env.tokens@1",
+          "browser.bookmarks@1",
+          "firefox.prefs@1",
+          "thunderbird.prefs@1",
+          "chromium.prefs@1",
+          "firefox.logins@1",
+          "keepass.databases@1",
+          "keepass.settings@1",
+          "windows.credentials@1",
+          "app.settings@1",
+          "personal.pictures@1",
+          "windows.settings@1",
+          "windows.shell_layout@1"
+        ],
+        "x-enum-descriptions": {
+          "git.credentials@1": "git logins (HTTPS host, user name, token or password)",
+          "cli.tokens@1": "gh and glab tokens",
+          "env.tokens@1": "Environment variables on the allowed list (GITLAB_TOKEN, GITHUB_TOKEN…)",
+          "browser.bookmarks@1": "Browser bookmarks",
+          "firefox.prefs@1": "Firefox settings on the allow-list",
+          "thunderbird.prefs@1": "Thunderbird settings on the allow-list (layout, composing, fonts; never accounts)",
+          "chromium.prefs@1": "Edge, Chrome and Chromium settings on the allow-list",
+          "firefox.logins@1": "Firefox saved passwords",
+          "keepass.databases@1": "KeePass databases the person picks",
+          "keepass.settings@1": "KeePass and KeePassXC settings",
+          "windows.credentials@1": "Windows Credential Manager entries matching the targets below",
+          "app.settings@1": "Settings of apps with a definition (git, editors, IDEs, terminals, WinMerge, 7-Zip, GNOME, KDE, Outlook signatures, package registries, cloud and Kubernetes command lines, and definitions an admin uploads)",
+          "personal.pictures@1": "Wallpaper, lock screen and account picture",
+          "windows.settings@1": "Windows personal settings (theme, mouse, keyboard, languages and keyboard layouts, region, accessibility, File Explorer, taskbar options)",
+          "windows.shell_layout@1": "Taskbar and Start pins"
+        }
+      },
+      "default": []
+    },
+    "who": {
+      "type": "string",
+      "enum": [
+        "primary_user",
+        "any_user"
+      ],
+      "default": "primary_user",
+      "title": "Who can sync",
+      "x-enum-descriptions": {
+        "primary_user": "Only the device's assigned user (any person while the device has none)",
+        "any_user": "Any enabled device user who links their account on this device (shared devices)"
+      }
+    },
+    "interval_minutes": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 1440,
+      "default": 15,
+      "title": "Compare everything every",
+      "x-unit": "minutes",
+      "description": "Changes on the device are noticed within seconds and other devices are nudged at once; this full comparison is the safety net."
+    },
+    "provider_limits": {
+      "type": "object",
+      "title": "Storage per kind of data",
+      "description": "Most encrypted bytes one kind of data may use for a person, e.g. keepass.databases@1: 5242880. The device enforces it (the server can't tell kinds apart); the person's overall limit is a server setting.",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1073741824
+      }
+    },
+    "browsers": {
+      "type": "array",
+      "title": "Browsers",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "firefox",
+          "edge",
+          "chrome",
+          "chromium"
+        ],
+        "x-enum-descriptions": {
+          "firefox": "Firefox",
+          "edge": "Microsoft Edge",
+          "chrome": "Google Chrome",
+          "chromium": "Chromium"
+        }
+      },
+      "default": [
+        "firefox",
+        "edge",
+        "chrome",
+        "chromium"
+      ]
+    },
+    "browser_profiles": {
+      "type": "string",
+      "enum": [
+        "default",
+        "person_chooses",
+        "all"
+      ],
+      "default": "person_chooses",
+      "title": "Browser profiles",
+      "x-enum-descriptions": {
+        "default": "Only each browser's default profile",
+        "person_chooses": "The person ticks profiles; matched across devices by name",
+        "all": "Every profile"
+      }
+    },
+    "bookmarks_scope": {
+      "type": "string",
+      "enum": [
+        "per_browser",
+        "shared"
+      ],
+      "default": "per_browser",
+      "title": "Bookmarks",
+      "x-enum-descriptions": {
+        "per_browser": "Each browser syncs with the same browser on other devices",
+        "shared": "One set of bookmarks for all of the person's browsers"
+      }
+    },
+    "firefox_prefs_extra": {
+      "type": "array",
+      "title": "More Firefox settings",
+      "description": "Preference names to sync beyond the built-in list. Names on the always-excluded list (security, update, telemetry, profile paths) are ignored.",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "pattern": "^[A-Za-z0-9_.\\-*]+$"
+      },
+      "default": []
+    },
+    "chromium_prefs_extra": {
+      "type": "array",
+      "title": "More Edge and Chrome settings",
+      "description": "Preference paths to sync beyond the built-in list (untracked preferences only; tracked ones are never written).",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "pattern": "^[A-Za-z0-9_.\\-*]+$"
+      },
+      "default": []
+    },
+    "env_mode": {
+      "type": "string",
+      "enum": [
+        "on_demand",
+        "persist"
+      ],
+      "default": "on_demand",
+      "title": "Environment tokens",
+      "x-enum-descriptions": {
+        "on_demand": "Only in shells started after unlocking (nothing written to disk in plain text)",
+        "persist": "Also written to the user environment, so desktop programs see them (plain text on the disk; the person must agree)"
+      }
+    },
+    "env_allow": {
+      "type": "array",
+      "title": "Environment variables that may sync",
+      "description": "Names, or patterns with * (e.g. *_API_TOKEN).",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "pattern": "^[A-Za-z_*][A-Za-z0-9_*]*$"
+      },
+      "default": [
+        "GITLAB_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "GL_TOKEN"
+      ]
+    },
+    "windows_credential_targets": {
+      "type": "array",
+      "title": "Windows Credential Manager targets",
+      "description": "Patterns of targets that may sync (e.g. TERMSRV/*, LegacyGeneric:target=MyApp*). Empty: the person picks entries one by one. Windows and Microsoft account sign-ins, git: entries (the git provider) and certificates never sync.",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+      },
+      "default": []
+    },
+    "keepass_files": {
+      "type": "array",
+      "title": "KeePass databases",
+      "description": "Paths or patterns (with ${DOCUMENTS}, ${HOME}) offered to the person; empty: the person picks files.",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 400
+      },
+      "default": []
+    },
+    "keepass_key_files": {
+      "type": "string",
+      "enum": [
+        "never",
+        "person_chooses"
+      ],
+      "default": "never",
+      "title": "KeePass key files",
+      "x-enum-descriptions": {
+        "never": "Never synced (a key file is a second factor)",
+        "person_chooses": "The person may tick a key file to sync with its database"
+      }
+    },
+    "pictures_scope": {
+      "type": "string",
+      "enum": [
+        "same_platform",
+        "everywhere"
+      ],
+      "default": "same_platform",
+      "title": "Pictures",
+      "x-enum-descriptions": {
+        "same_platform": "Wallpaper and lock screen follow the person between devices of the same kind (Windows to Windows)",
+        "everywhere": "Also between Windows, Linux and Android"
+      }
+    },
+    "apps": {
+      "type": "array",
+      "title": "Apps whose settings may sync",
+      "description": "App definition ids (built-in such as winmerge, putty, vscode, or uploaded by an admin). Empty: every app with a definition except the opt-in ones (aws-cli-keys, kubernetes-credentials), which sync only when listed here.",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[a-z0-9][a-z0-9._-]*$"
+      },
+      "default": []
+    },
+    "app_definitions": {
+      "type": "array",
+      "maxItems": 200,
+      "readOnly": true,
+      "title": "App definitions",
+      "description": "Filled in by the server when the policy is published: the full user_sync_app@1 definition of every app above (built-in or uploaded by an admin), so the policy signature covers them; anything sent here is replaced.",
+      "items": {
+        "type": "object",
+        "required": [
+          "format",
+          "id",
+          "version"
+        ]
+      }
+    },
+    "recovery_code": {
+      "type": "string",
+      "enum": [
+        "offer",
+        "require",
+        "off"
+      ],
+      "default": "offer",
+      "title": "Recovery code",
+      "description": "A code printed once when sync is set up, which opens the data if the sync password is forgotten. Nobody else, not even an admin, can open it.",
+      "x-enum-descriptions": {
+        "offer": "Offered; the person may skip it",
+        "require": "Required: sync starts only after the person confirms they kept it",
+        "off": "Not offered: a forgotten password means starting over"
+      }
+    },
+    "remember_key": {
+      "type": "string",
+      "enum": [
+        "allowed",
+        "secret_service_only",
+        "never"
+      ],
+      "default": "allowed",
+      "title": "Remember the unlocked data",
+      "x-enum-descriptions": {
+        "allowed": "Kept in the OS's protected store (Windows DPAPI, the Secret Service, Android Keystore) so the person types the password once per device",
+        "secret_service_only": "Only where a protected store exists; elsewhere asked at every sign-in",
+        "never": "Asked for at every sign-in"
+      }
+    }
+  }
+}

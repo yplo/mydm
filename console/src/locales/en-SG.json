@@ -1,0 +1,15 @@
+{
+  "{added} of {total} added to the app catalog.": "{added} of {total} added to the app catalogue.",
+  "Add to the app catalog": "Add to the app catalogue",
+  "After each import of Microsoft's update catalog, the first matching rule (lowest priority number first) approves each new update for its group. Rules never change or repeat an approval a person made or revoked, and every approval names its rule in the audit log.": "After each import of Microsoft's update catalogue, the first matching rule (lowest priority number first) approves each new update for its group. Rules never change or repeat an approval a person made or revoked, and every approval names its rule in the audit log.",
+  "catalog copied for offline search": "catalogue copied for offline search",
+  "Google Play has no public catalog to search or download from, so apps are added by package name: paste package names or Google Play links (play.google.com/store/apps/details?id=…), one per line. The server never contacts Google Play and never stores Play APKs. Devices get the app from the Play Store themselves: put it in a policy as an android.play_app@1 setting (offered in the device's app store, required or blocked). Required apps can't be installed silently without managed Google Play: the device asks the user to install them.": "Google Play has no public catalogue to search or download from, so apps are added by package name: paste package names or Google Play links (play.google.com/store/apps/details?id=…), one per line. The server never contacts Google Play and never stores Play APKs. Devices get the app from the Play Store themselves: put it in a policy as an android.play_app@1 setting (offered in the device's app store, required or blocked). Required apps can't be installed silently without managed Google Play: the device asks the user to install them.",
+  "No Google Play apps in the catalog yet.": "No Google Play apps in the catalogue yet.",
+  "No Windows update catalog imported yet.": "No Windows update catalogue imported yet.",
+  "Phones the link can enroll": "Phones the link can enrol",
+  "Products and classifications in the Windows update catalog you imported. Pick products to list their updates; approve updates under App updates.": "Products and classifications in the Windows update catalogue you imported. Pick products to list their updates; approve updates under App updates.",
+  "Rule \"{name}\" added. It applies at the next catalog import.": "Rule \"{name}\" added. It applies at the next catalogue import.",
+  "Synchronized": "Synchronised",
+  "The people who use your devices. Devices enroll without a user; create users here or import them, then assign their devices.": "The people who use your devices. Devices enrol without a user; create users here or import them, then assign their devices.",
+  "Valid for 7 days. The link holds an enrollment token: share it only with your staff.": "Valid for 7 days. The link holds an enrolment token: share it only with your staff."
+}

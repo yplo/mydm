@@ -1,0 +1,1463 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! `desktop.applications@1`: install, update or remove one application from a package in the
+//! content store (PLAN.md, Plugins: apps; README phase 5 exit test "install a catalog app").
+//!
+//! The package arrives through the content cache (`crate::content`): `value.mdm.local_path` is the
+//! hash-checked local copy. Detection decides whether anything runs:
+//! - MSI: the product code's Uninstall key (64- and 32-bit views) and its DisplayVersion;
+//! - EXE: an Uninstall entry whose DisplayName matches, and its DisplayVersion;
+//! - .deb / .rpm: `dpkg-query` / `rpm -q` for the package name and its version;
+//! - Alpine (`linux.apk_package@1`, [`ApkPackages`]): `apk info -e -v` for the package name;
+//! - FreeBSD (`freebsd.pkg_package@1`, [`PkgPackages`]): `pkg query %v` for the package name.
+//!
+//! Installs are silent (`msiexec /i … /qn`, the EXE's own switches, `apt-get install` or `dnf`,
+//! `yum`, `zypper install` of the local file, so dependencies come from the device's
+//! repositories, falling back to `dpkg -i` / `rpm -U`). The record notes whether the
+//! agent installed it, so `uninstall_on_removal` only ever removes what the agent put there.
+
+use super::{Applied, Plugin};
+use crate::sys::Sys;
+use mdm_core::policy::SettingState;
+use mdm_core::Platform;
+use serde_json::{json, Value};
+
+pub struct Applications;
+
+/// `desktop.store_app@1`: the same package fields, offered in the app store and installed only
+/// when someone on the device asks for it (`crate::appstore`).
+pub struct StoreApps;
+
+/// `desktop.app_upgrade@1`: the same package fields, installed only where an older version of
+/// the application is already installed (PLAN.md, "Installed apps linked to feed packages").
+/// Never installs it fresh, never downgrades, never uninstalls.
+pub struct AppUpgrade;
+
+/// `linux.apk_package@1`: one Alpine package, installed with `apk add` (PLAN.md, "Upstream
+/// updates", Alpine sources). A setting type of its own rather than a new `format` of
+/// `desktop.applications@1`, so older agents report it unsupported instead of failing on an
+/// unknown format (AGENTS.md rule 5). Handled as an application of the internal format `apk`.
+pub struct ApkPackages;
+
+/// The setting type name of [`ApkPackages`].
+pub const APK_TYPE: &str = "linux.apk_package";
+
+/// `freebsd.pkg_package@1`: one FreeBSD package, installed with `pkg add` and locked so
+/// `pkg upgrade` leaves it to the MDM (docs/design/freebsd-agent.md). Handled as an application
+/// of the internal format `pkg`.
+pub struct PkgPackages;
+
+/// The setting type name of [`PkgPackages`].
+pub const PKG_TYPE: &str = "freebsd.pkg_package";
+
+const UNINSTALL: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+const UNINSTALL32: &str = r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
+
+#[derive(Debug, Clone)]
+struct App {
+    name: String,
+    install: bool,
+    /// Offered in the app store (`action: available`); installed only when `requested`.
+    offer: bool,
+    requested: bool,
+    format: String,
+    version: Option<String>,
+    product_code: Option<String>,
+    msi_properties: Vec<String>,
+    install_args: Vec<String>,
+    display_name: Option<String>,
+    /// EXE: the installed name only has to start with `display_name`.
+    display_prefix: bool,
+    /// MSI: install per machine (ALLUSERS=1).
+    machine: bool,
+    /// Windows: delete the Public desktop shortcuts an install adds.
+    remove_shortcuts: bool,
+    package_name: Option<String>,
+    local_path: Option<String>,
+    /// The package's SHA-256, for the install progress the user's apps show.
+    sha256: Option<String>,
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str().map(String::from))
+        .collect()
+}
+
+fn opt(v: &Value) -> Option<String> {
+    v.as_str().filter(|s| !s.is_empty()).map(String::from)
+}
+
+fn parse(v: &Value) -> Result<App, String> {
+    let a = App {
+        name: opt(&v["name"]).ok_or("`name` is required")?,
+        install: match v["action"].as_str() {
+            None | Some("install") | Some("available") => true,
+            Some("remove") => false,
+            Some(o) => return Err(format!("unknown action {o:?}")),
+        },
+        offer: v["action"].as_str() == Some("available"),
+        requested: v.pointer("/mdm/requested").and_then(Value::as_bool) == Some(true),
+        format: opt(&v["format"]).ok_or("`format` is required")?,
+        version: opt(&v["version"]),
+        product_code: opt(&v["product_code"]).map(|c| c.to_ascii_uppercase()),
+        msi_properties: strings(&v["msi_properties"]),
+        install_args: strings(&v["install_args"]),
+        display_name: opt(&v["display_name"]),
+        display_prefix: v["display_name_match"].as_str() == Some("prefix"),
+        machine: v["install_scope"].as_str() == Some("machine"),
+        remove_shortcuts: v["remove_desktop_shortcuts"].as_bool() == Some(true),
+        package_name: opt(&v["package_name"]),
+        local_path: v.pointer("/mdm/local_path").and_then(opt),
+        sha256: v.pointer("/mdm/sha256").and_then(opt),
+    };
+    // The schema checks these; checked again because they reach command lines.
+    let guid = |c: &str| {
+        c.len() == 38
+            && c.starts_with('{')
+            && c.ends_with('}')
+            && c[1..37].chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+    };
+    let pkg = |p: &str| {
+        !p.starts_with('-')
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+._-".contains(c))
+    };
+    match a.format.as_str() {
+        "msi" if !a.product_code.as_deref().is_some_and(guid) => {
+            Err("MSI needs its product code".into())
+        }
+        "exe" if a.display_name.is_none() => {
+            Err("EXE needs the installed name (display_name) to detect it".into())
+        }
+        "deb" | "rpm" | "apk" | "pkg" if !a.package_name.as_deref().is_some_and(pkg) => {
+            Err(format!("{} needs the package name", a.format))
+        }
+        "msi" | "exe" | "deb" | "rpm" | "apk" | "pkg" => Ok(a),
+        f => Err(format!("unknown format {f:?}")),
+    }
+}
+
+/// The inside of a single-quoted PowerShell string: PowerShell also ends such a string at the
+/// typographic quotes U+2018 to U+201B, so each of those is doubled like `'`.
+fn ps_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The shared desktop, where per-machine installs put their shortcuts.
+fn public_desktop(sys: &dyn Sys) -> String {
+    match sys.reg_get(
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders",
+        "Common Desktop",
+    ) {
+        Ok(Some(crate::sys::RegValue::String(p))) if !p.is_empty() => p,
+        _ => r"C:\Users\Public\Desktop".into(),
+    }
+}
+
+fn shortcuts(sys: &dyn Sys, dir: &str) -> Vec<String> {
+    sys.list_dir(std::path::Path::new(dir))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|n| n.to_ascii_lowercase().ends_with(".lnk"))
+        .collect()
+}
+
+fn out_text(r: std::io::Result<crate::sys::Output>) -> (bool, i32, String) {
+    match r {
+        Ok(o) => (o.ok(), o.code, o.text()),
+        Err(e) => (false, -1, e.to_string()),
+    }
+}
+
+/// Installed version, `Some("")` when installed with no version known, `None` when absent.
+/// The installed version of an MSI product, by product code (`None`: not installed).
+fn msi_version(sys: &dyn Sys, code: &str) -> Option<String> {
+    [UNINSTALL, UNINSTALL32].iter().find_map(|base| {
+        let key = format!(r"{base}\{code}");
+        sys.reg_get(&key, "DisplayName").ok().flatten()?;
+        Some(match sys.reg_get(&key, "DisplayVersion").ok().flatten() {
+            Some(crate::sys::RegValue::String(v)) => v,
+            _ => String::new(),
+        })
+    })
+}
+
+/// An MSI update usually has a new product code, so the new version isn't found while the old
+/// one is installed: the version installed under the product code of an earlier round is the one
+/// being updated from (crate::schedule holds that update like any other). Returns that version
+/// and product code; a held round keeps the code in its record as `updating_from_product_code`.
+fn msi_updating_from(sys: &dyn Sys, a: &App, prev: Option<&Value>) -> Option<(String, String)> {
+    if a.format != "msi" {
+        return None;
+    }
+    let p = prev?;
+    [&p["updating_from_product_code"], &p["product_code"]]
+        .iter()
+        .filter_map(|v| v.as_str())
+        .filter(|c| a.product_code.as_deref() != Some(*c))
+        .find_map(|c| msi_version(sys, c).map(|v| (v, c.to_string())))
+}
+
+fn detect(sys: &dyn Sys, a: &App) -> Option<String> {
+    match a.format.as_str() {
+        "msi" => msi_version(sys, a.product_code.as_deref()?),
+        "exe" => {
+            let name = ps_quote(a.display_name.as_deref()?);
+            // Prefix: the name, then the end, a space, a bracket or a dash ("Notepad++ (64-bit
+            // x64)", "WinMerge 2.16.60.2 x64"), compared without wildcards.
+            let filter = if a.display_prefix {
+                "$d -and ($d -eq $n -or ($d.StartsWith($n, [StringComparison]::OrdinalIgnoreCase) -and ' ([-'.Contains([string]$d[$n.Length])))"
+            } else {
+                "$d -eq $n"
+            };
+            let ps = format!(
+                "$n = '{name}'; Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object {{ $d = $_.DisplayName; {filter} }} | Select-Object -First 1 | ForEach-Object {{ 'found:' + $_.DisplayVersion }}"
+            );
+            let o = sys
+                .run(
+                    "powershell.exe",
+                    &["-NoProfile", "-NonInteractive", "-Command", &ps],
+                )
+                .ok()?;
+            o.stdout
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("found:"))
+                .map(|v| v.trim().to_string())
+        }
+        "deb" => {
+            let p = a.package_name.as_deref()?;
+            let o = sys
+                .run("dpkg-query", &["-W", "-f=${Status}\t${Version}", p])
+                .ok()?;
+            let line = o.stdout.trim().to_string();
+            let (status, ver) = line.split_once('\t')?;
+            (o.ok() && status.ends_with(" installed")).then(|| ver.to_string())
+        }
+        "rpm" => {
+            let p = a.package_name.as_deref()?;
+            let o = sys
+                .run("rpm", &["-q", "--qf", "%{VERSION}-%{RELEASE}\n", p])
+                .ok()?;
+            o.ok().then(|| o.stdout.trim().to_string())
+        }
+        "apk" => {
+            // `apk info -e -v htop` prints `htop-3.4.1-r2` when installed (apk-tools 2 and 3).
+            let p = a.package_name.as_deref()?;
+            let o = sys.run("apk", &["info", "-e", "-v", p]).ok()?;
+            let line = o.stdout.lines().next()?.trim().to_string();
+            (o.ok() && !line.is_empty()).then(|| {
+                line.strip_prefix(&format!("{p}-"))
+                    .unwrap_or("")
+                    .to_string()
+            })
+        }
+        "pkg" => {
+            // `pkg query %v htop` prints the installed version and exits 1 when it isn't there.
+            let p = a.package_name.as_deref()?;
+            let o = sys.run("pkg", &["query", "%v", p]).ok()?;
+            let line = o.stdout.lines().next()?.trim().to_string();
+            (o.ok() && !line.is_empty()).then_some(line)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn same_version(installed: &str, want: &str) -> bool {
+    // rpm reports VERSION-RELEASE; a policy may give only VERSION. Debian epochs ("1:") likewise.
+    let strip_epoch = |v: &str| v.split_once(':').map(|(_, r)| r).unwrap_or(v).to_string();
+    let (i, w) = (strip_epoch(installed), strip_epoch(want));
+    i == w || i.starts_with(&format!("{w}-"))
+}
+
+fn has(sys: &dyn Sys, prog: &str) -> bool {
+    sys.run(prog, &["--version"]).is_ok_and(|o| o.ok())
+}
+
+/// The update schedule's answer for updating an installed app (crate::schedule): `Some` report
+/// (pending, with the reason) while it is held.
+fn held(id: &str, from: &str, to: Option<&str>, rec: Value) -> Option<Applied> {
+    let item = format!("{id}:{}", to.unwrap_or(from));
+    let d = crate::schedule::check(mdm_core::update_schedule::Kind::App, &item, false);
+    if d.goes() {
+        return None;
+    }
+    Some(Applied {
+        state: SettingState::Pending,
+        detail: Some(format!(
+            "update from {from} to {}: {}",
+            to.unwrap_or("the new version"),
+            d.detail().unwrap_or_default()
+        )),
+        record: Some(rec),
+    })
+}
+
+fn install(sys: &dyn Sys, a: &App) -> Result<Option<String>, String> {
+    let file = a
+        .local_path
+        .as_deref()
+        .ok_or("waiting for the package to download")?;
+    if let Some(sha) = a.sha256.as_deref() {
+        crate::progress::installing(sha);
+    }
+    let r = run_installer(sys, a, file);
+    if let Some(sha) = a.sha256.as_deref() {
+        crate::progress::clear(sha);
+    }
+    r
+}
+
+fn run_installer(sys: &dyn Sys, a: &App, file: &str) -> Result<Option<String>, String> {
+    let (ok, code, text) = match a.format.as_str() {
+        "msi" => {
+            let mut args = vec!["/i", file, "/qn", "/norestart"];
+            args.extend(a.msi_properties.iter().map(String::as_str));
+            // All users, unless the admin set ALLUSERS themselves.
+            if a.machine && !a.msi_properties.iter().any(|p| p.starts_with("ALLUSERS=")) {
+                args.push("ALLUSERS=1");
+            }
+            out_text(sys.run("msiexec.exe", &args))
+        }
+        "exe" => {
+            let args: Vec<&str> = a.install_args.iter().map(String::as_str).collect();
+            out_text(sys.run(file, &args))
+        }
+        "deb" => {
+            if has(sys, "apt-get") {
+                out_text(sys.run(
+                    "env",
+                    &[
+                        "DEBIAN_FRONTEND=noninteractive",
+                        "apt-get",
+                        "install",
+                        "-y",
+                        "-q",
+                        file,
+                    ],
+                ))
+            } else {
+                out_text(sys.run("dpkg", &["-i", file]))
+            }
+        }
+        "rpm" => {
+            // The package manager installs a local file with its dependencies from the
+            // device's own repositories; bare rpm only where there is none.
+            if has(sys, "dnf") {
+                out_text(sys.run("dnf", &["install", "-y", "-q", file]))
+            } else if has(sys, "yum") {
+                // RHEL/CentOS 7, Amazon Linux 2.
+                out_text(sys.run("yum", &["install", "-y", "-q", file]))
+            } else if has(sys, "zypper") {
+                // openSUSE, SLES. Package signatures stay checked: a package signed by a key
+                // the system doesn't know is refused, an unsigned one (internal builds) is
+                // allowed, since its SHA-256 came in the signed policy.
+                out_text(sys.run(
+                    "zypper",
+                    &[
+                        "--non-interactive",
+                        "--quiet",
+                        "install",
+                        "--allow-unsigned-rpm",
+                        file,
+                    ],
+                ))
+            } else {
+                out_text(sys.run("rpm", &["-U", "--replacepkgs", file]))
+            }
+        }
+        "apk" => {
+            // Dependencies come from the device's own repositories. A package signed by a key
+            // the device doesn't hold (a company repository) is installed without apk's
+            // signature check, like zypper's unsigned rpms: its SHA-256 came in the signed
+            // policy and the content cache checked it.
+            let r = out_text(sys.run("apk", &["add", "--quiet", file]));
+            if !r.0 && r.2.to_ascii_uppercase().contains("UNTRUSTED") {
+                out_text(sys.run("apk", &["add", "--quiet", "--allow-untrusted", file]))
+            } else {
+                r
+            }
+        }
+        "pkg" => {
+            // Dependencies come from the device's own repositories. An older copy is unlocked
+            // first, and the new one locked again, so `pkg upgrade` leaves it to the MDM.
+            let p = a.package_name.as_deref().unwrap_or_default();
+            let _ = sys.run("pkg", &["unlock", "-y", "-q", p]);
+            let r = out_text(sys.run("pkg", &["add", "-q", "-f", file]));
+            if r.0 {
+                let _ = sys.run("pkg", &["lock", "-y", "-q", p]);
+            }
+            r
+        }
+        _ => unreachable!("checked in parse"),
+    };
+    match (ok, code) {
+        (true, _) => Ok(None),
+        // MSI and most EXE installers: success, a restart finishes it.
+        (false, 3010) | (false, 1641) => Ok(Some("installed; a restart completes it".into())),
+        _ => Err(format!("installer exited {code}: {text}")),
+    }
+}
+
+fn uninstall(sys: &dyn Sys, a: &App) -> Result<(), String> {
+    let (ok, code, text) = match a.format.as_str() {
+        "msi" => {
+            let code = a.product_code.as_deref().unwrap_or_default();
+            out_text(sys.run("msiexec.exe", &["/x", code, "/qn", "/norestart"]))
+        }
+        "exe" => {
+            return Err(
+                "an EXE has no standard silent uninstall; package it as an MSI to remove it".into(),
+            )
+        }
+        "deb" => {
+            let p = a.package_name.as_deref().unwrap_or_default();
+            if has(sys, "apt-get") {
+                out_text(sys.run(
+                    "env",
+                    &[
+                        "DEBIAN_FRONTEND=noninteractive",
+                        "apt-get",
+                        "remove",
+                        "-y",
+                        "-q",
+                        p,
+                    ],
+                ))
+            } else {
+                out_text(sys.run("dpkg", &["-r", p]))
+            }
+        }
+        "rpm" => {
+            let p = a.package_name.as_deref().unwrap_or_default();
+            if has(sys, "dnf") {
+                out_text(sys.run("dnf", &["remove", "-y", "-q", p]))
+            } else if has(sys, "yum") {
+                out_text(sys.run("yum", &["remove", "-y", "-q", p]))
+            } else if has(sys, "zypper") {
+                out_text(sys.run("zypper", &["--non-interactive", "--quiet", "remove", p]))
+            } else {
+                out_text(sys.run("rpm", &["-e", p]))
+            }
+        }
+        "apk" => {
+            let p = a.package_name.as_deref().unwrap_or_default();
+            out_text(sys.run("apk", &["del", "--quiet", p]))
+        }
+        "pkg" => {
+            let p = a.package_name.as_deref().unwrap_or_default();
+            let _ = sys.run("pkg", &["unlock", "-y", "-q", p]);
+            out_text(sys.run("pkg", &["delete", "-y", "-q", p]))
+        }
+        _ => unreachable!("checked in parse"),
+    };
+    match (ok, code) {
+        (true, _) | (false, 3010) | (false, 1641) | (false, 1605) => Ok(()),
+        _ => Err(format!("uninstall exited {code}: {text}")),
+    }
+}
+
+fn fits(sys: &dyn Sys, format: &str) -> Result<(), String> {
+    match (sys.platform(), format) {
+        (Platform::Windows, "msi" | "exe") => Ok(()),
+        (Platform::Linux, "deb") if has(sys, "dpkg") => Ok(()),
+        (Platform::Linux, "rpm") if has(sys, "rpm") => Ok(()),
+        (Platform::Linux, "apk") if has(sys, "apk") => Ok(()),
+        (Platform::Freebsd, "pkg") if has(sys, "pkg") => Ok(()),
+        (p, f) => Err(format!(
+            "a .{f} package doesn't fit this {} device",
+            p.as_str()
+        )),
+    }
+}
+
+impl Plugin for Applications {
+    fn name(&self) -> &'static str {
+        "desktop.applications"
+    }
+    fn majors(&self) -> &'static [u32] {
+        &[1]
+    }
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Windows, Platform::Linux]
+    }
+    fn apply(&self, sys: &dyn Sys, id: &str, value: &Value, prev: Option<&Value>) -> Applied {
+        let a = match parse(value) {
+            Ok(a) => a,
+            Err(e) => return Applied::failed(e, prev.cloned()),
+        };
+        if let Err(e) = fits(sys, &a.format) {
+            return Applied {
+                state: SettingState::Unsupported,
+                detail: Some(e),
+                record: prev.cloned(),
+            };
+        }
+        // A package for another processor is never installed: not for this device, not a failure.
+        if a.install {
+            if let Some(e) = crate::cpu::mismatch(sys, value) {
+                return Applied {
+                    state: SettingState::Unsupported,
+                    detail: Some(e),
+                    record: prev.cloned(),
+                };
+            }
+        }
+        // What undo needs, without the local path; `installed_by_agent` survives later rounds.
+        let mut rec = json!({
+            "format": a.format,
+            "product_code": a.product_code,
+            "package_name": a.package_name,
+            "display_name": a.display_name,
+            "display_name_match": value["display_name_match"],
+            "uninstall_on_removal": value["uninstall_on_removal"].as_bool().unwrap_or(false),
+            "installed_by_agent": prev.and_then(|p| p["installed_by_agent"].as_bool()).unwrap_or(false),
+        });
+        let found = detect(sys, &a);
+        rec["installed_version"] = json!(found);
+        if !a.install {
+            if found.is_none() {
+                return Applied::ok(false, Some(rec));
+            }
+            return match uninstall(sys, &a) {
+                Ok(()) if detect(sys, &a).is_none() => {
+                    rec["installed_by_agent"] = json!(false);
+                    Applied::ok(true, Some(rec))
+                }
+                Ok(()) => Applied::failed(
+                    format!("{} is still installed after uninstalling", a.name),
+                    Some(rec),
+                ),
+                Err(e) => Applied::failed(e, Some(rec)),
+            };
+        }
+        let current = match (&found, &a.version) {
+            (Some(v), Some(w)) => same_version(v, w),
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        if current {
+            return Applied::ok(false, Some(rec));
+        }
+        // App store: nothing happens until someone on the device asks for it (crate::appstore).
+        if a.offer && !a.requested {
+            let mut r = Applied::ok(false, Some(rec));
+            r.detail = Some(match found {
+                Some(_) => "another version is offered in the app store".into(),
+                None => "offered in the app store".into(),
+            });
+            return r;
+        }
+        if a.offer && a.local_path.is_none() {
+            return Applied {
+                state: SettingState::Pending,
+                detail: Some("downloading for the app store".into()),
+                record: Some(rec),
+            };
+        }
+        // An update of an installed app waits for business hours and activity
+        // (`mdm.update_schedule@1`); a first install and an app store request don't.
+        let mut from = found.clone();
+        if from.is_none() {
+            if let Some((v, code)) = msi_updating_from(sys, &a, prev) {
+                rec["updating_from_product_code"] = json!(code);
+                from = Some(v);
+            }
+        }
+        if let (Some(from), false) = (&from, a.requested) {
+            if let Some(r) = held(id, from, a.version.as_deref(), rec.clone()) {
+                return r;
+            }
+        }
+        let desktop = (a.remove_shortcuts && sys.platform() == Platform::Windows)
+            .then(|| public_desktop(sys));
+        let before = desktop.as_deref().map(|d| shortcuts(sys, d));
+        match install(sys, &a) {
+            Ok(mut note) => {
+                if let (Some(d), Some(before)) = (&desktop, &before) {
+                    let added: Vec<String> = shortcuts(sys, d)
+                        .into_iter()
+                        .filter(|n| !before.contains(n))
+                        .collect();
+                    for n in &added {
+                        let _ = sys.remove(std::path::Path::new(&format!("{d}\\{n}")));
+                    }
+                    if !added.is_empty() && note.is_none() {
+                        note = Some(format!("removed desktop shortcut {}", added.join(", ")));
+                    }
+                }
+                rec["installed_by_agent"] =
+                    json!(found.is_none() || rec["installed_by_agent"] == json!(true));
+                let after = detect(sys, &a);
+                rec["installed_version"] = json!(after);
+                match after {
+                    Some(v) if a.version.as_deref().is_none_or(|w| same_version(&v, w)) => {
+                        let mut r = Applied::ok(true, Some(rec));
+                        r.detail = note;
+                        r
+                    }
+                    Some(v) => Applied::failed(
+                        format!(
+                            "installed, but the version is {v} (wanted {})",
+                            a.version.unwrap_or_default()
+                        ),
+                        Some(rec),
+                    ),
+                    None if note.is_some() => {
+                        let mut r = Applied::ok(true, Some(rec));
+                        r.detail = note;
+                        r
+                    }
+                    None => Applied::failed(
+                        format!("the installer finished but {} is not detected", a.name),
+                        Some(rec),
+                    ),
+                }
+            }
+            Err(e) => Applied::failed(e, Some(rec)),
+        }
+    }
+    fn remove(&self, sys: &dyn Sys, record: &Value) -> Result<(), String> {
+        if record["uninstall_on_removal"].as_bool() != Some(true)
+            || record["installed_by_agent"].as_bool() != Some(true)
+        {
+            return Ok(());
+        }
+        let a = App {
+            name: String::new(),
+            install: false,
+            offer: false,
+            requested: false,
+            format: record["format"].as_str().unwrap_or_default().to_string(),
+            version: None,
+            product_code: opt(&record["product_code"]),
+            msi_properties: vec![],
+            install_args: vec![],
+            display_name: opt(&record["display_name"]),
+            display_prefix: record["display_name_match"].as_str() == Some("prefix"),
+            machine: false,
+            remove_shortcuts: false,
+            package_name: opt(&record["package_name"]),
+            local_path: None,
+            sha256: None,
+        };
+        if !matches!(
+            a.format.as_str(),
+            "msi" | "exe" | "deb" | "rpm" | "apk" | "pkg"
+        ) || detect(sys, &a).is_none()
+        {
+            return Ok(());
+        }
+        uninstall(sys, &a)
+    }
+}
+
+impl Plugin for ApkPackages {
+    fn name(&self) -> &'static str {
+        APK_TYPE
+    }
+    fn majors(&self) -> &'static [u32] {
+        &[1]
+    }
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Linux]
+    }
+    fn apply(&self, sys: &dyn Sys, id: &str, value: &Value, prev: Option<&Value>) -> Applied {
+        // `install` and `remove` only: an Alpine package is never offered in the app store.
+        if let Some(a) = value["action"].as_str() {
+            if a != "install" && a != "remove" {
+                return Applied::failed(format!("unknown action {a:?}"), prev.cloned());
+            }
+        }
+        let mut v = value.clone();
+        v["format"] = json!("apk");
+        Applications.apply(sys, id, &v, prev)
+    }
+    fn remove(&self, sys: &dyn Sys, record: &Value) -> Result<(), String> {
+        Applications.remove(sys, record)
+    }
+}
+
+impl Plugin for PkgPackages {
+    fn name(&self) -> &'static str {
+        PKG_TYPE
+    }
+    fn majors(&self) -> &'static [u32] {
+        &[1]
+    }
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Freebsd]
+    }
+    fn apply(&self, sys: &dyn Sys, id: &str, value: &Value, prev: Option<&Value>) -> Applied {
+        // `install` and `remove` only: never offered in the app store (no FreeBSD tray yet).
+        if let Some(a) = value["action"].as_str() {
+            if a != "install" && a != "remove" {
+                return Applied::failed(format!("unknown action {a:?}"), prev.cloned());
+            }
+        }
+        let mut v = value.clone();
+        v["format"] = json!("pkg");
+        Applications.apply(sys, id, &v, prev)
+    }
+    fn remove(&self, sys: &dyn Sys, record: &Value) -> Result<(), String> {
+        Applications.remove(sys, record)
+    }
+}
+
+impl Plugin for StoreApps {
+    fn name(&self) -> &'static str {
+        crate::appstore::TYPE
+    }
+    fn majors(&self) -> &'static [u32] {
+        &[1]
+    }
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Windows, Platform::Linux]
+    }
+    fn apply(&self, sys: &dyn Sys, id: &str, value: &Value, prev: Option<&Value>) -> Applied {
+        let mut v = value.clone();
+        if let Some(o) = v.as_object_mut() {
+            o.insert("action".into(), json!("available"));
+        }
+        Applications.apply(sys, id, &v, prev)
+    }
+    fn remove(&self, sys: &dyn Sys, record: &Value) -> Result<(), String> {
+        Applications.remove(sys, record)
+    }
+}
+
+/// Whether `installed` is older than `target`: numeric parts compared as numbers ("24.08" =
+/// "24.8.0" < "24.9"), other parts as text, a Debian/rpm epoch ignored.
+pub(crate) fn version_older(installed: &str, target: &str) -> bool {
+    let parts = |v: &str| -> Vec<String> {
+        let v = v.split_once(':').map(|(_, r)| r).unwrap_or(v);
+        v.split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|p| !p.is_empty())
+            .map(|p| p.to_ascii_lowercase())
+            .collect()
+    };
+    let (a, b) = (parts(installed), parts(target));
+    for i in 0..a.len().max(b.len()) {
+        let x = a.get(i).map(String::as_str).unwrap_or("0");
+        let y = b.get(i).map(String::as_str).unwrap_or("0");
+        let ord = match (x.parse::<u64>(), y.parse::<u64>()) {
+            (Ok(m), Ok(n)) => m.cmp(&n),
+            _ => x.cmp(y),
+        };
+        if ord != std::cmp::Ordering::Equal {
+            return ord == std::cmp::Ordering::Less;
+        }
+    }
+    false
+}
+
+/// The version of the application as already installed, found by `detect` (names in Apps and
+/// features on Windows, the package on Linux), whatever version or product code it has.
+fn find_existing(sys: &dyn Sys, a: &App, detect: &Value) -> Option<String> {
+    if sys.platform() == Platform::Windows {
+        let prefix = detect["match"].as_str() != Some("exact");
+        strings(&detect["display_names"]).iter().find_map(|n| {
+            let probe = App {
+                format: "exe".into(),
+                display_name: Some(n.clone()),
+                display_prefix: prefix,
+                ..a.clone()
+            };
+            detect_installed(sys, &probe)
+        })
+    } else {
+        let probe = App {
+            package_name: opt(&detect["package_name"]).or_else(|| a.package_name.clone()),
+            ..a.clone()
+        };
+        detect_installed(sys, &probe)
+    }
+}
+
+fn detect_installed(sys: &dyn Sys, a: &App) -> Option<String> {
+    detect(sys, a)
+}
+
+impl Plugin for AppUpgrade {
+    fn name(&self) -> &'static str {
+        "desktop.app_upgrade"
+    }
+    fn majors(&self) -> &'static [u32] {
+        &[1]
+    }
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Windows, Platform::Linux]
+    }
+    fn apply(&self, sys: &dyn Sys, id: &str, value: &Value, prev: Option<&Value>) -> Applied {
+        let mut v = value.clone();
+        if let Some(o) = v.as_object_mut() {
+            o.insert("action".into(), json!("install"));
+        }
+        let a = match parse(&v) {
+            Ok(a) => a,
+            Err(e) => return Applied::failed(e, prev.cloned()),
+        };
+        let Some(target) = a.version.clone() else {
+            return Applied::failed("`version` is required".to_string(), prev.cloned());
+        };
+        let detect = &value["detect"];
+        let names_ok = !strings(&detect["display_names"]).is_empty();
+        if sys.platform() == Platform::Windows && !names_ok {
+            return Applied::failed(
+                "`detect.display_names` is required on Windows".to_string(),
+                prev.cloned(),
+            );
+        }
+        if let Some(e) = fits(sys, &a.format)
+            .err()
+            .or_else(|| crate::cpu::mismatch(sys, value))
+        {
+            return Applied {
+                state: SettingState::Unsupported,
+                detail: Some(e),
+                record: prev.cloned(),
+            };
+        }
+        let mut rec = json!({"format": a.format, "target": target});
+        let found = find_existing(sys, &a, detect);
+        rec["installed_version"] = json!(found);
+        let installed = match found {
+            None => {
+                let mut r = Applied::ok(false, Some(rec));
+                r.detail = Some("not installed here: nothing to upgrade".into());
+                return r;
+            }
+            Some(v) => v,
+        };
+        // An unknown installed version is left alone: upgrading it could be a downgrade.
+        if installed.is_empty() || !version_older(&installed, &target) {
+            return Applied::ok(false, Some(rec));
+        }
+        if a.local_path.is_none() {
+            return Applied {
+                state: SettingState::Pending,
+                detail: Some(format!("downloading {target}")),
+                record: Some(rec),
+            };
+        }
+        if let Some(r) = held(id, &installed, Some(&target), rec.clone()) {
+            return r;
+        }
+        match install(sys, &a) {
+            Ok(note) => {
+                let after = find_existing(sys, &a, detect);
+                rec["installed_version"] = json!(after);
+                match after {
+                    Some(v) if !v.is_empty() && !version_older(&v, &target) => {
+                        let mut r = Applied::ok(true, Some(rec));
+                        r.detail =
+                            Some(note.unwrap_or_else(|| format!("upgraded from {installed}")));
+                        r
+                    }
+                    Some(v) => Applied::failed(
+                        format!("installed, but the version is {v} (wanted {target})"),
+                        Some(rec),
+                    ),
+                    None => Applied::failed(
+                        format!("after the upgrade {} is no longer detected", a.name),
+                        Some(rec),
+                    ),
+                }
+            }
+            Err(e) => Applied::failed(e, Some(rec)),
+        }
+    }
+    fn remove(&self, _sys: &dyn Sys, _record: &Value) -> Result<(), String> {
+        // Dropping the setting stops upgrades; the application stays.
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sys::{FakeSys, RegValue};
+
+    const CODE: &str = "{23170F69-40C1-2702-2301-000001000000}";
+
+    fn msi() -> Value {
+        json!({"name": "7-Zip", "action": "install", "format": "msi", "version": "23.01",
+               "product_code": CODE, "msi_properties": ["ALLUSERS=1"],
+               "mdm": {"sha256": "a".repeat(64), "local_path": r"C:\ProgramData\MDM\content\aaaa"}})
+    }
+
+    #[test]
+    fn refuses_incomplete_values() {
+        assert!(parse(&json!({"name": "x", "format": "msi"})).is_err());
+        assert!(parse(&json!({"name": "x", "format": "deb", "package_name": "-rf"})).is_err());
+        assert!(parse(&json!({"name": "x", "format": "exe"})).is_err());
+        assert!(parse(&json!({"name": "x", "format": "zip"})).is_err());
+    }
+
+    #[test]
+    fn msi_installs_once_then_is_compliant_and_updates_on_new_version() {
+        let sys = FakeSys::new(Platform::Windows);
+        // Simulate msiexec: once it has run, the product is registered.
+        let r = Applications.apply(&sys, "7zip", &msi(), None);
+        assert_eq!(
+            r.state,
+            SettingState::Failed,
+            "not detected after install in the fake"
+        );
+        assert!(sys.ran().iter().any(|c| c.starts_with(
+            r"msiexec.exe /i C:\ProgramData\MDM\content\aaaa /qn /norestart ALLUSERS=1"
+        )));
+        let key = format!(r"{UNINSTALL}\{CODE}");
+        sys.reg_set(&key, "DisplayName", &RegValue::String("7-Zip".into()))
+            .unwrap();
+        sys.reg_set(&key, "DisplayVersion", &RegValue::String("23.01".into()))
+            .unwrap();
+        let n = sys.ran().len();
+        let r = Applications.apply(&sys, "7zip", &msi(), None);
+        assert_eq!(r.state, SettingState::Compliant);
+        assert_eq!(sys.ran().len(), n, "nothing ran");
+        // A newer version in the policy: installed again.
+        let mut v = msi();
+        v["version"] = json!("24.08");
+        let r = Applications.apply(&sys, "7zip", &v, None);
+        assert!(sys.ran()[n..]
+            .iter()
+            .any(|c| c.starts_with("msiexec.exe /i")));
+        assert_eq!(r.state, SettingState::Failed, "{:?}", r.detail);
+        assert!(r.detail.unwrap().contains("version is 23.01"));
+    }
+
+    #[test]
+    fn msi_update_with_a_new_product_code_waits_for_the_schedule() {
+        use mdm_core::update_schedule::{Activity, Schedule};
+        let sys = FakeSys::new(Platform::Windows);
+        let key = format!(r"{UNINSTALL}\{CODE}");
+        sys.reg_set(&key, "DisplayName", &RegValue::String("7-Zip".into()))
+            .unwrap();
+        sys.reg_set(&key, "DisplayVersion", &RegValue::String("23.01".into()))
+            .unwrap();
+        let prev = Applications.apply(&sys, "7zip", &msi(), None).record;
+        let mut v = msi();
+        v["version"] = json!("24.08");
+        v["product_code"] = json!("{23170F69-40C1-2702-2408-000001000000}");
+        let gate = std::sync::Arc::new(crate::schedule::Gate::with(
+            Some(Schedule::from_value(&json!({}))),
+            Activity {
+                idle_secs: Some(30),
+                ..Default::default()
+            },
+            chrono::Utc::now(),
+            0,
+        ));
+        let n = sys.ran().len();
+        let r = {
+            let _g = crate::schedule::enter(gate.clone());
+            Applications.apply(&sys, "7zip", &v, prev.as_ref())
+        };
+        assert_eq!(r.state, SettingState::Pending, "{:?}", r.detail);
+        assert!(r.detail.unwrap().contains("update from 23.01 to 24.08"));
+        // The next round gets the held round's record (with the new product code): still held.
+        let r = {
+            let _g = crate::schedule::enter(gate.clone());
+            Applications.apply(&sys, "7zip", &v, r.record.as_ref())
+        };
+        assert_eq!(r.state, SettingState::Pending, "{:?}", r.detail);
+        assert_eq!(sys.ran().len(), n, "nothing ran");
+    }
+
+    #[test]
+    fn waits_for_the_download() {
+        let sys = FakeSys::new(Platform::Windows);
+        let mut v = msi();
+        v["mdm"] = json!({"sha256": "a".repeat(64)});
+        let r = Applications.apply(&sys, "7zip", &v, None);
+        assert_eq!(r.state, SettingState::Failed);
+        assert!(r.detail.unwrap().contains("waiting for the package"));
+    }
+
+    #[test]
+    fn deb_install_detect_and_undo_only_what_the_agent_installed() {
+        let sys = FakeSys::new(Platform::Linux);
+        let v = json!({"name": "htop", "action": "install", "format": "deb", "package_name": "htop",
+                       "uninstall_on_removal": true,
+                       "mdm": {"sha256": "b".repeat(64), "local_path": "/var/lib/mdm/content/bbbb"}});
+        sys.answer("dpkg-query", 1, "");
+        let r = Applications.apply(&sys, "htop", &v, None);
+        assert!(sys.ran().iter().any(|c| c == "env DEBIAN_FRONTEND=noninteractive apt-get install -y -q /var/lib/mdm/content/bbbb"));
+        assert_eq!(r.state, SettingState::Failed, "fake: still not detected");
+        sys.answer("dpkg-query", 0, "install ok installed\t3.3.0-4");
+        let r = Applications.apply(&sys, "htop", &v, r.record.as_ref());
+        assert_eq!(r.state, SettingState::Compliant);
+        let rec = r.record.unwrap();
+        assert_eq!(rec["installed_by_agent"], true);
+        Applications.remove(&sys, &rec).unwrap();
+        assert!(sys
+            .ran()
+            .iter()
+            .any(|c| c == "env DEBIAN_FRONTEND=noninteractive apt-get remove -y -q htop"));
+        // Already there before the agent: never removed.
+        let pre = FakeSys::new(Platform::Linux);
+        pre.answer("dpkg-query", 0, "install ok installed\t3.3.0-4");
+        let r = Applications.apply(&pre, "htop", &v, None);
+        assert_eq!(r.state, SettingState::Compliant);
+        Applications.remove(&pre, &r.record.unwrap()).unwrap();
+        assert!(!pre.ran().iter().any(|c| c.contains("remove")));
+    }
+
+    #[test]
+    fn rpm_on_a_debian_device_is_unsupported() {
+        let sys = FakeSys::new(Platform::Linux);
+        sys.answer("rpm", 127, "");
+        let v = json!({"name": "htop", "format": "rpm", "package_name": "htop"});
+        assert_eq!(
+            Applications.apply(&sys, "h", &v, None).state,
+            SettingState::Unsupported
+        );
+    }
+
+    #[test]
+    fn packages_for_another_processor_are_skipped_not_failed() {
+        let sys = FakeSys::new(Platform::Linux);
+        sys.answer("dpkg-query", 1, "");
+        sys.answer("uname -m", 0, "aarch64\n");
+        let mut v = json!({"name": "htop", "format": "deb", "package_name": "htop",
+            "mdm": {"sha256": "a".repeat(64), "local_path": "/tmp/htop.deb", "architectures": ["x86_64"]}});
+        for r in [
+            Applications.apply(&sys, "h", &v, None),
+            StoreApps.apply(&sys, "h", &v, None),
+        ] {
+            assert_eq!(r.state, SettingState::Unsupported);
+            assert_eq!(
+                r.detail.as_deref(),
+                Some("built for x86_64; this device's processor is aarch64")
+            );
+        }
+        assert!(!sys.ran().iter().any(|c| c.contains("apt-get")));
+        // Removing is still done whatever the package was built for.
+        v["action"] = json!("remove");
+        assert_ne!(
+            Applications.apply(&sys, "h", &v, None).state,
+            SettingState::Unsupported
+        );
+        // The right processor: installed as usual.
+        v["action"] = json!("install");
+        v["mdm"]["architectures"] = json!(["aarch64"]);
+        Applications.apply(&sys, "h", &v, None);
+        assert!(
+            sys.ran().iter().any(|c| c.contains("apt-get install")),
+            "{:?}",
+            sys.ran()
+        );
+    }
+
+    #[test]
+    fn rpm_installs_through_dnf_yum_or_zypper() {
+        let v = json!({"name": "htop", "format": "rpm", "package_name": "htop",
+            "uninstall_on_removal": true,
+            "mdm": {"sha256": "a".repeat(64), "local_path": "/tmp/htop.rpm"}});
+        // (package manager missing, the command used to install, and to remove)
+        for (missing, install, remove) in [
+            (
+                vec![],
+                "dnf install -y -q /tmp/htop.rpm",
+                "dnf remove -y -q htop",
+            ),
+            (
+                vec!["dnf"],
+                "yum install -y -q /tmp/htop.rpm",
+                "yum remove -y -q htop",
+            ),
+            (
+                vec!["dnf", "yum"],
+                "zypper --non-interactive --quiet install --allow-unsigned-rpm /tmp/htop.rpm",
+                "zypper --non-interactive --quiet remove htop",
+            ),
+            (
+                vec!["dnf", "yum", "zypper"],
+                "rpm -U --replacepkgs /tmp/htop.rpm",
+                "rpm -e htop",
+            ),
+        ] {
+            let sys = FakeSys::new(Platform::Linux);
+            sys.answer("rpm -q", 1, "package htop is not installed");
+            for m in &missing {
+                sys.answer(&format!("{m} --version"), 127, "");
+            }
+            let r = Applications.apply(&sys, "htop", &v, None);
+            assert!(
+                sys.ran().iter().any(|c| c == install),
+                "{install}: {:?}",
+                sys.ran()
+            );
+            sys.answer("rpm -q", 0, "3.3.0-4.el9\n");
+            let r = Applications.apply(&sys, "htop", &v, r.record.as_ref());
+            assert_eq!(r.state, SettingState::Compliant);
+            Applications.remove(&sys, &r.record.unwrap()).unwrap();
+            assert!(
+                sys.ran().iter().any(|c| c == remove),
+                "{remove}: {:?}",
+                sys.ran()
+            );
+        }
+    }
+
+    #[test]
+    fn freebsd_packages_install_with_pkg_locked_and_come_off_again() {
+        let v = json!({"name": "htop", "package_name": "htop", "version": "3.4.1",
+            "uninstall_on_removal": true,
+            "mdm": {"sha256": "b".repeat(64), "local_path": "/var/db/mydm/content/b.pkg"}});
+        let sys = FakeSys::new(Platform::Freebsd);
+        sys.answer("pkg query", 1, "");
+        let r = PkgPackages.apply(&sys, "htop", &v, None);
+        let ran = sys.ran();
+        let add = ran
+            .iter()
+            .position(|c| c == "pkg add -q -f /var/db/mydm/content/b.pkg")
+            .expect("pkg add");
+        assert_eq!(ran[add + 1], "pkg lock -y -q htop", "{ran:?}");
+        assert_eq!(
+            r.state,
+            SettingState::Failed,
+            "not detected after the fake add"
+        );
+        sys.answer("pkg query", 0, "3.4.1\n");
+        let r = PkgPackages.apply(&sys, "htop", &v, r.record.as_ref());
+        assert_eq!(r.state, SettingState::Compliant, "{:?}", r.detail);
+        let rec = r.record.unwrap();
+        assert_eq!(rec["format"], "pkg");
+        // Not FreeBSD: the same setting doesn't fit.
+        let linux = FakeSys::new(Platform::Linux);
+        assert!(fits(&linux, "pkg").is_err());
+        // Dropped: unlocked, then deleted.
+        let mut rec = rec;
+        rec["installed_by_agent"] = json!(true);
+        PkgPackages.remove(&sys, &rec).unwrap();
+        let ran = sys.ran();
+        let n = ran.len();
+        assert_eq!(
+            ran[n - 2..],
+            ["pkg unlock -y -q htop", "pkg delete -y -q htop"]
+        );
+        // An unknown action is refused, never applied.
+        let bad = json!({"name": "x", "package_name": "x", "action": "available"});
+        assert_eq!(
+            PkgPackages.apply(&sys, "x", &bad, None).state,
+            SettingState::Failed
+        );
+    }
+
+    #[test]
+    fn alpine_packages_install_with_apk_and_come_off_again() {
+        let v = json!({"name": "htop", "package_name": "htop", "version": "3.4.1-r2",
+            "uninstall_on_removal": true,
+            "mdm": {"sha256": "a".repeat(64), "local_path": "/var/lib/mdm/content/a.apk"}});
+        let sys = FakeSys::new(Platform::Linux);
+        sys.answer("apk info", 1, "");
+        // Signed by a key the device doesn't hold: tried again without apk's own check.
+        sys.answer(
+            "apk add --quiet /var",
+            1,
+            "ERROR: a.apk: UNTRUSTED signature",
+        );
+        let r = ApkPackages.apply(&sys, "htop", &v, None);
+        assert!(
+            sys.ran()
+                .iter()
+                .any(|c| c == "apk add --quiet --allow-untrusted /var/lib/mdm/content/a.apk"),
+            "{:?}",
+            sys.ran()
+        );
+        assert_eq!(
+            r.state,
+            SettingState::Failed,
+            "not detected after the fake install"
+        );
+        sys.answer("apk info", 0, "htop-3.4.1-r2\n");
+        let r = ApkPackages.apply(&sys, "htop", &v, r.record.as_ref());
+        assert_eq!(r.state, SettingState::Compliant, "{:?}", r.detail);
+        let rec = r.record.unwrap();
+        assert_eq!(rec["format"], "apk");
+        assert_eq!(rec["installed_version"], "3.4.1-r2");
+        // An older version installed: updated.
+        sys.answer("apk info", 0, "htop-3.4.0-r0\n");
+        sys.answer("apk add --quiet /var", 0, "");
+        let r = ApkPackages.apply(&sys, "htop", &v, Some(&rec));
+        assert!(sys
+            .ran()
+            .iter()
+            .any(|c| c == "apk add --quiet /var/lib/mdm/content/a.apk"));
+        assert_eq!(r.state, SettingState::Failed, "still the old version");
+        // Dropped from the policy: removed, since the agent installed it.
+        sys.answer("apk info", 0, "htop-3.4.1-r2\n");
+        let mut rec = rec;
+        rec["installed_by_agent"] = json!(true);
+        ApkPackages.remove(&sys, &rec).unwrap();
+        assert!(sys.ran().iter().any(|c| c == "apk del --quiet htop"));
+        // Not Alpine: unsupported, never failed.
+        let deb = FakeSys::new(Platform::Linux);
+        deb.answer("apk --version", 127, "");
+        let r = ApkPackages.apply(&deb, "htop", &v, None);
+        assert_eq!(r.state, SettingState::Unsupported);
+        // The app store's action is not for Alpine packages.
+        let mut store = v.clone();
+        store["action"] = json!("available");
+        assert_eq!(
+            ApkPackages.apply(&sys, "htop", &store, None).state,
+            SettingState::Failed
+        );
+    }
+
+    #[test]
+    fn rpm_version_matches_with_or_without_release() {
+        assert!(same_version("3.3.0-4.el9", "3.3.0"));
+        assert!(same_version("3.3.0-4.el9", "3.3.0-4.el9"));
+        assert!(same_version("1:2.0-1", "2.0-1"));
+        assert!(!same_version("3.3.1-1", "3.3.0"));
+    }
+
+    #[test]
+    fn msi_all_users_unless_the_admin_set_allusers() {
+        let sys = FakeSys::new(Platform::Windows);
+        let mut v = msi();
+        v["msi_properties"] = json!([]);
+        v["install_scope"] = json!("machine");
+        Applications.apply(&sys, "7zip", &v, None);
+        let last = |sys: &FakeSys| {
+            sys.ran()
+                .into_iter()
+                .rfind(|c| c.starts_with("msiexec"))
+                .unwrap()
+        };
+        assert!(last(&sys).ends_with("/qn /norestart ALLUSERS=1"));
+        v["msi_properties"] = json!(["ALLUSERS=2", "MSIINSTALLPERUSER=1"]);
+        Applications.apply(&sys, "7zip", &v, None);
+        assert!(last(&sys).ends_with("/norestart ALLUSERS=2 MSIINSTALLPERUSER=1"));
+        v["install_scope"] = json!("package");
+        v["msi_properties"] = json!([]);
+        Applications.apply(&sys, "7zip", &v, None);
+        assert!(last(&sys).ends_with("/qn /norestart"));
+    }
+
+    #[test]
+    fn removes_only_the_desktop_shortcuts_the_install_added() {
+        let sys = FakeSys::new(Platform::Windows);
+        let desk = r"C:\Users\Public\Desktop";
+        sys.put(&format!(r"{desk}\Kept.lnk"), "x");
+        sys.put(&format!(r"{desk}\notes.txt"), "x");
+        sys.creates(r"C:\cache\npp.exe /S", &format!(r"{desk}\Notepad++.lnk"));
+        sys.creates(r"C:\cache\npp.exe /S", &format!(r"{desk}\readme.txt"));
+        // Detected only once the installer has run.
+        sys.answer("powershell.exe", 0, "");
+        sys.answer(r"C:\cache\npp.exe", 0, "");
+        let v = json!({"name": "Notepad++", "format": "exe", "install_args": ["/S"],
+                       "display_name": "Notepad++", "display_name_match": "prefix",
+                       "remove_desktop_shortcuts": true,
+                       "mdm": {"sha256": "c".repeat(64), "local_path": r"C:\cache\npp.exe"}});
+        let r = Applications.apply(&sys, "npp", &v, None);
+        assert!(
+            sys.file(&format!(r"{desk}\Notepad++.lnk")).is_none(),
+            "added shortcut removed"
+        );
+        assert!(
+            sys.file(&format!(r"{desk}\Kept.lnk")).is_some(),
+            "older shortcut kept"
+        );
+        assert!(
+            sys.file(&format!(r"{desk}\readme.txt")).is_some(),
+            "only shortcuts"
+        );
+        assert_eq!(r.record.unwrap()["display_name_match"], "prefix");
+        // The prefix filter went to PowerShell, with the name quoted.
+        let ps = sys
+            .ran()
+            .into_iter()
+            .find(|c| c.starts_with("powershell"))
+            .unwrap();
+        assert!(ps.contains("$n = 'Notepad++'") && ps.contains("StartsWith($n"));
+        // Without the option nothing is removed.
+        let sys = FakeSys::new(Platform::Windows);
+        sys.creates(r"C:\cache\npp.exe /S", &format!(r"{desk}\Notepad++.lnk"));
+        let mut v = v.clone();
+        v["remove_desktop_shortcuts"] = json!(false);
+        Applications.apply(&sys, "npp", &v, None);
+        assert!(sys.file(&format!(r"{desk}\Notepad++.lnk")).is_some());
+    }
+
+    #[test]
+    fn ps_quote_doubles_every_kind_of_single_quote() {
+        assert_eq!(ps_quote("it's"), "it''s");
+        assert_eq!(ps_quote("a\u{2019}b"), "a\u{2019}\u{2019}b");
+    }
+
+    #[test]
+    fn offered_apps_install_only_when_requested() {
+        let sys = FakeSys::new(Platform::Windows);
+        let mut v = msi();
+        v.as_object_mut().unwrap().remove("action");
+        let r = StoreApps.apply(&sys, "7zip", &v, None);
+        assert_eq!(r.state, SettingState::Compliant);
+        assert_eq!(r.detail.as_deref(), Some("offered in the app store"));
+        assert!(!sys.ran().iter().any(|c| c.starts_with("msiexec")));
+        // Requested but the package isn't cached yet: pending, nothing runs.
+        let mut w = v.clone();
+        w["mdm"] = json!({"sha256": "a".repeat(64), "requested": true});
+        assert_eq!(
+            StoreApps.apply(&sys, "7zip", &w, None).state,
+            SettingState::Pending
+        );
+        // Requested and cached: installed like a required app.
+        v["mdm"]["requested"] = json!(true);
+        let key = format!(r"{UNINSTALL}\{CODE}");
+        StoreApps.apply(&sys, "7zip", &v, None);
+        assert!(sys.ran().iter().any(|c| c.starts_with("msiexec.exe /i")));
+        sys.reg_set(&key, "DisplayName", &RegValue::String("7-Zip".into()))
+            .unwrap();
+        sys.reg_set(&key, "DisplayVersion", &RegValue::String("23.01".into()))
+            .unwrap();
+        // Installed at another version and not asked for: left alone, the record says what's there.
+        v["mdm"]["requested"] = json!(false);
+        let n = sys.ran().len();
+        let r = StoreApps.apply(&sys, "7zip", &v, None);
+        assert_eq!(sys.ran().len(), n);
+        assert_eq!(r.record.unwrap()["installed_version"], "23.01");
+    }
+
+    #[test]
+    fn remove_action_uninstalls_an_msi() {
+        let sys = FakeSys::new(Platform::Windows);
+        let key = format!(r"{UNINSTALL32}\{CODE}");
+        sys.reg_set(&key, "DisplayName", &RegValue::String("7-Zip".into()))
+            .unwrap();
+        let mut v = msi();
+        v["action"] = json!("remove");
+        let r = Applications.apply(&sys, "7zip", &v, None);
+        assert!(sys
+            .ran()
+            .contains(&format!("msiexec.exe /x {CODE} /qn /norestart")));
+        assert_eq!(r.state, SettingState::Failed, "fake: still registered");
+    }
+
+    fn upgrade() -> Value {
+        json!({"name": "7-Zip", "format": "msi", "version": "24.08",
+               "product_code": "{23170F69-40C1-2702-2408-000001000000}",
+               "detect": {"display_names": ["7-Zip"], "match": "prefix"},
+               "mdm": {"sha256": "a".repeat(64), "local_path": r"C:\ProgramData\MDM\content\aaaa.msi"}})
+    }
+
+    #[test]
+    fn versions_compare_by_number() {
+        assert!(version_older("23.01", "24.08"));
+        assert!(!version_older("24.08", "24.8.0"));
+        assert!(!version_older("24.9", "24.08"));
+        assert!(version_older("1.2.3", "1.2.10"));
+        assert!(version_older("1:2.0-1", "2.1"));
+        assert!(!version_older("8.7.1", "8.7.1"));
+    }
+
+    #[test]
+    fn upgrades_wait_while_the_user_is_busy() {
+        use mdm_core::update_schedule::{Activity, Schedule};
+        let sys = FakeSys::new(Platform::Windows);
+        sys.answer(
+            "powershell.exe",
+            0,
+            "found:23.01.00.0
+",
+        );
+        let s = Schedule::from_value(&json!({}));
+        let at = |idle| {
+            std::sync::Arc::new(crate::schedule::Gate::with(
+                Some(s.clone()),
+                Activity {
+                    idle_secs: Some(idle),
+                    ..Default::default()
+                },
+                chrono::Utc::now(),
+                0,
+            ))
+        };
+        let r = {
+            let _g = crate::schedule::enter(at(30));
+            AppUpgrade.apply(&sys, "7zip", &upgrade(), None)
+        };
+        assert_eq!(r.state, SettingState::Pending);
+        assert!(
+            r.detail
+                .as_deref()
+                .unwrap()
+                .contains("held: the device is in use"),
+            "{:?}",
+            r.detail
+        );
+        assert!(!sys.ran().iter().any(|c| c.starts_with("msiexec")));
+        // Idle for an hour: it goes.
+        let _g = crate::schedule::enter(at(3600));
+        AppUpgrade.apply(&sys, "7zip", &upgrade(), None);
+        assert!(sys.ran().iter().any(|c| c.starts_with("msiexec.exe /i")));
+    }
+
+    #[test]
+    fn upgrade_leaves_devices_without_the_app_alone() {
+        let sys = FakeSys::new(Platform::Windows);
+        sys.answer("powershell.exe", 0, "");
+        let r = AppUpgrade.apply(&sys, "7zip", &upgrade(), None);
+        assert_eq!(r.state, SettingState::Compliant);
+        assert!(r.detail.unwrap().contains("not installed"));
+        assert!(!sys.ran().iter().any(|c| c.starts_with("msiexec")));
+    }
+
+    #[test]
+    fn upgrade_installs_over_an_older_version_and_never_downgrades() {
+        let sys = FakeSys::new(Platform::Windows);
+        sys.answer("powershell.exe", 0, "found:23.01.00.0\n");
+        let r = AppUpgrade.apply(&sys, "7zip", &upgrade(), None);
+        assert!(
+            sys.ran().iter().any(|c| c.starts_with("msiexec.exe /i")),
+            "{:?}",
+            sys.ran()
+        );
+        // The fake still reports 23.01 afterwards: the upgrade didn't take.
+        assert_eq!(r.state, SettingState::Failed);
+        // A newer copy is left as it is.
+        let sys = FakeSys::new(Platform::Windows);
+        sys.answer("powershell.exe", 0, "found:25.01\n");
+        let r = AppUpgrade.apply(&sys, "7zip", &upgrade(), None);
+        assert_eq!(r.state, SettingState::Compliant);
+        assert!(!sys.ran().iter().any(|c| c.starts_with("msiexec")));
+        // Not downloaded yet: pending, nothing runs.
+        let sys = FakeSys::new(Platform::Windows);
+        sys.answer("powershell.exe", 0, "found:23.01\n");
+        let mut v = upgrade();
+        v["mdm"].as_object_mut().unwrap().remove("local_path");
+        assert_eq!(
+            AppUpgrade.apply(&sys, "7zip", &v, None).state,
+            SettingState::Pending
+        );
+        // Removing the setting never uninstalls.
+        assert!(AppUpgrade.remove(&sys, &json!({"format": "msi"})).is_ok());
+        assert!(!sys.ran().iter().any(|c| c.contains("/x")));
+    }
+
+    #[test]
+    fn upgrade_on_linux_checks_the_package() {
+        let sys = FakeSys::new(Platform::Linux);
+        let v = json!({"name": "htop", "format": "deb", "version": "3.3.0-4", "package_name": "htop",
+                       "detect": {}, "mdm": {"sha256": "a".repeat(64), "local_path": "/var/lib/mdm/content/aaaa.deb"}});
+        let r = AppUpgrade.apply(&sys, "htop", &v, None);
+        assert_ne!(r.state, SettingState::Failed, "{:?}", r.detail);
+        assert!(!sys
+            .ran()
+            .iter()
+            .any(|c| c.contains("apt-get install") || c.contains("dpkg -i")));
+    }
+}

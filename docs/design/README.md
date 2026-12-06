@@ -1,0 +1,83 @@
+# Design documents
+
+One file per part of MyDM: what it does, how it works, its rules and decisions. These were the sections of `PLAN.md` until 4 Dec 2026; code comments that cite `PLAN.md, "<heading>"` refer to the heading of that name below. New code cites the design file (`docs/design/<file>.md`, "<heading>").
+
+
+## Documents
+
+| Design | Sections |
+| --- | --- |
+| [ChromeOS](chromeos.md) | Planned: managed Chromebooks through an optional Google connector (spec, 4 Dec 2026) |
+| [User settings sync (end-to-end encrypted)](user-settings-sync.md) | Approved 5 Dec 2026, being built: developer credentials, browser data, KeePass, Credential Manager and Windows settings synced between a person's devices (5 Dec 2026) |
+| [FreeBSD agent](freebsd-agent.md) | Planned: the Rust agent for FreeBSD (spec, 4 Dec 2026) |
+| [Identity, single sign-on and sign-in security](identity-sso-and-sign-in-security.md) | Proposal (5 Dec 2026): identity providers (OIDC, SAML; Entra ID as example) per surface and OS, MyDM as SSO provider, security keys, TOTP and HOTP at the OS sign-in registered from the tray; step 1 (Entra-ready console OIDC, `identity_providers`) built |
+| [Rust-first server, fewer services](rust-first-server-fewer-services.md) | — |
+| [Plugin modules](plugin-modules.md) | — |
+| [Dependency checks and automatic setup](dependency-checks-and-automatic-setup.md) | — |
+| [Offline content](offline-content.md) | [Pass-through downloads (proxy instead of storing)](offline-content.md#pass-through-downloads-proxy-instead-of-storing) |
+| [Windows updates from the WSUS catalog](windows-updates-from-the-wsus-catalog.md) | [Distribution through the WSUS channel](windows-updates-from-the-wsus-catalog.md#distribution-through-the-wsus-channel) · [Driver updates from Windows Update (planned 1 Dec 2026; built on branch `feature/driver-updates`, 2 Dec 2026, Windows 11 lab VM 10/10)](windows-updates-from-the-wsus-catalog.md#driver-updates-from-windows-update-planned-1-dec-2026-built-on-branch-featuredriver-updates-2-dec-2026-windows-11-lab-vm-1010) |
+| [App lifecycle and internal app store](app-lifecycle-and-internal-app-store.md) | — |
+| [Application templates (pre-approved app bundles)](application-templates-pre-approved-app-bundles.md) | — |
+| [Application allow and block lists (app control)](application-allow-and-block-lists-app-control.md) | [Lists, modes and where they live](application-allow-and-block-lists-app-control.md#lists-modes-and-where-they-live) · [Entries: how an app is identified](application-allow-and-block-lists-app-control.md#entries-how-an-app-is-identified) · [Training mode: watch first, then suggest a list](application-allow-and-block-lists-app-control.md#training-mode-watch-first-then-suggest-a-list) · [Quiet reporting: special handling for noisy apps (developer builds and similar)](application-allow-and-block-lists-app-control.md#quiet-reporting-special-handling-for-noisy-apps-developer-builds-and-similar) · [Approving apps: automatic rules, and adding or linking an app to the list](application-allow-and-block-lists-app-control.md#approving-apps-automatic-rules-and-adding-or-linking-an-app-to-the-list) · [Enforcement per OS](application-allow-and-block-lists-app-control.md#enforcement-per-os) · [Notifications](application-allow-and-block-lists-app-control.md#notifications) · [Blocked items: what users see and how they ask for approval](application-allow-and-block-lists-app-control.md#blocked-items-what-users-see-and-how-they-ask-for-approval) · [Safety and recovery](application-allow-and-block-lists-app-control.md#safety-and-recovery) · [Server, API and RBAC](application-allow-and-block-lists-app-control.md#server-api-and-rbac) · [Older agents and older servers (rule 5)](application-allow-and-block-lists-app-control.md#older-agents-and-older-servers-rule-5) · [Build steps and exit tests](application-allow-and-block-lists-app-control.md#build-steps-and-exit-tests) · [Decisions (defaults; the owner can change any)](application-allow-and-block-lists-app-control.md#decisions-defaults-the-owner-can-change-any) |
+| [Web apps as installable apps](web-apps-as-installable-apps.md) | — |
+| [Device inventory and change history](device-inventory-and-change-history.md) | — |
+| [Replace device](replace-device.md) | — |
+| [Unenrollment: user requests and remote unenroll](unenrollment-user-requests-and-remote-unenroll.md) | — |
+| [Roaming, metered networks and user pause](roaming-metered-networks-and-user-pause.md) | — |
+| [Policy model](policy-model.md) | [Compare and merge policies](policy-model.md#compare-and-merge-policies) |
+| [Policy drafts and install plans](policy-drafts-and-install-plans.md) | Approved 6 Dec 2026: unpublished drafts of a policy (built); signed short-lived approvals of a device's install plan (built on `feature/install-plans`, contract §38 awaiting review) |
+| [Configurable settings](configurable-settings.md) | [Global server settings page (first build, 30 Nov 2026)](configurable-settings.md#global-server-settings-page-first-build-30-nov-2026) · [Device-side settings and group levels (approved and built 30 Nov 2026)](configurable-settings.md#device-side-settings-and-group-levels-approved-and-built-30-nov-2026) |
+| [Storage limits and logging controls](storage-limits-and-logging-controls.md) | — |
+| [Compliance configuration](compliance-configuration.md) | — |
+| [Platform implementation](platform-implementation.md) | — |
+| [Windows 7, 8 and 8.1 agent](windows-7-8-and-8-1-agent.md) | Built on branch `feature/win7-agent`: own agent build, network installs |
+| [Windows group policy without a domain](windows-group-policy-without-a-domain.md) | — |
+| [Windows service hardening](windows-service-hardening.md) | [What exists today](windows-service-hardening.md#what-exists-today) · [A. Setting type `windows.service@1`](windows-service-hardening.md#a-setting-type-windowsservice1) · [Inventory section `services` and the services catalogue](windows-service-hardening.md#inventory-section-services-and-the-services-catalogue) · [Baselines and templates](windows-service-hardening.md#baselines-and-templates) · [B. Hardening MyDM's own Windows service](windows-service-hardening.md#b-hardening-mydms-own-windows-service) · [Windows 7, 8 and 8.1](windows-service-hardening.md#windows-7-8-and-81) · [Compliance reporting](windows-service-hardening.md#compliance-reporting) · [Console, API and CLI](windows-service-hardening.md#console-api-and-cli) · [Build steps and exit tests](windows-service-hardening.md#build-steps-and-exit-tests) · [Decisions (approved by the owner on 3 Dec 2026 as recommended, in bold)](windows-service-hardening.md#decisions-approved-by-the-owner-on-3-dec-2026-as-recommended-in-bold) |
+| [USB device control](usb-device-control.md) | — |
+| [Location, lost mode and power-off protection](location-lost-mode-and-power-off-protection.md) | — |
+| [Built-in certificate authority](built-in-certificate-authority.md) | — |
+| [Expired certificates and reconnecting](expired-certificates-and-reconnecting.md) | — |
+| [Time synchronization (optional)](time-synchronization-optional.md) | — |
+| [Certificates and WPA-Enterprise (802.1X / RADIUS)](certificates-and-wpa-enterprise-802-1x-radius.md) | — |
+| [Android management modes](android-management-modes.md) | — |
+| [Android kiosk mode and QR provisioning](android-kiosk-mode-and-qr-provisioning.md) | — |
+| [Google Android Management API (AMAPI) compatibility](google-android-management-api-amapi-compatibility.md) | — |
+| [Client agents](client-agents.md) | — |
+| [Embedded Linux (Yocto Project)](embedded-linux-yocto-project.md) | — |
+| [Linux enforcement with eBPF](linux-enforcement-with-ebpf.md) | — |
+| [Progress and notifications on devices](progress-and-notifications-on-devices.md) | — |
+| [Business hours and activity-aware updates](business-hours-and-activity-aware-updates.md) | Built on branch `feature/quiet-hours` (5 Dec 2026): `mdm.update_schedule@1` |
+| [Messaging and push (MQTT)](messaging-and-push-mqtt.md) | — |
+| [Database structure](database-structure.md) | — |
+| [Server deployment (Docker)](server-deployment-docker.md) | — |
+| [Network edge and staging sites](network-edge-and-staging-sites.md) | Approved spec (5 Dec 2026), building: edge content caches at branch sites, staging paired over HTTPS and air-gapped bundles |
+| [Scalability: device-side decisions, queues and server pools](scalability-device-side-decisions-queues-and-server-pools.md) | — |
+| [Clustering and high availability](clustering-and-high-availability.md) | — |
+| [Backup, upgrade and rollback](backup-upgrade-and-rollback.md) | — |
+| [First-run setup, recovery and system status in the web admin](first-run-setup-recovery-and-system-status-in-the-web-admin.md) | [Who serves the page when nothing else runs](first-run-setup-recovery-and-system-status-in-the-web-admin.md#who-serves-the-page-when-nothing-else-runs) · [Getting in the first time](first-run-setup-recovery-and-system-status-in-the-web-admin.md#getting-in-the-first-time) · [Choice 1: new server](first-run-setup-recovery-and-system-status-in-the-web-admin.md#choice-1-new-server) · [Choice 2: add a high-availability server](first-run-setup-recovery-and-system-status-in-the-web-admin.md#choice-2-add-a-high-availability-server) · [Backups in the web admin](first-run-setup-recovery-and-system-status-in-the-web-admin.md#backups-in-the-web-admin) · [Choice 3: restore from a backup](first-run-setup-recovery-and-system-status-in-the-web-admin.md#choice-3-restore-from-a-backup) · [Choice 4: repair and upgrade](first-run-setup-recovery-and-system-status-in-the-web-admin.md#choice-4-repair-and-upgrade) · [Security rules for these pages](first-run-setup-recovery-and-system-status-in-the-web-admin.md#security-rules-for-these-pages) · [Build order (suggested)](first-run-setup-recovery-and-system-status-in-the-web-admin.md#build-order-suggested) · [Open decisions for the owner](first-run-setup-recovery-and-system-status-in-the-web-admin.md#open-decisions-for-the-owner) |
+| [Server sizing and feature recommendations](server-sizing-and-feature-recommendations.md) | [Turning features on and off at runtime](server-sizing-and-feature-recommendations.md#turning-features-on-and-off-at-runtime) |
+| [Private mesh network (WireGuard)](private-mesh-network-wireguard.md) | [Tailscale and Headscale details in the MDM (owner, 1 Dec 2026)](private-mesh-network-wireguard.md#tailscale-and-headscale-details-in-the-mdm-owner-1-dec-2026) · [Rust instead of Headscale (owner, 1 Dec 2026)](private-mesh-network-wireguard.md#rust-instead-of-headscale-owner-1-dec-2026) |
+| [Remote unlock and password reset](remote-unlock-and-password-reset.md) | — |
+| [Temporary admin rights](temporary-admin-rights.md) | — |
+| [Remote commands and scripts](remote-commands-and-scripts.md) | Approved 5 Dec 2026 (no Android), being built on branch `feature/remote-scripts` |
+| [Remote assistance (Apache Guacamole)](remote-assistance-apache-guacamole.md) | [Plugin and image layers](remote-assistance-apache-guacamole.md#plugin-and-image-layers) · [Rust instead of `guacd` (owner, 1 Dec 2026)](remote-assistance-apache-guacamole.md#rust-instead-of-guacd-owner-1-dec-2026) · [How the pieces fit](remote-assistance-apache-guacamole.md#how-the-pieces-fit) · [Asking for help and consent](remote-assistance-apache-guacamole.md#asking-for-help-and-consent) · [Per platform](remote-assistance-apache-guacamole.md#per-platform) · [Recording and audit](remote-assistance-apache-guacamole.md#recording-and-audit) · [RBAC and settings](remote-assistance-apache-guacamole.md#rbac-and-settings) · [Versions, keys and older agents](remote-assistance-apache-guacamole.md#versions-keys-and-older-agents) · [Database](remote-assistance-apache-guacamole.md#database) · [Delivery](remote-assistance-apache-guacamole.md#delivery) · [Decisions](remote-assistance-apache-guacamole.md#decisions) |
+| [Credential vault: rotating device admin accounts](credential-vault-rotating-device-admin-accounts.md) | — |
+| [Remote user profiles and network home folders](remote-user-profiles-and-network-home-folders.md) | — |
+| [One-line enrollment scripts for Windows and Linux](one-line-enrollment-scripts-for-windows-and-linux.md) | — |
+| [Network boot installs and recovery (PXE)](network-boot-installs-and-recovery-pxe.md) | [Boot chain](network-boot-installs-and-recovery-pxe.md#boot-chain) · [What the MDM menu decides](network-boot-installs-and-recovery-pxe.md#what-the-mdm-menu-decides) · [Boot images and profiles](network-boot-installs-and-recovery-pxe.md#boot-images-and-profiles) · [Answer files per OS](network-boot-installs-and-recovery-pxe.md#answer-files-per-os) · [Recovering a known device](network-boot-installs-and-recovery-pxe.md#recovering-a-known-device) · [Progress, audit and RBAC](network-boot-installs-and-recovery-pxe.md#progress-audit-and-rbac) · [Security](network-boot-installs-and-recovery-pxe.md#security) · [Server side](network-boot-installs-and-recovery-pxe.md#server-side) |
+| [Branding images](branding-images.md) | — |
+| [Icon styles](icon-styles.md) | The six icon sets (iOS, iOS classic, Windows 7, Metro, Windows 11, Material), the design grid, colours, and how to add an icon (5 Dec 2026) |
+| [Device users](device-users.md) | — |
+| [User sign-in on enrolled devices and kiosk hardening](user-sign-in-on-enrolled-devices-and-kiosk-hardening.md) | [Where the person signs in](user-sign-in-on-enrolled-devices-and-kiosk-hardening.md#where-the-person-signs-in) · [Passwords](user-sign-in-on-enrolled-devices-and-kiosk-hardening.md#passwords) · [Accounts and policy](user-sign-in-on-enrolled-devices-and-kiosk-hardening.md#accounts-and-policy) · [Kiosk hardening and templates](user-sign-in-on-enrolled-devices-and-kiosk-hardening.md#kiosk-hardening-and-templates) · [Server and API](user-sign-in-on-enrolled-devices-and-kiosk-hardening.md#server-and-api) · [Not in this step](user-sign-in-on-enrolled-devices-and-kiosk-hardening.md#not-in-this-step) |
+| [OIDC user enrollment and group-based policies](oidc-user-enrollment-and-group-based-policies.md) | — |
+| [Role-based access control for admins](role-based-access-control-for-admins.md) | — |
+| [Languages and translations](languages-and-translations.md) | — |
+| [Console look and feel: icons and layout](console-look-and-feel-icons-and-layout.md) | — |
+| [Console sign-in: local accounts and second factors](console-sign-in-local-accounts-and-second-factors.md) | — |
+| [REST API and webhooks](rest-api-and-webhooks.md) | — |
+| [Versioned APIs and backward compatibility](versioned-apis-and-backward-compatibility.md) | — |
+| [Multi-tenancy](multi-tenancy.md) | — |
+| [Security design](security-design.md) | [Quiet answers to unrecognised traffic](security-design.md#quiet-answers-to-unrecognised-traffic) |
+| [Key inventory and rotation](key-inventory-and-rotation.md) | — |
+| [Native Windows MDM: MS-MDE2 enrollment and MS-MDM (OMA-DM)](native-windows-mdm-ms-mde2-enrollment-and-ms-mdm-oma-dm.md) | — |
+| [Agent and server updates from the console](agent-and-server-updates-from-the-console.md) | — |

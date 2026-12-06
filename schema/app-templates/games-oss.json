@@ -1,0 +1,122 @@
+{
+  "app_template_format": 1,
+  "id": "games-oss",
+  "name": "Games (open source)",
+  "category": "games",
+  "licensing": "open_source",
+  "description": "Open-source game launchers (Heroic for Epic, GOG and Amazon libraries, Playnite, itch, Lutris on Linux) and open-source games. Launchers download games from the internet and update themselves; MyDM installs and updates the launcher only.",
+  "apps": [
+    {
+      "key": "heroic",
+      "name": "Heroic Games Launcher",
+      "homepage": "https://heroicgameslauncher.com/",
+      "licence": "GPL-3.0-only",
+      "licence_kind": "open_source",
+      "group": "Game stores and launchers",
+      "windows": {
+        "winget": "HeroicGamesLauncher.HeroicGamesLauncher"
+      },
+      "note": "Open-source launcher for Epic, GOG and Amazon games. Windows only from winget; on Linux it ships as a Flatpak or AppImage."
+    },
+    {
+      "key": "playnite",
+      "name": "Playnite",
+      "homepage": "https://playnite.link/",
+      "licence": "MIT",
+      "licence_kind": "open_source",
+      "group": "Game stores and launchers",
+      "windows": {
+        "winget": "Playnite.Playnite"
+      },
+      "note": "Open-source library for games from every store. Windows only."
+    },
+    {
+      "key": "itch",
+      "name": "itch",
+      "homepage": "https://itch.io/app",
+      "licence": "MIT",
+      "licence_kind": "open_source",
+      "group": "Game stores and launchers",
+      "windows": {
+        "winget": "ItchIo.Itch"
+      },
+      "note": "The itch.io desktop app. Windows only from winget."
+    },
+    {
+      "key": "lutris",
+      "name": "Lutris",
+      "homepage": "https://lutris.net/",
+      "licence": "GPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Game stores and launchers",
+      "linux": {
+        "apt": [
+          "lutris"
+        ],
+        "dnf": [
+          "lutris"
+        ]
+      },
+      "note": "Linux only: one library for native, Wine, Steam and emulator games."
+    },
+    {
+      "key": "supertuxkart",
+      "name": "SuperTuxKart",
+      "homepage": "https://supertuxkart.net/",
+      "licence": "GPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Open-source games",
+      "windows": {
+        "winget": "SuperTuxKart.SuperTuxKart"
+      },
+      "linux": {
+        "apt": [
+          "supertuxkart"
+        ],
+        "dnf": [
+          "supertuxkart"
+        ]
+      }
+    },
+    {
+      "key": "0ad",
+      "name": "0 A.D.",
+      "homepage": "https://play0ad.com/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Open-source games",
+      "windows": {
+        "winget": "WildfireGames.0AD"
+      },
+      "linux": {
+        "apt": [
+          "0ad"
+        ],
+        "dnf": [
+          "0ad"
+        ]
+      },
+      "note": "Code GPL; art and sounds CC BY-SA."
+    },
+    {
+      "key": "luanti",
+      "name": "Luanti (formerly Minetest)",
+      "homepage": "https://www.luanti.org/",
+      "licence": "LGPL-2.1-or-later",
+      "licence_kind": "open_source",
+      "group": "Open-source games",
+      "windows": {
+        "winget": "LuantiTeam.Luanti"
+      },
+      "linux": {
+        "apt": [
+          "minetest"
+        ],
+        "dnf": [
+          "minetest"
+        ]
+      },
+      "note": "Debian 13 also has it as luanti; minetest is the name every listed release knows."
+    }
+  ]
+}

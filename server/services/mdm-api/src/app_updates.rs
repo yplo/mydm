@@ -1,0 +1,2213 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! Upstream app updates on the server: feeds, tracked apps, approval and rollout (PLAN.md,
+//! "Upstream updates: quarantine, then automatic or manual approval").
+//!
+//! Staging (`mdm-staging`) records versions it sees on the feeds and converts them. The engine
+//! here moves each version through its states and rolls approved versions out:
+//!
+//! - quarantined → withdrawn when the feed no longer lists it (or moderation pulls it);
+//! - quarantined → needs review when it couldn't be converted or verified;
+//! - quarantined → ready when the hold has passed ([`mdm_feeds::hold::ready_at`]);
+//! - ready → approved by the tracked app's `automatic` rule, or by an admin;
+//! - an approved version withdrawn upstream halts automatic rollout of that app.
+//!
+//! Rollout changes only `desktop.applications@1` (and `desktop.store_app@1`) settings whose
+//! `mdm.app_id` names a tracked app: a new version of the policy each group is on, with that
+//! setting's package fields replaced, then the group's manifest re-signed. Agents need nothing
+//! new, so older agents keep working.
+
+use crate::policy::{sign_group_assignments, sign_policy_version};
+use crate::AppState;
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    Json,
+};
+use chrono::{DateTime, Utc};
+use mdm_core::{
+    envelope::{parse_payload, Envelope},
+    policy::{PolicyVersion, Setting},
+};
+use mdm_db::{app_updates as db, apps, audit, groups};
+use mdm_feeds::{
+    hold::{self, Approved, GroupRule, Hold, Seen, Status},
+    version, FeedKind,
+};
+use mdm_http::{ApiError, ApiResult};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use uuid::Uuid;
+
+/// Actor for the engine's own decisions (each audit entry also names the rule that allowed it).
+pub const SYSTEM: &str = "system:app-updates";
+/// Setting types a rollout may change.
+pub const ROLLOUT_TYPES: &[&str] = &[
+    "desktop.applications@1",
+    "desktop.store_app@1",
+    "desktop.app_upgrade@1",
+    // Android apps from F-Droid feeds (PLAN.md, "App catalog import from Google Play and
+    // F-Droid"): the APK fields under `mdm` move; agents of every release already read them.
+    "android.applications@1",
+    // Alpine packages from Alpine feeds (PLAN.md, "Upstream updates", Alpine sources).
+    "linux.apk_package@1",
+];
+
+/// Length check with a minimum (trimmed text must not be empty when `min` is 1).
+fn check_len(field: &str, v: &str, min: usize, max: usize) -> ApiResult<()> {
+    let n = v.trim().chars().count();
+    if n < min {
+        return Err(ApiError::BadRequest(format!("`{field}` is required")));
+    }
+    mdm_http::check_len(field, Some(v), max)
+}
+
+fn audit_actor() -> String {
+    crate::rbac::actor()
+}
+
+// ---------- feeds ----------
+
+fn check_url(url: &str, what: &str) -> ApiResult<()> {
+    check_len(what, url, 1, 500)?;
+    let parsed = mdm_feeds::net::parse(url).ok_or_else(|| {
+        ApiError::BadRequest(format!(
+            "{what} must be a URL without a user name or password"
+        ))
+    })?;
+    // Plain HTTP only for a lab feed on the loopback address (checked on the parsed host, so
+    // `http://localhost.example.com` is refused).
+    if parsed.scheme() != "https" && !mdm_feeds::net::is_lab_url(url) {
+        return Err(ApiError::BadRequest(format!(
+            "{what} must be an https:// URL"
+        )));
+    }
+    Ok(())
+}
+
+/// Scheme, host and port of a URL, to notice that a feed now points somewhere else.
+fn origin(url: &str) -> Option<String> {
+    let u = mdm_feeds::net::parse(url)?;
+    Some(format!(
+        "{}://{}:{}",
+        u.scheme(),
+        u.host_str()?.to_ascii_lowercase(),
+        u.port_or_known_default()?
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct NewFeed {
+    name: String,
+    kind: String,
+    url: String,
+    #[serde(default)]
+    options: Option<Value>,
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    poll_minutes: Option<i32>,
+    #[serde(default)]
+    trust_dates: Option<bool>,
+}
+
+pub(crate) fn check_feed_options(kind: FeedKind, options: &Value) -> ApiResult<()> {
+    // apt feeds carry the repository's public keys (`signed_by`): a keyring needs more room.
+    let max = if kind == FeedKind::Apt || kind == FeedKind::Rpm {
+        mdm_feeds::apt::MAX_KEYRING + 4096
+    } else if kind == FeedKind::Alpine {
+        mdm_feeds::alpine::MAX_KEYS + 4096
+    } else {
+        4096
+    };
+    if !options.is_object() || options.to_string().len() > max {
+        return Err(ApiError::BadRequest(format!(
+            "options must be an object under {} KB",
+            max / 1024
+        )));
+    }
+    if kind == FeedKind::Apt {
+        mdm_feeds::apt::options(options).map_err(ApiError::BadRequest)?;
+    }
+    if kind == FeedKind::Rpm {
+        mdm_feeds::rpm::options(options).map_err(ApiError::BadRequest)?;
+    }
+    if kind == FeedKind::Alpine {
+        mdm_feeds::alpine::options(options).map_err(ApiError::BadRequest)?;
+    }
+    if kind == FeedKind::Fdroid {
+        mdm_feeds::fdroid::options(options).map_err(ApiError::BadRequest)?;
+    }
+    for k in ["api_url", "raw_url"] {
+        if let Some(u) = options[k].as_str() {
+            check_url(u, k)?;
+        }
+    }
+    // Per-feed proxy: "none" (direct) or a proxy URL without credentials.
+    match &options["proxy"] {
+        Value::Null => {}
+        Value::String(p) if p == "none" => {}
+        Value::String(p) => mdm_feeds::net::ProxySettings::validate(p)
+            .map_err(|e| ApiError::BadRequest(format!("options.proxy: {e}")))?,
+        _ => {
+            return Err(ApiError::BadRequest(
+                "options.proxy is \"none\" or a proxy URL".into(),
+            ))
+        }
+    }
+    Ok(())
+}
+
+fn seal_credential(st: &AppState, feed_id: Uuid, cred: &str) -> ApiResult<String> {
+    check_len("credential", cred, 1, 4096)?;
+    let (kid, public) = st.feed_seal_key.as_ref().ok_or_else(|| {
+        ApiError::Unavailable(
+            "MDM_FEED_SEAL_KEY is not set: feed credentials can't be stored".into(),
+        )
+    })?;
+    Ok(db::seal_credential(
+        kid,
+        public,
+        st.tenant_id,
+        feed_id,
+        cred,
+    ))
+}
+
+pub async fn list_feeds(State(st): State<AppState>) -> ApiResult<Json<Vec<db::Feed>>> {
+    Ok(Json(db::feeds(&st.pool, st.tenant_id).await?))
+}
+
+/// `POST /api/v1/app-feeds`. The credential is sealed under the KEK and never returned.
+pub async fn create_feed(
+    State(st): State<AppState>,
+    Json(b): Json<NewFeed>,
+) -> ApiResult<(StatusCode, Json<db::Feed>)> {
+    check_len("name", &b.name, 1, 100)?;
+    if FeedKind::parse(&b.kind) == FeedKind::Unknown {
+        return Err(ApiError::BadRequest(
+            "kind is nuget_v2, nuget_v3, winget_github, winget_rest, apt or fdroid".into(),
+        ));
+    }
+    check_url(&b.url, "url")?;
+    let options = b.options.unwrap_or_else(|| json!({}));
+    check_feed_options(FeedKind::parse(&b.kind), &options)?;
+    let poll = b.poll_minutes.unwrap_or(360);
+    if !(15..=10080).contains(&poll) {
+        return Err(ApiError::BadRequest("poll_minutes is 15 to 10080".into()));
+    }
+    let mut tx = st.pool.begin().await?;
+    let mut feed = db::create_feed(
+        &mut tx,
+        st.tenant_id,
+        &db::NewFeed {
+            name: b.name.trim(),
+            kind: &b.kind,
+            url: b.url.trim(),
+            options: &options,
+            credential_enc: None,
+            poll_minutes: poll,
+            trust_dates: b.trust_dates.unwrap_or(true),
+        },
+        &audit_actor(),
+    )
+    .await
+    .map_err(|e| match e {
+        sqlx::Error::Database(d) if d.is_unique_violation() => {
+            ApiError::Conflict("a feed with this name exists".into())
+        }
+        e => e.into(),
+    })?;
+    if let Some(c) = b.credential.as_deref().filter(|c| !c.is_empty()) {
+        let sealed = seal_credential(&st, feed.id, c)?;
+        feed = db::update_feed(
+            &mut tx,
+            st.tenant_id,
+            feed.id,
+            None,
+            None,
+            Some(Some(&sealed)),
+            None,
+            None,
+            None,
+        )
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    }
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &audit_actor(),
+        "app_feed.create",
+        &format!("app_feed:{}", feed.id),
+        json!({"name": feed.name, "kind": feed.kind, "url": feed.url, "credential": feed.has_credential}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(feed)))
+}
+
+#[derive(Deserialize)]
+pub struct FeedPatch {
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    options: Option<Value>,
+    /// A new credential (the old one is kept as previous); `""` removes both.
+    #[serde(default)]
+    credential: Option<String>,
+    #[serde(default)]
+    poll_minutes: Option<i32>,
+    #[serde(default)]
+    trust_dates: Option<bool>,
+    #[serde(default)]
+    enabled: Option<bool>,
+    /// Malware scan: `public`, `private`, or `auto` (worked out from the feed). Making a feed
+    /// that looks private public needs an Owner.
+    #[serde(default)]
+    visibility: Option<String>,
+}
+
+pub async fn update_feed(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(b): Json<FeedPatch>,
+) -> ApiResult<Json<db::Feed>> {
+    if let Some(u) = &b.url {
+        check_url(u, "url")?;
+    }
+    if b.poll_minutes.is_some_and(|p| !(15..=10080).contains(&p)) {
+        return Err(ApiError::BadRequest("poll_minutes is 15 to 10080".into()));
+    }
+    let mut tx = st.pool.begin().await?;
+    let before = db::feed(&st.pool, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if let Some(o) = &b.options {
+        check_feed_options(FeedKind::parse(&before.kind), o)?;
+    }
+    if let Some(v) = b.visibility.as_deref() {
+        if !matches!(v, "public" | "private" | "auto") {
+            return Err(ApiError::BadRequest(
+                "visibility is public, private or auto".into(),
+            ));
+        }
+        let url = b.url.as_deref().unwrap_or(&before.url);
+        if v == "public"
+            && mdm_feeds::scan::looks_private(url, before.has_credential)
+            && !crate::rbac::grants("setting.edit_security")
+        {
+            return Err(ApiError::Forbidden {
+                code: "forbidden",
+                message:
+                    "only an Owner can mark a feed with a credential or an intranet address public",
+            });
+        }
+    }
+    let api_host = |o: &Value| o["api_url"].as_str().and_then(origin);
+    let moved = b
+        .url
+        .as_deref()
+        .is_some_and(|u| origin(u) != origin(&before.url))
+        || b.options
+            .as_ref()
+            .is_some_and(|o| api_host(o) != api_host(&before.options));
+    let readdressed = b.url.as_deref().is_some_and(|u| u.trim() != before.url)
+        || b.options.as_ref().is_some_and(|o| *o != before.options);
+    // A credential never follows the feed to another host: without a new one it is dropped.
+    let sealed = match b.credential.as_deref() {
+        None if moved && before.has_credential => Some(None),
+        None => None,
+        Some("") => Some(None),
+        Some(c) => Some(Some(seal_credential(&st, id, c)?)),
+    };
+    let feed = db::update_feed(
+        &mut tx,
+        st.tenant_id,
+        id,
+        b.url.as_deref().map(str::trim),
+        b.options.as_ref(),
+        sealed.as_ref().map(|o| o.as_deref()),
+        b.poll_minutes,
+        b.trust_dates,
+        b.enabled,
+    )
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    let feed = match b.visibility.as_deref() {
+        Some(v) => {
+            let v = (v != "auto").then_some(v);
+            db::set_feed_visibility(&mut tx, st.tenant_id, id, v).await?;
+            audit::append(
+                &mut tx,
+                st.tenant_id,
+                &audit_actor(),
+                "app_feed.visibility",
+                &format!("app_feed:{id}"),
+                json!({"from": before.visibility, "to": v,
+                       "looks_private": mdm_feeds::scan::looks_private(&feed.url, feed.has_credential)}),
+            )
+            .await?;
+            db::Feed {
+                visibility: v.map(String::from),
+                ..feed
+            }
+        }
+        None => feed,
+    };
+    if readdressed {
+        let reason = format!(
+            "the feed's address changed (by {}): check the new feed, then resume",
+            audit_actor()
+        );
+        let n = db::reset_feed_sources(&mut tx, st.tenant_id, id, &reason).await?;
+        audit::append(
+            &mut tx,
+            st.tenant_id,
+            &audit_actor(),
+            "app_feed.readdressed",
+            &format!("app_feed:{id}"),
+            json!({"from": before.url, "to": feed.url, "options": b.options, "tracked_apps_halted": n,
+                   "credential_dropped": moved && before.has_credential && b.credential.is_none()}),
+        )
+        .await?;
+    }
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &audit_actor(),
+        "app_feed.update",
+        &format!("app_feed:{id}"),
+        json!({"url": b.url, "options": b.options, "credential_changed": b.credential.is_some(),
+               "poll_minutes": b.poll_minutes, "trust_dates": b.trust_dates, "enabled": b.enabled}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(feed))
+}
+
+// ---------- tracked apps ----------
+
+#[derive(Deserialize)]
+pub struct NewSource {
+    #[serde(default)]
+    history_min_approvals: Option<i32>,
+    feed_id: Uuid,
+    package_id: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    approval: Option<String>,
+    #[serde(default)]
+    quarantine_days: Option<i32>,
+    #[serde(default)]
+    min_watch_hours: Option<i32>,
+    #[serde(default)]
+    include_prerelease: Option<bool>,
+    #[serde(default)]
+    prefs: Option<Value>,
+}
+
+fn check_approval(a: &str) -> ApiResult<()> {
+    match a {
+        "manual" | "automatic" | "after_history" => Ok(()),
+        _ => Err(ApiError::BadRequest(
+            "approval is manual, automatic or after_history".into(),
+        )),
+    }
+}
+
+fn check_hold(q: Option<i32>, w: Option<i32>) -> ApiResult<()> {
+    if q.is_some_and(|q| !(0..=90).contains(&q)) {
+        return Err(ApiError::BadRequest("quarantine_days is 0 to 90".into()));
+    }
+    if w.is_some_and(|w| !(0..=720).contains(&w)) {
+        return Err(ApiError::BadRequest("min_watch_hours is 0 to 720".into()));
+    }
+    Ok(())
+}
+
+fn check_prefs(p: &Value) -> ApiResult<()> {
+    if !p.is_object() || p.to_string().len() > 2048 {
+        return Err(ApiError::BadRequest(
+            "prefs must be an object under 2 KB".into(),
+        ));
+    }
+    if serde_json::from_value::<mdm_feeds::winget::Prefs>(p.clone()).is_err() {
+        return Err(ApiError::BadRequest(
+            "prefs: architectures is a list of x64, x86, arm64 or neutral; allow_user_scope is true or false".into(),
+        ));
+    }
+    if let Some(v) = p.get("version_source") {
+        if !matches!(v.as_str(), Some("display" | "file" | "upstream")) {
+            return Err(ApiError::BadRequest(
+                "prefs.version_source is display, file or upstream".into(),
+            ));
+        }
+    }
+    if p.get("abis").is_some() {
+        mdm_feeds::fdroid::abis(p).map_err(ApiError::BadRequest)?;
+    }
+    if let Some(n) = p.get("display_name") {
+        if n.as_str().is_none_or(|s| s.len() > 200) {
+            return Err(ApiError::BadRequest(
+                "prefs.display_name is text up to 200 characters".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub async fn list_sources(State(st): State<AppState>) -> ApiResult<Json<Vec<db::Source>>> {
+    Ok(Json(db::sources(&st.pool, st.tenant_id).await?))
+}
+
+/// `POST /api/v1/app-updates/sources`: track a package. Creates the catalog app that policies
+/// name in `mdm.app_id`. Staging records the newest version on its next round (the baseline).
+pub async fn create_source(
+    State(st): State<AppState>,
+    Json(mut b): Json<NewSource>,
+) -> ApiResult<(StatusCode, Json<db::Source>)> {
+    // Defaults for new app sources come from the global settings (`updates.*`).
+    let defaults = st.settings.get(&st.pool, st.tenant_id).await?;
+    b.approval
+        .get_or_insert_with(|| defaults.str("updates.approval"));
+    b.quarantine_days
+        .get_or_insert(defaults.int("updates.quarantine_days") as i32);
+    b.min_watch_hours
+        .get_or_insert(defaults.int("updates.min_watch_hours") as i32);
+    let pkg = b.package_id.trim();
+    check_len("package_id", pkg, 1, 200)?;
+    if !pkg
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+    {
+        return Err(ApiError::BadRequest(
+            "package_id: letters, digits, . _ + - only".into(),
+        ));
+    }
+    let approval = b.approval.clone().unwrap_or_default();
+    check_approval(&approval)?;
+    check_hold(b.quarantine_days, b.min_watch_hours)?;
+    check_history_min(b.history_min_approvals)?;
+    let prefs = b.prefs.unwrap_or_else(|| json!({}));
+    check_prefs(&prefs)?;
+    let feed = db::feed(&st.pool, st.tenant_id, b.feed_id)
+        .await?
+        .ok_or_else(|| ApiError::BadRequest("no such feed".into()))?;
+    // The blocklist (PLAN.md, "Installed apps linked to feed packages"): never tracked.
+    let blocks = mdm_db::app_discovery::blocklist(&st.pool, st.tenant_id).await?;
+    if let Some(bl) = mdm_db::app_discovery::blocked_by(&blocks, feed.id, pkg) {
+        return Err(ApiError::Conflict(format!(
+            "{pkg} is on the blocklist ({}{})",
+            bl.pattern,
+            bl.reason
+                .as_deref()
+                .map(|r| format!(": {r}"))
+                .unwrap_or_default()
+        )));
+    }
+    let name = b.name.unwrap_or_else(|| pkg.to_string());
+    check_len("name", &name, 1, 200)?;
+    let mut tx = st.pool.begin().await?;
+    let app = apps::upsert_app(
+        &mut tx,
+        st.tenant_id,
+        FeedKind::parse(&feed.kind).platform(),
+        &format!("feed:{}:{}", feed.id, pkg.to_ascii_lowercase()),
+        &name,
+        &audit_actor(),
+    )
+    .await?;
+    let id = db::create_source(
+        &mut tx,
+        st.tenant_id,
+        &db::NewSource {
+            feed_id: feed.id,
+            package_id: pkg,
+            app_id: app.id,
+            approval: &approval,
+            quarantine_days: b.quarantine_days.unwrap_or(7),
+            min_watch_hours: b.min_watch_hours.unwrap_or(24),
+            include_prerelease: b.include_prerelease.unwrap_or(false),
+            prefs: &prefs,
+        },
+        &audit_actor(),
+    )
+    .await
+    .map_err(|e| match e {
+        sqlx::Error::Database(d) if d.is_unique_violation() => {
+            ApiError::Conflict("this package is already tracked on this feed".into())
+        }
+        e => e.into(),
+    })?;
+    if let Some(n) = b.history_min_approvals {
+        db::set_history_min(&mut tx, st.tenant_id, id, n).await?;
+    }
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &audit_actor(),
+        "app_source.create",
+        &format!("app_source:{id}"),
+        json!({"feed": feed.name, "package_id": pkg, "app_id": app.id, "approval": approval,
+               "quarantine_days": b.quarantine_days.unwrap_or(7), "history_min_approvals": b.history_min_approvals}),
+    )
+    .await?;
+    tx.commit().await?;
+    let src = db::source(&st.pool, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    Ok((StatusCode::CREATED, Json(src)))
+}
+
+#[derive(Deserialize)]
+pub struct SourcePatch {
+    /// Keep the catalog app's icon and description in step with the feed.
+    #[serde(default)]
+    sync_details: Option<bool>,
+    #[serde(default)]
+    history_min_approvals: Option<i32>,
+    #[serde(default)]
+    approval: Option<String>,
+    #[serde(default)]
+    quarantine_days: Option<i32>,
+    #[serde(default)]
+    min_watch_hours: Option<i32>,
+    #[serde(default)]
+    include_prerelease: Option<bool>,
+    #[serde(default)]
+    prefs: Option<Value>,
+    /// Resume automatic rollout after a halt (an approved version was withdrawn upstream).
+    #[serde(default)]
+    resume: bool,
+    /// Approved versions the nightly cleanup keeps besides the current one (0 to 50; -1 = use
+    /// the server setting `updates.keep_previous_approved`).
+    #[serde(default)]
+    keep_previous_approved: Option<i32>,
+    /// Malware scan mode for this app: `off`, `warn`, `block`, or `default` (the setting).
+    #[serde(default)]
+    scan_mode: Option<String>,
+}
+
+pub async fn update_source(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(b): Json<SourcePatch>,
+) -> ApiResult<Json<db::Source>> {
+    if let Some(a) = &b.approval {
+        check_approval(a)?;
+    }
+    check_hold(b.quarantine_days, b.min_watch_hours)?;
+    check_history_min(b.history_min_approvals)?;
+    if let Some(p) = &b.prefs {
+        check_prefs(p)?;
+    }
+    if b.scan_mode
+        .as_deref()
+        .is_some_and(|m| !matches!(m, "off" | "warn" | "block" | "default"))
+    {
+        return Err(ApiError::BadRequest(
+            "scan_mode is off, warn, block or default".into(),
+        ));
+    }
+    if b.keep_previous_approved
+        .is_some_and(|k| !(-1..=50).contains(&k))
+    {
+        return Err(ApiError::BadRequest(
+            "keep_previous_approved is 0 to 50, or -1 for the server setting".into(),
+        ));
+    }
+    let mut tx = st.pool.begin().await?;
+    if !db::update_source(
+        &mut tx,
+        st.tenant_id,
+        id,
+        b.approval.as_deref(),
+        b.quarantine_days,
+        b.min_watch_hours,
+        b.include_prerelease,
+        b.prefs.as_ref(),
+        b.resume,
+    )
+    .await?
+    {
+        return Err(ApiError::NotFound);
+    }
+    if let Some(n) = b.history_min_approvals {
+        db::set_history_min(&mut tx, st.tenant_id, id, n).await?;
+    }
+    if let Some(on) = b.sync_details {
+        db::set_sync_details(&mut tx, st.tenant_id, id, on).await?;
+    }
+    if let Some(k) = b.keep_previous_approved {
+        db::set_keep_previous_approved(&mut tx, st.tenant_id, id, (k >= 0).then_some(k)).await?;
+    }
+    if let Some(m) = b.scan_mode.as_deref() {
+        db::set_scan_mode(&mut tx, st.tenant_id, id, (m != "default").then_some(m)).await?;
+    }
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &audit_actor(),
+        "app_source.update",
+        &format!("app_source:{id}"),
+        json!({"approval": b.approval, "quarantine_days": b.quarantine_days, "min_watch_hours": b.min_watch_hours,
+               "include_prerelease": b.include_prerelease, "prefs": b.prefs, "resume": b.resume,
+               "history_min_approvals": b.history_min_approvals, "sync_details": b.sync_details,
+               "keep_previous_approved": b.keep_previous_approved, "scan_mode": b.scan_mode}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(
+        db::source(&st.pool, st.tenant_id, id)
+            .await?
+            .ok_or(ApiError::NotFound)?,
+    ))
+}
+
+/// One group that has the tracked app in an assigned policy.
+#[derive(Debug, Clone, Serialize)]
+pub struct GroupState {
+    pub group_id: Uuid,
+    pub group_name: String,
+    pub policy_id: Uuid,
+    pub policy_version: i64,
+    pub setting_id: String,
+    /// Upstream version the group's policy holds (by package hash), if it came from this feed.
+    pub current_version: Option<String>,
+    /// Version the group's rule points at.
+    pub target_version: Option<String>,
+    pub rollout: String,
+    pub extra_days: i32,
+    pub pinned_version: Option<String>,
+    /// A newer target is waiting for a manual rollout (or for the halt to be lifted).
+    pub update_available: bool,
+}
+
+/// `GET /api/v1/app-updates/sources/{id}`: the tracked app, its versions, group states, rules
+/// and recent rollouts.
+pub async fn get_source(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    let src = db::source(&st.pool, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let versions = db::upstream_versions(&st.pool, st.tenant_id, id).await?;
+    let scans = mdm_db::scans::latest_of_source(&st.pool, st.tenant_id, id).await?;
+    let hold = hold_of(&src);
+    let versions: Vec<Value> = versions
+        .into_iter()
+        .map(|v| {
+            let ready = hold::ready_at(
+                &Seen {
+                    published_at: v.published_at,
+                    first_seen_at: v.first_seen_at,
+                    baseline: v.baseline,
+                },
+                &hold,
+            );
+            let mut j = serde_json::to_value(&v).unwrap_or(Value::Null);
+            j["ready_at"] = json!(v.ready_at.unwrap_or(ready));
+            // The newest result of each scanner (malware scan), when the version was scanned.
+            let mine: Vec<&mdm_db::scans::Scan> =
+                scans.iter().filter(|x| x.version == v.version).collect();
+            if !mine.is_empty() {
+                j["scans"] = json!(mine);
+            }
+            j
+        })
+        .collect();
+    let mut conn = st.pool.acquire().await?;
+    let plan = plan_rollout(&st, &mut conn, Utc::now(), None).await?;
+    let groups: Vec<&GroupState> = plan
+        .states
+        .iter()
+        .filter(|g| g.0 == id)
+        .map(|g| &g.1)
+        .collect();
+    let rules: Vec<db::Rule> = db::rules(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .filter(|r| r.source_id == id)
+        .collect();
+    let rollouts = db::rollouts(&st.pool, st.tenant_id, id, 50).await?;
+    // Where it is installed, by version (from the inventory of linked installed apps; the
+    // caller's device-group scope applies).
+    let scope: Option<Vec<Uuid>> = crate::rbac::scope();
+    let mut installed: BTreeMap<String, i64> = BTreeMap::new();
+    for l in mdm_db::app_discovery::links_for_source(&st.pool, st.tenant_id, id).await? {
+        for h in mdm_db::inventory::devices_with_app(
+            &st.pool,
+            st.tenant_id,
+            scope.as_deref(),
+            &l.app_key,
+        )
+        .await?
+        {
+            if h["platform"] == l.platform.as_str() {
+                *installed
+                    .entry(h["version"].as_str().unwrap_or("").to_string())
+                    .or_default() += 1;
+            }
+        }
+    }
+    let mut installed: Vec<(String, i64)> = installed.into_iter().collect();
+    installed.sort_by(|a, b| version::compare(&b.0, &a.0));
+    let installed: Vec<Value> = installed
+        .into_iter()
+        .map(|(v, n)| json!({"version": v, "devices": n}))
+        .collect();
+    Ok(Json(
+        json!({"source": src, "versions": versions, "groups": groups, "rules": rules, "rollouts": rollouts, "installed": installed}),
+    ))
+}
+
+fn hold_of(src: &db::Source) -> Hold {
+    Hold {
+        quarantine_days: src.quarantine_days.max(0) as u32,
+        min_watch_hours: src.min_watch_hours.max(0) as u32,
+        trust_feed_dates: src.trust_dates,
+    }
+}
+
+// ---------- approval ----------
+
+#[derive(Deserialize, Default)]
+pub struct Decision {
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+fn clean_reason(r: Option<String>) -> ApiResult<Option<String>> {
+    let reason = r.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
+    if let Some(r) = &reason {
+        check_len("reason", r, 1, 500)?;
+    }
+    Ok(reason)
+}
+
+/// Approve one version inside the caller's transaction. A version still in quarantine, or one
+/// that needs review, can be approved by a person with a reason and `policy.publish`; a
+/// withdrawn or rejected one can't. Approving at all is for callers not scoped to some groups,
+/// since an approved version reaches every group that rolls out automatically.
+async fn approve_in(
+    st: &AppState,
+    tx: &mut sqlx::PgConnection,
+    id: Uuid,
+    ver: &str,
+    reason: Option<&str>,
+) -> ApiResult<()> {
+    let v = db::upstream(&mut *tx, st.tenant_id, id, ver)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let status = Status::parse(&v.status);
+    if crate::rbac::scope().is_some() {
+        return Err(ApiError::Forbidden {
+            code: "forbidden",
+            message:
+                "approving a version affects every group: not for a caller scoped to some groups",
+        });
+    }
+    // A version the malware scan rejected (`scan.mode` block) can only be approved by an Owner,
+    // with a reason (PLAN.md "Malware scan of staged packages before approval").
+    let detected = matches!(status, Status::Rejected)
+        && v.status_reason
+            .as_deref()
+            .is_some_and(|r| r.starts_with("malware:"));
+    if detected {
+        if !crate::rbac::grants("setting.edit_security") {
+            return Err(ApiError::Forbidden {
+                code: "forbidden",
+                message: "only an Owner can approve a version the malware scan detected",
+            });
+        }
+        if reason.is_none() {
+            return Err(ApiError::BadRequest(format!(
+                "the malware scan detected {ver}: give a reason to approve it anyway"
+            )));
+        }
+    }
+    if matches!(status, Status::Quarantined | Status::NeedsReview)
+        && !crate::rbac::grants("policy.publish")
+    {
+        return Err(ApiError::Forbidden {
+            code: "forbidden",
+            message:
+                "approving before the quarantine ends or despite review notes needs policy.publish",
+        });
+    }
+    match status {
+        Status::Ready => {}
+        Status::Quarantined | Status::NeedsReview if reason.is_some() => {}
+        Status::Quarantined | Status::NeedsReview => {
+            return Err(ApiError::BadRequest(format!(
+                "{ver} is still in quarantine or needs review: give a reason to approve it now"
+            )))
+        }
+        Status::Approved => return Ok(()),
+        Status::Rejected if detected => {}
+        _ => {
+            return Err(ApiError::Conflict(format!(
+                "a {} version ({ver}) can't be approved",
+                v.status
+            )))
+        }
+    }
+    if v.setting.is_none() || v.sha256.is_none() {
+        return Err(ApiError::Conflict(format!(
+            "{ver} has no converted package: upload one by hand under Apps instead"
+        )));
+    }
+    let rule = format!(
+        "approved by an admin{}",
+        reason.map(|r| format!(": {r}")).unwrap_or_default()
+    );
+    db::set_status(
+        &mut *tx,
+        st.tenant_id,
+        id,
+        ver,
+        "approved",
+        reason,
+        None,
+        Some(&audit_actor()),
+        Some(&rule),
+    )
+    .await?;
+    audit::append(
+        &mut *tx,
+        st.tenant_id,
+        &audit_actor(),
+        "app_update.approve",
+        &format!("app_source:{id}"),
+        json!({"version": ver, "from": v.status, "reason": reason, "sha256": v.sha256}),
+    )
+    .await?;
+    if detected {
+        audit::append(
+            &mut *tx,
+            st.tenant_id,
+            &audit_actor(),
+            "app_update.approved_despite_detection",
+            &format!("app_source:{id}"),
+            json!({"version": ver, "detection": v.status_reason, "reason": reason}),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn reject_in(
+    st: &AppState,
+    tx: &mut sqlx::PgConnection,
+    id: Uuid,
+    ver: &str,
+    reason: Option<&str>,
+) -> ApiResult<()> {
+    let v = db::upstream(&mut *tx, st.tenant_id, id, ver)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    match Status::parse(&v.status) {
+        Status::Approved => {
+            return Err(ApiError::Conflict(format!(
+                "{ver} is approved and can't be rejected: roll groups to another version"
+            )))
+        }
+        Status::Rejected => return Ok(()),
+        _ => {}
+    }
+    db::set_status(
+        &mut *tx,
+        st.tenant_id,
+        id,
+        ver,
+        "rejected",
+        reason,
+        None,
+        None,
+        None,
+    )
+    .await?;
+    audit::append(
+        &mut *tx,
+        st.tenant_id,
+        &audit_actor(),
+        "app_update.reject",
+        &format!("app_source:{id}"),
+        json!({"version": ver, "from": v.status, "reason": reason}),
+    )
+    .await?;
+    Ok(())
+}
+
+/// `POST …/versions/{version}/approve`.
+pub async fn approve(
+    State(st): State<AppState>,
+    Path((id, ver)): Path<(Uuid, String)>,
+    body: Option<Json<Decision>>,
+) -> ApiResult<Json<Value>> {
+    let reason = clean_reason(body.and_then(|b| b.0.reason))?;
+    let mut tx = st.pool.begin().await?;
+    approve_in(&st, &mut tx, id, &ver, reason.as_deref()).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"status": "approved"})))
+}
+
+/// `POST …/versions/{version}/reject`.
+pub async fn reject(
+    State(st): State<AppState>,
+    Path((id, ver)): Path<(Uuid, String)>,
+    body: Option<Json<Decision>>,
+) -> ApiResult<Json<Value>> {
+    let reason = clean_reason(body.and_then(|b| b.0.reason))?;
+    let mut tx = st.pool.begin().await?;
+    reject_in(&st, &mut tx, id, &ver, reason.as_deref()).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"status": "rejected"})))
+}
+
+#[derive(Deserialize)]
+pub struct VersionRef {
+    source_id: Uuid,
+    version: String,
+}
+
+#[derive(Deserialize)]
+pub struct BulkDecision {
+    /// `approve` or `reject`.
+    decision: String,
+    items: Vec<VersionRef>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// `POST /api/v1/app-updates/versions/decide`: approve or reject several versions at once, all
+/// or nothing (one transaction; the first refusal names the version).
+pub async fn decide_many(
+    State(st): State<AppState>,
+    Json(b): Json<BulkDecision>,
+) -> ApiResult<Json<Value>> {
+    if b.items.is_empty() || b.items.len() > 200 {
+        return Err(ApiError::BadRequest("items: 1 to 200 versions".into()));
+    }
+    let reason = clean_reason(b.reason)?;
+    let mut tx = st.pool.begin().await?;
+    for it in &b.items {
+        match b.decision.as_str() {
+            "approve" => {
+                approve_in(&st, &mut tx, it.source_id, &it.version, reason.as_deref()).await?
+            }
+            "reject" => {
+                reject_in(&st, &mut tx, it.source_id, &it.version, reason.as_deref()).await?
+            }
+            _ => return Err(ApiError::BadRequest("decision is approve or reject".into())),
+        }
+    }
+    tx.commit().await?;
+    Ok(Json(
+        json!({"decided": b.items.len(), "decision": b.decision}),
+    ))
+}
+
+#[derive(Deserialize, Default)]
+pub struct CatalogQuery {
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    arch: Option<String>,
+    #[serde(default)]
+    pinned: Option<bool>,
+    #[serde(default)]
+    feed_id: Option<Uuid>,
+    #[serde(default)]
+    source_id: Option<Uuid>,
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    sort: Option<String>,
+    #[serde(default)]
+    limit: Option<i64>,
+    #[serde(default)]
+    offset: Option<i64>,
+}
+
+/// `GET /api/v1/app-updates/versions`: every version of every tracked app, filtered and paged
+/// for the console list (PLAN.md, "App and update management in the console").
+pub async fn list_versions(
+    State(st): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<CatalogQuery>,
+) -> ApiResult<Json<Value>> {
+    let statuses: Option<Vec<String>> = match q.status.as_deref() {
+        None | Some("") | Some("all") => None,
+        Some("unapproved") => Some(vec![
+            "quarantined".into(),
+            "ready".into(),
+            "needs_review".into(),
+        ]),
+        Some(list) => {
+            let v: Vec<String> = list.split(',').map(|x| x.trim().to_string()).collect();
+            if v.iter().any(|x| Status::parse(x) == Status::Unknown) {
+                return Err(ApiError::BadRequest(
+                    "status: unapproved, approved, quarantined, ready, needs_review, rejected or withdrawn".into(),
+                ));
+            }
+            Some(v)
+        }
+    };
+    if let Some(t) = &q.q {
+        check_len("q", t, 0, 100)?;
+    }
+    if let Some(a) = &q.arch {
+        check_len("arch", a, 1, 20)?;
+    }
+    let sort = match q.sort.as_deref().unwrap_or("released") {
+        s @ ("released" | "name" | "status" | "seen") => s,
+        _ => {
+            return Err(ApiError::BadRequest(
+                "sort: released, seen, name or status".into(),
+            ))
+        }
+    };
+    let f = db::CatalogFilter {
+        statuses,
+        arch: q.arch.clone(),
+        pinned: q.pinned,
+        feed_id: q.feed_id,
+        source_id: q.source_id,
+        text: q.q.clone().filter(|t| !t.trim().is_empty()),
+        sort: sort.into(),
+        limit: q.limit.unwrap_or(25).clamp(1, 100),
+        offset: q.offset.unwrap_or(0).clamp(0, 1_000_000),
+    };
+    let (items, total) = db::catalog(&st.pool, st.tenant_id, &f).await?;
+    // The newest malware scan result per scanner of each version on the page.
+    let keys: Vec<(Uuid, String)> = items
+        .iter()
+        .map(|i| (i.source_id, i.version.clone()))
+        .collect();
+    let scans = mdm_db::scans::latest_for(&st.pool, st.tenant_id, &keys).await?;
+    let items: Vec<Value> = items
+        .into_iter()
+        .map(|i| {
+            let mut j = serde_json::to_value(&i).unwrap_or(Value::Null);
+            let mine: Vec<&mdm_db::scans::Scan> = scans
+                .iter()
+                .filter(|x| x.source_id == i.source_id && x.version == i.version)
+                .collect();
+            if !mine.is_empty() {
+                j["scans"] = json!(mine);
+            }
+            j
+        })
+        .collect();
+    Ok(Json(
+        json!({"items": items, "total": total, "limit": f.limit, "offset": f.offset}),
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct RescanRequest {
+    items: Vec<VersionRef>,
+}
+
+/// `POST /api/v1/app-updates/versions/rescan`: scan the selected versions' stored packages again
+/// with the current scanners and signatures (staging does it shortly; results show on the
+/// versions). Only converted versions are queued. PLAN.md "Malware scan of staged packages".
+pub async fn rescan(
+    State(st): State<AppState>,
+    Json(b): Json<RescanRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    if b.items.is_empty() || b.items.len() > 500 {
+        return Err(ApiError::BadRequest("items: 1 to 500 versions".into()));
+    }
+    let items: Vec<(Uuid, String)> = b
+        .items
+        .into_iter()
+        .map(|i| (i.source_id, i.version))
+        .collect();
+    let mut tx = st.pool.begin().await?;
+    let queued =
+        mdm_db::scans::request_rescan(&mut tx, st.tenant_id, &items, &audit_actor()).await?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &audit_actor(),
+        "app_update.rescan_requested",
+        "app_updates",
+        json!({"asked": items.len(), "queued": queued,
+               "versions": items.iter().take(50).map(|(s, v)| json!({"source_id": s, "version": v})).collect::<Vec<_>>()}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({"queued": queued, "skipped": items.len() as u64 - queued})),
+    ))
+}
+
+// ---------- group rules ----------
+
+/// Moving a group to another version is publishing and assigning a policy: the caller needs
+/// `group.assign` as well as the route's `policy.publish`, and every group must be in their
+/// device-group scope.
+fn may_move_groups(groups: &[Uuid]) -> ApiResult<()> {
+    if !crate::rbac::grants("group.assign") {
+        return Err(ApiError::Forbidden {
+            code: "forbidden",
+            message: "moving groups to another app version needs group.assign",
+        });
+    }
+    if let Some(scope) = crate::rbac::scope() {
+        if groups.iter().any(|g| !scope.contains(g)) {
+            return Err(ApiError::Forbidden {
+                code: "forbidden",
+                message: "a group is outside your device-group scope",
+            });
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct RuleIn {
+    #[serde(default = "default_rollout")]
+    rollout: String,
+    #[serde(default)]
+    extra_days: i32,
+    #[serde(default)]
+    pinned_version: Option<String>,
+}
+
+fn default_rollout() -> String {
+    "automatic".into()
+}
+
+pub async fn put_rule(
+    State(st): State<AppState>,
+    Path((id, group_id)): Path<(Uuid, Uuid)>,
+    Json(b): Json<RuleIn>,
+) -> ApiResult<Json<Value>> {
+    // A rule (above all a pin) moves the group just like a rollout does.
+    may_move_groups(&[group_id])?;
+    if !matches!(b.rollout.as_str(), "automatic" | "manual") {
+        return Err(ApiError::BadRequest(
+            "rollout is automatic or manual".into(),
+        ));
+    }
+    if !(0..=90).contains(&b.extra_days) {
+        return Err(ApiError::BadRequest("extra_days is 0 to 90".into()));
+    }
+    let pin = b
+        .pinned_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty());
+    if let Some(p) = pin {
+        check_len("pinned_version", p, 1, 64)?;
+    }
+    let mut tx = st.pool.begin().await?;
+    if db::source(&st.pool, st.tenant_id, id).await?.is_none()
+        || !groups::exists(&mut tx, st.tenant_id, group_id).await?
+    {
+        return Err(ApiError::NotFound);
+    }
+    db::put_rule(
+        &mut tx,
+        st.tenant_id,
+        id,
+        group_id,
+        &b.rollout,
+        b.extra_days,
+        pin,
+        &audit_actor(),
+    )
+    .await?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &audit_actor(),
+        "app_update.rule",
+        &format!("app_source:{id}"),
+        json!({"group_id": group_id, "rollout": b.rollout, "extra_days": b.extra_days, "pinned_version": pin}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(
+        json!({"group_id": group_id, "rollout": b.rollout, "extra_days": b.extra_days, "pinned_version": pin}),
+    ))
+}
+
+pub async fn delete_rule(
+    State(st): State<AppState>,
+    Path((id, group_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<StatusCode> {
+    may_move_groups(&[group_id])?;
+    let mut tx = st.pool.begin().await?;
+    if !db::delete_rule(&mut tx, st.tenant_id, id, group_id).await? {
+        return Err(ApiError::NotFound);
+    }
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &audit_actor(),
+        "app_update.rule_delete",
+        &format!("app_source:{id}"),
+        json!({"group_id": group_id}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------- engine ----------
+
+#[derive(Debug, Default, Serialize, PartialEq, Eq)]
+pub struct EngineSummary {
+    pub withdrawn: usize,
+    pub needs_review: usize,
+    pub ready: usize,
+    pub approved: usize,
+    pub halted: usize,
+    pub rolled_out: usize,
+    /// Apps of application templates offered in their group's App Store this pass.
+    pub template_apps_offered: usize,
+}
+
+/// One engine pass: state changes, automatic approvals, automatic rollouts.
+pub async fn run_engine(st: &AppState, now: DateTime<Utc>) -> ApiResult<EngineSummary> {
+    let mut sum = EngineSummary::default();
+    let mut tx = st.pool.begin().await?;
+    // One engine at a time (several mdm-api processes in a cluster).
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('mdm.app_updates'))")
+        .execute(&mut *tx)
+        .await?;
+    let sources = db::sources(&st.pool, st.tenant_id).await?;
+    let all = db::open_and_approved(&st.pool, st.tenant_id).await?;
+    for src in &sources {
+        let hold = hold_of(src);
+        let mut halted = src.halted_reason.is_some();
+        for v in all.iter().filter(|v| v.source_id == src.id) {
+            let mut status = Status::parse(&v.status);
+            let offered = hold::still_offered(v.listed, v.moderated_ok);
+            let why_gone = if !v.listed {
+                "no longer listed on the feed"
+            } else {
+                "the feed's moderation no longer approves it"
+            };
+            match status {
+                Status::Quarantined | Status::Ready | Status::NeedsReview if !offered => {
+                    db::set_status(
+                        &mut tx,
+                        st.tenant_id,
+                        src.id,
+                        &v.version,
+                        "withdrawn",
+                        Some(why_gone),
+                        None,
+                        None,
+                        None,
+                    )
+                    .await?;
+                    audit::append(
+                        &mut tx,
+                        st.tenant_id,
+                        SYSTEM,
+                        "app_update.withdrawn",
+                        &format!("app_source:{}", src.id),
+                        json!({"version": v.version, "from": v.status, "reason": why_gone}),
+                    )
+                    .await?;
+                    sum.withdrawn += 1;
+                    continue;
+                }
+                Status::Approved if !offered => {
+                    if !halted {
+                        let reason = format!(
+                            "approved version {} was withdrawn upstream ({why_gone})",
+                            v.version
+                        );
+                        db::halt(&mut tx, st.tenant_id, src.id, &reason).await?;
+                        audit::append(
+                            &mut tx,
+                            st.tenant_id,
+                            SYSTEM,
+                            "app_update.halted",
+                            &format!("app_source:{}", src.id),
+                            json!({"version": v.version, "reason": reason}),
+                        )
+                        .await?;
+                        tracing::warn!(source = %src.id, version = %v.version, "approved version withdrawn upstream: automatic rollout halted");
+                        halted = true;
+                        sum.halted += 1;
+                    }
+                    continue;
+                }
+                Status::Quarantined if v.converted_at.is_some() && v.convert_error.is_none() => {
+                    let review_empty = v.review.as_array().is_none_or(|a| a.is_empty());
+                    if !review_empty || v.setting.is_none() {
+                        db::set_status(
+                            &mut tx,
+                            st.tenant_id,
+                            src.id,
+                            &v.version,
+                            "needs_review",
+                            Some("see review notes"),
+                            None,
+                            None,
+                            None,
+                        )
+                        .await?;
+                        audit::append(
+                            &mut tx,
+                            st.tenant_id,
+                            SYSTEM,
+                            "app_update.needs_review",
+                            &format!("app_source:{}", src.id),
+                            json!({"version": v.version, "review": v.review}),
+                        )
+                        .await?;
+                        sum.needs_review += 1;
+                        continue;
+                    }
+                    let ready = hold::ready_at(
+                        &Seen {
+                            published_at: v.published_at,
+                            first_seen_at: v.first_seen_at,
+                            baseline: v.baseline,
+                        },
+                        &hold,
+                    );
+                    if now >= ready {
+                        db::set_status(
+                            &mut tx,
+                            st.tenant_id,
+                            src.id,
+                            &v.version,
+                            "ready",
+                            None,
+                            Some(ready),
+                            None,
+                            None,
+                        )
+                        .await?;
+                        audit::append(&mut tx, st.tenant_id, SYSTEM, "app_update.ready", &format!("app_source:{}", src.id),
+                            json!({"version": v.version, "ready_at": ready, "quarantine_days": hold.quarantine_days})).await?;
+                        sum.ready += 1;
+                        status = Status::Ready;
+                    }
+                }
+                _ => {}
+            }
+            let by_history = if status == Status::Ready
+                && src.approval == "after_history"
+                && !halted
+            {
+                let (people, bad) = db::history(&mut tx, st.tenant_id, src.id).await?;
+                (bad == 0 && people >= src.history_min_approvals as i64).then(|| {
+                    format!(
+                        "approved automatically after {} days of quarantine: {people} earlier versions approved by a person, none rejected or pulled",
+                        hold.quarantine_days
+                    )
+                })
+            } else {
+                None
+            };
+            if status == Status::Ready
+                && (src.approval == "automatic" || by_history.is_some())
+                && !halted
+            {
+                let rule = by_history.unwrap_or_else(|| {
+                    format!(
+                        "tracked app approves automatically after {} days of quarantine",
+                        hold.quarantine_days
+                    )
+                });
+                db::set_status(
+                    &mut tx,
+                    st.tenant_id,
+                    src.id,
+                    &v.version,
+                    "approved",
+                    None,
+                    None,
+                    Some(SYSTEM),
+                    Some(&rule),
+                )
+                .await?;
+                audit::append(
+                    &mut tx,
+                    st.tenant_id,
+                    SYSTEM,
+                    "app_update.approve",
+                    &format!("app_source:{}", src.id),
+                    json!({"version": v.version, "rule": rule, "sha256": v.sha256}),
+                )
+                .await?;
+                sum.approved += 1;
+            }
+        }
+    }
+    tx.commit().await?;
+    // Move trial / A/B / gradual phases on before groups are moved.
+    if let Err(e) = crate::deployments::round(st, mdm_db::deployments::APP).await {
+        tracing::warn!(error = %format!("{e:#}"), "app deployment round");
+    }
+    // Application templates: apps whose first version is now approved go into their policy.
+    match crate::app_templates::offer_approved(st).await {
+        Ok(n) => sum.template_apps_offered = n,
+        Err(e) => {
+            tracing::warn!(error = %format!("{e:#}"), "application template apps not offered")
+        }
+    }
+    sum.rolled_out = rollout(st, now, None, SYSTEM).await?.len();
+    Ok(sum)
+}
+
+/// `POST /api/v1/app-updates/run`: one engine pass now.
+pub async fn run_now(State(st): State<AppState>) -> ApiResult<Json<EngineSummary>> {
+    Ok(Json(run_engine(&st, Utc::now()).await?))
+}
+
+// ---------- rollout ----------
+
+/// An explicit rollout an admin asked for.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RolloutRequest {
+    pub group_ids: Vec<Uuid>,
+    /// An approved version; default the group's target (newest approved, or its pin).
+    #[serde(default)]
+    pub version: Option<String>,
+}
+
+struct Plan {
+    /// (source id, state) for every group that has a tracked app in an assigned policy.
+    states: Vec<(Uuid, GroupState)>,
+    /// group → policy → (base version, base settings, [(setting index, source, new value, version)]).
+    changes: BTreeMap<Uuid, BTreeMap<Uuid, Change>>,
+    /// group → its current assignments (policy, version, priority).
+    assignments: HashMap<Uuid, Vec<(Uuid, i64, i32)>>,
+    /// Assigned policy versions by (policy, settings as JSON), so a group moves onto a version
+    /// another group already runs instead of a new identical one.
+    existing: HashMap<(Uuid, String), i64>,
+}
+
+struct Change {
+    base_version: i64,
+    settings: Vec<Setting>,
+    edits: Vec<(usize, Uuid, String)>,
+}
+
+pub(crate) fn payload_of(envelope: &Value) -> ApiResult<PolicyVersion> {
+    let env: Envelope =
+        serde_json::from_value(envelope.clone()).map_err(|e| ApiError::Internal(e.into()))?;
+    parse_payload(
+        &env.payload_bytes()
+            .map_err(|e| ApiError::Internal(e.into()))?,
+    )
+    .map_err(|e| ApiError::Internal(e.into()))
+}
+
+/// Merge a converted version into a policy's setting value. Package fields (format, version,
+/// product code, hash, size) always follow the new version; switches and the installed name
+/// follow it unless the admin changed them from what the previous version brought.
+pub fn merge_value(current: &Value, new: &Value, prev: Option<&Value>) -> Value {
+    let mut out = current.clone();
+    for k in ["format", "version", "product_code", "package_name"] {
+        match new.get(k) {
+            Some(v) => out[k] = v.clone(),
+            None => {
+                if let Some(o) = out.as_object_mut() {
+                    o.remove(k);
+                }
+            }
+        }
+    }
+    for k in ["install_args", "msi_properties", "display_name"] {
+        let customised = match (current.get(k), prev.and_then(|p| p.get(k))) {
+            (None, _) => false,
+            (Some(c), Some(p)) => c != p,
+            (Some(_), None) => prev.is_some(),
+        };
+        if !customised {
+            match new.get(k) {
+                Some(v) => out[k] = v.clone(),
+                None => {
+                    if let Some(o) = out.as_object_mut() {
+                        o.remove(k);
+                    }
+                }
+            }
+        }
+    }
+    if !out["mdm"].is_object() {
+        out["mdm"] = json!({});
+    }
+    out["mdm"]["sha256"] = new["mdm"]["sha256"].clone();
+    out["mdm"]["size"] = new["mdm"]["size"].clone();
+    out["mdm"]["app_id"] = new["mdm"]["app_id"].clone();
+    // Android (`android.applications@1`): the version code and signer belong to the APK.
+    // …and so do the processor architectures (desktop) and native code ABIs (Android).
+    for k in ["versionCode", "signingCertSha256", "architectures", "abis"] {
+        match new["mdm"].get(k) {
+            Some(v) => out["mdm"][k] = v.clone(),
+            None => {
+                if let Some(o) = out["mdm"].as_object_mut() {
+                    o.remove(k);
+                }
+            }
+        }
+    }
+    out
+}
+
+async fn plan_rollout(
+    st: &AppState,
+    conn: &mut sqlx::PgConnection,
+    now: DateTime<Utc>,
+    explicit: Option<(Uuid, &RolloutRequest)>,
+) -> ApiResult<Plan> {
+    let sources: HashMap<Uuid, db::Source> = db::sources(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .map(|s| (s.app_id, s))
+        .collect();
+    let versions = db::open_and_approved(&st.pool, st.tenant_id).await?;
+    let rules: HashMap<(Uuid, Uuid), db::Rule> = db::rules(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .map(|r| ((r.source_id, r.group_id), r))
+        .collect();
+    let names: HashMap<Uuid, String> = groups::list(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .map(|g| (g.id, g.name))
+        .collect();
+    let assigned = db::assigned_policies(conn, st.tenant_id).await?;
+    // Trial, A/B and gradual deployment (`app_rollout.*`): which groups a version may reach on
+    // its own yet. Rollouts an admin starts and pins are not gated.
+    let gate = crate::deployments::Gate::load(st, mdm_db::deployments::APP)
+        .await
+        .map_err(ApiError::Internal)?;
+    let mut plan = Plan {
+        states: vec![],
+        changes: BTreeMap::new(),
+        assignments: HashMap::new(),
+        existing: HashMap::new(),
+    };
+    let mut payloads: HashMap<(Uuid, i64), PolicyVersion> = HashMap::new();
+    for a in &assigned {
+        plan.assignments
+            .entry(a.group_id)
+            .or_default()
+            .push((a.policy_id, a.version, a.priority));
+    }
+    for a in &assigned {
+        if let std::collections::hash_map::Entry::Vacant(e) =
+            payloads.entry((a.policy_id, a.version))
+        {
+            e.insert(payload_of(&a.envelope)?);
+        }
+        let payload = &payloads[&(a.policy_id, a.version)];
+        plan.existing
+            .entry((
+                a.policy_id,
+                serde_json::to_string(&payload.settings).unwrap_or_default(),
+            ))
+            .or_insert(a.version);
+        for (idx, s) in payload.settings.iter().enumerate() {
+            if !ROLLOUT_TYPES.contains(&s.setting_type.as_str()) {
+                continue;
+            }
+            let Some(app_id) = s
+                .value
+                .pointer("/mdm/app_id")
+                .and_then(Value::as_str)
+                .and_then(|x| Uuid::parse_str(x).ok())
+            else {
+                continue;
+            };
+            let Some(src) = sources.get(&app_id) else {
+                continue;
+            };
+            let mine: Vec<&db::Upstream> =
+                versions.iter().filter(|v| v.source_id == src.id).collect();
+            let approved: Vec<Approved> = mine
+                .iter()
+                .filter(|v| v.status == "approved" && v.setting.is_some())
+                .filter_map(|v| {
+                    Some(Approved {
+                        version: v.version.clone(),
+                        approved_at: v.approved_at?,
+                    })
+                })
+                .collect();
+            let current_sha = s.value.pointer("/mdm/sha256").and_then(Value::as_str);
+            // The version the policy holds: same package hash (and the same version string, in
+            // case two versions ship identical bytes).
+            let same_hash =
+                |v: &&&db::Upstream| v.sha256.as_deref() == current_sha && current_sha.is_some();
+            let current = mine
+                .iter()
+                .filter(same_hash)
+                .find(|v| v.setting.as_ref().map(|x| &x["version"]) == Some(&s.value["version"]))
+                .or_else(|| mine.iter().find(same_hash));
+            let rule = rules.get(&(src.id, a.group_id));
+            let group_rule = GroupRule {
+                extra_days: rule.map(|r| r.extra_days.max(0) as u32).unwrap_or(0),
+                pinned_version: rule.and_then(|r| r.pinned_version.clone()),
+            };
+            let mode = rule
+                .map(|r| r.rollout.clone())
+                .unwrap_or_else(|| "automatic".into());
+            let gated: Vec<Approved> = if group_rule.pinned_version.is_some() {
+                approved.clone()
+            } else {
+                approved
+                    .iter()
+                    .filter(|x| {
+                        gate.allows(
+                            &crate::deployments::app_item(src.id, &x.version),
+                            a.group_id,
+                            Some(a.group_id),
+                            now,
+                        )
+                    })
+                    .cloned()
+                    .collect()
+            };
+            let target = hold::group_target(&gated, &group_rule, now);
+            let differs = |t: &str| current.map(|c| c.version != t).unwrap_or(true);
+            // Never move down on its own, unless a pin says so.
+            let not_down = |t: &str| {
+                group_rule.pinned_version.is_some()
+                    || current
+                        .map(|c| version::compare(t, &c.version).is_gt())
+                        .unwrap_or(true)
+            };
+            let auto_move = mode == "automatic" && src.halted_reason.is_none();
+            let update_available = target.as_deref().is_some_and(|t| differs(t) && not_down(t));
+            plan.states.push((
+                src.id,
+                GroupState {
+                    group_id: a.group_id,
+                    group_name: names.get(&a.group_id).cloned().unwrap_or_default(),
+                    policy_id: a.policy_id,
+                    policy_version: a.version,
+                    setting_id: s.id.clone(),
+                    current_version: current.map(|c| c.version.clone()),
+                    target_version: target.clone(),
+                    rollout: mode.clone(),
+                    extra_days: group_rule.extra_days as i32,
+                    pinned_version: group_rule.pinned_version.clone(),
+                    update_available,
+                },
+            ));
+            let chosen = match explicit {
+                Some((sid, req)) if sid == src.id && req.group_ids.contains(&a.group_id) => {
+                    match &req.version {
+                        Some(v) => {
+                            if !approved.iter().any(|x| &x.version == v) {
+                                return Err(ApiError::BadRequest(format!(
+                                    "{v} is not an approved version"
+                                )));
+                            }
+                            Some(v.clone()).filter(|t| differs(t))
+                        }
+                        None => target.clone().filter(|t| differs(t)),
+                    }
+                }
+                Some(_) => None,
+                None if auto_move && update_available => target.clone(),
+                None => None,
+            };
+            let Some(t) = chosen else { continue };
+            let Some(row) = mine
+                .iter()
+                .find(|v| v.version == t && v.status == "approved")
+            else {
+                continue;
+            };
+            let Some(new) = &row.setting else { continue };
+            let merged = merge_value(&s.value, new, current.and_then(|c| c.setting.as_ref()));
+            let ch = plan
+                .changes
+                .entry(a.group_id)
+                .or_default()
+                .entry(a.policy_id)
+                .or_insert_with(|| Change {
+                    base_version: a.version,
+                    settings: payload.settings.clone(),
+                    edits: vec![],
+                });
+            ch.settings[idx].value = merged;
+            ch.edits.push((idx, src.id, t));
+        }
+    }
+    Ok(plan)
+}
+
+/// What a rollout did: (group, source, version, policy, new policy version).
+pub type Moved = (Uuid, Uuid, String, Uuid, i64);
+
+/// Apply automatic rollouts (`explicit` = None) or one admin's rollout.
+pub async fn rollout(
+    st: &AppState,
+    now: DateTime<Utc>,
+    explicit: Option<(Uuid, &RolloutRequest)>,
+    actor: &str,
+) -> ApiResult<Vec<Moved>> {
+    let mut tx = st.pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('mdm.app_updates.rollout'))")
+        .execute(&mut *tx)
+        .await?;
+    let plan = plan_rollout(st, &mut tx, now, explicit).await?;
+    let mut moved = Vec::new();
+    // Groups on the same policy version with the same edits share one new policy version.
+    let mut published: HashMap<(Uuid, i64, String), i64> = HashMap::new();
+    for (group_id, per_policy) in &plan.changes {
+        let mut items = plan.assignments.get(group_id).cloned().unwrap_or_default();
+        for (policy_id, ch) in per_policy {
+            let key = (
+                *policy_id,
+                ch.base_version,
+                serde_json::to_string(&ch.settings).unwrap_or_default(),
+            );
+            let reuse = plan.existing.get(&(key.0, key.2.clone())).copied();
+            let new_version = match published.get(&key).copied().or(reuse) {
+                Some(v) => v,
+                None => {
+                    let p =
+                        sign_policy_version(st, &mut tx, *policy_id, ch.settings.clone(), actor)
+                            .await?;
+                    published.insert(key, p.version);
+                    p.version
+                }
+            };
+            for it in items.iter_mut().filter(|i| i.0 == *policy_id) {
+                it.1 = new_version;
+            }
+            for (_, source_id, version) in &ch.edits {
+                db::record_rollout(
+                    &mut tx,
+                    st.tenant_id,
+                    *source_id,
+                    *group_id,
+                    version,
+                    *policy_id,
+                    new_version,
+                    actor,
+                )
+                .await?;
+                audit::append(
+                    &mut tx,
+                    st.tenant_id,
+                    actor,
+                    "app_update.rollout",
+                    &format!("app_source:{source_id}"),
+                    json!({"group_id": group_id, "version": version, "policy_id": policy_id,
+                           "policy_version": new_version, "from_policy_version": ch.base_version}),
+                )
+                .await?;
+                moved.push((
+                    *group_id,
+                    *source_id,
+                    version.clone(),
+                    *policy_id,
+                    new_version,
+                ));
+            }
+        }
+        sign_group_assignments(st, &mut tx, *group_id, &items, actor).await?;
+    }
+    tx.commit().await?;
+    Ok(moved)
+}
+
+/// `POST /api/v1/app-updates/sources/{id}/rollout`: move groups to the target (or a given
+/// approved) version now, whatever their rule says; also how to roll back after a halt.
+pub async fn rollout_now(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<RolloutRequest>,
+) -> ApiResult<Json<Value>> {
+    if req.group_ids.is_empty() || req.group_ids.len() > 500 {
+        return Err(ApiError::BadRequest("group_ids: 1 to 500 groups".into()));
+    }
+    may_move_groups(&req.group_ids)?;
+    let uniq: BTreeSet<_> = req.group_ids.iter().collect();
+    if uniq.len() != req.group_ids.len() {
+        return Err(ApiError::BadRequest("a group is listed twice".into()));
+    }
+    if db::source(&st.pool, st.tenant_id, id).await?.is_none() {
+        return Err(ApiError::NotFound);
+    }
+    let moved = rollout(&st, Utc::now(), Some((id, &req)), &audit_actor()).await?;
+    Ok(Json(
+        json!({"moved": moved.iter().map(|m| json!({"group_id": m.0, "version": m.2, "policy_id": m.3, "policy_version": m.4})).collect::<Vec<_>>()}),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UrgentRequest {
+    /// Why it can't wait (required; shown on the version and in the audit log).
+    pub reason: String,
+    /// Groups to move now; default every group whose policies have the app, except groups
+    /// pinned to a version (listed as skipped, so a pin is never overridden unasked).
+    #[serde(default)]
+    pub group_ids: Option<Vec<Uuid>>,
+}
+
+/// `POST /api/v1/app-updates/sources/{id}/versions/{version}/urgent`: an urgent patch. Approves
+/// the version at once (skipping what is left of its quarantine, as an early approval with a
+/// reason) and moves the groups to it now, past their extra days and deployment phases. The
+/// malware scan's verdict still stands: a detected version needs an Owner's approval first.
+/// Template apps waiting for a first version are offered too.
+pub async fn urgent(
+    State(st): State<AppState>,
+    Path((id, ver)): Path<(Uuid, String)>,
+    Json(b): Json<UrgentRequest>,
+) -> ApiResult<Json<Value>> {
+    let reason = clean_reason(Some(b.reason))?
+        .ok_or_else(|| ApiError::BadRequest("reason: say why this can't wait".into()))?;
+    for perm in ["app.update.approve", "policy.publish"] {
+        if !crate::rbac::grants(perm) {
+            return Err(ApiError::Forbidden {
+                code: "forbidden",
+                message: "an urgent release approves and rolls out: needs app.update.approve and policy.publish",
+            });
+        }
+    }
+    if db::source(&st.pool, st.tenant_id, id).await?.is_none() {
+        return Err(ApiError::NotFound);
+    }
+    let pinned: BTreeSet<Uuid> = db::rules(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .filter(|r| r.source_id == id && r.pinned_version.is_some())
+        .map(|r| r.group_id)
+        .collect();
+    let (groups, skipped): (Vec<Uuid>, Vec<Uuid>) = match &b.group_ids {
+        Some(g) => {
+            if g.is_empty() || g.len() > 500 {
+                return Err(ApiError::BadRequest("group_ids: 1 to 500 groups".into()));
+            }
+            (g.clone(), vec![])
+        }
+        None => groups::list(&st.pool, st.tenant_id)
+            .await?
+            .into_iter()
+            .map(|g| g.id)
+            .partition(|g| !pinned.contains(g)),
+    };
+    may_move_groups(&groups)?;
+    let mut tx = st.pool.begin().await?;
+    approve_in(&st, &mut tx, id, &ver, Some(&format!("urgent: {reason}"))).await?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &audit_actor(),
+        "app_update.urgent",
+        &format!("app_source:{id}"),
+        json!({"version": ver, "reason": reason, "skipped_pinned": skipped}),
+    )
+    .await?;
+    tx.commit().await?;
+    let moved = if groups.is_empty() {
+        vec![]
+    } else {
+        let req = RolloutRequest {
+            group_ids: groups,
+            version: Some(ver.clone()),
+        };
+        rollout(&st, Utc::now(), Some((id, &req)), &audit_actor()).await?
+    };
+    let offered = crate::app_templates::offer_approved(&st).await?;
+    Ok(Json(json!({
+        "version": ver, "status": "approved",
+        "moved": moved.iter().map(|m| json!({"group_id": m.0, "version": m.2, "policy_id": m.3, "policy_version": m.4})).collect::<Vec<_>>(),
+        "skipped_pinned": skipped, "template_apps_offered": offered,
+    })))
+}
+
+// ---------- pause, resume, roll back (owner, 30 Nov 2026) ----------
+
+#[derive(Deserialize, Default)]
+pub struct PauseRequest {
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+fn unscoped_for(what: &'static str) -> ApiResult<()> {
+    if crate::rbac::scope().is_some() {
+        return Err(ApiError::Forbidden {
+            code: "forbidden",
+            message: what,
+        });
+    }
+    Ok(())
+}
+
+/// `POST /api/v1/app-updates/sources/{id}/pause`: stop automatic rollout of this app to every
+/// group (PLAN.md, "App and update management in the console", pause and roll back). Groups keep
+/// what they have; manual rollouts still work. Undone by `…/resume`.
+pub async fn pause(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+    body: Option<Json<PauseRequest>>,
+) -> ApiResult<Json<Value>> {
+    unscoped_for("pausing affects every group: not for a caller scoped to some groups")?;
+    let reason = clean_reason(body.and_then(|b| b.0.reason))?;
+    let src = db::source(&st.pool, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if src.halted_reason.is_some() {
+        return Err(ApiError::Conflict(format!(
+            "already paused: {}",
+            src.halted_reason.unwrap_or_default()
+        )));
+    }
+    let actor = audit_actor();
+    let why = format!(
+        "paused by {actor}{}",
+        reason
+            .as_ref()
+            .map(|r| format!(": {r}"))
+            .unwrap_or_default()
+    );
+    let mut tx = st.pool.begin().await?;
+    db::halt(&mut tx, st.tenant_id, id, &why).await?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &actor,
+        "app_update.pause",
+        &format!("app_source:{id}"),
+        json!({"reason": reason}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"paused": true, "reason": why})))
+}
+
+/// `POST /api/v1/app-updates/sources/{id}/resume`: automatic rollout again.
+pub async fn resume(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    unscoped_for("resuming affects every group: not for a caller scoped to some groups")?;
+    let actor = audit_actor();
+    let mut tx = st.pool.begin().await?;
+    if !db::update_source(
+        &mut tx,
+        st.tenant_id,
+        id,
+        None,
+        None,
+        None,
+        None,
+        None,
+        true,
+    )
+    .await?
+    {
+        return Err(ApiError::NotFound);
+    }
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &actor,
+        "app_update.resume",
+        &format!("app_source:{id}"),
+        json!({}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"paused": false})))
+}
+
+#[derive(Deserialize, Default)]
+pub struct RollbackRequest {
+    #[serde(default)]
+    reason: Option<String>,
+    /// Also pause automatic rollout (default true), so nothing moves on until an admin resumes.
+    #[serde(default)]
+    pause: Option<bool>,
+}
+
+/// `POST /api/v1/app-updates/sources/{id}/versions/{version}/rollback`: take an approved version
+/// back. Every group on it moves to the newest approved version older than it (a new signed
+/// policy version, as any rollout), the version is marked rejected so no group gets it again, and
+/// automatic rollout pauses unless `pause` is false. Groups with no older approved version stay
+/// and are listed. Devices install the older package: an installer that refuses to downgrade
+/// reports failed, and `desktop.app_upgrade@1` never downgrades.
+pub async fn rollback(
+    State(st): State<AppState>,
+    Path((id, ver)): Path<(Uuid, String)>,
+    body: Option<Json<RollbackRequest>>,
+) -> ApiResult<Json<Value>> {
+    unscoped_for("rolling back affects every group: not for a caller scoped to some groups")?;
+    let b = body.map(|b| b.0).unwrap_or_default();
+    let reason = clean_reason(b.reason)?;
+    let src = db::source(&st.pool, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let versions = db::upstream_versions(&st.pool, st.tenant_id, id).await?;
+    let this = versions
+        .iter()
+        .find(|v| v.version == ver)
+        .ok_or(ApiError::NotFound)?;
+    if this.status != "approved" {
+        return Err(ApiError::Conflict(format!(
+            "{ver} is {}: only an approved version can be rolled back",
+            this.status
+        )));
+    }
+    let previous = versions
+        .iter()
+        .filter(|v| v.status == "approved" && v.setting.is_some() && v.version != ver)
+        .filter(|v| version::compare(&v.version, &ver).is_lt())
+        .max_by(|a, b| version::compare(&a.version, &b.version))
+        .map(|v| v.version.clone());
+    // Groups on this version now.
+    let mut conn = st.pool.acquire().await?;
+    let plan = plan_rollout(&st, &mut conn, Utc::now(), None).await?;
+    drop(conn);
+    let on_it: Vec<Uuid> = plan
+        .states
+        .iter()
+        .filter(|(s, g)| *s == id && g.current_version.as_deref() == Some(ver.as_str()))
+        .map(|(_, g)| g.group_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let actor = audit_actor();
+    let mut moved = Vec::new();
+    if let (Some(prev), false) = (&previous, on_it.is_empty()) {
+        may_move_groups(&on_it)?;
+        let req = RolloutRequest {
+            group_ids: on_it.clone(),
+            version: Some(prev.clone()),
+        };
+        moved = rollout(&st, Utc::now(), Some((id, &req)), &actor).await?;
+    }
+    let moved_groups: BTreeSet<Uuid> = moved.iter().map(|m| m.0).collect();
+    let stayed: Vec<Uuid> = on_it
+        .iter()
+        .filter(|g| !moved_groups.contains(g))
+        .copied()
+        .collect();
+    let why = format!(
+        "rolled back by {actor}{}",
+        reason
+            .as_ref()
+            .map(|r| format!(": {r}"))
+            .unwrap_or_default()
+    );
+    let mut tx = st.pool.begin().await?;
+    db::set_status(
+        &mut tx,
+        st.tenant_id,
+        id,
+        &ver,
+        "rejected",
+        Some(&why),
+        None,
+        None,
+        None,
+    )
+    .await?;
+    let pause = b.pause.unwrap_or(true);
+    if pause && src.halted_reason.is_none() {
+        db::halt(&mut tx, st.tenant_id, id, &format!("{ver} {why}")).await?;
+    }
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &actor,
+        "app_update.rollback",
+        &format!("app_source:{id}"),
+        json!({"version": ver, "to": previous, "reason": reason, "paused": pause,
+               "moved": moved.iter().map(|m| m.0).collect::<Vec<_>>(), "stayed": stayed}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({
+        "version": ver, "to": previous, "paused": pause,
+        "moved": moved.iter().map(|m| json!({"group_id": m.0, "version": m.2, "policy_id": m.3, "policy_version": m.4})).collect::<Vec<_>>(),
+        "stayed": stayed,
+    })))
+}
+
+/// Background loop in `mdm-api`: one engine pass every `tick`.
+pub fn spawn_engine(st: AppState, tick: std::time::Duration) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(tick);
+        loop {
+            interval.tick().await;
+            match run_engine(&st, Utc::now()).await {
+                Ok(s) if s != EngineSummary::default() => tracing::info!(?s, "app updates"),
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = ?e, "app update engine failed"),
+            }
+            // Driver updates: groups get drivers staging has fetched since the last round.
+            match crate::drivers::sync_all(&st, "system").await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(groups = n, "driver policies updated"),
+                Err(e) => tracing::warn!(error = ?e, "driver policies not updated"),
+            }
+        }
+    });
+}
+
+fn check_history_min(n: Option<i32>) -> ApiResult<()> {
+    if n.is_some_and(|n| !(1..=50).contains(&n)) {
+        return Err(ApiError::BadRequest(
+            "history_min_approvals is 1 to 50".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// `GET /api/v1/app-updates/sources/{id}/versions/{version}/scans`: every malware scan of a
+/// version, newest first (PLAN.md "Malware scan of staged packages before approval").
+pub async fn version_scans(
+    State(st): State<AppState>,
+    Path((id, ver)): Path<(Uuid, String)>,
+) -> ApiResult<Json<Vec<mdm_db::scans::Scan>>> {
+    db::source(&st.pool, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    Ok(Json(
+        mdm_db::scans::of_version(&st.pool, st.tenant_id, id, &ver).await?,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_keeps_admin_changes_and_follows_package() {
+        let prev = json!({"format": "exe", "version": "1.0", "install_args": ["/S"], "display_name": "App",
+                          "mdm": {"sha256": "a", "size": 1, "app_id": "x"}});
+        let new = json!({"format": "exe", "version": "1.1", "install_args": ["/S"], "display_name": "App 1.1",
+                         "mdm": {"sha256": "b", "size": 2, "app_id": "x"}});
+        // Admin changed the switches but not the name.
+        let current = json!({"name": "My App", "action": "install", "format": "exe", "version": "1.0",
+                             "install_args": ["/S", "/D=C:/Apps"], "display_name": "App", "uninstall_on_removal": true,
+                             "mdm": {"sha256": "a", "size": 1, "app_id": "x"}});
+        let m = merge_value(&current, &new, Some(&prev));
+        assert_eq!(m["version"], "1.1");
+        assert_eq!(m["install_args"], json!(["/S", "/D=C:/Apps"]));
+        assert_eq!(m["display_name"], "App 1.1");
+        assert_eq!(m["name"], "My App");
+        assert_eq!(m["uninstall_on_removal"], true);
+        assert_eq!(m["mdm"]["sha256"], "b");
+        // MSI to EXE drops the product code.
+        let current = json!({"format": "msi", "product_code": "{X}", "mdm": {"sha256": "a"}});
+        let m = merge_value(&current, &new, None);
+        assert!(m.get("product_code").is_none());
+        assert_eq!(m["format"], "exe");
+    }
+}

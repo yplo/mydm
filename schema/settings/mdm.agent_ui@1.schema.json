@@ -1,0 +1,340 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.agent_ui@1",
+  "title": "Agent app on the device",
+  "description": "Settings view and app store entry points (PLAN.md, Optional settings view and app store button).",
+  "x-category": "Agent",
+  "x-platforms": [
+    "android",
+    "windows",
+    "linux",
+    "freebsd"
+  ],
+  "x-impact": "What the user sees in the MDM agent app (Android) and the tray icon (Windows, Linux): the settings list, Sync now and the support contact.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "delivered to the extension app"
+  },
+  "type": "object",
+  "properties": {
+    "show_settings": {
+      "type": "string",
+      "enum": [
+        "off",
+        "basic",
+        "full"
+      ],
+      "default": "basic",
+      "title": "Device settings in the app",
+      "x-enum-descriptions": {
+        "off": "Hidden",
+        "basic": "Basic (Wi-Fi, display)",
+        "full": "All"
+      }
+    },
+    "show_app_store": {
+      "type": "boolean",
+      "default": true,
+      "title": "Show the app store",
+      "description": "Lists apps the policy makes available."
+    },
+    "store_show_unapproved": {
+      "type": "boolean",
+      "default": false,
+      "title": "Let people list unapproved apps",
+      "description": "The store gets a \"Show unapproved apps\" switch that searches the server's feed catalogues (Chocolatey, winget, apt, rpm, F-Droid) for this device's platform. Unapproved apps can't be installed, only requested; requests wait under App store requests in the console. Needs the server connection; agents older than 0.4 ignore it."
+    },
+    "tray_icon_visible": {
+      "type": "boolean",
+      "default": true,
+      "title": "Keep the MyDM icon visible in the notification area",
+      "description": "Windows puts a new notification icon behind the arrow until the person shows it. With this on, the MyDM tray shows its own icon once for each person (Windows 7 to 11); someone who hides it again keeps that choice. Other apps' icons are left as they are. Agents older than 0.9.712 ignore it."
+    },
+    "store_icons": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "ios",
+        "ios_classic",
+        "windows7",
+        "metro",
+        "windows11",
+        "material",
+        "gnome",
+        "kde",
+        "xfce",
+        "cinnamon",
+        "mate",
+        "win31",
+        "comic",
+        "wacky",
+        "blocks",
+        "cubie"
+      ],
+      "default": "auto",
+      "title": "App Store icon set",
+      "description": "The icons the App Store shows for categories and for apps without an icon of their own. Automatic suits each device: the Windows 7 set on Windows 7, Metro on Windows 8 and 8.1, Windows 11 on Windows 10 and 11, on Linux the set of the person's desktop (GNOME, KDE Plasma, Xfce, Cinnamon or MATE; GNOME for others), Material on Android. Windows PCs show the Windows 11 set in place of a Linux set. Agents older than 0.9.717 show the Windows 11 set.",
+      "x-editor": "icon_set",
+      "x-enum-descriptions": {
+        "auto": "Automatic (suits each device)",
+        "ios": "iOS: flat rounded tiles with soft gradients",
+        "ios_classic": "iOS classic: glossy rounded tiles",
+        "windows7": "Windows 7: glossy shapes in several colours",
+        "metro": "Metro: flat square tiles",
+        "windows11": "Windows 11: soft Fluent shapes",
+        "material": "Material: tonal circles, as Android's themed icons",
+        "gnome": "GNOME (Adwaita): rounded tiles on a plinth",
+        "kde": "KDE Plasma (Breeze): flat squares with long shadows",
+        "xfce": "Xfce (Tango): outlined shapes with gradients",
+        "cinnamon": "Cinnamon (Mint-Y): flat tiles with a light fold",
+        "mate": "MATE (Menta): outlined tiles with gradients",
+        "win31": "Windows 3.1: pixel icons in 16 colours",
+        "comic": "Comic: hand-drawn marker outlines, as Comic Sans",
+        "wacky": "Wacky: a cartoon person acting the icons out",
+        "blocks": "Blocks: blocks with the symbol in little cubes",
+        "cubie": "Cubie: MyDM's cube mascot holding each icon"
+      }
+    },
+    "store_icon_overrides": {
+      "type": "array",
+      "title": "Own icons",
+      "description": "Pictures of your own for some icons, used in place of the icon set's for the devices this policy reaches (for example your company's App Store icon, or a category icon). Square PNG, 128 x 128 pixels or larger, at most 512 KB. Agents older than 0.9.717 ignore them.",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "image"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Icon",
+            "enum": [
+              "apps",
+              "office",
+              "development",
+              "graphics",
+              "media",
+              "internet",
+              "communication",
+              "security",
+              "utilities",
+              "education",
+              "games",
+              "science",
+              "ai",
+              "business",
+              "health",
+              "travel",
+              "shopping",
+              "weather",
+              "sports",
+              "books",
+              "store",
+              "compliant",
+              "noncompliant",
+              "warning",
+              "error",
+              "info",
+              "notification",
+              "message",
+              "settings",
+              "camera",
+              "payment",
+              "phone",
+              "password",
+              "calendar",
+              "maps",
+              "news",
+              "photo",
+              "support",
+              "contacts",
+              "calculator",
+              "notes",
+              "iot",
+              "network",
+              "files",
+              "mail",
+              "user",
+              "admin",
+              "install",
+              "uninstall",
+              "delete",
+              "permission",
+              "request",
+              "elevate",
+              "update",
+              "music",
+              "share",
+              "microphone",
+              "clipboard",
+              "text",
+              "add",
+              "keyboard",
+              "mouse",
+              "usb",
+              "services",
+              "emoji",
+              "switch",
+              "lock",
+              "unlock"
+            ],
+            "x-enum-descriptions": {
+              "apps": "Apps (general) (category)",
+              "office": "Office (category)",
+              "development": "Development (category)",
+              "graphics": "Graphics (category)",
+              "media": "Media (category)",
+              "internet": "Internet (category)",
+              "communication": "Communication (category)",
+              "security": "Security (category)",
+              "utilities": "Utilities (category)",
+              "education": "Education (category)",
+              "games": "Games (category)",
+              "science": "Science (category)",
+              "ai": "AI and machine learning (category)",
+              "business": "Business (category)",
+              "health": "Health (category)",
+              "travel": "Travel (category)",
+              "shopping": "Shopping (category)",
+              "weather": "Weather (category)",
+              "sports": "Sports (category)",
+              "books": "Books (category)",
+              "store": "App Store",
+              "compliant": "Compliant",
+              "noncompliant": "Not compliant",
+              "warning": "Warning",
+              "error": "Error",
+              "info": "Information",
+              "notification": "Notification",
+              "message": "Message",
+              "settings": "Settings",
+              "camera": "Camera",
+              "payment": "Payment",
+              "phone": "Phone",
+              "password": "Password",
+              "calendar": "Calendar",
+              "maps": "Maps",
+              "news": "News",
+              "photo": "Photo",
+              "support": "Support",
+              "contacts": "Contacts",
+              "calculator": "Calculator",
+              "notes": "Notes",
+              "iot": "IoT",
+              "network": "Network",
+              "files": "Files",
+              "mail": "Mail",
+              "user": "User",
+              "admin": "Administrator",
+              "install": "Install",
+              "uninstall": "Uninstall",
+              "delete": "Delete",
+              "permission": "Permission",
+              "request": "Request",
+              "elevate": "Admin rights",
+              "update": "Update",
+              "music": "Music",
+              "share": "Share",
+              "microphone": "Microphone",
+              "clipboard": "Clipboard",
+              "text": "Text",
+              "add": "Add (plus)",
+              "keyboard": "Keyboard",
+              "mouse": "Mouse",
+              "usb": "USB",
+              "services": "Services",
+              "emoji": "Emoji",
+              "switch": "Switch",
+              "lock": "Lock",
+              "unlock": "Unlock"
+            }
+          },
+          "image": {
+            "type": "object",
+            "title": "Picture",
+            "description": "Square PNG, 128 x 128 pixels or larger, at most 512 KB.",
+            "x-editor": "image",
+            "x-image": {
+              "kind": "logo",
+              "width": 256,
+              "height": 256,
+              "formats": [
+                "png"
+              ]
+            },
+            "required": [
+              "sha256"
+            ],
+            "properties": {
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "SHA-256 of the image in the content store"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 524288,
+                "title": "Size in bytes"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 200,
+                "title": "File name"
+              }
+            }
+          }
+        }
+      }
+    },
+    "store_icon_pack": {
+      "type": "object",
+      "title": "Own icon package",
+      "description": "An icon package of your own (a .mdmicons file, at most 16 MB), used in place of the icon set for every icon it has, on the devices this policy reaches; single pictures above still win. Start from a built-in set (download it from the set picker) or make one from a folder of <icon name>.png files with ui/assets/make-icon.py pack. Publishing an updated package rolls it out like any policy change. Agents older than 0.9.717 ignore it.",
+      "x-editor": "file",
+      "x-file": {
+        "accept": ".mdmicons",
+        "max_bytes": 16777216
+      },
+      "required": [
+        "sha256"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "SHA-256 of the package in the content store"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16777216,
+          "title": "Size in bytes"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "File name"
+        }
+      }
+    },
+    "show_sync_button": {
+      "type": "boolean",
+      "default": true,
+      "title": "Show a \"Sync now\" button"
+    },
+    "show_send_logs": {
+      "type": "boolean",
+      "default": false,
+      "title": "Show \"Send logs\""
+    },
+    "support_contact": {
+      "type": "string",
+      "maxLength": 200,
+      "title": "Support contact",
+      "description": "Shown in the app, e.g. a phone number or email."
+    }
+  }
+}

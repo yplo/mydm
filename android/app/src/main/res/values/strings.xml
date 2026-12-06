@@ -1,0 +1,283 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Every word the agent shows (PLAN.md, "Languages and translations"). English here, other languages in
+  values-<tag>/strings.xml (keep res/xml/locales_config.xml and ui/Lang.SUPPORTED in step). Android picks
+  the system language, or the one chosen under Language on the status screen (Android 13+: also
+  Settings > Apps > MyDM Agent > Language). Same wording as the Windows and Linux tray
+  (ui/mdm-ui-core text.rs). StringsTest fails when a language misses a string or a %s.
+-->
+<resources>
+    <string name="app_name" translatable="false">MyDM Agent</string>
+    <string name="brand" translatable="false">MyDM</string>
+    <string name="channel_name">Device management</string>
+
+    <!-- Push connection (foreground notification) -->
+    <string name="push_title">Device management</string>
+    <string name="push_text">Connected to your organization</string>
+    <string name="message_from_it">Message from IT</string>
+
+    <!-- Status screen -->
+    <string name="status_not_managed">This device isn\'t managed</string>
+    <string name="status_enroll_waiting">Enrollment is waiting for a network connection.</string>
+    <string name="status_ask_it">Ask your IT department to set it up.</string>
+    <string name="status_syncing">Syncing with your organization…</string>
+    <string name="status_checking">Checking this device\'s settings</string>
+    <plurals name="status_attention">
+        <item quantity="one">%d setting needs attention</item>
+        <item quantity="other">%d settings need attention</item>
+    </plurals>
+    <string name="status_good">This device meets your organization\'s policy</string>
+    <string name="status_never">never</string>
+    <string name="status_offline">Can\'t reach the server right now (last sync %s). Your settings stay in force.</string>
+    <string name="status_last_sync">Last sync %s</string>
+    <string name="sync_now">Sync now</string>
+    <string name="syncing">Syncing…</string>
+    <string name="app_store">App store</string>
+    <string name="section_settings">Settings from your organization</string>
+    <string name="section_device">This device</string>
+    <string name="role_fully_managed">Fully managed</string>
+    <string name="role_work_profile">Work profile</string>
+    <string name="role_not_managed">Not managed</string>
+    <string name="key_management">Management</string>
+    <string name="key_managed_by">Managed by</string>
+    <string name="key_device_id">Device ID</string>
+    <string name="key_policy_revision">Policy revision</string>
+    <string name="key_agent_version">Agent version</string>
+    <string name="key_language">Language</string>
+    <string name="section_help">Help</string>
+    <string name="it_support">IT support</string>
+    <string name="admin_unlock_button">Admin unlock…</string>
+    <string name="managed_app">Managed app</string>
+
+    <!-- Language picker -->
+    <string name="language_system">System language</string>
+    <string name="language_title">Language</string>
+
+    <!-- Setting names (mdm_core::local::setting_title) -->
+    <string name="setting_android_password">Screen lock password</string>
+    <string name="setting_android_screen_lock">Screen lock</string>
+    <string name="setting_android_restrictions">Device restrictions</string>
+    <string name="setting_android_system_update">System updates</string>
+    <string name="setting_android_wifi">Wi-Fi networks</string>
+    <string name="setting_android_ca_certificate">Trusted certificate</string>
+    <string name="setting_android_applications">Managed app</string>
+    <string name="setting_android_kiosk">Kiosk mode</string>
+    <string name="setting_android_branding">Wallpaper</string>
+    <string name="setting_mdm_kiosk_unlock">Kiosk unlock</string>
+    <string name="setting_mdm_agent_config">Agent schedule</string>
+    <string name="setting_mdm_agent_ui">Agent app</string>
+    <string name="setting_mdm_helpdesk">Helpdesk details</string>
+    <string name="setting_mdm_content_sources">Content sources (branch edges)</string>
+    <string name="key_helpdesk_phone">Phone</string>
+    <string name="key_helpdesk_email">Email</string>
+    <string name="key_helpdesk_website">Website</string>
+    <string name="key_helpdesk_hours">Hours</string>
+    <string name="helpdesk_call">Call %1$s</string>
+    <string name="helpdesk_email">Email %1$s</string>
+    <string name="helpdesk_open">Open the helpdesk website</string>
+    <string name="helpdesk_no_app">No app on this device can open this</string>
+    <string name="setting_mdm_disk_encryption">Disk encryption</string>
+
+    <!-- Setting states -->
+    <string name="state_ok">OK</string>
+    <string name="state_attention">Needs attention</string>
+    <string name="state_not_allowed">Not allowed</string>
+    <string name="state_pending">Pending</string>
+    <string name="state_unsupported">Not used here</string>
+    <string name="state_unknown">Unknown</string>
+
+    <!-- How long ago -->
+    <string name="ago_now">just now</string>
+    <plurals name="ago_minutes">
+        <item quantity="one">%d minute ago</item>
+        <item quantity="other">%d minutes ago</item>
+    </plurals>
+    <plurals name="ago_hours">
+        <item quantity="one">%d hour ago</item>
+        <item quantity="other">%d hours ago</item>
+    </plurals>
+    <plurals name="ago_days">
+        <item quantity="one">%d day ago</item>
+        <item quantity="other">%d days ago</item>
+    </plurals>
+
+    <!-- Offline unlock -->
+    <string name="unlock_title">Admin unlock</string>
+    <string name="unlock_intro">Works without a network. Read the device ID and challenge to IT, choose what they unlock, and enter the code they give you.</string>
+    <string name="unlock_not_enrolled">(not enrolled)</string>
+    <string name="unlock_challenge">Challenge</string>
+    <string name="unlock_what">What IT unlocks</string>
+    <string name="unlock_code_hint">8-digit code from IT</string>
+    <string name="unlock_button">Unlock</string>
+    <string name="unlock_exit_kiosk">Leave kiosk mode for a while</string>
+    <string name="unlock_unenroll">Remove from management</string>
+    <string name="unlock_reset_passcode">Remove the screen lock passcode</string>
+    <plurals name="unlock_locked">
+        <item quantity="one">Too many wrong codes. Try again in %d second.</item>
+        <item quantity="other">Too many wrong codes. Try again in %d seconds.</item>
+    </plurals>
+    <string name="unlock_not_accepted">Not accepted (%s). A new challenge is shown.</string>
+    <string name="unlock_reason_expired">challenge expired</string>
+    <string name="unlock_reason_no_secret">no offline secret on this device</string>
+    <string name="unlock_reason_wrong">wrong code</string>
+    <string name="unlock_use_breakglass">Use a break-glass code</string>
+    <string name="unlock_breakglass_hint">20-character break-glass code</string>
+    <string name="unlock_reason_wrong_breakglass">wrong break-glass code</string>
+    <string name="unlock_passcode_removed">The passcode was removed. Set a new one in Settings.</string>
+    <string name="unlock_passcode_no_token">The passcode can\'t be reset on this device yet (no active reset token).</string>
+    <string name="unlock_not_available">%s is not available on this agent version yet.</string>
+
+    <!-- App store -->
+    <string name="store_intro">Apps your organization offers for this device. They install without a Google account.</string>
+    <string name="store_none">No apps are offered to this device right now.</string>
+    <string name="store_open">Open</string>
+    <string name="store_install">Install</string>
+    <string name="store_installing">Installing…</string>
+    <string name="store_try_again">Try again</string>
+    <string name="store_not_installed">Not installed: %s</string>
+    <string name="channel_downloads">Downloads</string>
+    <string name="install_title">Installing %1$s</string>
+    <string name="install_downloading_of">Downloading: %1$s of %2$s</string>
+    <string name="install_downloading">Downloading: %1$s</string>
+    <string name="install_percent">%1$d %%</string>
+    <string name="install_checking">Checking the download</string>
+    <string name="install_running">Running the installer</string>
+    <string name="install_done">%1$s is installed</string>
+    <string name="install_failed">%1$s didn\'t install</string>
+    <string name="store_from_play">From Google Play</string>
+    <string name="play_required_title">App required</string>
+    <string name="play_required_text">Your organization requires %s. Tap to install it from Google Play.</string>
+    <string name="play_update_text">Your organization requires a newer version of %s. Tap to update it in Google Play.</string>
+    <string name="signin_title">Sign in to this device</string>
+    <string name="signin_intro">Use your work username and password. The device sets itself up for you before you start.</string>
+    <string name="signin_username">Username</string>
+    <string name="signin_password">Password</string>
+    <string name="signin_new_password">New password</string>
+    <string name="signin_repeat_password">Repeat the new password</string>
+    <string name="signin_switch">Sign in as someone else</string>
+    <string name="signin_switch_message">The next person signs in with their own work account and the device becomes theirs. Apps and settings stay as they are.</string>
+    <string name="signin_switch_continue">Continue</string>
+    <string name="signin_switch_cancel">Cancel</string>
+    <string name="signin_button">Sign in</string>
+    <string name="signin_mismatch">The new passwords don\'t match.</string>
+    <string name="signin_checking">Checking your account…</string>
+    <string name="signin_unavailable">Sign-in with a work account isn\'t available on this device.</string>
+    <string name="signin_try_later">The server can\'t be reached. Check the network and try again.</string>
+    <string name="signin_choose_new">Choose a new password (at least %1$d characters).</string>
+    <string name="signin_wrong">Wrong username or password.</string>
+    <string name="signin_locked">Too many wrong passwords. Try again in %1$d minutes.</string>
+    <string name="signin_not_allowed">You can\'t sign in on this device.</string>
+    <string name="signin_setting_up">Setting up your device. This can take several minutes.</string>
+    <plurals name="signin_still_open">
+        <item quantity="one">%d setting is still being applied.</item>
+        <item quantity="other">%d settings are still being applied.</item>
+    </plurals>
+    <string name="app_blocked_title">App blocked</string>
+    <string name="app_blocked_body">%1$s is blocked by your organization.</string>
+    <string name="app_request_approval">Request approval</string>
+    <string name="app_request_sent">Request sent to your IT department.</string>
+    <string name="app_request_not_sent">The request couldn’t be sent.</string>
+    <string name="store_search">Search apps</string>
+    <string name="store_filter_all">All (%1$d)</string>
+    <string name="store_filter_installed">Installed (%1$d)</string>
+    <string name="store_filter_available">Available (%1$d)</string>
+    <string name="store_filter_updates">Updates (%1$d)</string>
+    <string name="store_all_categories">All categories</string>
+    <string name="store_show_unapproved">Show unapproved apps</string>
+    <string name="store_unapproved_note">These apps aren\'t approved for this device. You can ask IT for one.</string>
+    <string name="store_request">Request</string>
+    <string name="store_requested">Requested</string>
+    <string name="store_approved">Approved, being prepared</string>
+    <string name="store_denied">Denied</string>
+    <string name="store_request_title">Request %1$s</string>
+    <string name="store_reason_hint">Why do you need it? (optional)</string>
+    <string name="store_send">Send request</string>
+    <string name="store_cancel">Cancel</string>
+    <string name="store_request_sent">Request sent. IT will look at it.</string>
+    <string name="store_request_failed">Couldn\'t send: %1$s</string>
+    <string name="store_no_match">No apps match.</string>
+    <string name="store_load_more">Load more</string>
+    <string name="store_from_source">From %1$s</string>
+    <string name="store_update">Update</string>
+    <string name="store_note_from_it">Note from IT: %1$s</string>
+    <string name="store_catalog_failed">Unapproved apps can\'t be listed right now: %1$s</string>
+    <string name="store_update_available">Update available</string>
+    <!-- Attribution and licence (status screen, "This device") -->
+    <string name="project_attribution" translatable="false">MyDM, github.com/yplo/mydm</string>
+    <string name="project_url" translatable="false">https://github.com/yplo/mydm</string>
+    <string name="key_based_on">Based on</string>
+    <string name="key_copyright">Copyright</string>
+    <string name="copyright_value" translatable="false">© 2026 MyDM contributors</string>
+    <string name="based_on_open">Open the MyDM project page</string>
+    <string name="key_licence">License</string>
+    <string name="licence_value">LGPL 3.0 with attribution terms</string>
+    <string name="licence_title">License and notices</string>
+    <string name="licence_close">Close</string>
+    <!-- Material top app bar -->
+    <string name="navigate_up">Back</string>
+    <!-- Work profiles (contract §31) -->
+    <string name="wp_profile_name">Work</string>
+    <string name="wp_setup_title">Work profile</string>
+    <string name="wp_setup_heading">Set up a work profile</string>
+    <string name="wp_setup_lead">Your organization will manage work apps in a separate work profile on this phone. Your personal apps and data stay on the personal side.</string>
+    <string name="wp_setup_already_managed">This phone is already managed or already has a work profile.</string>
+    <string name="wp_setup_not_possible">This phone can\'t create a work profile here. It may already have one, or its maker doesn\'t allow it.</string>
+    <string name="wp_setup_server">Organization\'s server</string>
+    <string name="wp_setup_server_address">Server address</string>
+    <string name="wp_setup_code">Enrollment code</string>
+    <string name="wp_privacy_can">What your organization can see and do</string>
+    <string name="wp_privacy_can_1">The work apps and work settings in the work profile</string>
+    <string name="wp_privacy_can_2">The phone\'s make, model, Android version, security patch level, encryption and screen lock</string>
+    <string name="wp_privacy_can_3">Require a passcode for work apps and a minimum screen lock for the phone</string>
+    <string name="wp_privacy_can_4">Remove the work profile and everything in it</string>
+    <string name="wp_privacy_cannot">What your organization can\'t see or do</string>
+    <string name="wp_privacy_cannot_1">Your personal apps, files, photos, messages, calls or browsing</string>
+    <string name="wp_privacy_cannot_2">Your location, the phone\'s serial number or IMEI, or the networks you use</string>
+    <string name="wp_privacy_cannot_3">Erase your personal data or reset the phone</string>
+    <string name="wp_privacy_remove">You can remove the work profile yourself at any time in Settings.</string>
+    <string name="wp_setup_button">Set up work profile</string>
+    <string name="wp_setup_missing">Enter the server address and enrollment code from your organization.</string>
+    <string name="wp_setup_unreachable">Can\'t reach %1$s. Check the address and your connection, then try again.</string>
+    <string name="wp_setup_done">Setting up the work profile. Work apps show a briefcase.</string>
+    <string name="wp_setup_cancelled">The work profile wasn\'t set up. You can try again.</string>
+    <string name="wp_setup_offer">To use work apps on your own phone, set up a work profile with the link or code from your IT team.</string>
+    <string name="wp_personal_head">Work profile is set up</string>
+    <string name="wp_personal_sub">The MyDM app in your work profile (with the briefcase) shows its status. Your organization doesn\'t manage this personal side.</string>
+    <string name="wp_open_work_app">Open work app</string>
+    <string name="role_work_profile_company">Work profile (company-owned)</string>
+    <string name="install_confirm_title">Install %1$s for work</string>
+    <string name="install_confirm_text">Your organization needs this app in the work profile. Tap to install it.</string>
+    <string name="section_passwords">Passwords</string>
+    <string name="key_screen_lock">Screen lock</string>
+    <string name="screen_lock_change">Change PIN, pattern or password</string>
+    <string name="key_mydm_password">MyDM password</string>
+    <string name="password_title">Change MyDM password</string>
+    <string name="password_intro">Your new password works on this device and wherever you sign in with MyDM.</string>
+    <string name="password_current">Current password</string>
+    <string name="password_change_button">Change</string>
+    <string name="password_cancel">Cancel</string>
+    <string name="password_changed">Password changed</string>
+    <string name="password_wrong">The current password is wrong.</string>
+    <string name="password_not_allowed">Your password can\'t be changed on this device.</string>
+    <!-- Settings sync: My settings (ui/SyncActivity) -->
+    <string name="setting_android_user_sync">Settings sync</string>
+    <string name="usersync_title">My settings</string>
+    <string name="usersync_intro">Your synced logins, tokens and variables from your other devices, to view and copy. They are opened on this phone with your sync password; the MyDM server can\'t read them.</string>
+    <string name="usersync_off">Settings sync isn\'t turned on for this device.</string>
+    <string name="usersync_try_later">Can\'t reach the server. Try again later.</string>
+    <string name="usersync_no_vault">Set up settings sync on one of your computers first (MyDM window, Settings sync).</string>
+    <string name="usersync_link_intro">Sign in with your MyDM account once to link this phone to your synced settings.</string>
+    <string name="usersync_link">Link this phone</string>
+    <string name="usersync_not_allowed">Your organization doesn\'t let this account sync on this phone.</string>
+    <string name="usersync_password">Sync password</string>
+    <string name="usersync_open">Open</string>
+    <string name="usersync_opening">Opening… this takes a few seconds.</string>
+    <string name="usersync_wrong_password">That sync password doesn\'t open your settings.</string>
+    <string name="usersync_empty">Nothing synced yet.</string>
+    <string name="usersync_git">Git logins</string>
+    <string name="usersync_cli">Command-line tokens</string>
+    <string name="usersync_env">Environment variables</string>
+    <string name="usersync_copy">Copy</string>
+    <string name="usersync_copy_of">Copy the secret of %1$s</string>
+    <string name="usersync_copied">Copied. It is cleared from the clipboard in 60 seconds.</string>
+</resources>

@@ -1,0 +1,634 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! `/api/v1/drivers`: driver updates delivered from the MDM's cache (PLAN.md, "Driver updates
+//! from Windows Update").
+//!
+//! Staging looks up the hardware IDs Windows devices report (`pnp_devices`) in the Microsoft
+//! Update Catalog and stores candidates (`mdm_db::drivers`). Here admins see them with the devices
+//! each is an update for, approve or roll them back per group (`update_approvals`, item kind
+//! `driver`), and the server keeps one managed policy per group (`Drivers: <group>`, priority 0)
+//! holding a single `windows.driver_updates@1` setting with the group's approved drivers whose
+//! file staging has fetched. Devices never contact Microsoft for drivers.
+//!
+//! Permissions: reading needs `app.view`; approving needs `app.update.approve`, and for one group
+//! also `policy.publish` and `group.assign` in the caller's scope (as other update approvals).
+//! An install approval is refused when the driver would take the cache over `drivers.cache_max_gb`
+//! or is larger than `drivers.cache_max_file_mb`.
+//!
+//! Older agents report `windows.driver_updates@1` as `unsupported` (counted as compliant) and
+//! never send `pnp_devices`, so their devices are "not reported" here (AGENTS.md rule 5).
+
+use crate::{policy, update_approvals::may_approve_for, AppState};
+use axum::{
+    extract::{Path, Query, State},
+    http::StatusCode,
+    Json,
+};
+use mdm_core::policy::Setting;
+use mdm_db::{audit, drivers as db, groups, policies, update_approvals};
+use mdm_http::{ApiError, ApiResult};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+/// The setting type the managed policy carries.
+pub const SETTING_TYPE: &str = "windows.driver_updates@1";
+
+fn policy_name(group: &str) -> String {
+    format!("Drivers: {group}")
+}
+
+fn guid(s: &str) -> ApiResult<String> {
+    let s = s.trim().to_ascii_lowercase();
+    let ok = s.len() == 36
+        && s.char_indices().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        });
+    if ok {
+        Ok(s)
+    } else {
+        Err(ApiError::BadRequest("not a catalog update ID".into()))
+    }
+}
+
+#[derive(Deserialize, Default)]
+pub struct ListQuery {
+    #[serde(default)]
+    group_id: Option<Uuid>,
+    /// Only drivers that are an update for at least one device.
+    #[serde(default)]
+    needed: bool,
+}
+
+fn scope_groups(q: Option<Uuid>) -> ApiResult<Option<Vec<Uuid>>> {
+    let scope = crate::rbac::scope();
+    match (q, scope) {
+        (Some(g), Some(s)) if !s.contains(&g) => Err(ApiError::NotFound),
+        (Some(g), _) => Ok(Some(vec![g])),
+        (None, Some(s)) => Ok(Some(s.into_iter().collect())),
+        (None, None) => Ok(None),
+    }
+}
+
+/// `GET /api/v1/drivers`: candidates with how many devices each is an update for, their
+/// approvals, and the cache's use against its cap.
+pub async fn list(
+    State(st): State<AppState>,
+    Query(q): Query<ListQuery>,
+) -> ApiResult<Json<Value>> {
+    let groups = scope_groups(q.group_id)?;
+    let fleet = db::fleet_hardware(&st.pool, st.tenant_id, groups.as_deref()).await?;
+    let windows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM devices WHERE tenant_id = $1 AND status <> 'retired' AND platform = 'windows'
+            AND ($2::uuid[] IS NULL OR device_group_id = ANY($2))",
+    )
+    .bind(st.tenant_id)
+    .bind(groups.as_deref())
+    .fetch_one(&st.pool)
+    .await?;
+    let approvals = update_approvals::list(
+        &st.pool,
+        st.tenant_id,
+        Some("driver"),
+        None,
+        None,
+        false,
+        10_000,
+    )
+    .await?;
+    let mut out = Vec::new();
+    for d in db::list(&st.pool, st.tenant_id).await? {
+        let needing = db::devices_needing(&fleet, &d);
+        if q.needed && needing.is_empty() {
+            continue;
+        }
+        let mine: Vec<&update_approvals::Approval> = approvals
+            .iter()
+            .filter(|a| a.item_id == d.update_id)
+            .collect();
+        out.push(json!({
+            "driver": d,
+            "devices_needing": needing.len(),
+            "approvals": mine,
+        }));
+    }
+    let values = st.settings.get(&st.pool, st.tenant_id).await?;
+    let lookups = db::lookups(&st.pool, st.tenant_id).await?;
+    let catalog = db::catalog_status(&st.pool, st.tenant_id).await?;
+    Ok(Json(json!({
+        "drivers": out,
+        "devices": {"windows": windows, "reporting": fleet.len()},
+        "cache": {
+            "bytes": db::cache_bytes(&st.pool, st.tenant_id).await?,
+            "max_bytes": values.int("drivers.cache_max_gb") << 30,
+            "max_file_bytes": values.int("drivers.cache_max_file_mb") << 20,
+        },
+        "lookups": {
+            "hardware_ids": lookups.len(),
+            "checked": lookups.iter().filter(|l| l.checked_at.is_some()).count(),
+            "errors": lookups.iter().filter(|l| l.error.is_some()).count(),
+            "last_checked": lookups.iter().filter_map(|l| l.checked_at).max(),
+            "discovery": values.bool("drivers.discovery"),
+        },
+        // The catalog has no API: when its pages change, lookups stop and this says so (drivers
+        // already kept still reach devices; drivers can be added by hand meanwhile).
+        "catalog": {
+            "changed": catalog.changed(),
+            "ok_at": catalog.ok_at,
+            "changed_at": catalog.changed_at,
+            "error": catalog.changed_error,
+        },
+    })))
+}
+
+/// `GET /api/v1/drivers/lookups`: the hardware IDs staging searches and what each found.
+pub async fn lookups(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({
+        "lookups": db::lookups(&st.pool, st.tenant_id).await?,
+    })))
+}
+
+/// `GET /api/v1/drivers/{update_id}`: one driver, the devices it is an update for, its approvals.
+pub async fn get(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let id = guid(&id)?;
+    let d = db::get(&st.pool, st.tenant_id, &id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let groups = scope_groups(None)?;
+    let fleet = db::fleet_hardware(&st.pool, st.tenant_id, groups.as_deref()).await?;
+    let needing = db::devices_needing(&fleet, &d);
+    let devices: Vec<Value> = fleet
+        .iter()
+        .filter(|h| needing.contains(&h.device_id))
+        .map(|h| {
+            let hit = h.devices.iter().find(|x| {
+                mdm_core::drivers::is_update_for(
+                    x,
+                    &d.hardware_ids,
+                    d.version.as_deref().unwrap_or_default(),
+                )
+            });
+            json!({
+                "device_id": h.device_id,
+                "device_group_id": h.device_group_id,
+                "hardware": hit.map(|x| json!({"name": x.name, "instance_id": x.instance_id,
+                    "driver": x.driver, "problem": x.problem})),
+            })
+        })
+        .collect();
+    let approvals = update_approvals::list(
+        &st.pool,
+        st.tenant_id,
+        Some("driver"),
+        Some(&id),
+        None,
+        true,
+        500,
+    )
+    .await?;
+    Ok(Json(
+        json!({"driver": d, "devices": devices, "approvals": approvals}),
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct Manual {
+    /// The `.cab` uploaded to the content store (`POST /api/v1/content`).
+    sha256: String,
+    title: String,
+    version: String,
+    hardware_ids: Vec<String>,
+    #[serde(default)]
+    driver_class: Option<String>,
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    architectures: Vec<String>,
+}
+
+fn version_ok(v: &str) -> bool {
+    let parts: Vec<&str> = v.split('.').collect();
+    (1..=4).contains(&parts.len())
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 10 && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// `POST /api/v1/drivers/manual`: add a driver by hand from a `.cab` uploaded to the content store
+/// (a driver package downloaded from the Microsoft Update Catalog or a hardware maker), when
+/// lookups can't run (air-gapped sites, or the catalog's pages changed). It is then approved like
+/// any other driver. Devices check the package's signatures before installing, and Windows only
+/// installs it where its INF fits the hardware.
+pub async fn manual(
+    State(st): State<AppState>,
+    Json(b): Json<Manual>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let sha = b.sha256.trim().to_ascii_lowercase();
+    if sha.len() != 64 || !sha.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(ApiError::BadRequest(
+            "sha256 is the uploaded file's hash".into(),
+        ));
+    }
+    let title = b.title.trim();
+    if title.is_empty() || title.len() > 500 {
+        return Err(ApiError::BadRequest("title is 1 to 500 characters".into()));
+    }
+    if !version_ok(b.version.trim()) {
+        return Err(ApiError::BadRequest(
+            "version is the driver's version, e.g. 12.19.2.68".into(),
+        ));
+    }
+    let ids: Vec<String> = b
+        .hardware_ids
+        .iter()
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty())
+        .collect();
+    if ids.is_empty()
+        || ids.len() > 2000
+        || ids
+            .iter()
+            .any(|h| h.len() < 3 || h.len() > 400 || !h.contains('\\'))
+    {
+        return Err(ApiError::BadRequest(
+            r"hardware_ids: 1 to 2000 IDs such as PCI\VEN_8086&DEV_15BB".into(),
+        ));
+    }
+    for (name, v) in [("driver_class", &b.driver_class), ("provider", &b.provider)] {
+        if v.as_deref().is_some_and(|s| s.len() > 200) {
+            return Err(ApiError::BadRequest(format!(
+                "{name} is at most 200 characters"
+            )));
+        }
+    }
+    let blob = mdm_db::apps::blob(&st.pool, st.tenant_id, &sha)
+        .await?
+        .ok_or_else(|| ApiError::BadRequest("upload the .cab to the content store first".into()))?;
+    // Only files signed by Microsoft are kept (spec approved 2 Dec 2026), read from the store in
+    // pieces on a blocking thread.
+    let path = st
+        .content
+        .as_ref()
+        .and_then(|c| c.path(&sha))
+        .filter(|p| p.exists())
+        .ok_or_else(|| ApiError::BadRequest("upload the .cab to the content store first".into()))?;
+    let roots = st.driver_roots.clone();
+    let verified = tokio::task::spawn_blocking(move || {
+        mdm_feeds::authenticode::verify_cab_file(&path, &roots, chrono::Utc::now())
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.into()))?
+    .map_err(|e| ApiError::BadRequest(format!("driver file refused: {e}")))?;
+    let update_id = Uuid::new_v4().to_string();
+    let actor = crate::rbac::actor();
+    let mut tx = st.pool.begin().await?;
+    db::upsert(
+        &mut tx,
+        st.tenant_id,
+        &db::Candidate {
+            update_id: update_id.clone(),
+            title: title.into(),
+            driver_class: b.driver_class.clone(),
+            provider: b.provider.clone(),
+            version: Some(b.version.trim().into()),
+            architectures: b.architectures.clone(),
+            hardware_ids: ids,
+            size: Some(blob.size),
+            ..Default::default()
+        },
+        "manual",
+    )
+    .await?;
+    db::set_file(
+        &mut tx,
+        st.tenant_id,
+        &update_id,
+        "manual",
+        None,
+        &sha,
+        blob.size,
+    )
+    .await?;
+    db::set_signature(
+        &mut tx,
+        st.tenant_id,
+        &update_id,
+        Ok((&verified.signer, verified.signed_at)),
+    )
+    .await?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &actor,
+        "driver.add",
+        &format!("driver:{update_id}"),
+        json!({"title": title, "version": b.version.trim(), "sha256": sha,
+               "signer": verified.signer, "signed_at": verified.signed_at}),
+    )
+    .await?;
+    tx.commit().await?;
+    let d = db::get(&st.pool, st.tenant_id, &update_id).await?;
+    Ok((StatusCode::CREATED, Json(json!({"driver": d}))))
+}
+
+#[derive(Deserialize)]
+pub struct Approve {
+    #[serde(default)]
+    group_id: Option<Uuid>,
+    /// `install`, `optional` (offered to users in the App store, installed when they ask) or
+    /// `uninstall` (roll back to the previous driver).
+    #[serde(default = "install")]
+    action: String,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+fn install() -> String {
+    "install".into()
+}
+
+/// `POST /api/v1/drivers/{update_id}/approve`: approve a driver (or its rollback) for a group or
+/// every group. Staging then fetches its file and the group's Drivers policy carries it.
+pub async fn approve(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(b): Json<Approve>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let id = guid(&id)?;
+    may_approve_for(b.group_id)?;
+    if !matches!(b.action.as_str(), "install" | "optional" | "uninstall") {
+        return Err(ApiError::BadRequest(
+            "action is install, optional or uninstall".into(),
+        ));
+    }
+    let d = db::get(&st.pool, st.tenant_id, &id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if b.action != "uninstall" {
+        let values = st.settings.get(&st.pool, st.tenant_id).await?;
+        let max = values.int("drivers.cache_max_gb") << 30;
+        if max == 0 {
+            return Err(ApiError::Conflict(
+                "driver delivery is off (Settings: Driver updates, space for driver files is 0)"
+                    .into(),
+            ));
+        }
+        let size = d.file_size.or(d.size).unwrap_or(0);
+        if size > values.int("drivers.cache_max_file_mb") << 20 {
+            return Err(ApiError::Conflict(format!(
+                "the driver is {} MB, larger than the largest driver file allowed (Settings: Driver updates)",
+                size >> 20
+            )));
+        }
+        let used = db::cache_bytes(&st.pool, st.tenant_id).await?;
+        let already = d.file_sha256.is_some()
+            && update_approvals::list(
+                &st.pool,
+                st.tenant_id,
+                Some("driver"),
+                Some(&id),
+                None,
+                false,
+                1,
+            )
+            .await?
+            .iter()
+            .any(|a| a.action != "uninstall");
+        if !already && used + size > max {
+            return Err(ApiError::Conflict(format!(
+                "the driver files kept would take {} MB of the {} MB allowed (Settings: Driver updates); roll back or revoke other drivers first",
+                (used + size) >> 20,
+                max >> 20
+            )));
+        }
+    }
+    let reason = b
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .map(|r| r.chars().take(500).collect::<String>());
+    let mut tx = st.pool.begin().await?;
+    if let Some(g) = b.group_id {
+        if !groups::exists(&mut tx, st.tenant_id, g).await? {
+            return Err(ApiError::NotFound);
+        }
+    }
+    let actor = crate::rbac::actor();
+    let rule = reason
+        .as_ref()
+        .map(|r| format!("approved by an admin: {r}"));
+    let (row, old) = update_approvals::put(
+        &mut tx,
+        st.tenant_id,
+        &update_approvals::NewApproval {
+            item_kind: "driver",
+            item_id: &id,
+            group_id: b.group_id,
+            action: &b.action,
+            route: "agent",
+            deadline: None,
+            rule: rule.as_deref(),
+        },
+        &actor,
+    )
+    .await?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &actor,
+        "driver.approve",
+        &format!("driver:{id}"),
+        json!({"id": row.id, "group_id": b.group_id, "action": b.action, "reason": reason,
+               "title": d.title, "version": d.version, "replaces": old.as_ref().map(|o| o.id)}),
+    )
+    .await?;
+    tx.commit().await?;
+    // Groups pick it up now if the file is already kept, otherwise once staging fetched it.
+    if let Err(e) = sync_all(&st, &actor).await {
+        tracing::warn!(error = ?e, "driver policies not brought up to date");
+    }
+    Ok((StatusCode::CREATED, Json(json!(row))))
+}
+
+/// The `windows.driver_updates@1` value for a group: its effective driver approvals, installs only
+/// once their file is kept, sorted by update ID so the value (and the policy) only changes when an
+/// approval or file does.
+pub async fn group_value(st: &AppState, group_id: Uuid) -> ApiResult<Value> {
+    let mut conn = st.pool.acquire().await?;
+    let approvals: Vec<update_approvals::Approval> =
+        update_approvals::active_for_groups(&mut conn, st.tenant_id, &[group_id])
+            .await?
+            .into_iter()
+            .filter(|a| a.item_kind == "driver")
+            .collect();
+    drop(conn);
+    let mut items = Vec::new();
+    for a in approvals {
+        let Some(d) = db::get(&st.pool, st.tenant_id, &a.item_id).await? else {
+            continue;
+        };
+        let Some(version) = d.version.clone() else {
+            continue;
+        };
+        let mut item = json!({
+            "update_id": d.update_id,
+            "title": d.title,
+            "version": version,
+            "hardware_ids": d.hardware_ids,
+            "action": a.action,
+        });
+        if let Some(c) = &d.driver_class {
+            item["class"] = json!(c);
+        }
+        if let Some(p) = &d.provider {
+            item["provider"] = json!(p);
+        }
+        match (&a.action[..], &d.file_sha256) {
+            ("install" | "optional", Some(sha)) => {
+                item["sha256"] = json!(sha);
+                item["size"] = json!(d.file_size.unwrap_or(0));
+            }
+            ("install" | "optional", None) => continue, // not fetched yet
+            _ => {}
+        }
+        items.push(item);
+    }
+    items.sort_by(|a, b| a["update_id"].as_str().cmp(&b["update_id"].as_str()));
+    Ok(json!({"exclude_from_windows_update": true, "drivers": items}))
+}
+
+async fn lock_group(conn: &mut sqlx::PgConnection, group_id: Uuid) -> ApiResult<()> {
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('drivers_managed:' || $1::text, 0))",
+    )
+    .bind(group_id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Bring one group's Drivers policy in line with its approvals: created the first time the group
+/// has an approved driver to deliver, a new signed version when the list changed, kept assigned
+/// at priority 0.
+pub async fn sync_group(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult<bool> {
+    let value = group_value(st, group_id).await?;
+    let mut conn = st.pool.acquire().await?;
+    let existing = db::managed_policy(&mut conn, st.tenant_id, group_id).await?;
+    drop(conn);
+    let empty = value["drivers"].as_array().is_none_or(|a| a.is_empty());
+    if existing.is_none() && empty {
+        return Ok(false);
+    }
+    if st.signer.is_none() {
+        return Err(ApiError::Unavailable(
+            "drivers are delivered in a signed policy: the server needs MDM_KEK".into(),
+        ));
+    }
+    let policy_id = match &existing {
+        Some(m) => m.policy_id,
+        None => create_managed(st, group_id, actor).await?,
+    };
+    let mut tx = st.pool.begin().await?;
+    lock_group(&mut tx, group_id).await?;
+    let current = db::managed_policy(&mut tx, st.tenant_id, group_id).await?;
+    let assigned = policies::assignments(&mut tx, st.tenant_id, group_id).await?;
+    let mut version = assigned
+        .iter()
+        .find(|a| a.policy_id == policy_id)
+        .map(|a| a.version);
+    let published = current.as_ref().and_then(|m| m.value.clone());
+    let mut changed = false;
+    if published.as_ref() != Some(&value) || version.is_none() {
+        let latest = policies::get(&st.pool, st.tenant_id, policy_id)
+            .await?
+            .and_then(|p| p.latest_version);
+        let v = if published.as_ref() == Some(&value) && latest.is_some() {
+            latest.unwrap_or_default()
+        } else {
+            let setting: Setting =
+                serde_json::from_value(json!({"type": SETTING_TYPE, "value": value}))
+                    .map_err(|e| ApiError::Internal(e.into()))?;
+            changed = true;
+            policy::sign_policy_version(st, &mut tx, policy_id, vec![setting], actor)
+                .await?
+                .version
+        };
+        db::store_managed_policy(&mut tx, st.tenant_id, group_id, policy_id, &value).await?;
+        version = Some(v);
+    }
+    let version = version.unwrap_or_default();
+    let unchanged = assigned
+        .iter()
+        .any(|a| a.policy_id == policy_id && a.version == version && a.priority == 0);
+    if !unchanged {
+        let mut items: Vec<(Uuid, i64, i32)> = assigned
+            .iter()
+            .filter(|a| a.policy_id != policy_id)
+            .map(|a| (a.policy_id, a.version, a.priority))
+            .collect();
+        items.push((policy_id, version, 0));
+        policy::sign_group_assignments(st, &mut tx, group_id, &items, actor).await?;
+        changed = true;
+    }
+    tx.commit().await?;
+    Ok(changed)
+}
+
+async fn create_managed(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult<Uuid> {
+    let name = groups::list(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .find(|g| g.id == group_id)
+        .map(|g| g.name)
+        .ok_or(ApiError::NotFound)?;
+    let mut tx = st.pool.begin().await?;
+    lock_group(&mut tx, group_id).await?;
+    if let Some(m) = db::managed_policy(&mut tx, st.tenant_id, group_id).await? {
+        return Ok(m.policy_id);
+    }
+    let description = "Kept by the Driver updates page. Approve or roll back drivers there.";
+    let mut candidate = policy_name(&name);
+    let mut n = 1;
+    let p = loop {
+        let mut sp = sqlx::Acquire::begin(&mut *tx).await?;
+        match policies::create(&mut sp, st.tenant_id, &candidate, Some(description), actor).await {
+            Ok(p) => {
+                sp.commit().await?;
+                break p;
+            }
+            Err(sqlx::Error::Database(e)) if e.is_unique_violation() && n < 20 => {
+                sp.rollback().await?;
+                n += 1;
+                candidate = format!("{} ({n})", policy_name(&name));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
+    db::store_managed_policy(&mut tx, st.tenant_id, group_id, p.id, &Value::Null).await?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        actor,
+        "policy.create",
+        &format!("policy:{}", p.id),
+        json!({"name": candidate, "managed_by": "drivers", "device_group_id": group_id}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(p.id)
+}
+
+/// Every group (after an approval, and from the update engine's round once staging fetched a
+/// file). Returns how many groups got a new policy version or assignment.
+pub async fn sync_all(st: &AppState, actor: &str) -> ApiResult<usize> {
+    let mut n = 0;
+    for g in groups::list(&st.pool, st.tenant_id).await? {
+        if sync_group(st, g.id, actor).await? {
+            n += 1;
+        }
+    }
+    Ok(n)
+}

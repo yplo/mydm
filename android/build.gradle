@@ -1,0 +1,15 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+// Java only: no Kotlin sources or Kotlin-only libraries (AGENTS.md, Android conventions).
+plugins {
+    id "com.android.application" version "8.5.0" apply false
+}
+
+ext {
+    bouncycastleVersion = "1.80"
+    openjsonVersion = "1.0.13"
+    junitVersion = "4.13.2"
+    // Material Design 3 components (open source, no Play services): both flavours.
+    materialVersion = "1.12.0"
+}

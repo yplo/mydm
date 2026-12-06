@@ -1,0 +1,46 @@
+{
+  "format": "user_sync_app@1",
+  "id": "putty",
+  "name": "PuTTY",
+  "version": 1,
+  "description": "Saved sessions (host, port, protocol, user name, terminal, colours, fonts, tunnels, proxy) and the known host keys. PuTTY stores no passwords.",
+  "platforms": [
+    "windows"
+  ],
+  "detect": {
+    "processes": [
+      "putty"
+    ],
+    "installed_if": [
+      "HKCU\\Software\\SimonTatham\\PuTTY"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "registry",
+      "platform": "windows",
+      "location": "HKCU\\Software\\SimonTatham\\PuTTY\\Sessions",
+      "allow": [
+        "*"
+      ],
+      "merge": "per_key",
+      "paths": [
+        "*/PublicKeyFile",
+        "*/DetachedCertificate",
+        "*/LogFileName"
+      ],
+      "deny": [
+        "*/ProxyPassword"
+      ]
+    },
+    {
+      "kind": "registry",
+      "platform": "windows",
+      "location": "HKCU\\Software\\SimonTatham\\PuTTY\\SshHostKeys",
+      "allow": [
+        "*"
+      ],
+      "merge": "set"
+    }
+  ]
+}

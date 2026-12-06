@@ -1,0 +1,309 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! Policy drafts (docs/design/policy-drafts-and-install-plans.md, "A. Policy drafts"): a Policy
+//! author saves a draft but can't publish it, problems are listed instead of refused, `If-Match`
+//! guards a concurrent save, an Admin publishes it as the next signed version, a draft started
+//! from an older version is refused, and discarding works. Needs `DATABASE_URL`.
+
+use axum::{
+    body::Body,
+    http::{header, Method, Request, StatusCode},
+    Router,
+};
+use ed25519_dalek::SigningKey;
+use http_body_util::BodyExt;
+use mdm_core::{
+    envelope::{Envelope, KeyManifest},
+    keys::PayloadType,
+    DEFAULT_TENANT_ID,
+};
+use mdm_signer::Kek;
+use serde_json::{json, Value};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+const ADMIN: &str = "test-admin-token-0123456789abcdef0123456789";
+
+struct Lab {
+    admin: Router,
+    root: SigningKey,
+    root_kid: String,
+}
+
+async fn call(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    bearer: &str,
+    body: Option<Value>,
+    if_match: Option<&str>,
+) -> (StatusCode, axum::http::HeaderMap, Value) {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {bearer}"));
+    if let Some(e) = if_match {
+        req = req.header(header::IF_MATCH, e);
+    }
+    let req = match body {
+        Some(b) => req
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(b.to_string()))
+            .unwrap(),
+        None => req.body(Body::empty()).unwrap(),
+    };
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let (status, headers) = (resp.status(), resp.headers().clone());
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        headers,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn admin(l: &Lab, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let (s, _, v) = call(&l.admin, method, uri, ADMIN, body, None).await;
+    (s, v)
+}
+
+/// The offline ceremony: fetch the draft, sign it with the root, publish.
+async fn sign_and_publish_manifest(l: &Lab) -> i64 {
+    let (s, draft) = admin(l, Method::GET, "/api/v1/key-manifests/draft", None).await;
+    assert_eq!(s, StatusCode::OK, "{draft}");
+    let m: KeyManifest = serde_json::from_value(draft).unwrap();
+    let env = Envelope::sign(PayloadType::KeyManifest, &l.root_kid, &l.root, &m).unwrap();
+    let (s, v) = admin(
+        l,
+        Method::POST,
+        "/api/v1/key-manifests",
+        Some(json!({"envelope": env})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    v["version"].as_i64().unwrap()
+}
+
+async fn new_online_key(l: &Lab, role: &str) -> String {
+    let (s, v) = admin(l, Method::POST, "/api/v1/keys", Some(json!({"role": role}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["status"], "next");
+    v["kid"].as_str().unwrap().to_string()
+}
+
+async fn setup(pool: &PgPool) -> Lab {
+    let kek = Kek::parse(&Kek::generate_spec("kek-1")).unwrap();
+    let admin_app = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]).with_kek(kek),
+    );
+    let mut l = Lab {
+        admin: admin_app,
+        root: SigningKey::from_bytes(&[7; 32]),
+        root_kid: String::new(),
+    };
+    let pk = mdm_core::envelope::b64(l.root.verifying_key().as_bytes());
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/key-manifests/trust-roots",
+        Some(json!({"public_key": pk})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    l.root_kid = v["kid"].as_str().unwrap().to_string();
+    let pk_kid = new_online_key(&l, "policy").await;
+    sign_and_publish_manifest(&l).await;
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/keys/{pk_kid}/activate"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    l
+}
+
+fn password(min: i64) -> Value {
+    json!({"type": "desktop.password@1", "id": "default", "value": {"min_length": min}})
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn drafts_are_saved_by_authors_and_published_by_admins(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let l = setup(&pool).await;
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/api-tokens",
+        Some(json!({"name": "author", "role": "policy_author"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let author = v["token"].as_str().unwrap().to_string();
+    let (s, p) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Baseline"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{p}");
+    let id = p["id"].as_str().unwrap().to_string();
+    let draft = format!("/api/v1/policies/{id}/draft");
+
+    // No draft yet.
+    let (s, _, _) = call(&l.admin, Method::GET, &draft, &author, None, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // The author saves a draft with a problem: saved anyway, the problem listed.
+    let bad = json!({"settings": [password(12), password(14)]});
+    let (s, h, d) = call(&l.admin, Method::PUT, &draft, &author, Some(bad), None).await;
+    assert_eq!(s, StatusCode::CREATED, "{d}");
+    assert_eq!(d["problems"].as_array().unwrap().len(), 1, "{d}");
+    assert!(
+        d["problems"][0].as_str().unwrap().contains("appears twice"),
+        "{d}"
+    );
+    let etag = h[header::ETAG].to_str().unwrap().to_string();
+    assert_eq!(etag, format!("\"{}\"", d["etag"].as_str().unwrap()));
+    // Nothing is published, and the list shows the draft.
+    let (_, list) = admin(&l, Method::GET, "/api/v1/policies", None).await;
+    let row = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id.as_str())
+        .unwrap()
+        .clone();
+    assert!(row["latest_version"].is_null(), "{row}");
+    assert_eq!(row["draft"]["updated_by"], d["updated_by"]);
+
+    // Fixed with the ETag; a save with the stale ETag is refused.
+    let good = json!({"settings": [password(14)]});
+    let (s, h2, d2) = call(
+        &l.admin,
+        Method::PUT,
+        &draft,
+        &author,
+        Some(good.clone()),
+        Some(&etag),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{d2}");
+    assert_eq!(d2["problems"], json!([]));
+    let (s, _, _) = call(
+        &l.admin,
+        Method::PUT,
+        &draft,
+        &author,
+        Some(good),
+        Some(&etag),
+    )
+    .await;
+    assert_eq!(s, StatusCode::PRECONDITION_FAILED);
+    assert_ne!(h2[header::ETAG], etag.as_str());
+
+    // The author can't publish it; an Admin (the bootstrap Owner here) can.
+    let (s, _, _) = call(
+        &l.admin,
+        Method::POST,
+        &format!("{draft}/publish"),
+        &author,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, v) = admin(&l, Method::POST, &format!("{draft}/publish"), None).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["version"], 1);
+    let (s, _) = admin(&l, Method::GET, &draft, None).await;
+    assert_eq!(
+        s,
+        StatusCode::NOT_FOUND,
+        "the draft is gone after publishing"
+    );
+    let (_, ver) = admin(
+        &l,
+        Method::GET,
+        &format!("/api/v1/policies/{id}/versions/1"),
+        None,
+    )
+    .await;
+    assert!(ver.to_string().contains("min_length"), "{ver}");
+
+    // A draft from v1, then someone publishes v2 directly: the draft is outdated and refused.
+    let (s, _, d) = call(
+        &l.admin,
+        Method::PUT,
+        &draft,
+        &author,
+        Some(json!({"settings": [password(16)]})),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert_eq!(d["base_version"], 1);
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        &format!("/api/v1/policies/{id}/versions"),
+        Some(json!({"settings": [password(15)]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (_, d) = admin(&l, Method::GET, &draft, None).await;
+    assert_eq!(d["outdated"], true, "{d}");
+    let (s, _) = admin(&l, Method::POST, &format!("{draft}/publish"), None).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    // An invalid draft can't be published either.
+    let (s, _, _) = call(
+        &l.admin,
+        Method::PUT,
+        &draft,
+        &author,
+        Some(json!({"settings": [password(1), password(2)], "base_version": 2})),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _) = admin(&l, Method::POST, &format!("{draft}/publish"), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Discard; the audit log has each step.
+    let (s, _, _) = call(&l.admin, Method::DELETE, &draft, &author, None, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _, _) = call(&l.admin, Method::DELETE, &draft, &author, None, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let actions: Vec<String> =
+        sqlx::query_scalar("SELECT action FROM audit_log WHERE target = $1 ORDER BY id")
+            .bind(format!("policy:{id}"))
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    for a in [
+        "policy.draft_saved",
+        "policy.draft_published",
+        "policy.draft_discarded",
+    ] {
+        assert!(actions.iter().any(|x| x == a), "{a} missing in {actions:?}");
+    }
+    // Autosaves by one author are audited once within the hour per draft: two drafts, two entries.
+    assert_eq!(
+        actions
+            .iter()
+            .filter(|x| *x == "policy.draft_saved")
+            .count(),
+        2,
+        "{actions:?}"
+    );
+}

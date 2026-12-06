@@ -1,0 +1,136 @@
+{
+  "app_template_format": 1,
+  "id": "ai-free",
+  "name": "Local AI and machine learning (free of charge)",
+  "category": "ai",
+  "licensing": "freeware",
+  "description": "The open-source local AI set plus LM Studio, which is free of charge for home and work use but not open source.",
+  "apps": [
+    {
+      "key": "ollama",
+      "name": "Ollama",
+      "homepage": "https://ollama.com/",
+      "licence": "MIT",
+      "licence_kind": "open_source",
+      "group": "Model runners",
+      "windows": {
+        "winget": "Ollama.Ollama"
+      },
+      "linux": {
+        "dnf": [
+          "ollama"
+        ]
+      },
+      "note": "Runs models from the command line and as a local service with an API. winget lists only a per-user installer: turn on user-scope installers (prefs allow_user_scope) on its tracked app, or it waits in review. Linux: Fedora packages it; Debian and Ubuntu don't."
+    },
+    {
+      "key": "llamacpp",
+      "name": "llama.cpp",
+      "homepage": "https://github.com/ggml-org/llama.cpp",
+      "licence": "MIT",
+      "licence_kind": "open_source",
+      "group": "Model runners",
+      "windows": {
+        "winget": "ggml.llamacpp"
+      },
+      "linux": {
+        "dnf": [
+          "llama-cpp"
+        ]
+      },
+      "note": "Command-line tools and llama-server. winget ships it as a portable zip, which MyDM doesn't install yet, so on Windows it waits in review. Linux: Fedora packages it; Debian 13 and Ubuntu 24.04 don't."
+    },
+    {
+      "key": "jan",
+      "name": "Jan",
+      "homepage": "https://jan.ai/",
+      "licence": "Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Chat",
+      "windows": {
+        "winget": "Jan.Jan"
+      },
+      "note": "Windows only from winget. winget lists only a per-user installer: turn on user-scope installers (prefs allow_user_scope) on its tracked app, or it waits in review."
+    },
+    {
+      "key": "gpt4all",
+      "name": "GPT4All",
+      "homepage": "https://www.nomic.ai/gpt4all",
+      "licence": "MIT",
+      "licence_kind": "open_source",
+      "group": "Chat",
+      "windows": {
+        "winget": "nomic.gpt4all"
+      },
+      "note": "Windows only from winget. Its last release was 3.10.0 in February 2025."
+    },
+    {
+      "key": "lmstudio",
+      "name": "LM Studio",
+      "homepage": "https://lmstudio.ai/",
+      "licence": "LicenseRef-LM-Studio",
+      "licence_kind": "freeware",
+      "group": "Chat",
+      "windows": {
+        "winget": "ElementLabs.LMStudio"
+      },
+      "note": "Free of charge for use at home and at work since July 2025, not open source. Windows only from winget; it has a machine-wide installer."
+    },
+    {
+      "key": "comfyui",
+      "name": "ComfyUI Desktop",
+      "homepage": "https://www.comfy.org/",
+      "licence": "GPL-3.0-only",
+      "licence_kind": "open_source",
+      "group": "Images",
+      "windows": {
+        "winget": "Comfy.ComfyUI-Desktop"
+      },
+      "maturity": "beta",
+      "note": "Node-based image and video generation; the desktop app is in beta and needs an NVIDIA GPU on Windows. winget lists only a per-user installer: turn on user-scope installers (prefs allow_user_scope) on its tracked app, or it waits in review."
+    },
+    {
+      "key": "upscayl",
+      "name": "Upscayl",
+      "homepage": "https://upscayl.org/",
+      "licence": "AGPL-3.0-only",
+      "licence_kind": "open_source",
+      "group": "Images",
+      "windows": {
+        "winget": "Upscayl.Upscayl"
+      },
+      "note": "Enlarges pictures with local models. Windows only from winget."
+    },
+    {
+      "key": "buzz",
+      "name": "Buzz (Linux: whisper.cpp)",
+      "homepage": "https://github.com/chidiwilliams/buzz",
+      "homepage_linux": "https://github.com/ggml-org/whisper.cpp",
+      "licence": "MIT",
+      "licence_kind": "open_source",
+      "group": "Speech",
+      "windows": {
+        "winget": "ChidiWilliams.Buzz"
+      },
+      "linux": {
+        "dnf": [
+          "whisper-cpp"
+        ]
+      },
+      "note": "Transcribes and translates audio offline with Whisper models. Buzz is Windows only from winget; on Fedora the whisper.cpp command-line tools are offered instead."
+    },
+    {
+      "key": "unsloth",
+      "name": "Unsloth",
+      "homepage": "https://unsloth.ai/",
+      "licence": "Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Fine-tuning",
+      "windows": {
+        "winget": "UnslothAI.Unsloth"
+      },
+      "maturity": "beta",
+      "note": "Runs and fine-tunes models locally; the desktop app is in beta. winget lists only a per-user installer: turn on user-scope installers (prefs allow_user_scope) on its tracked app, or it waits in review."
+    }
+  ]
+}

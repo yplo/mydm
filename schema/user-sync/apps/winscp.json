@@ -1,0 +1,67 @@
+{
+  "format": "user_sync_app@1",
+  "id": "winscp",
+  "name": "WinSCP",
+  "version": 1,
+  "description": "Sites and folders (host, port, protocol, user name, remote folder, editor and transfer settings), preferences and saved passwords (WinSCP only obfuscates them; with a WinSCP master password they stay on each PC).",
+  "platforms": [
+    "windows"
+  ],
+  "detect": {
+    "processes": [
+      "WinSCP"
+    ],
+    "installed_if": [
+      "HKCU\\Software\\Martin Prikryl\\WinSCP 2"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "registry",
+      "platform": "windows",
+      "location": "HKCU\\Software\\Martin Prikryl\\WinSCP 2\\Sessions",
+      "allow": [
+        "*/HostName",
+        "*/PortNumber",
+        "*/UserName",
+        "*/FSProtocol",
+        "*/Ftps",
+        "*/RemoteDirectory",
+        "*/LocalDirectory",
+        "*/PublicKeyFile",
+        "*/Password",
+        "*/TunnelHostName",
+        "*/TunnelUserName",
+        "*/Color",
+        "*/Note"
+      ],
+      "merge": "per_key",
+      "paths": [
+        "*/PublicKeyFile",
+        "*/LocalDirectory"
+      ],
+      "secrets": [
+        {
+          "key": "*/Password",
+          "decoder": "winscp_obfuscated"
+        }
+      ],
+      "deny": [
+        "*/TunnelPassword",
+        "*/ProxyPassword"
+      ]
+    },
+    {
+      "kind": "registry",
+      "platform": "windows",
+      "location": "HKCU\\Software\\Martin Prikryl\\WinSCP 2\\Configuration\\Interface",
+      "allow": [
+        "*"
+      ],
+      "merge": "per_key",
+      "deny": [
+        "*/LastFingerprint"
+      ]
+    }
+  ]
+}

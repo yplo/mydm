@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/freebsd.sysctl@1",
+  "title": "Kernel parameters (FreeBSD)",
+  "description": "Kernel parameters written to /etc/sysctl.conf.d/mydm-<id>.conf and set at once; the agent loads the file again at every boot and checks the live values at every sync.",
+  "x-category": "Device",
+  "x-platforms": [
+    "freebsd"
+  ],
+  "x-impact": "Sets kernel parameters at once and at every boot; values changed by hand are put back. Parameters that can only be set at boot (loader tunables) are reported failed: set those in /boot/loader.conf. A wrong value can break networking: test on a few devices first.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "required": [
+    "values"
+  ],
+  "properties": {
+    "values": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 200,
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.%-]{0,127}$"
+      },
+      "additionalProperties": {
+        "type": [
+          "string",
+          "integer"
+        ],
+        "pattern": "^[^\\n\\r\"]{0,256}$"
+      },
+      "title": "Parameters",
+      "description": "Name and value, e.g. security.bsd.see_other_uids = 0, net.inet.tcp.blackhole = 2."
+    }
+  }
+}

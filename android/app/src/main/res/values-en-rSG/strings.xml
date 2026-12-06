@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only what differs from US English; the rest comes from values/. -->
+<resources>
+    <string name="push_text">Connected to your organisation</string>
+    <string name="status_syncing">Syncing with your organisation…</string>
+    <string name="status_good">This device meets your organisation\'s policy</string>
+    <string name="section_settings">Settings from your organisation</string>
+    <string name="store_intro">Apps your organisation offers for this device. They install without a Google account.</string>
+    <string name="unlock_unenroll">Remove from management</string>
+    <string name="play_required_text">Your organisation requires %s. Tap to install it from Google Play.</string>
+    <string name="play_update_text">Your organisation requires a newer version of %s. Tap to update it in Google Play.</string>
+    <string name="app_blocked_body">%1$s is blocked by your organisation.</string>
+    <string name="key_licence">Licence</string>
+    <string name="licence_title">Licence and notices</string>
+    <!-- Work profiles (contract §31) -->
+    <string name="wp_setup_lead">Your organisation will manage work apps in a separate work profile on this phone. Your personal apps and data stay on the personal side.</string>
+    <string name="wp_setup_server">Organisation\'s server</string>
+    <string name="wp_setup_code">Enrolment code</string>
+    <string name="wp_privacy_can">What your organisation can see and do</string>
+    <string name="wp_privacy_cannot">What your organisation can\'t see or do</string>
+    <string name="wp_setup_missing">Enter the server address and enrolment code from your organisation.</string>
+    <string name="wp_personal_sub">The MyDM app in your work profile (with the briefcase) shows its status. Your organisation doesn\'t manage this personal side.</string>
+    <string name="install_confirm_text">Your organisation needs this app in the work profile. Tap to install it.</string>
+    <string name="usersync_not_allowed">Your organisation doesn\'t let this account sync on this phone.</string>
+</resources>

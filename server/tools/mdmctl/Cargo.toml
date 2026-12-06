@@ -1,0 +1,43 @@
+[package]
+name = "mdmctl"
+description = "Admin command line for MyDM: manages the server through the public /api/v1 admin API"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The command is `mydmctl` (`mdmctl` until 2 Dec 2026; the package keeps its name).
+[[bin]]
+name = "mydmctl"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap = { workspace = true, features = ["env"] }
+reqwest = { workspace = true, features = ["stream"] }
+rustls.workspace = true
+rpassword.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+zip.workspace = true
+mdm-core.workspace = true
+mdm-keytool.workspace = true
+tokio.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+mdm-api.workspace = true
+mdm-core.workspace = true
+ed25519-dalek.workspace = true
+mdm-content.workspace = true
+mdm-db.workspace = true
+mdm-device.workspace = true
+mdm-signer.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+
+[build-dependencies]
+winresource.workspace = true

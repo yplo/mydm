@@ -1,0 +1,1748 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! The local socket for the user's apps (`agent_local@1`, `mdm_core::local`; PLAN.md, "Optional
+//! settings view and app store", "How it works").
+//!
+//! The service listens on `/run/mdm/agent.sock` (Linux, mode 0666 in a root-owned 0755 directory)
+//! or the named pipe `\\.\pipe\MyDM.Agent` (Windows: local clients only; SYSTEM and Administrators
+//! full control, signed-in users read and write but may not create pipe instances, so no user can
+//! squat the name while the service runs). Any local user may ask: the answers hold only this
+//! device's status, never a secret. `sync_now` wakes the sync loop like an MQTT nudge (at most once
+//! every 10 seconds). `install_app` asks for an app the held, verified policy offers in the app
+//! store (`crate::appstore`); the agent installs it in its next round from the content store, as it
+//! does required apps. Nothing here changes a setting or installs anything the policy doesn't offer.
+//!
+//! Temporary admin rights (`admin_status`, `admin_request`, `admin_end`; docs/contracts/v1.md §18)
+//! act for the **calling** user only, named by the connection: the Unix peer uid
+//! (`SO_PEERCRED`), or on Windows the named pipe client's token (`ImpersonateNamedPipeClient`,
+//! read only, reverted at once). A request never names an account, so no user can ask for, or end,
+//! someone else's rights. What is granted is decided by the signed policy and admins' signed
+//! commands (`crate::admin_access`).
+//!
+//! `MDM_AGENT_SOCKET` overrides the socket path or pipe name (tests, lab runs).
+
+use crate::admin_access::Caller;
+use crate::state::{State, Store};
+use crate::sys::Sys;
+use anyhow::Result;
+use mdm_core::local::{
+    compliance_of, Hello, InstallAccepted, Op, Request, Response, SettingStatus, Status,
+    SyncAccepted, UiOptions, MAX_LINE, VERSIONS,
+};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::sync::{Notify, Semaphore};
+
+/// Minimum time between two `sync_now` requests that start a round.
+const SYNC_NOW_EVERY: Duration = Duration::from_secs(10);
+/// Connections served at once; more wait.
+const MAX_CLIENTS: usize = 32;
+/// Connections one caller (a uid, or a Windows session) may hold at once, so one user can't take
+/// every slot and lock other users' trays out. A tray needs one; a few more cover `mdm-tray
+/// --print`, `mdm-agent admin` and a dialog open at the same time.
+const MAX_PER_CALLER: usize = 8;
+/// A connection with no request for this long is closed.
+const IDLE: Duration = Duration::from_secs(60);
+/// Wait before serving again after the listener failed (e.g. the pipe name was taken).
+const RETRY: Duration = Duration::from_secs(5);
+
+/// What the socket shares with the run loop.
+pub struct Local {
+    pub dir: PathBuf,
+    nudge: Arc<Notify>,
+    syncing: AtomicBool,
+    last_sync_now: Mutex<Option<Instant>>,
+    sys: Arc<dyn Sys>,
+    /// One startup PIN change at a time.
+    pin_lock: Mutex<()>,
+    /// One password change at a time.
+    password_lock: tokio::sync::Mutex<()>,
+}
+
+/// Open connections per caller (`MAX_PER_CALLER`).
+#[derive(Default)]
+struct Callers(Arc<Mutex<std::collections::HashMap<String, usize>>>);
+
+/// One counted connection; dropping it frees the caller's place.
+struct CallerSlot {
+    callers: Arc<Mutex<std::collections::HashMap<String, usize>>>,
+    caller: String,
+}
+
+impl Callers {
+    /// A place for one more connection from `caller`, or None when it already holds the most.
+    fn take(&self, caller: &str, max: usize) -> Option<CallerSlot> {
+        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let n = m.entry(caller.to_string()).or_insert(0);
+        if *n >= max {
+            return None;
+        }
+        *n += 1;
+        Some(CallerSlot {
+            callers: self.0.clone(),
+            caller: caller.to_string(),
+        })
+    }
+}
+
+impl Drop for CallerSlot {
+    fn drop(&mut self) {
+        let mut m = self.callers.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = m.get_mut(&self.caller) {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.caller);
+            }
+        }
+    }
+}
+
+/// Names the caller of one connection, once, when an admin operation first needs it.
+pub type Identify<'a> = &'a mut dyn FnMut() -> Option<Caller>;
+
+impl Local {
+    pub fn new(dir: PathBuf, nudge: Arc<Notify>, sys: Arc<dyn Sys>) -> Arc<Local> {
+        Arc::new(Local {
+            dir,
+            nudge,
+            syncing: AtomicBool::new(false),
+            last_sync_now: Mutex::new(None),
+            sys,
+            pin_lock: Mutex::new(()),
+            password_lock: tokio::sync::Mutex::new(()),
+        })
+    }
+
+    pub fn set_syncing(&self, on: bool) {
+        self.syncing.store(on, Ordering::SeqCst);
+    }
+
+    /// Answer one request line (tests: an unnamed local caller; admin operations can't name it).
+    pub fn answer(&self, line: &str) -> Response {
+        self.answer_as(line, "local", &mut || None)
+    }
+
+    /// Answer one request line from `caller` (`uid:<n>` on Linux, `session:<n>` on Windows),
+    /// which is recorded with app store requests. `who` names the caller's account for the admin
+    /// operations (called only when one needs it).
+    pub fn answer_as(&self, line: &str, caller: &str, who: Identify) -> Response {
+        let req: Request = match serde_json::from_str(line) {
+            Ok(r) => r,
+            Err(_) => {
+                // A newer client may send a request shape this build doesn't know; tell it which
+                // majors are served when it at least names one.
+                let v = serde_json::from_str::<serde_json::Value>(line)
+                    .ok()
+                    .and_then(|v| v.get("v").and_then(|v| v.as_u64()))
+                    .unwrap_or(1) as u32;
+                if !VERSIONS.contains(&v) {
+                    return Response::error(VERSIONS[0], "version", "protocol major not served");
+                }
+                return Response::error(v, "bad_request", "not a request");
+            }
+        };
+        if !VERSIONS.contains(&req.v) {
+            return Response::error(VERSIONS[0], "version", "protocol major not served");
+        }
+        let v = req.v;
+        match req.op {
+            Op::Hello => Response {
+                v,
+                hello: Some(Hello {
+                    versions: VERSIONS.to_vec(),
+                    agent_version: crate::net::AGENT_VERSION.to_string(),
+                }),
+                ..Default::default()
+            },
+            Op::Status => Response {
+                v,
+                status: Some({
+                    let mut s = self.status_for(caller);
+                    if req.brief {
+                        s.apps.clear();
+                    }
+                    // Only where MyDM sign-in made an account is the caller named at all.
+                    if s.enrolled && !crate::signin::load_accounts(&self.dir).is_empty() {
+                        s.password_change = who()
+                            .and_then(|c| crate::signin::created_for(&self.dir, &c.account.name))
+                            .map(|c| mdm_core::local::PasswordChange {
+                                username: c.username,
+                            });
+                    }
+                    s
+                }),
+                ..Default::default()
+            },
+            Op::StoreList => match self.store_list(&req) {
+                Ok(p) => Response {
+                    v,
+                    store: Some(p),
+                    ..Default::default()
+                },
+                Err(m) => Response::error(v, "unavailable", m),
+            },
+            Op::StoreIcon => match self.store_icon(
+                req.id.as_deref().unwrap_or_default(),
+                req.desktop.as_deref(),
+            ) {
+                Some((media_type, bytes)) => Response {
+                    v,
+                    icon: Some(mdm_core::local::AppIcon {
+                        media_type,
+                        data: base64::Engine::encode(
+                            &base64::engine::general_purpose::STANDARD,
+                            bytes,
+                        ),
+                    }),
+                    ..Default::default()
+                },
+                None => Response::error(v, "not_found", "no icon for this app"),
+            },
+            // Answered by `answer_remote` (they need the server); reached only from tests.
+            Op::StoreCatalog | Op::StoreRequest => {
+                Response::error(v, "unsupported", "needs the server connection")
+            }
+            // Relayed by `handle` (crate::usersync); reached only from tests.
+            Op::UsersyncStatus
+            | Op::UsersyncLink
+            | Op::UsersyncUnlink
+            | Op::UsersyncGetVault
+            | Op::UsersyncPutVault
+            | Op::UsersyncReset
+            | Op::UsersyncPull
+            | Op::UsersyncPush
+            | Op::UsersyncWait
+            | Op::UsersyncSetAccountPicture => {
+                Response::error(v, "unsupported", "needs the server connection")
+            }
+            Op::RequestApproval => {
+                let (sees_all, name) = caller_view(caller, who);
+                match crate::app_control::request_approval(
+                    &self.dir,
+                    req.block_id.as_deref().unwrap_or_default(),
+                    Some(caller),
+                    name.as_deref(),
+                    sees_all,
+                    req.reason.as_deref(),
+                    req.minutes,
+                    chrono::Utc::now(),
+                ) {
+                    Ok(s) => {
+                        // Tell the server now: the request reaches the console's queue.
+                        self.nudge.notify_one();
+                        Response {
+                            v,
+                            approval: Some(s),
+                            ..Default::default()
+                        }
+                    }
+                    Err(m) => Response::error(v, "refused", m),
+                }
+            }
+            Op::SyncNow => Response {
+                v,
+                sync: Some(self.sync_now()),
+                ..Default::default()
+            },
+            Op::AdminStatus
+            | Op::AdminRequest
+            | Op::AdminEnd
+            | Op::AdminQueue
+            | Op::AdminLaunched
+            | Op::AdminPrompt => {
+                let caller = who();
+                let st = Store::new(self.dir.clone()).load().ok().flatten();
+                let enrolled = st.is_some();
+                let setting = st.as_ref().and_then(|st| {
+                    crate::admin_access::setting(&crate::agent::held_merged(
+                        st,
+                        self.sys.platform(),
+                    ))
+                });
+                let sys = self.sys.as_ref();
+                let now = chrono::Utc::now();
+                let r = match req.op {
+                    Op::AdminStatus => Ok(crate::admin_access::status(
+                        &self.dir,
+                        sys,
+                        caller.as_ref(),
+                        setting.as_ref(),
+                        enrolled,
+                    )),
+                    Op::AdminRequest => crate::admin_access::request(
+                        &self.dir,
+                        sys,
+                        caller.as_ref(),
+                        setting.as_ref(),
+                        enrolled,
+                        req.minutes,
+                        req.reason.as_deref(),
+                        now,
+                    ),
+                    Op::AdminLaunched => crate::admin_access::launched(
+                        &self.dir,
+                        sys,
+                        caller.as_ref(),
+                        setting.as_ref(),
+                        enrolled,
+                    ),
+                    Op::AdminPrompt => crate::admin_access::prompt_request(
+                        &self.dir,
+                        sys,
+                        caller.as_ref(),
+                        setting.as_ref(),
+                        enrolled,
+                        req.minutes,
+                        req.reason.as_deref(),
+                        now,
+                    ),
+                    Op::AdminQueue => crate::admin_access::queue_command(
+                        &self.dir,
+                        sys,
+                        caller.as_ref(),
+                        setting.as_ref(),
+                        enrolled,
+                        req.command.as_deref().unwrap_or_default(),
+                        req.cwd.as_deref(),
+                    ),
+                    _ => crate::admin_access::end(
+                        &self.dir,
+                        sys,
+                        caller.as_ref(),
+                        setting.as_ref(),
+                        enrolled,
+                        now,
+                    ),
+                };
+                match r {
+                    Ok(a) => {
+                        if req.op != Op::AdminStatus {
+                            // Tell the server now: the request reaches the console, the
+                            // grant or removal the audit log.
+                            self.nudge.notify_one();
+                        }
+                        if req.op == Op::AdminPrompt {
+                            // Granted at once (auto-approve, or during a grant): start it now
+                            // rather than at the next check.
+                            let (dir, sys) = (self.dir.clone(), self.sys.clone());
+                            std::thread::spawn(move || {
+                                crate::admin_access::launch_due(&dir, sys.as_ref(), false)
+                            });
+                        }
+                        Response {
+                            v,
+                            admin: Some(a),
+                            ..Default::default()
+                        }
+                    }
+                    Err(m) => Response::error(v, "refused", m),
+                }
+            }
+            Op::InstallApp => match self.install_app(req.id.as_deref().unwrap_or_default(), caller)
+            {
+                Ok(a) => Response {
+                    v,
+                    install: Some(a),
+                    ..Default::default()
+                },
+                Err(e) => Response::error(v, "not_offered", e),
+            },
+            Op::SetStartupPin => match self.set_startup_pin(
+                req.pin.as_ref().map(|p| p.0.as_str()),
+                req.passphrase.as_ref().map(|p| p.0.as_str()),
+            ) {
+                Ok(()) => Response {
+                    v,
+                    startup_pin_set: Some(true),
+                    ..Default::default()
+                },
+                Err(m) => Response::error(v, "refused", m),
+            },
+            Op::FactorList => {
+                let Some(c) = who() else {
+                    return Response::error(v, "refused", "the caller's account can't be named");
+                };
+                let (_, merged) = match self.held() {
+                    Ok(x) => x,
+                    Err(m) => return Response::error(v, "unavailable", m),
+                };
+                let sys = self.sys.as_ref();
+                let account = crate::signin_factors::factor_account(
+                    sys.platform(),
+                    &c.account.name,
+                    &computer_name(),
+                );
+                Response {
+                    v,
+                    factors: Some(crate::signin_factors::my_factors(
+                        sys,
+                        &self.dir,
+                        &merged,
+                        &account,
+                        crate::clock::now(),
+                    )),
+                    ..Default::default()
+                }
+            }
+            // Answered by `answer_factor` (they need the server); reached only from tests.
+            Op::FactorStart | Op::FactorConfirm | Op::FactorRemove => {
+                Response::error(v, "unsupported", "needs the server connection")
+            }
+            Op::Activity => {
+                if let Some(a) = &req.activity {
+                    crate::schedule::report(caller, a);
+                }
+                Response {
+                    v,
+                    ..Default::default()
+                }
+            }
+            Op::ChangeStartupPin => match self.change_startup_pin(
+                req.pin.as_ref().map(|p| p.0.as_str()),
+                req.passphrase.as_ref().map(|p| p.0.as_str()),
+            ) {
+                Ok(()) => Response {
+                    v,
+                    startup_pin_set: Some(true),
+                    ..Default::default()
+                },
+                Err(m) => Response::error(v, "refused", m),
+            },
+            // Asks the server: answered on the async side (`conversation`).
+            Op::ChangePassword => Response::error(v, "unavailable", "the server can't be reached"),
+            Op::Unknown => Response::error(v, "unsupported", "unknown operation"),
+        }
+    }
+
+    /// `set_startup_pin` (docs/contracts/v1.md §22): only while the device's last round found
+    /// that the held policy needs a PIN and none is set. The PIN goes straight to the OS.
+    fn set_startup_pin(&self, pin: Option<&str>, passphrase: Option<&str>) -> Result<(), String> {
+        let _one = self.pin_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(Some(st)) = Store::new(self.dir.clone()).load() else {
+            return Err("this device is not enrolled".into());
+        };
+        if st.disk_pin_needed.is_none() && st.disk_luks_setup.is_none() {
+            return Err("no startup PIN is needed on this device".into());
+        }
+        let merged = crate::agent::held_merged(&st, self.sys.platform());
+        crate::disk_encryption::set_pin(self.sys.as_ref(), &merged, pin, passphrase)?;
+        tracing::info!("startup PIN set by the user");
+        // The next round records it (and reports the setting compliant).
+        self.nudge.notify_one();
+        Ok(())
+    }
+
+    /// `change_startup_pin` (docs/contracts/v1.md §22): only while the last round found a PIN set
+    /// that the policy lets the user change. The PIN (and on Linux the passphrase) go straight to
+    /// the OS.
+    fn change_startup_pin(
+        &self,
+        pin: Option<&str>,
+        passphrase: Option<&str>,
+    ) -> Result<(), String> {
+        let _one = self.pin_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(Some(st)) = Store::new(self.dir.clone()).load() else {
+            return Err("this device is not enrolled".into());
+        };
+        if st.disk_pin_change.is_none() {
+            return Err("the startup PIN can't be changed on this device".into());
+        }
+        let merged = crate::agent::held_merged(&st, self.sys.platform());
+        crate::disk_encryption::change_pin(self.sys.as_ref(), &merged, pin, passphrase)?;
+        tracing::info!("startup PIN changed by the user");
+        self.nudge.notify_one();
+        Ok(())
+    }
+
+    /// `change_password` (docs/contracts/v1.md §19, 5 Dec 2026): the caller's account, named by
+    /// the connection, must be one MyDM sign-in made; the server checks the current password.
+    pub async fn change_password(&self, req: &Request, account: Option<String>) -> Response {
+        let v = req.v;
+        let Some(created) = account
+            .as_deref()
+            .and_then(|a| crate::signin::created_for(&self.dir, a))
+        else {
+            return Response::error(
+                v,
+                "not_allowed",
+                "this account's password is changed in the system's own settings",
+            );
+        };
+        let (Some(old), Some(new)) = (req.password.as_ref(), req.new_password.as_ref()) else {
+            return Response::error(
+                v,
+                "bad_request",
+                "the current and the new password are needed",
+            );
+        };
+        if new.0.is_empty() || new.0.len() > 256 || new.0.chars().any(char::is_control) {
+            return Response::error(v, "password_rejected", "that password can't be used");
+        }
+        let store = Store::new(self.dir.clone());
+        let Ok(Some(st)) = store.load() else {
+            return Response::error(v, "unavailable", "this device is not enrolled");
+        };
+        let _one = self.password_lock.lock().await;
+        use crate::signin::PasswordOutcome;
+        use mdm_core::user_signin::SigninResult as R;
+        match crate::signin::change_password_of(
+            &store,
+            self.sys.as_ref(),
+            &st,
+            &created,
+            &old.0,
+            &new.0,
+        )
+        .await
+        {
+            Ok(PasswordOutcome::Answer(a)) => {
+                let (code, text) = match a.result {
+                    R::Ok => {
+                        tracing::info!("MyDM password changed by the user");
+                        return Response {
+                            v,
+                            password_changed: Some(true),
+                            ..Default::default()
+                        };
+                    }
+                    R::BadCredentials | R::MustChange => {
+                        ("bad_credentials", "the current password is wrong")
+                    }
+                    R::Locked => ("locked", "too many tries; wait and try again"),
+                    R::PasswordRejected => ("password_rejected", "that password can't be used"),
+                    R::NotAllowed => (
+                        "not_allowed",
+                        "your account may not change its password here",
+                    ),
+                    R::Unknown => ("refused", "the password couldn't be changed"),
+                };
+                let mut r = Response::error(v, code, a.message.as_deref().unwrap_or(text));
+                r.password_min_length = a.password_min_length;
+                r.retry_after_secs = a.retry_after_secs;
+                r
+            }
+            Ok(PasswordOutcome::Offline) => Response::error(
+                v,
+                "unavailable",
+                "your password can only be changed while the device is connected",
+            ),
+            Err(e) => {
+                tracing::warn!(error = %format!("{e:#}"), "password change failed");
+                Response::error(
+                    v,
+                    "refused",
+                    "the password couldn't be changed; try again later",
+                )
+            }
+        }
+    }
+
+    fn install_app(&self, id: &str, caller: &str) -> Result<InstallAccepted, &'static str> {
+        let Ok(Some(st)) = Store::new(self.dir.clone()).load() else {
+            return Err("this device is not enrolled");
+        };
+        let merged = crate::agent::held_merged(&st, platform());
+        if !ui_options(&merged).show_app_store {
+            return Err("the app store is turned off on this device");
+        }
+        let new = crate::appstore::request(&self.dir, &merged, id, caller)?;
+        if new {
+            tracing::info!(app = id, by = caller, "app store install requested");
+            // Same limit as sync_now: a burst of requests starts one round, the rest wait for it
+            // (each id is recorded once, so requests stay as few as the store's apps).
+            let mut last = self.last_sync_now.lock().unwrap_or_else(|e| e.into_inner());
+            if !last.is_some_and(|t| t.elapsed() < SYNC_NOW_EVERY) {
+                *last = Some(Instant::now());
+                self.nudge.notify_one();
+            }
+        }
+        Ok(InstallAccepted {
+            queued: true,
+            detail: (!new).then(|| "already asked for; installing".to_string()),
+        })
+    }
+
+    /// The held policy, when enrolled.
+    fn held(&self) -> Result<(State, mdm_core::policy::MergedPolicy), &'static str> {
+        let Ok(Some(st)) = Store::new(self.dir.clone()).load() else {
+            return Err("this device is not enrolled");
+        };
+        let merged = crate::agent::held_merged(&st, platform());
+        Ok((st, merged))
+    }
+
+    /// `factor_start`, `factor_confirm`, `factor_remove` (contract §35.7): changes to the
+    /// caller's own second factors, through the server. The account comes from the connection,
+    /// never from the request; adding and removing need the account's password first.
+    pub async fn answer_factor(&self, req: &Request, caller: Option<Caller>) -> Response {
+        use crate::signin_factors as sfs;
+        use mdm_core::signin_factor::{Kind, Mode};
+        let v = req.v;
+        let Some(c) = caller else {
+            return Response::error(v, "refused", "the caller's account can't be named");
+        };
+        let (st, merged) = match self.held() {
+            Ok(x) => x,
+            Err(m) => return Response::error(v, "unavailable", m),
+        };
+        let Some(setting) = sfs::setting_of(&merged).filter(|s| s.mode != Mode::Off) else {
+            return Response::error(
+                v,
+                "not_offered",
+                "sign-in factors aren't turned on for this device",
+            );
+        };
+        let sys = self.sys.as_ref();
+        let account = sfs::factor_account(sys.platform(), &c.account.name, &computer_name());
+        let password = req.password.as_ref().map(|p| p.0.as_str()).unwrap_or("");
+        let factor_id = req
+            .factor_id
+            .as_deref()
+            .and_then(|s| s.parse::<uuid::Uuid>().ok());
+        if matches!(req.op, Op::FactorStart | Op::FactorRemove) {
+            if let Err(m) = sfs::password_ok(&self.dir, sys, &account, password) {
+                return Response::error(v, "refused", m);
+            }
+        }
+        let client = match Store::new(self.dir.clone())
+            .key_of(&st)
+            .and_then(|k| crate::net::client_for(&st, k.as_deref()))
+        {
+            Ok(c) => c,
+            Err(_) => return Response::error(v, "unavailable", "the server can't be reached"),
+        };
+        let unreachable = |e: anyhow::Error| {
+            tracing::warn!(error = %format!("{e:#}"), "sign-in factor change failed");
+            Response::error(
+                v,
+                "unavailable",
+                "the server can't be reached or refused the change",
+            )
+        };
+        match req.op {
+            Op::FactorStart => {
+                let serial: Option<String> = req
+                    .serial
+                    .as_deref()
+                    .map(|s| {
+                        s.trim()
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(64)
+                            .collect()
+                    })
+                    .filter(|s: &String| !s.is_empty());
+                let kind = req.factor_kind.unwrap_or(Kind::Totp);
+                if kind == Kind::SecurityKey && serial.is_none() {
+                    if !setting.factors.contains(&Kind::SecurityKey) {
+                        return Response::error(
+                            v,
+                            "refused",
+                            "this kind of factor isn't allowed here",
+                        );
+                    }
+                    let label: String = req
+                        .label
+                        .as_deref()
+                        .unwrap_or("")
+                        .trim()
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(64)
+                        .collect();
+                    let pin = req.pin.as_ref().map(|p| p.0.clone());
+                    return match sfs::register_key(
+                        &client,
+                        &self.dir,
+                        &st,
+                        &account,
+                        &label,
+                        pin,
+                        setting.require_pin,
+                        crate::fido_hid::devices(),
+                    )
+                    .await
+                    {
+                        Ok(sfs::KeyRegistered::Done(d)) => Response {
+                            v,
+                            factor_confirmed: Some(d),
+                            ..Default::default()
+                        },
+                        Ok(sfs::KeyRegistered::Problem(e)) => Response::error(
+                            v,
+                            mdm_core::signin_factor::KeyProblem::from(&e).as_str(),
+                            e.to_string(),
+                        ),
+                        Err(e) => unreachable(e),
+                    };
+                }
+                let allowed = |k: Kind| k.is_otp() && setting.factors.contains(&k);
+                if serial.is_none() && !allowed(kind) {
+                    return Response::error(v, "refused", "this kind of factor isn't allowed here");
+                }
+                if serial.is_some() && !allowed(Kind::Hotp) && !allowed(Kind::Totp) {
+                    return Response::error(v, "refused", "this kind of factor isn't allowed here");
+                }
+                let label: String = req
+                    .label
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(64)
+                    .collect();
+                match sfs::register_start(&client, &account, kind, &label, serial.as_deref()).await
+                {
+                    Ok(Some(started)) if !allowed(started.kind) => {
+                        Response::error(v, "refused", "this kind of factor isn't allowed here")
+                    }
+                    Ok(Some(started)) => Response {
+                        v,
+                        factor_started: Some(started),
+                        ..Default::default()
+                    },
+                    Ok(None) => Response::error(
+                        v,
+                        "unknown_token",
+                        "no free token with that serial number is assigned to you",
+                    ),
+                    Err(e) => unreachable(e),
+                }
+            }
+            Op::FactorConfirm => {
+                let (Some(id), Some(code)) = (factor_id, req.code.as_deref()) else {
+                    return Response::error(v, "bad_request", "`factor_id` and `code` are needed");
+                };
+                match sfs::register_confirm(&client, &self.dir, &st, id, &account, code).await {
+                    Ok(sfs::Confirmed::Done(d)) => Response {
+                        v,
+                        factor_confirmed: Some(d),
+                        ..Default::default()
+                    },
+                    Ok(sfs::Confirmed::WrongCode) => Response::error(
+                        v,
+                        "wrong_code",
+                        "that code doesn't match; try the next one",
+                    ),
+                    Err(e) => unreachable(e),
+                }
+            }
+            Op::FactorRemove => {
+                let Some(id) = factor_id else {
+                    return Response::error(v, "bad_request", "`factor_id` is needed");
+                };
+                match sfs::unregister(&client, &self.dir, &st, id, &account).await {
+                    Ok(()) => Response {
+                        v,
+                        factors: Some(sfs::my_factors(
+                            sys,
+                            &self.dir,
+                            &merged,
+                            &account,
+                            crate::clock::now(),
+                        )),
+                        ..Default::default()
+                    },
+                    Err(e) => unreachable(e),
+                }
+            }
+            _ => Response::error(v, "unsupported", "unknown operation"),
+        }
+    }
+
+    /// `store_list`: one page of what the policy offers (crate::appstore, mdm_core::store).
+    fn store_list(&self, req: &Request) -> Result<mdm_core::store::StorePage, &'static str> {
+        let (st, merged) = self.held()?;
+        let ui = ui_options(&merged);
+        if !ui.show_app_store {
+            return Err("the app store is turned off on this device");
+        }
+        let apps = crate::appstore::list(&st, &merged, &crate::appstore::load(&self.dir));
+        let mut p = mdm_core::store::page(
+            apps,
+            req.query.as_deref().unwrap_or_default(),
+            req.category.as_deref(),
+            req.filter.unwrap_or_default(),
+            req.offset.unwrap_or(0),
+            mdm_core::store::page_size(req.limit),
+        );
+        p.unapproved_allowed = ui.store_show_unapproved;
+        p.icon_set = Some(
+            self.icon_set(&ui.store_icons, req.desktop.as_deref())
+                .to_string(),
+        );
+        Ok(p)
+    }
+
+    /// An app's icon, or with id `kind:<name>` one of the icons by kind (the policy's own picture
+    /// for it, else the set's; added 5 Dec 2026, older agents answer nothing and clients use
+    /// their bundled copy).
+    fn store_icon(&self, id: &str, desktop: Option<&str>) -> Option<(String, Vec<u8>)> {
+        let (_, merged) = self.held().ok()?;
+        let set = self.icon_set(&ui_options(&merged).store_icons, desktop);
+        if let Some(kind) = id.strip_prefix("kind:") {
+            let s = mdm_core::store_icons::KINDS
+                .iter()
+                .chain(mdm_core::store_icons::EXTRA)
+                .find(|k| **k == kind)?;
+            return Some(crate::appstore::kind_icon(&self.dir, &merged, s, set));
+        }
+        crate::appstore::icon(&self.dir, &merged, id, set)
+    }
+
+    /// The icon set for this device: on Linux `auto` follows the user's desktop as the tray
+    /// reports it (`store_icons::for_desktop`).
+    fn icon_set(&self, choice: &str, desktop: Option<&str>) -> &'static str {
+        if self.sys.platform() == mdm_core::Platform::Linux {
+            return mdm_core::store_icons::for_desktop(choice, desktop);
+        }
+        mdm_core::store_icons::resolve(
+            choice,
+            self.sys.platform(),
+            crate::winver::build(self.sys.as_ref()),
+        )
+    }
+
+    /// `store_catalog` and `store_request`: they ask the server, so they run on the async side
+    /// of the connection. Only while the held policy lets this device list unapproved apps.
+    pub async fn answer_remote(&self, req: &Request, account: Option<String>) -> Response {
+        let v = req.v;
+        let (st, merged) = match self.held() {
+            Ok(x) => x,
+            Err(m) => return Response::error(v, "unavailable", m),
+        };
+        let ui = ui_options(&merged);
+        if !ui.show_app_store || !ui.store_show_unapproved {
+            return Response::error(
+                v,
+                "not_offered",
+                "unapproved apps aren't listed on this device",
+            );
+        }
+        let client = match Store::new(self.dir.clone())
+            .key_of(&st)
+            .and_then(|k| crate::net::client_for(&st, k.as_deref()))
+        {
+            Ok(c) => c,
+            Err(_) => return Response::error(v, "unavailable", "the server can't be reached"),
+        };
+        match req.op {
+            Op::StoreCatalog => {
+                let offered: std::collections::HashSet<String> =
+                    crate::appstore::list(&st, &merged, &Default::default())
+                        .into_iter()
+                        .filter_map(|a| a.app_id)
+                        .collect();
+                match crate::appstore::catalog(
+                    &client,
+                    &mdm_core::store::clean_query(req.query.as_deref().unwrap_or_default()),
+                    req.offset.unwrap_or(0),
+                    mdm_core::store::page_size(req.limit),
+                    &offered,
+                )
+                .await
+                {
+                    Ok(c) => Response {
+                        v,
+                        catalog: Some(c),
+                        ..Default::default()
+                    },
+                    Err(e) => Response::error(v, "unavailable", e),
+                }
+            }
+            Op::StoreRequest => {
+                let Some(p) = req.package.clone() else {
+                    return Response::error(v, "bad_request", "no package named");
+                };
+                let body = mdm_core::store::StoreRequest {
+                    feed_id: p.feed_id,
+                    package_id: p.package_id,
+                    reason: req
+                        .reason
+                        .as_deref()
+                        .map(|r| {
+                            r.chars()
+                                .filter(|c| !c.is_control())
+                                .take(mdm_core::store::MAX_REASON)
+                                .collect::<String>()
+                        })
+                        .filter(|r| !r.trim().is_empty()),
+                    user: account,
+                };
+                match crate::appstore::send_request(&client, &body).await {
+                    Ok(s) => {
+                        tracing::info!(package = %body.package_id, "unapproved app requested");
+                        Response {
+                            v,
+                            store_request: Some(s),
+                            ..Default::default()
+                        }
+                    }
+                    Err(e) => Response::error(v, "refused", e),
+                }
+            }
+            _ => Response::error(v, "unsupported", "unknown operation"),
+        }
+    }
+
+    fn sync_now(&self) -> SyncAccepted {
+        if self.syncing.load(Ordering::SeqCst) {
+            return SyncAccepted {
+                started: false,
+                detail: Some("a sync is already running".into()),
+            };
+        }
+        let enrolled = matches!(Store::new(self.dir.clone()).load(), Ok(Some(_)));
+        if !enrolled {
+            return SyncAccepted {
+                started: false,
+                detail: Some("this device is not enrolled".into()),
+            };
+        }
+        let mut last = self.last_sync_now.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|t| t.elapsed() < SYNC_NOW_EVERY) {
+            return SyncAccepted {
+                started: false,
+                detail: Some("a sync was asked for moments ago".into()),
+            };
+        }
+        *last = Some(Instant::now());
+        self.nudge.notify_one();
+        SyncAccepted {
+            started: true,
+            detail: None,
+        }
+    }
+
+    pub fn status(&self) -> Status {
+        self.status_for("local")
+    }
+
+    /// The status, with app control's recent blocks of this caller (`uid:<n>` on Linux,
+    /// `session:<n>` on Windows; root sees every one).
+    pub fn status_for(&self, caller: &str) -> Status {
+        let mut s = self.status_plain();
+        if s.enrolled {
+            let list = crate::app_control::blocked_list(&self.dir, Some(caller), caller == "uid:0");
+            if !list.styles.is_empty() || !list.items.is_empty() {
+                s.blocked = Some(list);
+            }
+        }
+        s
+    }
+
+    fn status_plain(&self) -> Status {
+        let syncing = self.syncing.load(Ordering::SeqCst);
+        match Store::new(self.dir.clone()).load() {
+            Ok(Some(st)) => status_with(&st, syncing, &crate::appstore::load(&self.dir)),
+            Ok(None) => Status {
+                agent_version: crate::net::AGENT_VERSION.to_string(),
+                syncing,
+                ..Default::default()
+            },
+            Err(_) => Status {
+                agent_version: crate::net::AGENT_VERSION.to_string(),
+                syncing,
+                last_error: Some("the agent's state can't be read".into()),
+                ..Default::default()
+            },
+        }
+    }
+}
+
+/// Whether the caller sees every user's blocks (root), and its account name for a request.
+fn caller_view(caller: &str, who: Identify) -> (bool, Option<String>) {
+    let name = who().map(|c| c.account.name);
+    (caller == "uid:0", name)
+}
+
+/// This computer's name, to tell local Windows accounts (`PC\ana`) from domain ones.
+fn computer_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+
+/// The user-visible status: built field by field from the state, so nothing secret is copied.
+fn platform() -> mdm_core::Platform {
+    crate::sys::this_platform()
+}
+
+pub fn status_of(st: &State, syncing: bool) -> Status {
+    status_with(st, syncing, &crate::appstore::Requests::new())
+}
+
+/// The status, with the app store as the pending requests show it.
+pub fn status_with(st: &State, syncing: bool, requests: &crate::appstore::Requests) -> Status {
+    let merged = crate::agent::held_merged(st, platform());
+    let ui = ui_options(&merged);
+    let apps = if ui.show_app_store {
+        crate::appstore::list(st, &merged, requests)
+    } else {
+        vec![]
+    };
+    let all: Vec<SettingStatus> = st
+        .last_settings
+        .iter()
+        .map(|s| SettingStatus {
+            setting_type: s.setting_type.clone(),
+            id: s.id.clone(),
+            state: s.state,
+            // Plugin detail text only with show_settings "full", cut short, and never for the
+            // credential vault plugins, whose errors may name accounts.
+            detail: if ui.show_settings == "full" && !private_detail(&s.setting_type) {
+                s.detail
+                    .as_ref()
+                    .map(|d| d.chars().filter(|c| !c.is_control()).take(160).collect())
+            } else {
+                None
+            },
+        })
+        .collect();
+    let compliance = compliance_of(true, &all, st.last_checked_at.is_some());
+    Status {
+        agent_version: crate::net::AGENT_VERSION.to_string(),
+        enrolled: true,
+        server: Some(st.server.clone()),
+        device_id: Some(st.device_id.to_string()),
+        groups: st.group_manifests.len() as u32,
+        policy_revision: st
+            .merged_sha256
+            .as_deref()
+            .map(|h| h.chars().take(12).collect()),
+        last_sync: st.last_sync,
+        last_error: st.last_error.clone(),
+        syncing,
+        compliance,
+        checked_at: st.last_checked_at,
+        settings: if ui.show_settings == "off" {
+            vec![]
+        } else {
+            all
+        },
+        ui,
+        apps,
+        helpdesk: merged
+            .settings
+            .iter()
+            .find(|s| s.setting.type_name() == "mdm.helpdesk")
+            .and_then(|s| mdm_core::local::Helpdesk::from_value(&s.setting.value)),
+        startup_pin: st
+            .disk_pin_needed
+            .map(|min_length| mdm_core::local::StartupPinNeeded {
+                min_length,
+                max_length: mdm_core::disk_encryption::PIN_MAX,
+                pin: st.disk_luks_setup.unwrap_or(true),
+                passphrase: st.disk_luks_setup.is_some(),
+            }),
+        startup_pin_change: st
+            .disk_pin_change
+            .filter(|_| st.disk_pin_needed.is_none())
+            .map(|min_length| mdm_core::local::StartupPinNeeded {
+                min_length,
+                max_length: mdm_core::disk_encryption::PIN_MAX,
+                pin: true,
+                passphrase: platform() == mdm_core::Platform::Linux,
+            }),
+        // Filled per caller by `Local::status_for` and `answer_as`.
+        blocked: None,
+        signin_factors: crate::signin_factors::setting_of(&merged)
+            .is_some_and(|s| s.mode != mdm_core::signin_factor::Mode::Off),
+        activity_wanted: crate::schedule::schedule(&merged)
+            .is_some_and(|s| s.user_active_minutes > 0 || s.fullscreen || s.call),
+        password_change: None,
+    }
+}
+
+/// Setting types whose detail text never goes to the user's apps.
+fn private_detail(setting_type: &str) -> bool {
+    let base = setting_type.split('@').next().unwrap_or_default();
+    matches!(base, "desktop.credential_rotation" | "windows.bitlocker")
+}
+
+/// `mdm.agent_ui@1` from the merged policy, with the schema's defaults.
+fn ui_options(m: &mdm_core::policy::MergedPolicy) -> UiOptions {
+    let mut o = UiOptions::default();
+    let Some(v) = m
+        .settings
+        .iter()
+        .find(|s| s.setting.type_name() == "mdm.agent_ui")
+        .map(|s| &s.setting.value)
+    else {
+        return o;
+    };
+    if let Some(b) = v.get("show_sync_button").and_then(|v| v.as_bool()) {
+        o.show_sync_button = b;
+    }
+    if let Some(s) = v.get("show_settings").and_then(|v| v.as_str()) {
+        o.show_settings = s.to_string();
+    }
+    if let Some(b) = v.get("show_app_store").and_then(|v| v.as_bool()) {
+        o.show_app_store = b;
+    }
+    if let Some(b) = v.get("store_show_unapproved").and_then(|v| v.as_bool()) {
+        o.store_show_unapproved = b;
+    }
+    if let Some(b) = v.get("tray_icon_visible").and_then(|v| v.as_bool()) {
+        o.tray_icon_visible = b;
+    }
+    if let Some(s) = v.get("store_icons").and_then(|v| v.as_str()) {
+        o.store_icons = s.chars().take(32).collect();
+    }
+    o.support_contact = v
+        .get("support_contact")
+        .and_then(|v| v.as_str())
+        .map(|s| s.chars().take(200).collect());
+    o
+}
+
+/// Serve one connection: a request per line, a response per line. `caller` is recorded with app
+/// store requests; `identify` names the caller's account, at most once, after the first line was
+/// read (Windows can only impersonate a pipe client after reading from it).
+async fn conversation<S: AsyncRead + AsyncWrite + Unpin>(
+    local: &Local,
+    stream: S,
+    caller: &str,
+    mut identify: impl FnMut() -> Option<Caller>,
+) {
+    let mut account: Option<Option<Caller>> = None;
+    let (r, mut w) = tokio::io::split(stream);
+    let mut r = BufReader::new(r);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        let read = tokio::time::timeout(IDLE, read_line(&mut r, &mut buf)).await;
+        let line = match read {
+            Ok(Ok(true)) => String::from_utf8_lossy(&buf).to_string(),
+            _ => return, // closed, too long, error or idle
+        };
+        // The store's and the sign-in factors' server calls run here, on the async side.
+        if let Ok(req) = serde_json::from_str::<Request>(line.trim()) {
+            if VERSIONS.contains(&req.v)
+                && matches!(
+                    req.op,
+                    Op::FactorStart | Op::FactorConfirm | Op::FactorRemove
+                )
+            {
+                let who = account.get_or_insert_with(&mut identify).clone();
+                let resp = local.answer_factor(&req, who).await;
+                let mut out = match serde_json::to_vec(&resp) {
+                    Ok(o) => o,
+                    Err(_) => return,
+                };
+                out.push(b'\n');
+                if w.write_all(&out).await.is_err() || w.flush().await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            // Settings sync: relayed to the server for the caller's own account
+            // (crate::usersync); a body may follow the line.
+            if VERSIONS.contains(&req.v) && crate::usersync::is_usersync(req.op) {
+                let mut body = None;
+                if crate::usersync::takes_body(req.op) {
+                    let Some(n) = req
+                        .body_len
+                        .filter(|n| *n > 0 && *n <= mdm_core::local::MAX_USERSYNC_BODY)
+                    else {
+                        return;
+                    };
+                    let mut b = vec![0u8; n as usize];
+                    match tokio::time::timeout(IDLE, r.read_exact(&mut b)).await {
+                        Ok(Ok(_)) => {}
+                        _ => return,
+                    }
+                    body = serde_json::from_slice::<serde_json::Value>(&b).ok();
+                    if body.is_none() {
+                        return;
+                    }
+                }
+                let who = account.get_or_insert_with(&mut identify).clone();
+                let client = |st: &State| {
+                    Store::new(local.dir.clone())
+                        .key_of(st)
+                        .and_then(|k| crate::net::client_for(st, k.as_deref()))
+                };
+                let resp = crate::usersync::relay(
+                    &req,
+                    who.as_ref().map(|c| &c.account),
+                    body,
+                    local.held(),
+                    client,
+                )
+                .await;
+                let mut out = match serde_json::to_vec(&resp) {
+                    Ok(o) => o,
+                    Err(_) => return,
+                };
+                out.push(b'\n');
+                if w.write_all(&out).await.is_err() || w.flush().await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            if VERSIONS.contains(&req.v)
+                && matches!(
+                    req.op,
+                    Op::StoreCatalog | Op::StoreRequest | Op::ChangePassword
+                )
+            {
+                let name = if req.op != Op::StoreCatalog {
+                    account
+                        .get_or_insert_with(&mut identify)
+                        .clone()
+                        .map(|c| c.account.name)
+                } else {
+                    None
+                };
+                let resp = if req.op == Op::ChangePassword {
+                    local.change_password(&req, name).await
+                } else {
+                    local.answer_remote(&req, name).await
+                };
+                let mut out = match serde_json::to_vec(&resp) {
+                    Ok(o) => o,
+                    Err(_) => return,
+                };
+                out.push(b'\n');
+                if w.write_all(&out).await.is_err() || w.flush().await.is_err() {
+                    return;
+                }
+                continue;
+            }
+        }
+        // Admin operations may run PowerShell or getent: keep the reactor free meanwhile. The
+        // closure runs on this same thread, which Windows impersonation needs.
+        let mut run = || {
+            local.answer_as(line.trim(), caller, &mut || {
+                account.get_or_insert_with(&mut identify).clone()
+            })
+        };
+        let multi = tokio::runtime::Handle::current().runtime_flavor()
+            == tokio::runtime::RuntimeFlavor::MultiThread;
+        let resp = if multi {
+            tokio::task::block_in_place(run)
+        } else {
+            run()
+        };
+        let mut out = match serde_json::to_vec(&resp) {
+            Ok(o) => o,
+            Err(_) => return,
+        };
+        out.push(b'\n');
+        if w.write_all(&out).await.is_err() || w.flush().await.is_err() {
+            return;
+        }
+    }
+}
+
+/// One line into `buf`, at most `MAX_LINE` bytes. False at end of stream; an error when too long.
+async fn read_line<R: AsyncBufReadExt + Unpin>(
+    r: &mut R,
+    buf: &mut Vec<u8>,
+) -> std::io::Result<bool> {
+    loop {
+        let chunk = r.fill_buf().await?;
+        if chunk.is_empty() {
+            return Ok(false);
+        }
+        let (take, done) = match chunk.iter().position(|&b| b == b'\n') {
+            Some(i) => (i + 1, true),
+            None => (chunk.len(), false),
+        };
+        buf.extend_from_slice(&chunk[..take]);
+        r.consume(take);
+        if buf.len() > MAX_LINE {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "line too long",
+            ));
+        }
+        if done {
+            return Ok(true);
+        }
+    }
+}
+
+/// Where the socket is: `MDM_AGENT_SOCKET`, else the platform default.
+pub fn address() -> String {
+    std::env::var("MDM_AGENT_SOCKET")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            if cfg!(windows) {
+                mdm_core::local::PIPE_NAME.to_string()
+            } else {
+                mdm_core::local::default_socket_path().to_string()
+            }
+        })
+}
+
+/// Serve until the process ends: the listener is set up again whenever it fails, so a client
+/// can't stop the socket for everyone (e.g. by taking the pipe name while the service starts).
+pub async fn serve(local: Arc<Local>) -> Result<()> {
+    let addr = address();
+    let mut wait = RETRY;
+    loop {
+        if let Err(e) = serve_at(local.clone(), addr.clone()).await {
+            tracing::warn!(error = %format!("{e:#}"), "local socket failed; serving again shortly");
+        }
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(Duration::from_secs(60));
+    }
+}
+
+#[cfg(unix)]
+pub async fn serve_at(local: Arc<Local>, path: String) -> Result<()> {
+    use anyhow::Context;
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::path::Path::new(&path);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        if path == std::path::Path::new(mdm_core::local::default_socket_path()) {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755))?;
+        }
+    }
+    let _ = std::fs::remove_file(path);
+    let listener = tokio::net::UnixListener::bind(path)
+        .with_context(|| format!("binding {}", path.display()))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o666))?;
+    tracing::info!(socket = %path.display(), "local socket listening");
+    let slots = Arc::new(Semaphore::new(MAX_CLIENTS));
+    let callers = Callers::default();
+    loop {
+        let permit = slots.clone().acquire_owned().await?;
+        let stream = match listener.accept().await {
+            Ok((s, _)) => s,
+            Err(e) => {
+                // Per-connection errors (a client gone, out of descriptors): keep listening.
+                tracing::debug!(error = %e, "local socket accept failed");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        let uid = stream.peer_cred().ok().map(|c| c.uid());
+        let caller = match uid {
+            Some(u) => format!("uid:{u}"),
+            None => "uid:unknown".to_string(),
+        };
+        let Some(place) = callers.take(&caller, MAX_PER_CALLER) else {
+            tracing::debug!(caller = %caller, "local socket: too many connections from this caller");
+            continue; // the stream and the slot are dropped: the connection closes
+        };
+        let local = local.clone();
+        tokio::spawn(async move {
+            let _place = place;
+            let sys = local.sys.clone();
+            conversation(&local, stream, &caller, move || {
+                let uid = uid?;
+                crate::admin_access::linux_caller(sys.as_ref(), uid)
+                    .map_err(
+                        |e| tracing::warn!(error = %format!("{e:#}"), uid, "naming a local client"),
+                    )
+                    .ok()
+            })
+            .await;
+            drop(permit);
+        });
+    }
+}
+
+#[cfg(windows)]
+pub async fn serve_at(local: Arc<Local>, name: String) -> Result<()> {
+    let name = name.as_str();
+    use anyhow::Context;
+    use tokio::net::windows::named_pipe::ServerOptions;
+    let sa = win::SecurityAttributes::for_pipe()?;
+    let create = |first: bool| unsafe {
+        ServerOptions::new()
+            .first_pipe_instance(first)
+            .reject_remote_clients(true)
+            .create_with_security_attributes_raw(name, sa.as_ptr())
+    };
+    let mut server = create(true).with_context(|| format!("creating the pipe {name}"))?;
+    tracing::info!(pipe = name, "local pipe listening");
+    let slots = Arc::new(Semaphore::new(MAX_CLIENTS));
+    let callers = Callers::default();
+    loop {
+        let permit = slots.clone().acquire_owned().await?;
+        if let Err(e) = server.connect().await {
+            // ERROR_NO_DATA and the like: the client left before we picked it up. Start a new
+            // instance (a later create failure ends this listener and serve() sets it up again).
+            tracing::debug!(error = %e, "local pipe connect failed");
+            server = create(false)?;
+            continue;
+        }
+        let client = server;
+        server = create(false)?;
+        let caller = win::client_session(&client);
+        let Some(place) = callers.take(&caller, MAX_PER_CALLER) else {
+            tracing::debug!(caller = %caller, "local pipe: too many connections from this session");
+            continue; // the pipe instance and the slot are dropped: the connection closes
+        };
+        let local = local.clone();
+        tokio::spawn(async move {
+            let _place = place;
+            use std::os::windows::io::AsRawHandle;
+            let handle = client.as_raw_handle() as usize;
+            conversation(&local, client, &caller, move || {
+                // The pipe stays open for the whole conversation, so the handle is valid here.
+                win::caller(handle as _)
+                    .map_err(|e| tracing::warn!(error = %format!("{e:#}"), "naming a pipe client"))
+                    .ok()
+            })
+            .await;
+            drop(permit);
+        });
+    }
+}
+
+#[cfg(windows)]
+pub(crate) mod win {
+    use crate::admin_access::Caller;
+    use anyhow::{bail, Result};
+    use mdm_core::admin_access::Account;
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, LookupAccountSidW, RevertToSelf, TokenGroups, TokenUser, PSID,
+        SID_NAME_USE, TOKEN_GROUPS, TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows_sys::Win32::System::Pipes::ImpersonateNamedPipeClient;
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
+
+    /// The pipe client's account and groups, from its token: impersonate, open the thread token
+    /// for reading, revert at once. A client running as SYSTEM that is Windows' own
+    /// administrator prompt (`%SystemRoot%\System32\consent.exe`) speaks for the user signed in
+    /// to its session: the caller is then that user, marked as coming from the prompt.
+    pub fn caller(pipe: HANDLE) -> Result<Caller> {
+        let c = pipe_client(pipe)?;
+        if c.account.id != SYSTEM_SID {
+            return Ok(c);
+        }
+        match consent_client(pipe) {
+            Some(prompt) => {
+                let mut u = session_user(prompt.session)?;
+                u.prompt = Some(prompt);
+                Ok(u)
+            }
+            None => Ok(c),
+        }
+    }
+
+    const SYSTEM_SID: &str = "S-1-5-18";
+
+    /// The pipe client is `consent.exe` from the system directory: its process id and session.
+    fn consent_client(pipe: HANDLE) -> Option<crate::admin_access::PromptCaller> {
+        use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
+        use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+        use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        let mut pid = 0u32;
+        if unsafe { GetNamedPipeClientProcessId(pipe, &mut pid) } == 0 || pid == 0 {
+            return None;
+        }
+        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if h.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut n = buf.len() as u32;
+        let ok = unsafe { QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut n) };
+        unsafe { CloseHandle(h) };
+        if ok == 0 {
+            return None;
+        }
+        let image = String::from_utf16_lossy(&buf[..n as usize]);
+        let mut sysdir = [0u16; 512];
+        let m = unsafe { GetSystemDirectoryW(sysdir.as_mut_ptr(), sysdir.len() as u32) } as usize;
+        if m == 0 || m >= sysdir.len() {
+            return None;
+        }
+        let want = format!("{}\\consent.exe", String::from_utf16_lossy(&sysdir[..m]));
+        if !image.eq_ignore_ascii_case(&want) {
+            return None;
+        }
+        let mut session = 0u32;
+        if unsafe { ProcessIdToSessionId(pid, &mut session) } == 0 {
+            return None;
+        }
+        Some(crate::admin_access::PromptCaller {
+            consent_pid: pid,
+            session,
+        })
+    }
+
+    /// The user signed in to `session`, from their token.
+    fn session_user(session: u32) -> Result<Caller> {
+        use windows_sys::Win32::System::RemoteDesktop::WTSQueryUserToken;
+        let mut token: HANDLE = std::ptr::null_mut();
+        if unsafe { WTSQueryUserToken(session, &mut token) } == 0 {
+            bail!(
+                "nobody is signed in to session {session}: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+        let r = read_token(token);
+        unsafe { CloseHandle(token) };
+        r
+    }
+
+    fn pipe_client(pipe: HANDLE) -> Result<Caller> {
+        let mut token: HANDLE = std::ptr::null_mut();
+        unsafe {
+            if ImpersonateNamedPipeClient(pipe) == 0 {
+                bail!(
+                    "ImpersonateNamedPipeClient failed: {}",
+                    std::io::Error::last_os_error()
+                );
+            }
+            let opened = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token);
+            let err = std::io::Error::last_os_error();
+            // Back to the service's own identity before anything else.
+            if RevertToSelf() == 0 {
+                // Never carry on as the client.
+                std::process::abort();
+            }
+            if opened == 0 {
+                bail!("OpenThreadToken failed: {err}");
+            }
+        }
+        let r = read_token(token);
+        unsafe { CloseHandle(token) };
+        r
+    }
+
+    /// The token information in a buffer that stays alive (and aligned) while it is read: the
+    /// structures inside point into it (`TOKEN_USER.User.Sid` and the group SIDs).
+    fn info(token: HANDLE, class: i32) -> Result<Vec<u64>> {
+        let mut len = 0u32;
+        unsafe { GetTokenInformation(token, class, std::ptr::null_mut(), 0, &mut len) };
+        if len == 0 || len > 1 << 20 {
+            bail!("GetTokenInformation: {}", std::io::Error::last_os_error());
+        }
+        // u64 elements keep the buffer aligned for the structures read from it.
+        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+        if unsafe {
+            GetTokenInformation(token, class, buf.as_mut_ptr() as *mut c_void, len, &mut len)
+        } == 0
+        {
+            bail!("GetTokenInformation: {}", std::io::Error::last_os_error());
+        }
+        Ok(buf)
+    }
+
+    fn sid_string(sid: PSID) -> Option<String> {
+        let mut out: *mut u16 = std::ptr::null_mut();
+        if unsafe { ConvertSidToStringSidW(sid, &mut out) } == 0 || out.is_null() {
+            return None;
+        }
+        let s = unsafe {
+            let mut n = 0;
+            while *out.add(n) != 0 {
+                n += 1;
+            }
+            String::from_utf16_lossy(std::slice::from_raw_parts(out, n))
+        };
+        unsafe { LocalFree(out as *mut c_void) };
+        Some(s)
+    }
+
+    fn sid_name(sid: PSID) -> Option<String> {
+        let mut name = [0u16; 256];
+        let mut domain = [0u16; 256];
+        let (mut nl, mut dl) = (name.len() as u32, domain.len() as u32);
+        let mut use_: SID_NAME_USE = 0;
+        let ok = unsafe {
+            LookupAccountSidW(
+                std::ptr::null(),
+                sid,
+                name.as_mut_ptr(),
+                &mut nl,
+                domain.as_mut_ptr(),
+                &mut dl,
+                &mut use_,
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        let n = String::from_utf16_lossy(&name[..nl as usize]);
+        let d = String::from_utf16_lossy(&domain[..dl as usize]);
+        Some(if d.is_empty() { n } else { format!("{d}\\{n}") })
+    }
+
+    fn read_token(token: HANDLE) -> Result<Caller> {
+        let user = info(token, TokenUser)?;
+        let tu = unsafe { &*(user.as_ptr() as *const TOKEN_USER) };
+        let id = sid_string(tu.User.Sid).ok_or_else(|| anyhow::anyhow!("no user SID"))?;
+        // The name lookup goes through LSA and can fail for a moment; the SID is what counts.
+        let name = sid_name(tu.User.Sid)
+            .or_else(|| {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                sid_name(tu.User.Sid)
+            })
+            .unwrap_or_else(|| id.clone());
+        let mut groups = vec![];
+        if let Ok(g) = info(token, TokenGroups) {
+            let tg = unsafe { &*(g.as_ptr() as *const TOKEN_GROUPS) };
+            let list =
+                unsafe { std::slice::from_raw_parts(tg.Groups.as_ptr(), tg.GroupCount as usize) };
+            for a in list.iter().take(1024) {
+                if let Some(s) = sid_string(a.Sid) {
+                    // Names only for groups the setting could name; the logon SID has none.
+                    if let Some(n) = sid_name(a.Sid) {
+                        groups.push(n);
+                    }
+                    groups.push(s);
+                }
+            }
+        }
+        Ok(Caller {
+            account: Account { id, name },
+            groups,
+            prompt: None,
+        })
+    }
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+
+    /// SYSTEM, Administrators and the pipe's owner: full control. Interactive users (console and
+    /// Remote Desktop sign-ins; not network or service logons): FILE_GENERIC_READ |
+    /// FILE_GENERIC_WRITE without FILE_CREATE_PIPE_INSTANCE (0x12019b), so they can talk to the
+    /// service but can't serve the name themselves.
+    const SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x12019b;;;IU)";
+
+    /// The client's Windows session, recorded with its requests.
+    pub fn client_session(p: &tokio::net::windows::named_pipe::NamedPipeServer) -> String {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::Pipes::GetNamedPipeClientSessionId;
+        let mut id = 0u32;
+        if unsafe { GetNamedPipeClientSessionId(p.as_raw_handle() as _, &mut id) } != 0 {
+            format!("session:{id}")
+        } else {
+            "session:unknown".to_string()
+        }
+    }
+
+    pub struct SecurityAttributes {
+        sa: Box<SECURITY_ATTRIBUTES>,
+        sd: *mut c_void,
+    }
+    // The descriptor is only read after creation.
+    unsafe impl Send for SecurityAttributes {}
+    unsafe impl Sync for SecurityAttributes {}
+
+    impl SecurityAttributes {
+        pub fn for_pipe() -> Result<Self> {
+            Self::with_sddl(SDDL)
+        }
+        /// A descriptor from SDDL, e.g. `D:P(A;;GA;;;SY)` for SYSTEM only (`crate::signin`).
+        pub fn with_sddl(sddl: &str) -> Result<Self> {
+            let wide: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
+            let mut sd: *mut c_void = std::ptr::null_mut();
+            let ok = unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    wide.as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut sd,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 {
+                bail!("building the pipe's security descriptor failed");
+            }
+            Ok(SecurityAttributes {
+                sa: Box::new(SECURITY_ATTRIBUTES {
+                    nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                    lpSecurityDescriptor: sd,
+                    bInheritHandle: 0,
+                }),
+                sd,
+            })
+        }
+        pub fn as_ptr(&self) -> *mut c_void {
+            &*self.sa as *const SECURITY_ATTRIBUTES as *mut c_void
+        }
+    }
+
+    impl Drop for SecurityAttributes {
+        fn drop(&mut self) {
+            unsafe { LocalFree(self.sd) };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_and_bad_input() {
+        let l = Local::new(
+            std::env::temp_dir().join("mdm-local-none"),
+            Arc::new(Notify::new()),
+            Arc::new(crate::sys::FakeSys::new(mdm_core::Platform::Windows)),
+        );
+        let r = l.answer(r#"{"v":9,"op":"status"}"#);
+        let e = r.error.unwrap();
+        assert_eq!(e.code, "version");
+        assert_eq!(e.versions, VERSIONS);
+        assert_eq!(l.answer("nonsense").error.unwrap().code, "bad_request");
+        assert_eq!(
+            l.answer(r#"{"v":1,"op":"later"}"#).error.unwrap().code,
+            "unsupported"
+        );
+        let s = l.answer(r#"{"v":1,"op":"status"}"#).status.unwrap();
+        assert!(!s.enrolled);
+        let sync = l.answer(r#"{"v":1,"op":"sync_now"}"#).sync.unwrap();
+        assert!(!sync.started);
+        let e = l
+            .answer(r#"{"v":1,"op":"install_app","id":"7zip"}"#)
+            .error
+            .unwrap();
+        assert_eq!(e.code, "not_offered");
+        // PIN and password changes: refused while nothing allows them; the secrets never echo.
+        let r = l.answer(r#"{"v":1,"op":"change_startup_pin","pin":"582014"}"#);
+        assert_eq!(r.error.unwrap().code, "refused");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let req: Request = serde_json::from_str(
+            r#"{"v":1,"op":"change_password","password":"old-pass-1","new_password":"new-pass-2"}"#,
+        )
+        .unwrap();
+        assert!(!format!("{req:?}").contains("pass-"), "secrets in Debug");
+        let r = rt.block_on(l.change_password(&req, Some("jdoe".into())));
+        let body = serde_json::to_string(&r).unwrap();
+        assert_eq!(r.error.unwrap().code, "not_allowed");
+        assert!(!body.contains("pass-"));
+        let r = rt.block_on(l.change_password(&req, None));
+        assert_eq!(r.error.unwrap().code, "not_allowed");
+    }
+
+    #[test]
+    fn one_caller_cannot_take_every_slot() {
+        let c = Callers::default();
+        let held: Vec<_> = (0..3).map(|_| c.take("uid:1000", 3).unwrap()).collect();
+        assert!(
+            c.take("uid:1000", 3).is_none(),
+            "a fourth connection is refused"
+        );
+        let other = c.take("uid:1001", 3);
+        assert!(other.is_some(), "another user still gets in");
+        drop(held);
+        assert!(c.take("uid:1000", 3).is_some(), "places come back on close");
+        drop(other);
+        // Only callers with open connections are remembered.
+        assert_eq!(c.0.lock().unwrap().len(), 0);
+    }
+}

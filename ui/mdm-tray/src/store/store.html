@@ -1,0 +1,61 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm> -->
+<!-- SPDX-License-Identifier: LGPL-3.0-only -->
+<!-- Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE. -->
+<html lang="{lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MyDM App Store</title>
+<link rel="stylesheet" href="/store.css">
+<script src="/store.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo" aria-hidden="true"></span><h1 data-t="App Store">App Store</h1></div>
+  <input id="search" type="search" autocomplete="off" spellcheck="false" data-ph="Search apps" aria-label="Search apps">
+  <button id="refresh" class="ghost" data-t="Refresh">Refresh</button>
+</header>
+<div class="body">
+  <nav class="side" aria-label="Filters">
+    <ul id="filters" class="nav"></ul>
+    <h2 id="cat-head" data-t="Categories" hidden>Categories</h2>
+    <ul id="cats" class="nav"></ul>
+    <label id="unapproved-box" class="switch" hidden>
+      <input id="unapproved" type="checkbox"><span data-t="Show unapproved apps">Show unapproved apps</span>
+    </label>
+  </nav>
+  <main>
+    <p id="banner" class="banner" hidden></p>
+    <h2 id="section" class="section" hidden></h2>
+    <p id="section-note" class="note" hidden></p>
+    <ul id="apps" class="apps"></ul>
+    <p id="empty" class="empty" hidden></p>
+    <div class="pager" id="pager" hidden>
+      <button id="prev" class="ghost" data-t="Previous">Previous</button>
+      <span id="range"></span>
+      <button id="next" class="ghost" data-t="Next">Next</button>
+    </div>
+    <footer class="about">
+      <strong data-t="About MyDM">About MyDM</strong>
+      <span id="about-version"></span>
+      <span id="about-copyright"></span>
+      <span id="about-license"></span>
+      <a id="about-link" target="_blank" rel="noopener noreferrer" data-t="Source code and license on GitHub">Source code and license on GitHub</a>
+    </footer>
+  </main>
+</div>
+<dialog id="ask">
+  <form method="dialog">
+    <h2 id="ask-title"></h2>
+    <label for="reason" data-t="Why do you need it? (optional)">Why do you need it? (optional)</label>
+    <textarea id="reason" maxlength="500" rows="4"></textarea>
+    <p id="ask-error" class="error" hidden></p>
+    <div class="actions">
+      <button value="cancel" class="ghost" data-t="Cancel">Cancel</button>
+      <button id="ask-send" value="send" class="primary" data-t="Send request">Send request</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,1014 @@
+{
+  "gpos": [
+    {
+      "audit": [
+        "Machine Name,Policy Target,Subcategory,Subcategory GUID,Inclusion Setting,Exclusion Setting,Setting Value",
+        ",System,Audit Credential Validation,{0cce923f-69ae-11d9-bed3-505054503030},Success and Failure,,3",
+        ",System,Audit Kerberos Authentication Service,{0cce9242-69ae-11d9-bed3-505054503030},Success and Failure,,3",
+        ",System,Audit Kerberos Service Ticket Operations,{0cce9240-69ae-11d9-bed3-505054503030},Failure,,2",
+        ",System,Audit Computer Account Management,{0cce9236-69ae-11d9-bed3-505054503030},Success,,1",
+        ",System,Audit Other Account Management Events,{0cce923a-69ae-11d9-bed3-505054503030},Success,,1",
+        ",System,Audit Security Group Management,{0cce9237-69ae-11d9-bed3-505054503030},Success,,1",
+        ",System,Audit User Account Management,{0cce9235-69ae-11d9-bed3-505054503030},Success and Failure,,3",
+        ",System,Audit PNP Activity,{0cce9248-69ae-11d9-bed3-505054503030},Success,,1",
+        ",System,Audit Process Creation,{0cce922b-69ae-11d9-bed3-505054503030},Success,,1",
+        ",System,Audit Directory Service Access,{0cce923b-69ae-11d9-bed3-505054503030},Failure,,2",
+        ",System,Audit Directory Service Changes,{0cce923c-69ae-11d9-bed3-505054503030},Success,,1",
+        ",System,Audit Account Lockout,{0cce9217-69ae-11d9-bed3-505054503030},Failure,,2",
+        ",System,Audit Group Membership,{0cce9249-69ae-11d9-bed3-505054503030},Success,,1",
+        ",System,Audit Logon,{0cce9215-69ae-11d9-bed3-505054503030},Success and Failure,,3",
+        ",System,Audit Other Logon/Logoff Events,{0cce921c-69ae-11d9-bed3-505054503030},Success and Failure,,3",
+        ",System,Audit Special Logon,{0cce921b-69ae-11d9-bed3-505054503030},Success,,1",
+        ",System,Audit Detailed File Share,{0cce9244-69ae-11d9-bed3-505054503030},Failure,,2",
+        ",System,Audit File Share,{0cce9224-69ae-11d9-bed3-505054503030},Success and Failure,,3",
+        ",System,Audit Other Object Access Events,{0cce9227-69ae-11d9-bed3-505054503030},Success and Failure,,3",
+        ",System,Audit Removable Storage,{0cce9245-69ae-11d9-bed3-505054503030},Success and Failure,,3",
+        ",System,Audit Audit Policy Change,{0cce922f-69ae-11d9-bed3-505054503030},Success and Failure,,3",
+        ",System,Audit Authentication Policy Change,{0cce9230-69ae-11d9-bed3-505054503030},Success,,1",
+        ",System,Audit Authorization Policy Change,{0cce9231-69ae-11d9-bed3-505054503030},Success,,1",
+        ",System,Audit MPSSVC Rule-Level Policy Change,{0cce9232-69ae-11d9-bed3-505054503030},Success and Failure,,3",
+        ",System,Audit Other Policy Change Events,{0cce9234-69ae-11d9-bed3-505054503030},Failure,,2",
+        ",System,Audit Sensitive Privilege Use,{0cce9228-69ae-11d9-bed3-505054503030},Success and Failure,,3",
+        ",System,Audit Other System Events,{0cce9214-69ae-11d9-bed3-505054503030},Success and Failure,,3",
+        ",System,Audit Security State Change,{0cce9210-69ae-11d9-bed3-505054503030},Success,,1",
+        ",System,Audit Security System Extension,{0cce9211-69ae-11d9-bed3-505054503030},Success,,1",
+        ",System,Audit System Integrity,{0cce9212-69ae-11d9-bed3-505054503030},Success and Failure,,3"
+      ],
+      "machine": [
+        {
+          "data": 255,
+          "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer",
+          "type": "REG_DWORD",
+          "value": "NoDriveTypeAutoRun"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer",
+          "type": "REG_DWORD",
+          "value": "NoAutorun"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+          "type": "REG_DWORD",
+          "value": "DisableAutomaticRestartSignOn"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Audit",
+          "type": "REG_DWORD",
+          "value": "ProcessCreationIncludeCmdLine_Enabled"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\CredSSP\\Parameters",
+          "type": "REG_DWORD",
+          "value": "AllowEncryptionOracle"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\KDC\\Parameters",
+          "type": "REG_DWORD",
+          "value": "PKINITHashAlgorithmConfigurationEnabled"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\KDC\\Parameters",
+          "type": "REG_DWORD",
+          "value": "PKINITSHA1"
+        },
+        {
+          "data": 3,
+          "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\KDC\\Parameters",
+          "type": "REG_DWORD",
+          "value": "PKINITSHA256"
+        },
+        {
+          "data": 3,
+          "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\KDC\\Parameters",
+          "type": "REG_DWORD",
+          "value": "PKINITSHA384"
+        },
+        {
+          "data": 3,
+          "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\KDC\\Parameters",
+          "type": "REG_DWORD",
+          "value": "PKINITSHA512"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Kerberos\\Parameters",
+          "type": "REG_DWORD",
+          "value": "PKInitHashAlgorithmConfigurationEnabled"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Kerberos\\Parameters",
+          "type": "REG_DWORD",
+          "value": "PKInitSHA1"
+        },
+        {
+          "data": 3,
+          "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Kerberos\\Parameters",
+          "type": "REG_DWORD",
+          "value": "PKInitSHA256"
+        },
+        {
+          "data": 3,
+          "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Kerberos\\Parameters",
+          "type": "REG_DWORD",
+          "value": "PKInitSHA384"
+        },
+        {
+          "data": 3,
+          "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Kerberos\\Parameters",
+          "type": "REG_DWORD",
+          "value": "PKInitSHA512"
+        },
+        {
+          "data": 2,
+          "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\SAM",
+          "type": "REG_DWORD",
+          "value": "SamNGCKeyROCAValidation"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Biometrics\\FacialFeatures",
+          "type": "REG_DWORD",
+          "value": "EnhancedAntiSpoofing"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Internet Explorer\\Main",
+          "type": "REG_DWORD",
+          "value": "DisableInternetExplorerLaunchViaCOM"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\Bowser",
+          "type": "REG_DWORD",
+          "value": "EnableMailslots"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows\\CredentialsDelegation",
+          "type": "REG_DWORD",
+          "value": "AllowProtectedCreds"
+        },
+        {
+          "data": 32768,
+          "key": "Software\\Policies\\Microsoft\\Windows\\EventLog\\Application",
+          "type": "REG_DWORD",
+          "value": "MaxSize"
+        },
+        {
+          "data": 196608,
+          "key": "Software\\Policies\\Microsoft\\Windows\\EventLog\\Security",
+          "type": "REG_DWORD",
+          "value": "MaxSize"
+        },
+        {
+          "data": 32768,
+          "key": "Software\\Policies\\Microsoft\\Windows\\EventLog\\System",
+          "type": "REG_DWORD",
+          "value": "MaxSize"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows\\Explorer",
+          "type": "REG_DWORD",
+          "value": "NoAutoplayfornonVolume"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\Explorer",
+          "type": "REG_DWORD",
+          "value": "DisableMotWOnInsecurePathCopy"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\Group Policy\\{35378EAC-683F-11D2-A89A-00C04FBBCFA2}",
+          "type": "REG_DWORD",
+          "value": "NoBackgroundPolicy"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\Group Policy\\{35378EAC-683F-11D2-A89A-00C04FBBCFA2}",
+          "type": "REG_DWORD",
+          "value": "NoGPOListChanges"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\Installer",
+          "type": "REG_DWORD",
+          "value": "AlwaysInstallElevated"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\Installer",
+          "type": "REG_DWORD",
+          "value": "EnableUserControl"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\Kernel DMA Protection",
+          "type": "REG_DWORD",
+          "value": "DeviceEnumerationPolicy"
+        },
+        {
+          "data": 768,
+          "key": "Software\\Policies\\Microsoft\\Windows\\LanmanServer",
+          "type": "REG_DWORD",
+          "value": "MinSmb2Dialect"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows\\LanmanServer",
+          "type": "REG_DWORD",
+          "value": "EnableAuthRateLimiter"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows\\LanmanServer",
+          "type": "REG_DWORD",
+          "value": "AuditClientDoesNotSupportEncryption"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows\\LanmanServer",
+          "type": "REG_DWORD",
+          "value": "AuditClientDoesNotSupportSigning"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows\\LanmanServer",
+          "type": "REG_DWORD",
+          "value": "AuditInsecureGuestLogon"
+        },
+        {
+          "data": 2000,
+          "key": "Software\\Policies\\Microsoft\\Windows\\LanmanServer",
+          "type": "REG_DWORD",
+          "value": "InvalidAuthenticationDelayTimeInMs"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\LanmanWorkstation",
+          "type": "REG_DWORD",
+          "value": "AllowInsecureGuestAuth"
+        },
+        {
+          "data": 768,
+          "key": "Software\\Policies\\Microsoft\\Windows\\LanmanWorkstation",
+          "type": "REG_DWORD",
+          "value": "MinSmb2Dialect"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows\\LanmanWorkstation",
+          "type": "REG_DWORD",
+          "value": "AuditServerDoesNotSupportEncryption"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows\\LanmanWorkstation",
+          "type": "REG_DWORD",
+          "value": "AuditServerDoesNotSupportSigning"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows\\LanmanWorkstation",
+          "type": "REG_DWORD",
+          "value": "AuditInsecureGuestLogon"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\NetworkProvider",
+          "type": "REG_DWORD",
+          "value": "EnableMailslots"
+        },
+        {
+          "data": "RequireMutualAuthentication=1,RequireIntegrity=1",
+          "key": "Software\\Policies\\Microsoft\\Windows\\NetworkProvider\\HardenedPaths",
+          "type": "REG_SZ",
+          "value": "\\\\*\\NETLOGON"
+        },
+        {
+          "data": "RequireMutualAuthentication=1,RequireIntegrity=1",
+          "key": "Software\\Policies\\Microsoft\\Windows\\NetworkProvider\\HardenedPaths",
+          "type": "REG_SZ",
+          "value": "\\\\*\\SYSVOL"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows\\Personalization",
+          "type": "REG_DWORD",
+          "value": "NoLockScreenCamera"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows\\Personalization",
+          "type": "REG_DWORD",
+          "value": "NoLockScreenSlideshow"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows\\PowerShell\\ScriptBlockLogging",
+          "type": "REG_DWORD",
+          "value": "EnableScriptBlockLogging"
+        },
+        {
+          "data": " ",
+          "key": "Software\\Policies\\Microsoft\\Windows\\PowerShell\\ScriptBlockLogging",
+          "type": "REG_SZ",
+          "value": "**del.EnableScriptBlockInvocationLogging"
+        },
+        {
+          "data_hex": "",
+          "key": "Software\\Policies\\Microsoft\\Windows\\Safer",
+          "type": "0",
+          "value": ""
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows\\SrpV2\\Appx",
+          "type": "REG_DWORD",
+          "value": "EnforcementMode"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\SrpV2\\Appx",
+          "type": "REG_DWORD",
+          "value": "AllowWindows"
+        },
+        {
+          "data": "<FilePublisherRule Id=\"a9e18c21-ff8f-43cf-b9fc-db40eed693ba\" Name=\"(Default Rule) All signed packaged apps\" Description=\"Allows members of the Everyone group to run packaged apps that are signed.\" UserOrGroupSid=\"S-1-1-0\" Action=\"Allow\"><Conditions><FilePublisherCondition PublisherName=\"*\" ProductName=\"*\" BinaryName=\"*\"><BinaryVersionRange LowSection=\"0.0.0.0\" HighSection=\"*\"/></FilePublisherCondition></Conditions></FilePublisherRule>\r\n",
+          "key": "Software\\Policies\\Microsoft\\Windows\\SrpV2\\Appx\\a9e18c21-ff8f-43cf-b9fc-db40eed693ba",
+          "type": "REG_SZ",
+          "value": "Value"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\SrpV2\\Dll",
+          "type": "REG_DWORD",
+          "value": "AllowWindows"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows\\SrpV2\\Exe",
+          "type": "REG_DWORD",
+          "value": "EnforcementMode"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\SrpV2\\Exe",
+          "type": "REG_DWORD",
+          "value": "AllowWindows"
+        },
+        {
+          "data": "<FilePublisherRule Id=\"61bd6501-5227-446f-b233-faffc7620c58\" Name=\"Block Google Chrome\" Description=\"\" UserOrGroupSid=\"S-1-1-0\" Action=\"Deny\"><Conditions><FilePublisherCondition PublisherName=\"O=GOOGLE LLC, L=MOUNTAIN VIEW, S=CALIFORNIA, C=US\" ProductName=\"GOOGLE CHROME\" BinaryName=\"CHROME.EXE\"><BinaryVersionRange LowSection=\"*\" HighSection=\"*\"/></FilePublisherCondition></Conditions></FilePublisherRule>\r\n",
+          "key": "Software\\Policies\\Microsoft\\Windows\\SrpV2\\Exe\\61bd6501-5227-446f-b233-faffc7620c58",
+          "type": "REG_SZ",
+          "value": "Value"
+        },
+        {
+          "data": "<FilePublisherRule Id=\"61cc3c42-eee8-438a-8c78-a80da093d621\" Name=\"Block Microsoft Edge\" Description=\"\" UserOrGroupSid=\"S-1-1-0\" Action=\"Deny\"><Conditions><FilePublisherCondition PublisherName=\"O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US\" ProductName=\"MICROSOFT EDGE\" BinaryName=\"MSEDGE.EXE\"><BinaryVersionRange LowSection=\"*\" HighSection=\"*\"/></FilePublisherCondition></Conditions></FilePublisherRule>\r\n",
+          "key": "Software\\Policies\\Microsoft\\Windows\\SrpV2\\Exe\\61cc3c42-eee8-438a-8c78-a80da093d621",
+          "type": "REG_SZ",
+          "value": "Value"
+        },
+        {
+          "data": "<FilePublisherRule Id=\"6676be6c-419b-41a8-8943-39715b98f77a\" Name=\"Block Mozilla Firefox\" Description=\"\" UserOrGroupSid=\"S-1-1-0\" Action=\"Deny\"><Conditions><FilePublisherCondition PublisherName=\"O=MOZILLA CORPORATION, L=MOUNTAIN VIEW, S=CALIFORNIA, C=US\" ProductName=\"FIREFOX\" BinaryName=\"FIREFOX.EXE\"><BinaryVersionRange LowSection=\"*\" HighSection=\"*\"/></FilePublisherCondition></Conditions></FilePublisherRule>\r\n",
+          "key": "Software\\Policies\\Microsoft\\Windows\\SrpV2\\Exe\\6676be6c-419b-41a8-8943-39715b98f77a",
+          "type": "REG_SZ",
+          "value": "Value"
+        },
+        {
+          "data": "<FilePublisherRule Id=\"881d54fe-3848-4d6a-95fd-42d48ebe60b8\" Name=\"Block Microsoft Internet Explorer\" Description=\"\" UserOrGroupSid=\"S-1-1-0\" Action=\"Deny\"><Conditions><FilePublisherCondition PublisherName=\"O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US\" ProductName=\"INTERNET EXPLORER\" BinaryName=\"IEXPLORE.EXE\"><BinaryVersionRange LowSection=\"*\" HighSection=\"*\"/></FilePublisherCondition></Conditions></FilePublisherRule>\r\n",
+          "key": "Software\\Policies\\Microsoft\\Windows\\SrpV2\\Exe\\881d54fe-3848-4d6a-95fd-42d48ebe60b8",
+          "type": "REG_SZ",
+          "value": "Value"
+        },
+        {
+          "data": "<FilePathRule Id=\"921cc481-6e17-4653-8f75-050b80acca20\" Name=\"(Default Rule) All files located in the Program Files folder\" Description=\"Allows members of the Everyone group to run applications that are located in the Program Files folder.\" UserOrGroupSid=\"S-1-1-0\" Action=\"Allow\"><Conditions><FilePathCondition Path=\"%PROGRAMFILES%\\*\"/></Conditions></FilePathRule>\r\n",
+          "key": "Software\\Policies\\Microsoft\\Windows\\SrpV2\\Exe\\921cc481-6e17-4653-8f75-050b80acca20",
+          "type": "REG_SZ",
+          "value": "Value"
+        },
+        {
+          "data": "<FilePathRule Id=\"a61c8b2c-a319-4cd0-9690-d2177cad7b51\" Name=\"(Default Rule) All files located in the Windows folder\" Description=\"Allows members of the Everyone group to run applications that are located in the Windows folder.\" UserOrGroupSid=\"S-1-1-0\" Action=\"Allow\"><Conditions><FilePathCondition Path=\"%WINDIR%\\*\"/></Conditions></FilePathRule>\r\n",
+          "key": "Software\\Policies\\Microsoft\\Windows\\SrpV2\\Exe\\a61c8b2c-a319-4cd0-9690-d2177cad7b51",
+          "type": "REG_SZ",
+          "value": "Value"
+        },
+        {
+          "data": "<FilePathRule Id=\"fd686d83-a829-4351-8ff4-27c7de5755d2\" Name=\"(Default Rule) All files\" Description=\"Allows members of the local Administrators group to run all applications.\" UserOrGroupSid=\"S-1-5-32-544\" Action=\"Allow\"><Conditions><FilePathCondition Path=\"*\"/></Conditions></FilePathRule>\r\n",
+          "key": "Software\\Policies\\Microsoft\\Windows\\SrpV2\\Exe\\fd686d83-a829-4351-8ff4-27c7de5755d2",
+          "type": "REG_SZ",
+          "value": "Value"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\SrpV2\\Msi",
+          "type": "REG_DWORD",
+          "value": "AllowWindows"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\SrpV2\\Script",
+          "type": "REG_DWORD",
+          "value": "AllowWindows"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\Sudo",
+          "type": "REG_DWORD",
+          "value": "Enabled"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows\\System",
+          "type": "REG_DWORD",
+          "value": "EnableSmartScreen"
+        },
+        {
+          "data": "Block",
+          "key": "Software\\Policies\\Microsoft\\Windows\\System",
+          "type": "REG_SZ",
+          "value": "ShellSmartScreenLevel"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\System",
+          "type": "REG_DWORD",
+          "value": "AllowCustomSSPsAPs"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows\\System",
+          "type": "REG_DWORD",
+          "value": "RunAsPPL"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\Windows Search",
+          "type": "REG_DWORD",
+          "value": "AllowIndexingEncryptedStoresOrItems"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\WinRM\\Client",
+          "type": "REG_DWORD",
+          "value": "AllowBasic"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\WinRM\\Client",
+          "type": "REG_DWORD",
+          "value": "AllowUnencryptedTraffic"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\WinRM\\Client",
+          "type": "REG_DWORD",
+          "value": "AllowDigest"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\WinRM\\Service",
+          "type": "REG_DWORD",
+          "value": "AllowBasic"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows\\WinRM\\Service",
+          "type": "REG_DWORD",
+          "value": "AllowUnencryptedTraffic"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows\\WinRM\\Service",
+          "type": "REG_DWORD",
+          "value": "DisableRunAs"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows NT\\DNSClient",
+          "type": "REG_DWORD",
+          "value": "EnableMulticast"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows NT\\DNSClient",
+          "type": "REG_DWORD",
+          "value": "EnableNetbios"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows NT\\Printers\\PointAndPrint",
+          "type": "REG_DWORD",
+          "value": "RestrictDriverInstallationToAdministrators"
+        },
+        {
+          "data": 5,
+          "key": "Software\\Policies\\Microsoft\\Windows NT\\Printers\\RPC",
+          "type": "REG_DWORD",
+          "value": "RpcProtocols"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows NT\\Printers\\RPC",
+          "type": "REG_DWORD",
+          "value": "ForceKerberosForRpc"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows NT\\Printers\\RPC",
+          "type": "REG_DWORD",
+          "value": "RpcUseNamedPipeProtocol"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows NT\\Printers\\RPC",
+          "type": "REG_DWORD",
+          "value": "RpcAuthentication"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows NT\\Terminal Services",
+          "type": "REG_DWORD",
+          "value": "DisablePasswordSaving"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows NT\\Terminal Services",
+          "type": "REG_DWORD",
+          "value": "fDisableCdm"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows NT\\Terminal Services",
+          "type": "REG_DWORD",
+          "value": "fPromptForPassword"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows NT\\Terminal Services",
+          "type": "REG_DWORD",
+          "value": "fEncryptRPCTraffic"
+        },
+        {
+          "data": 3,
+          "key": "Software\\Policies\\Microsoft\\Windows NT\\Terminal Services",
+          "type": "REG_DWORD",
+          "value": "MinEncryptionLevel"
+        },
+        {
+          "data": 545,
+          "key": "Software\\Policies\\Microsoft\\WindowsFirewall",
+          "type": "REG_DWORD",
+          "value": "PolicyVersion"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\WindowsFirewall\\DomainProfile",
+          "type": "REG_DWORD",
+          "value": "DefaultOutboundAction"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\WindowsFirewall\\DomainProfile",
+          "type": "REG_DWORD",
+          "value": "DefaultInboundAction"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\WindowsFirewall\\DomainProfile",
+          "type": "REG_DWORD",
+          "value": "EnableFirewall"
+        },
+        {
+          "data_hex": "",
+          "key": "Software\\Policies\\Microsoft\\WindowsFirewall\\DomainProfile\\Logging",
+          "type": "0",
+          "value": ""
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\WindowsFirewall\\PrivateProfile",
+          "type": "REG_DWORD",
+          "value": "EnableFirewall"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\WindowsFirewall\\PrivateProfile",
+          "type": "REG_DWORD",
+          "value": "DefaultInboundAction"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\WindowsFirewall\\PrivateProfile",
+          "type": "REG_DWORD",
+          "value": "DefaultOutboundAction"
+        },
+        {
+          "data_hex": "",
+          "key": "Software\\Policies\\Microsoft\\WindowsFirewall\\PrivateProfile\\Logging",
+          "type": "0",
+          "value": ""
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\WindowsFirewall\\PublicProfile",
+          "type": "REG_DWORD",
+          "value": "EnableFirewall"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\WindowsFirewall\\PublicProfile",
+          "type": "REG_DWORD",
+          "value": "DefaultOutboundAction"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\WindowsFirewall\\PublicProfile",
+          "type": "REG_DWORD",
+          "value": "DefaultInboundAction"
+        },
+        {
+          "data_hex": "",
+          "key": "Software\\Policies\\Microsoft\\WindowsFirewall\\PublicProfile\\Logging",
+          "type": "0",
+          "value": ""
+        },
+        {
+          "data": 0,
+          "key": "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel",
+          "type": "REG_DWORD",
+          "value": "DisableExceptionChainValidation"
+        },
+        {
+          "data": 3,
+          "key": "SYSTEM\\CurrentControlSet\\Policies\\EarlyLaunch",
+          "type": "REG_DWORD",
+          "value": "DriverLoadPolicy"
+        },
+        {
+          "data": 0,
+          "key": "SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters",
+          "type": "REG_DWORD",
+          "value": "SMB1"
+        },
+        {
+          "data": 4,
+          "key": "SYSTEM\\CurrentControlSet\\Services\\MrxSmb10",
+          "type": "REG_DWORD",
+          "value": "Start"
+        },
+        {
+          "data": 1,
+          "key": "SYSTEM\\CurrentControlSet\\Services\\Netbt\\Parameters",
+          "type": "REG_DWORD",
+          "value": "NoNameReleaseOnDemand"
+        },
+        {
+          "data": 2,
+          "key": "SYSTEM\\CurrentControlSet\\Services\\Netbt\\Parameters",
+          "type": "REG_DWORD",
+          "value": "NodeType"
+        },
+        {
+          "data": 0,
+          "key": "SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters",
+          "type": "REG_DWORD",
+          "value": "EnableICMPRedirect"
+        },
+        {
+          "data": 2,
+          "key": "SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters",
+          "type": "REG_DWORD",
+          "value": "DisableIPSourceRouting"
+        },
+        {
+          "data": 2,
+          "key": "SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters",
+          "type": "REG_DWORD",
+          "value": "DisableIPSourceRouting"
+        }
+      ],
+      "name": "MSFT Windows Server 2025 v2602 - Domain Controller",
+      "security": [
+        "[Unicode]",
+        "Unicode=yes",
+        "[System Access]",
+        "LSAAnonymousNameLookup = 0",
+        "[Version]",
+        "signature=\"$CHICAGO$\"",
+        "Revision=1",
+        "[Service General Setting]",
+        "\"AppIDSvc\",2,\"\"",
+        "[Registry Values]",
+        "MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\MSV1_0\\AuditReceivingNTLMTraffic=4,2",
+        "MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\MSV1_0\\RestrictSendingNTLMTraffic=4,1",
+        "MACHINE\\System\\CurrentControlSet\\Services\\Netlogon\\Parameters\\AuditNTLMInDomain=4,7",
+        "MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\MSV1_0\\allownullsessionfallback=4,0",
+        "MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\InactivityTimeoutSecs=4,900",
+        "MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\ScRemoveOption=1,\"1\"",
+        "MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\SCENoApplyLegacyAuditPolicy=4,1",
+        "MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\EnableVirtualization=4,1",
+        "MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\FilterAdministratorToken=4,1",
+        "MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\EnableLUA=4,1",
+        "MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\EnableInstallerDetection=4,1",
+        "MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\ConsentPromptBehaviorAdmin=4,2",
+        "MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\ConsentPromptBehaviorUser=4,0",
+        "MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\EnableSecureUIAPaths=4,1",
+        "MACHINE\\System\\CurrentControlSet\\Services\\LDAP\\LDAPClientIntegrity=4,1",
+        "MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\LmCompatibilityLevel=4,5",
+        "MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\MSV1_0\\NTLMMinClientSec=4,537395200",
+        "MACHINE\\System\\CurrentControlSet\\Services\\Netlogon\\Parameters\\sealsecurechannel=4,1",
+        "MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\MSV1_0\\NTLMMinServerSec=4,537395200",
+        "MACHINE\\System\\CurrentControlSet\\Services\\Netlogon\\Parameters\\requiresignorseal=4,1",
+        "MACHINE\\System\\CurrentControlSet\\Services\\Netlogon\\Parameters\\signsecurechannel=4,1",
+        "MACHINE\\System\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters\\RequireSecuritySignature=4,1",
+        "MACHINE\\System\\CurrentControlSet\\Services\\LanManServer\\Parameters\\requiresecuritysignature=4,1",
+        "MACHINE\\System\\CurrentControlSet\\Services\\Netlogon\\Parameters\\requirestrongkey=4,1",
+        "MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\RestrictAnonymousSAM=4,1",
+        "MACHINE\\System\\CurrentControlSet\\Services\\LanManServer\\Parameters\\RestrictNullSessAccess=4,1",
+        "MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\RestrictAnonymous=4,1",
+        "MACHINE\\System\\CurrentControlSet\\Control\\Session Manager\\ProtectionMode=4,1",
+        "MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\LimitBlankPasswordUse=4,1",
+        "MACHINE\\System\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters\\EnablePlainTextPassword=4,0",
+        "MACHINE\\System\\CurrentControlSet\\Services\\NTDS\\Parameters\\LdapEnforceChannelBinding=4,2",
+        "MACHINE\\System\\CurrentControlSet\\Services\\NTDS\\Parameters\\LDAPServerEnforceIntegrity=4,1",
+        "[Privilege Rights]",
+        "SeCreateTokenPrivilege =",
+        "SeTrustedCredManAccessPrivilege =",
+        "SeRemoteInteractiveLogonRight = *S-1-5-32-544",
+        "SeCreatePagefilePrivilege = *S-1-5-32-544",
+        "SeRemoteShutdownPrivilege = *S-1-5-32-544",
+        "SeLoadDriverPrivilege = *S-1-5-32-544",
+        "SeRestorePrivilege = *S-1-5-32-544",
+        "SeCreateGlobalPrivilege = *S-1-5-20,*S-1-5-19,*S-1-5-6,*S-1-5-32-544",
+        "SeManageVolumePrivilege = *S-1-5-32-544",
+        "SeInteractiveLogonRight = *S-1-5-9,*S-1-5-32-544",
+        "SeEnableDelegationPrivilege = *S-1-5-32-544",
+        "SeCreatePermanentPrivilege =",
+        "SeDebugPrivilege = *S-1-5-32-544",
+        "SeProfileSingleProcessPrivilege = *S-1-5-32-544",
+        "SeBackupPrivilege = *S-1-5-32-544",
+        "SeNetworkLogonRight = *S-1-5-9,*S-1-5-11,*S-1-5-32-544",
+        "SeImpersonatePrivilege = *S-1-5-6,*S-1-5-99-216390572-1995538116-3857911515-2404958512-2623887229,*S-1-5-20,*S-1-5-19,*S-1-5-32-544",
+        "SeSystemEnvironmentPrivilege = *S-1-5-32-544",
+        "SeLockMemoryPrivilege =",
+        "SeTcbPrivilege =",
+        "SeTakeOwnershipPrivilege = *S-1-5-32-544",
+        "SeDenyRemoteInteractiveLogonRight = *S-1-5-32-546"
+      ],
+      "user": []
+    },
+    {
+      "name": "MSFT Windows Server 2025 v2602 - Domain Security",
+      "security": [
+        "[Unicode]",
+        "Unicode=yes",
+        "[System Access]",
+        "MinimumPasswordLength = 14",
+        "PasswordComplexity = 1",
+        "PasswordHistorySize = 24",
+        "LockoutBadCount = 3",
+        "ResetLockoutCount = 15",
+        "LockoutDuration = 15",
+        "AllowAdministratorLockout = 1",
+        "ClearTextPassword = 0",
+        "[Version]",
+        "signature=\"$CHICAGO$\"",
+        "Revision=1",
+        "[Registry Values]"
+      ]
+    },
+    {
+      "machine": [
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender",
+          "type": "REG_DWORD",
+          "value": "PUAProtection"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender",
+          "type": "REG_DWORD",
+          "value": "HideExclusionsFromLocalAdmins"
+        },
+        {
+          "data": 5,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender",
+          "type": "REG_DWORD",
+          "value": "SignaturesRing"
+        },
+        {
+          "data": 5,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender",
+          "type": "REG_DWORD",
+          "value": "EngineRing"
+        },
+        {
+          "data": 5,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender",
+          "type": "REG_DWORD",
+          "value": "PlatformRing"
+        },
+        {
+          "data": 2,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\MpEngine",
+          "type": "REG_DWORD",
+          "value": "MpCloudBlockLevel"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Real-Time Protection",
+          "type": "REG_DWORD",
+          "value": "DisableIOAVProtection"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Real-Time Protection",
+          "type": "REG_DWORD",
+          "value": "DisableRealtimeMonitoring"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Real-Time Protection",
+          "type": "REG_DWORD",
+          "value": "DisableScriptScanning"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Real-Time Protection",
+          "type": "REG_DWORD",
+          "value": "DisableBehaviorMonitoring"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Real-Time Protection",
+          "type": "REG_DWORD",
+          "value": "OobeEnableRtpAndSigUpdate"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Reporting",
+          "type": "REG_DWORD",
+          "value": "EnableDynamicSignatureDroppedEventReporting"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Scan",
+          "type": "REG_DWORD",
+          "value": "DisableRemovableDriveScanning"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Scan",
+          "type": "REG_DWORD",
+          "value": "QuickScanIncludeExclusions"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Spynet",
+          "type": "REG_DWORD",
+          "value": "SubmitSamplesConsent"
+        },
+        {
+          "data": 2,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Spynet",
+          "type": "REG_DWORD",
+          "value": "SpynetReporting"
+        },
+        {
+          "data": 0,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Spynet",
+          "type": "REG_DWORD",
+          "value": "DisableBlockAtFirstSeen"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Windows Defender Exploit Guard\\ASR",
+          "type": "REG_DWORD",
+          "value": "ExploitGuard_ASR_Rules"
+        },
+        {
+          "data": "1",
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Windows Defender Exploit Guard\\ASR\\Rules",
+          "type": "REG_SZ",
+          "value": "5beb7efe-fd9a-4556-801d-275e5ffc04cc"
+        },
+        {
+          "data": "1",
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Windows Defender Exploit Guard\\ASR\\Rules",
+          "type": "REG_SZ",
+          "value": "d3e037e1-3eb8-44c8-a917-57927947596d"
+        },
+        {
+          "data": "1",
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Windows Defender Exploit Guard\\ASR\\Rules",
+          "type": "REG_SZ",
+          "value": "9e6c4e1f-7d60-472f-ba1a-a39ef669e4b2"
+        },
+        {
+          "data": "1",
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Windows Defender Exploit Guard\\ASR\\Rules",
+          "type": "REG_SZ",
+          "value": "b2b3f03d-6a65-4f7b-a9c7-1c7ef74a9ba4"
+        },
+        {
+          "data": "1",
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Windows Defender Exploit Guard\\ASR\\Rules",
+          "type": "REG_SZ",
+          "value": "c1db55ab-c21a-4637-bb3f-a12568109d35"
+        },
+        {
+          "data": "1",
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Windows Defender Exploit Guard\\ASR\\Rules",
+          "type": "REG_SZ",
+          "value": "e6db77e5-3df2-4cf1-b95a-636979351e5b"
+        },
+        {
+          "data": "1",
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Windows Defender Exploit Guard\\ASR\\Rules",
+          "type": "REG_SZ",
+          "value": "56a863a9-875e-4185-98a7-b882c64b5ce5"
+        },
+        {
+          "data": "1",
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Windows Defender Exploit Guard\\ASR\\Rules",
+          "type": "REG_SZ",
+          "value": "a8f5898e-1dc8-49a9-9878-85004b8a61e6"
+        },
+        {
+          "data": 1,
+          "key": "Software\\Policies\\Microsoft\\Windows Defender\\Windows Defender Exploit Guard\\Network Protection",
+          "type": "REG_DWORD",
+          "value": "AllowNetworkProtectionOnWinServer"
+        }
+      ],
+      "name": "MSFT Windows Server 2025 v2602 - Defender Antivirus"
+    },
+    {
+      "machine": [
+        {
+          "data": 1,
+          "key": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeviceGuard",
+          "type": "REG_DWORD",
+          "value": "EnableVirtualizationBasedSecurity"
+        },
+        {
+          "data": 1,
+          "key": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeviceGuard",
+          "type": "REG_DWORD",
+          "value": "RequirePlatformSecurityFeatures"
+        },
+        {
+          "data": 1,
+          "key": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeviceGuard",
+          "type": "REG_DWORD",
+          "value": "HypervisorEnforcedCodeIntegrity"
+        },
+        {
+          "data": 1,
+          "key": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeviceGuard",
+          "type": "REG_DWORD",
+          "value": "HVCIMATRequired"
+        },
+        {
+          "data": 0,
+          "key": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeviceGuard",
+          "type": "REG_DWORD",
+          "value": "LsaCfgFlags"
+        },
+        {
+          "data": 3,
+          "key": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeviceGuard",
+          "type": "REG_DWORD",
+          "value": "MachineIdentityIsolation"
+        },
+        {
+          "data": 1,
+          "key": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeviceGuard",
+          "type": "REG_DWORD",
+          "value": "ConfigureSystemGuardLaunch"
+        },
+        {
+          "data": 0,
+          "key": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeviceGuard",
+          "type": "REG_DWORD",
+          "value": "ConfigureKernelShadowStacksLaunch"
+        }
+      ],
+      "name": "MSFT Windows Server 2025 v2602 - Domain Controller Virtualization Based Security"
+    }
+  ],
+  "id": "ms-baseline-windows-server-dc",
+  "name": "Microsoft security baseline: Windows Server 2025 domain controller",
+  "release": "Windows Server 2025 v2602",
+  "source": "Windows Server 2025 Security Baseline - 2602"
+}

@@ -1,0 +1,43 @@
+name: sign-images
+# Signs images that were published before signing existed (26.12.2), by digest, in GHCR and on
+# Docker Hub. Run it by hand from the Actions tab; new images are signed by ci.yml and release.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: Image tags to sign (space-separated)
+        default: "26.12.2 26.12.2-agents latest latest-agents"
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    env:
+      TAGS: ${{ inputs.tags }}
+      GHCR: ghcr.io/${{ github.repository_owner }}/mydm
+      HUB: ${{ vars.DOCKERHUB_USERNAME != '' && format('docker.io/{0}/mydm', vars.DOCKERHUB_USERNAME) || '' }}
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/login-action@v3
+        if: vars.DOCKERHUB_USERNAME != ''
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@v3
+      - name: Sign
+        run: |
+          set -eu
+          for repo in "$GHCR" ${HUB:+"$HUB"}; do
+            for t in $TAGS; do
+              d="$(docker buildx imagetools inspect "$repo:$t" --format '{{json .Manifest}}' | jq -r .digest)"
+              case "$d" in sha256:*) cosign sign --yes "$repo@$d" ;; *) echo "::warning::no image $repo:$t" ;; esac
+            done
+          done

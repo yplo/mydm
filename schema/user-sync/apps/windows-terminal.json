@@ -1,0 +1,51 @@
+{
+  "format": "user_sync_app@1",
+  "id": "windows-terminal",
+  "name": "Windows Terminal",
+  "version": 1,
+  "description": "Profiles you made, colour schemes, actions and key bindings, and defaults. Profiles Windows Terminal generates itself (WSL, PowerShell, Azure) stay as they are on each PC.",
+  "platforms": [
+    "windows"
+  ],
+  "detect": {
+    "processes": [
+      "WindowsTerminal"
+    ],
+    "installed_if": []
+  },
+  "stores": [
+    {
+      "kind": "jsonc",
+      "platform": "windows",
+      "location": "${LOCALAPPDATA}/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json",
+      "allow": [
+        "/profiles/defaults",
+        "/profiles/list",
+        "/schemes",
+        "/actions",
+        "/keybindings",
+        "/theme",
+        "/themes",
+        "/copyOnSelect",
+        "/copyFormatting",
+        "/wordDelimiters",
+        "/initialCols",
+        "/initialRows",
+        "/launchMode",
+        "/alwaysShowTabs",
+        "/showTabsInTitlebar",
+        "/tabWidthMode",
+        "/defaultProfile"
+      ],
+      "merge": "json_merge",
+      "deny": [
+        "/profiles/list/*/source"
+      ],
+      "paths": [
+        "/profiles/list/*/startingDirectory",
+        "/profiles/list/*/icon",
+        "/profiles/list/*/backgroundImage"
+      ]
+    }
+  ]
+}

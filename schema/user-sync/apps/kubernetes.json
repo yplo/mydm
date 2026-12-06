@@ -1,0 +1,57 @@
+{
+  "format": "user_sync_app@1",
+  "id": "kubernetes",
+  "name": "Kubernetes contexts",
+  "version": 1,
+  "description": "Clusters, contexts, the current context and preferences from ~/.kube/config. Users (client keys, tokens, sign-in plugins) sync only with the separate opt-in Kubernetes credentials definition. The file is rewritten as plain YAML.",
+  "platforms": [
+    "windows",
+    "linux"
+  ],
+  "detect": {
+    "processes": [],
+    "installed_if": [
+      "${HOME}/.kube/config"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "yaml",
+      "platform": "windows",
+      "location": "${HOME}/.kube/config",
+      "allow": [
+        "/clusters",
+        "/contexts",
+        "/current-context",
+        "/preferences",
+        "/apiVersion",
+        "/kind"
+      ],
+      "merge": "per_key",
+      "deny": [
+        "/users"
+      ],
+      "apply_when_closed": false,
+      "max_file_bytes": 1048576
+    },
+    {
+      "kind": "yaml",
+      "platform": "linux",
+      "location": "${HOME}/.kube/config",
+      "allow": [
+        "/clusters",
+        "/contexts",
+        "/current-context",
+        "/preferences",
+        "/apiVersion",
+        "/kind"
+      ],
+      "merge": "per_key",
+      "deny": [
+        "/users"
+      ],
+      "apply_when_closed": false,
+      "max_file_bytes": 1048576
+    }
+  ]
+}

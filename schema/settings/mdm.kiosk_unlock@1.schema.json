@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.kiosk_unlock@1",
+  "title": "Offline unlock (Android)",
+  "description": "Offline unlock (unlock@1) and the optional local admin PIN. Not available in AMAPI mode, where Android Device Policy owns the device.",
+  "x-category": "Security",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "Which actions an admin can carry out on a device with no network, by reading out a one-time code from the console.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "unsupported"
+  },
+  "type": "object",
+  "properties": {
+    "allowed_actions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "exit_kiosk",
+          "unenroll",
+          "reset_passcode",
+          "exit_lost_mode"
+        ]
+      },
+      "default": [
+        "exit_kiosk",
+        "unenroll"
+      ],
+      "title": "Allowed unlock actions",
+      "x-enum-descriptions": {
+        "exit_kiosk": "Leave the kiosk for a while",
+        "unenroll": "Unenroll the device",
+        "reset_passcode": "Reset the passcode",
+        "exit_lost_mode": "End lost mode"
+      }
+    },
+    "unenroll_mode": {
+      "type": "string",
+      "enum": [
+        "release",
+        "wipe"
+      ],
+      "default": "wipe",
+      "title": "Unenroll by",
+      "x-enum-descriptions": {
+        "release": "Release: remove management, keep data",
+        "wipe": "Wipe: factory reset"
+      }
+    },
+    "admin_pin_pbkdf2": {
+      "type": "string",
+      "description": "pbkdf2-sha256$<iterations>$<salt b64url>$<hash b64url>. Can exit kiosk only, never unenroll.",
+      "title": "Admin PIN (hashed)"
+    }
+  }
+}

@@ -1,0 +1,264 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.script@1",
+  "title": "Script",
+  "description": "Runs a script from the script library on the device: once, at each startup, at each sign-in or on a schedule. One setting per script. Design docs/design/remote-commands-and-scripts.md.",
+  "x-category": "Scripts",
+  "x-platforms": [
+    "windows",
+    "linux",
+    "freebsd"
+  ],
+  "x-impact": "The script runs as SYSTEM or root (or as each signed-in user) with the triggers chosen here, also offline. Exit code and, depending on the report choice, output are sent to the server. Android devices don't run scripts and report this setting as not supported.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "unsupported"
+  },
+  "type": "object",
+  "required": [
+    "script",
+    "triggers"
+  ],
+  "properties": {
+    "script": {
+      "type": "object",
+      "title": "Script",
+      "description": "The approved library version to run. Filled in by the server from the chosen version when the policy is published.",
+      "x-editor": "script",
+      "required": [
+        "id",
+        "version",
+        "sha256",
+        "size",
+        "interpreter"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "title": "Script ID"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "title": "Version"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "Name"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "SHA-256 of the body"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 262147,
+          "title": "Size in bytes"
+        },
+        "interpreter": {
+          "type": "string",
+          "enum": [
+            "powershell",
+            "pwsh",
+            "cmd",
+            "sh",
+            "bash",
+            "python3"
+          ],
+          "title": "Interpreter",
+          "x-enum-descriptions": {
+            "powershell": "Windows PowerShell 5.1",
+            "pwsh": "PowerShell 7 (if installed)",
+            "cmd": "Command Prompt",
+            "sh": "POSIX shell",
+            "bash": "Bash",
+            "python3": "Python 3 (if installed)"
+          }
+        }
+      }
+    },
+    "args": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "string",
+        "maxLength": 1024
+      },
+      "title": "Arguments",
+      "description": "Passed to the script as separate arguments. Empty: the version's default arguments. Don't put secrets here."
+    },
+    "run_as": {
+      "type": "string",
+      "enum": [
+        "system",
+        "user"
+      ],
+      "title": "Run as",
+      "description": "Empty: the version's default.",
+      "x-enum-descriptions": {
+        "system": "SYSTEM on Windows, root on Linux and FreeBSD",
+        "user": "Each signed-in user, without admin rights"
+      }
+    },
+    "triggers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "once",
+          "startup",
+          "login",
+          "schedule"
+        ]
+      },
+      "title": "When it runs",
+      "x-enum-descriptions": {
+        "once": "Once (again when the script version changes, if chosen below)",
+        "startup": "At each startup",
+        "login": "At each sign-in",
+        "schedule": "On a schedule"
+      }
+    },
+    "schedule": {
+      "type": "object",
+      "title": "Schedule",
+      "description": "Either every so many minutes, or at set times on chosen days (device local time). A time missed while the device was off runs once at its next check.",
+      "properties": {
+        "every_minutes": {
+          "type": "integer",
+          "minimum": 15,
+          "maximum": 10080,
+          "title": "Every",
+          "x-unit": "minutes"
+        },
+        "days": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 7,
+          "items": {
+            "type": "string",
+            "enum": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri",
+              "sat",
+              "sun"
+            ]
+          },
+          "title": "Days",
+          "description": "Empty: every day.",
+          "x-enum-descriptions": {
+            "mon": "Monday",
+            "tue": "Tuesday",
+            "wed": "Wednesday",
+            "thu": "Thursday",
+            "fri": "Friday",
+            "sat": "Saturday",
+            "sun": "Sunday"
+          }
+        },
+        "at": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          },
+          "title": "At (HH:MM)"
+        }
+      }
+    },
+    "rerun_on_change": {
+      "type": "boolean",
+      "default": true,
+      "title": "Run once again when the script changes"
+    },
+    "retry": {
+      "type": "object",
+      "title": "Retry a failed one-time run",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5,
+          "default": 0,
+          "title": "Retries"
+        },
+        "every_minutes": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 1440,
+          "default": 60,
+          "title": "Wait between retries",
+          "x-unit": "minutes"
+        }
+      }
+    },
+    "timeout_secs": {
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 86400,
+      "title": "Stop the script after",
+      "description": "The script and everything it started are stopped then. Empty: the version's timeout.",
+      "x-unit": "seconds"
+    },
+    "output_limit_bytes": {
+      "type": "integer",
+      "minimum": 1024,
+      "maximum": 1048576,
+      "title": "Output kept per stream (bytes)",
+      "description": "The start of standard output and error up to this size, plus the last 4 KiB, are kept. Empty: the version's limit."
+    },
+    "when": {
+      "type": "string",
+      "enum": [
+        "anytime",
+        "allowed"
+      ],
+      "default": "anytime",
+      "title": "Respect quiet hours",
+      "x-enum-descriptions": {
+        "anytime": "Run as soon as the trigger fires",
+        "allowed": "Wait for the device's update schedule (quiet hours, maintenance windows, user activity), up to its longest deferral"
+      }
+    },
+    "report": {
+      "type": "string",
+      "enum": [
+        "all",
+        "failures",
+        "none"
+      ],
+      "default": "failures",
+      "title": "Send output",
+      "x-enum-descriptions": {
+        "all": "For every run",
+        "failures": "Only when the script fails or times out",
+        "none": "Never (exit code only)"
+      }
+    },
+    "compliance": {
+      "type": "string",
+      "enum": [
+        "none",
+        "last_run"
+      ],
+      "default": "none",
+      "title": "Compliance",
+      "x-enum-descriptions": {
+        "none": "Compliant once the device holds the script",
+        "last_run": "Not compliant while the last run failed"
+      }
+    }
+  }
+}

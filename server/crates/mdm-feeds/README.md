@@ -1,0 +1,54 @@
+# mdm-feeds: feed clients and package checks for staging
+
+Every client staging uses to read the outside world, each with its source's own integrity check: Chocolatey and NuGet v2/v3, winget (community repository, REST sources, the `source2.msix` index read with the pure-Rust SQLite reader), apt (signed `InRelease` / `Release.gpg`), yum/dnf (signed `repomd.xml`, package header signatures), Alpine (`APKINDEX` and apk-tools 3 `packages.adb`), F-Droid (signed `entry.jar`), the Microsoft Update Catalog for drivers, Authenticode for driver files against pinned Microsoft roots, ClamAV and VirusTotal for the malware scan, feed presets with pinned keys (`schema/feeds`), and the quarantine rules.
+
+`net` and `fetch` enforce the network rules (HTTPS only, credentials only to the configured host, public addresses only for feed-supplied links); never fetch with another HTTP client. Fixtures and the scripts that make them are under `tests/fixtures/`; tests ending in `_live` reach the internet and are `--ignored`.
+
+<!-- toc:begin -->
+**Contents**
+
+- [Use and test](#use-and-test)
+- [Modules](#modules)
+<!-- toc:end -->
+
+## Use and test
+
+Used by: `mdm-staging` (and `mdm-api`, `mdm-device` for presets and parsing).
+
+```sh
+cd server
+cargo test -p mdm-feeds
+cargo test -p mdm-feeds --test fdroid -- --ignored   # real f-droid.org entry.jar
+```
+
+## Modules
+
+Generated from each file's own doc comment by `python3 scripts/doc-tables.py --write` (CI checks it with `--check`).
+
+<!-- modules:begin -->
+| File | What it holds |
+| --- | --- |
+| `adb.rs` | apk-tools v3 "ADB" containers: the `packages.adb` index and v3 `.apk` packages (PLAN.md, "Upstream updates", Alpine sources). |
+| `alpine.rs` | Alpine (apk) repositories as a feed (`FeedKind::Alpine`; PLAN.md, "Upstream updates", Alpine sources): Alpine's own `main` and `community` repositories, mirrors, and repositories made with `abuild` or `apk mkndx`, as an … |
+| `apt.rs` | APT repositories as a feed (`FeedKind::Apt`; PLAN.md, "Upstream updates", apt sources). |
+| `authenticode.rs` | Authenticode signatures of cabinet files, for driver packages from the Microsoft Update Catalog (PLAN.md, "Driver updates from Windows Update"; spec approved by the owner on 2 Dec 2026). |
+| `cache.rs` | On-disk cache of feed index files (owner, 5 Dec 2026: cache the feeds for the local lab container, so a new database or a rebuilt image doesn't fetch every index again). |
+| `catalog.rs` | Whole-catalog reads of feeds that have no signed index of their own (Chocolatey and other NuGet v2 feeds, the winget community repository), so the console can search and suggest their packages offline and fast (PLAN.md, "Upstream updates", … |
+| `choco.rs` | Chocolatey packages: read a `.nupkg`, and turn its `tools/chocolateyInstall.ps1` into one silent installer (PLAN.md, "Chocolatey stays invisible to devices and users"). |
+| `fdroid.rs` | F-Droid repositories as a feed (`FeedKind::Fdroid`; PLAN.md, "App catalog import from Google Play and F-Droid"): Android apps from f-droid.org or any repository made with `fdroidserver`, read from its index v2. |
+| `fetch.rs` | Downloads for staging: size-capped, hashed while they stream, checked against the checksum the feed or manifest published. |
+| `hold.rs` | Quarantine and rollout rules for upstream versions (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"). |
+| `jar.rs` | Signed JAR files (JAR signing as `jarsigner` and `apksigner` write it, the "v1 scheme"), for F-Droid's `entry.jar` ([`crate::fdroid`]). |
+| `lib.rs` | App feed clients for the staging role, and the rules that hold new upstream versions in quarantine before they may reach devices (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"). |
+| `matching.rs` | Ranking feed packages against an app found on devices (PLAN.md, "Installed apps linked to feed packages"). |
+| `msucatalog.rs` | Microsoft Update Catalog (`catalog.update.microsoft.com`) reader for driver discovery on staging (PLAN.md, "Driver updates from Windows Update"). |
+| `net.rs` | Network rules for staging's feed traffic (PLAN.md, "Upstream updates", Security). |
+| `nuget_v2.rs` | NuGet v2 OData feeds: the Chocolatey community repository and company Chocolatey feeds (Nexus, ProGet, Artifactory). |
+| `nuget_v3.rs` | NuGet v3 feeds (`index.json`): Azure Artifacts, GitHub Packages, BaGet, nuget.org. |
+| `presets.rs` | Ready-made feeds (`schema/feeds/presets.json`): Chocolatey, winget, Debian and Ubuntu releases with their updates and security suites, Rocky, Alma, EPEL and Fedora, Alpine, vendor repositories (Microsoft, Docker, Google) and F-Droid, each … |
+| `rpm.rs` | RPM (yum/dnf) repositories as a feed (`FeedKind::Rpm`; PLAN.md, "Upstream updates", rpm sources): Rocky, Alma, RHEL, Fedora, EPEL and vendor repositories, as a `.repo` file's `baseurl` names them (the directory that holds `repodata/`), for … |
+| `scan.rs` | Malware scan of staged packages (PLAN.md "Malware scan of staged packages before approval"): a clamd client (`INSTREAM`, the file streamed from disk, never read into memory) and a VirusTotal client (hash lookup; for public feeds also … |
+| `sqlite.rs` | A small read-only SQLite reader: walks the b-tree of one table and decodes its rows. |
+| `version.rs` | Ordering of upstream version strings: NuGet/SemVer (`1.2.3-beta.1+build`), Chocolatey four-part dates (`2024.11.29`), winget free-form versions (`23.01`, `1.0.0.0`, `v2.1`). |
+| `winget.rs` | winget sources: the community `winget-pkgs` repository on GitHub (or a fork) and private winget REST sources. |
+<!-- modules:end -->

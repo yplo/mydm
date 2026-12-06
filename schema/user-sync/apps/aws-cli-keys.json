@@ -1,0 +1,72 @@
+{
+  "format": "user_sync_app@1",
+  "id": "aws-cli-keys",
+  "name": "AWS CLI keys",
+  "version": 1,
+  "description": "Access keys in ~/.aws/credentials (secret). Used only when the policy's apps list names it.",
+  "platforms": [
+    "windows",
+    "linux"
+  ],
+  "opt_in": true,
+  "detect": {
+    "processes": [],
+    "installed_if": [
+      "${HOME}/.aws/credentials"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "ini",
+      "platform": "windows",
+      "location": "${HOME}/.aws/credentials",
+      "allow": [
+        "*/aws_access_key_id",
+        "*/aws_secret_access_key",
+        "*/aws_session_token"
+      ],
+      "merge": "per_key",
+      "secrets": [
+        {
+          "key": "*/aws_access_key_id",
+          "decoder": "none"
+        },
+        {
+          "key": "*/aws_secret_access_key",
+          "decoder": "none"
+        },
+        {
+          "key": "*/aws_session_token",
+          "decoder": "none"
+        }
+      ],
+      "max_file_bytes": 65536
+    },
+    {
+      "kind": "ini",
+      "platform": "linux",
+      "location": "${HOME}/.aws/credentials",
+      "allow": [
+        "*/aws_access_key_id",
+        "*/aws_secret_access_key",
+        "*/aws_session_token"
+      ],
+      "merge": "per_key",
+      "secrets": [
+        {
+          "key": "*/aws_access_key_id",
+          "decoder": "none"
+        },
+        {
+          "key": "*/aws_secret_access_key",
+          "decoder": "none"
+        },
+        {
+          "key": "*/aws_session_token",
+          "decoder": "none"
+        }
+      ],
+      "max_file_bytes": 65536
+    }
+  ]
+}

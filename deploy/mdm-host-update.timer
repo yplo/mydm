@@ -1,0 +1,10 @@
+[Unit]
+Description=Ask the MyDM server every 5 minutes whether an update was approved
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

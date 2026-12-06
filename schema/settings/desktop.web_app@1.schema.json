@@ -1,0 +1,206 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.web_app@1",
+  "title": "Web app (Windows and Linux)",
+  "description": "Installs one web site from the web app catalogue as an app: its own name, icon and window, a Start menu or app grid entry, and an Installed apps entry on Windows. The window runs in Edge, Chrome or Chromium in app mode (Firefox opens a normal window). One setting per web app; the setting id is the web app's id. Removing the setting removes the app.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "windows",
+    "linux"
+  ],
+  "x-impact": "Users get a Start menu or app grid entry that opens the site in its own window. Required apps are put back if removed; available ones are offered in the App Store and can be removed by the user. Using the app needs the site to be reachable. Agents without this setting type report it unsupported and stay compliant.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android; use android.web_app@1"
+  },
+  "type": "object",
+  "required": [
+    "install_type",
+    "mdm"
+  ],
+  "properties": {
+    "install_type": {
+      "type": "string",
+      "enum": [
+        "required",
+        "available"
+      ],
+      "default": "required",
+      "title": "Install",
+      "x-enum-descriptions": {
+        "required": "Required: installed on every device and put back if removed",
+        "available": "Offered in the App Store; users install and remove it themselves"
+      }
+    },
+    "engine": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "edge",
+        "chrome",
+        "chromium",
+        "firefox"
+      ],
+      "default": "auto",
+      "title": "Browser",
+      "description": "Which browser runs the app window. A browser the device doesn't have is reported as failed.",
+      "x-enum-descriptions": {
+        "auto": "Best one installed (Windows: Edge, Chrome, Chromium; Linux: Chromium, Chrome, Edge, Firefox)",
+        "edge": "Microsoft Edge",
+        "chrome": "Google Chrome",
+        "chromium": "Chromium",
+        "firefox": "Firefox (no app window: opens a normal browser window)"
+      }
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 100,
+      "title": "Name",
+      "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+      "readOnly": true
+    },
+    "short_name": {
+      "type": "string",
+      "maxLength": 30,
+      "title": "Short name",
+      "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+      "readOnly": true
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Description",
+      "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+      "readOnly": true
+    },
+    "publisher": {
+      "type": "string",
+      "maxLength": 100,
+      "title": "Publisher",
+      "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+      "readOnly": true
+    },
+    "category": {
+      "type": "string",
+      "maxLength": 50,
+      "title": "Category",
+      "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+      "readOnly": true
+    },
+    "start_url": {
+      "type": "string",
+      "maxLength": 2048,
+      "title": "Start address",
+      "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+      "readOnly": true
+    },
+    "scope": {
+      "type": "string",
+      "maxLength": 2048,
+      "title": "Scope",
+      "description": "Addresses under this prefix stay in the app window. Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+      "readOnly": true
+    },
+    "display": {
+      "type": "string",
+      "enum": [
+        "standalone",
+        "minimal-ui",
+        "browser"
+      ],
+      "title": "Window",
+      "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+      "readOnly": true
+    },
+    "theme_color": {
+      "type": "string",
+      "pattern": "^#[0-9a-f]{6}$",
+      "title": "Theme color",
+      "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+      "readOnly": true
+    },
+    "background_color": {
+      "type": "string",
+      "pattern": "^#[0-9a-f]{6}$",
+      "title": "Background color",
+      "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+      "readOnly": true
+    },
+    "mdm": {
+      "type": "object",
+      "required": [
+        "app_id"
+      ],
+      "title": "Catalogue entry",
+      "description": "MDM-only: which catalogue entry this setting installs.",
+      "properties": {
+        "app_id": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F-]{36}$",
+          "title": "Web app",
+          "description": "The web app from the catalogue (Apps, Web apps). Its name, address, icons and colors come from there.",
+          "x-editor": "web_app"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "Catalogue version",
+          "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+          "readOnly": true
+        },
+        "icons": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": [
+              "sha256",
+              "size",
+              "px",
+              "format",
+              "purpose"
+            ],
+            "properties": {
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "title": "SHA-256"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "title": "Size in bytes"
+              },
+              "px": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1024,
+                "title": "Pixels"
+              },
+              "format": {
+                "type": "string",
+                "enum": [
+                  "png",
+                  "ico",
+                  "svg"
+                ],
+                "title": "Format"
+              },
+              "purpose": {
+                "type": "string",
+                "enum": [
+                  "any",
+                  "maskable"
+                ],
+                "title": "Purpose"
+              }
+            }
+          },
+          "title": "Icons",
+          "description": "Filled in by the server from the web app catalogue when the policy is published; what you type here is replaced.",
+          "readOnly": true
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,172 @@
+{
+  "app_template_format": 1,
+  "id": "entertainment-oss",
+  "name": "Entertainment (open source)",
+  "category": "entertainment",
+  "licensing": "open_source",
+  "description": "Watch, listen and read: MPC-HC (Linux: mpv), VLC and SMPlayer for video, Kodi and Jellyfin Media Player as media centres, Audacious, Strawberry and gPodder for music and podcasts, calibre for e-books. Every app is open source; none needs an account or a streaming subscription.",
+  "apps": [
+    {
+      "key": "mpchc",
+      "name": "MPC-HC (Linux: mpv)",
+      "homepage": "https://github.com/clsid2/mpc-hc",
+      "homepage_linux": "https://mpv.io/",
+      "licence": "GPL-3.0-only",
+      "licence_kind": "open_source",
+      "group": "Video",
+      "windows": {
+        "winget": "clsid2.mpc-hc"
+      },
+      "linux": {
+        "apt": [
+          "mpv"
+        ],
+        "dnf": [
+          "mpv"
+        ]
+      },
+      "note": "The maintained MPC-HC by clsid2. Windows only; mpv is the light player offered on Linux."
+    },
+    {
+      "key": "vlc",
+      "name": "VLC media player",
+      "homepage": "https://www.videolan.org/vlc/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Video",
+      "windows": {
+        "winget": "VideoLAN.VLC"
+      },
+      "linux": {
+        "apt": [
+          "vlc"
+        ],
+        "dnf": [
+          "vlc"
+        ]
+      }
+    },
+    {
+      "key": "smplayer",
+      "name": "SMPlayer",
+      "homepage": "https://www.smplayer.info/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Video",
+      "windows": {
+        "winget": "SMPlayer.SMPlayer"
+      },
+      "linux": {
+        "apt": [
+          "smplayer"
+        ],
+        "dnf": [
+          "smplayer"
+        ]
+      }
+    },
+    {
+      "key": "kodi",
+      "name": "Kodi",
+      "homepage": "https://kodi.tv/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Media centres",
+      "windows": {
+        "winget": "XBMCFoundation.Kodi"
+      },
+      "linux": {
+        "apt": [
+          "kodi"
+        ]
+      },
+      "note": "Fedora and EPEL ship Kodi only through RPM Fusion."
+    },
+    {
+      "key": "jellyfin-player",
+      "name": "Jellyfin Media Player",
+      "homepage": "https://jellyfin.org/",
+      "licence": "GPL-2.0-only",
+      "licence_kind": "open_source",
+      "group": "Media centres",
+      "windows": {
+        "winget": "Jellyfin.JellyfinMediaPlayer"
+      },
+      "note": "Client for a Jellyfin media server. Windows only from winget; on Linux it ships as a Flatpak."
+    },
+    {
+      "key": "audacious",
+      "name": "Audacious",
+      "homepage": "https://audacious-media-player.org/",
+      "licence": "BSD-2-Clause",
+      "licence_kind": "open_source",
+      "group": "Music and podcasts",
+      "windows": {
+        "winget": "Audacious.MediaPlayer"
+      },
+      "linux": {
+        "apt": [
+          "audacious"
+        ],
+        "dnf": [
+          "audacious"
+        ]
+      }
+    },
+    {
+      "key": "strawberry",
+      "name": "Strawberry",
+      "homepage": "https://www.strawberrymusicplayer.org/",
+      "licence": "GPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Music and podcasts",
+      "linux": {
+        "apt": [
+          "strawberry"
+        ],
+        "dnf": [
+          "strawberry"
+        ]
+      },
+      "note": "Linux only: music library and player."
+    },
+    {
+      "key": "gpodder",
+      "name": "gPodder",
+      "homepage": "https://gpodder.github.io/",
+      "licence": "GPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Music and podcasts",
+      "windows": {
+        "winget": "gPodder.gPodder"
+      },
+      "linux": {
+        "apt": [
+          "gpodder"
+        ],
+        "dnf": [
+          "gpodder"
+        ]
+      }
+    },
+    {
+      "key": "calibre",
+      "name": "calibre",
+      "homepage": "https://calibre-ebook.com/",
+      "licence": "GPL-3.0-only",
+      "licence_kind": "open_source",
+      "group": "E-books",
+      "windows": {
+        "winget": "calibre.calibre"
+      },
+      "linux": {
+        "apt": [
+          "calibre"
+        ],
+        "dnf": [
+          "calibre"
+        ]
+      }
+    }
+  ]
+}

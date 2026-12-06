@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/freebsd.pf@1",
+  "title": "Firewall (FreeBSD pf)",
+  "description": "Packet filter rules loaded into the pf anchor \"mydm\". The rules are checked with pfctl before they load, so a mistake never leaves the device with half a ruleset. Rules of the site's own /etc/pf.conf stay as they are: the agent only adds the anchor lines to it.",
+  "x-category": "Security",
+  "x-platforms": [
+    "freebsd"
+  ],
+  "x-impact": "Turns pf on (pf_enable=YES) and loads the rules at once and at every boot. Rules changed by hand in the anchor are loaded again. A rule that blocks the MDM's address cuts the device off: test on one device first. When the setting is dropped, the anchor is emptied and pf is put back the way it was.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "required": [
+    "rules"
+  ],
+  "properties": {
+    "enable": {
+      "type": "boolean",
+      "default": true,
+      "title": "Turn pf on",
+      "description": "Set pf_enable=YES and start pf when it isn't running."
+    },
+    "rules": {
+      "type": "string",
+      "maxLength": 65536,
+      "title": "Rules",
+      "description": "pf.conf syntax for the anchor, e.g. block in all and pass out all keep state, then pass in proto tcp to port 22. Filter, NAT and redirect rules all work."
+    }
+  }
+}

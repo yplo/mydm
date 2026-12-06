@@ -1,0 +1,129 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm> -->
+<!-- SPDX-License-Identifier: LGPL-3.0-only -->
+<!-- Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MyDM · Server status</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --text-2:#5b6474; --line:#e3e6ec; --accent:#2f6fde;
+          --ok:#1f8a4c; --warn:#b26b00; --bad:#c23b32; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12151b; --card:#1b1f27; --text:#e6e9ef; --text-2:#9aa3b2; --line:#2c323d; --accent:#6b9bf2;
+            --ok:#4cc27d; --warn:#e0a03a; --bad:#ef6b62; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text);
+         display:flex; justify-content:center; padding:48px 16px; }
+  main { width:100%; max-width:640px; }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:20px; margin-bottom:20px; }
+  .logo { width:32px; height:32px; border-radius:8px; background:var(--accent); display:grid; place-items:center; color:#fff; font-size:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px 22px; margin-bottom:14px; }
+  h1 { font-size:20px; margin:0 0 4px; display:flex; align-items:center; gap:10px; }
+  .dot { width:12px; height:12px; border-radius:50%; background:var(--warn); flex:none; }
+  .dot.running { background:var(--ok); } .dot.degraded,.dot.stopping { background:var(--bad); }
+  .dot.starting { animation:pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity:.35; } }
+  .sub { color:var(--text-2); margin:0; }
+  .step-name { font-weight:600; margin:0 0 8px; }
+  .bar { height:8px; border-radius:4px; background:var(--line); overflow:hidden; }
+  .bar > div { height:100%; width:0; background:var(--accent); transition:width .4s; }
+  .bar.unknown > div { width:35%; animation:slide 1.4s ease-in-out infinite; }
+  @keyframes slide { 0% { margin-left:-35%; } 100% { margin-left:100%; } }
+  .count { color:var(--text-2); font-size:13px; margin-top:6px; }
+  table { width:100%; border-collapse:collapse; }
+  td { padding:6px 0; border-top:1px solid var(--line); }
+  tr:first-child td { border-top:0; }
+  td:last-child { text-align:right; color:var(--text-2); font-size:13px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; font-weight:600; }
+  .pill.ok { color:var(--ok); border:1px solid var(--ok); } .pill.bad { color:var(--bad); border:1px solid var(--bad); }
+  .pill.wait { color:var(--warn); border:1px solid var(--warn); }
+  .why { font:12.5px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace; color:var(--bad); margin-top:4px; word-break:break-word; }
+  h2 { font-size:14px; text-transform:uppercase; letter-spacing:.04em; color:var(--text-2); margin:0 0 10px; }
+  ol { list-style:none; margin:0; padding:0; font:12.5px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace; color:var(--text-2);
+       max-height:220px; overflow:auto; }
+  .foot { color:var(--text-2); font-size:12.5px; text-align:center; }
+  .foot a { color:inherit; }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand"><div class="logo" aria-hidden="true">&#9635;</div>MyDM</div>
+  <section class="card" aria-live="polite">
+    <h1><span id="dot" class="dot starting"></span><span id="title">The server is starting</span></h1>
+    <p class="sub" id="sub">The web admin opens by itself when it is ready.</p>
+  </section>
+  <section class="card" id="stepcard" hidden>
+    <p class="step-name" id="step"></p>
+    <div class="bar unknown" id="bar"><div></div></div>
+    <div class="count" id="count"></div>
+  </section>
+  <section class="card">
+    <h2>Services</h2>
+    <table><tbody id="services"></tbody></table>
+  </section>
+  <section class="card">
+    <h2>Recent steps</h2>
+    <ol id="log"></ol>
+  </section>
+  <p class="foot" id="foot">Version <span id="version">…</span> · checking for updates…</p>
+  <p class="foot"><a href="https://github.com/yplo/mydm" target="_blank" rel="noopener noreferrer">MyDM</a> · © 2026 MyDM contributors · LGPL-3.0-only</p>
+</main>
+<script>
+  // Fed by /system/v1/events (server-sent events), falling back to polling /system/v1/status.
+  const TITLES = {
+    starting: ["The server is starting", "The web admin opens by itself when it is ready."],
+    running: ["The server is running", "Opening the web admin…"],
+    degraded: ["The server isn't working properly", "A service isn't answering. The steps below show what happened; this page updates by itself."],
+    stopping: ["The server is shutting down", "It may be restarting for an upgrade."],
+  };
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  let reloading = false;
+  function show(s) {
+    const [title, sub] = TITLES[s.state] || TITLES.starting;
+    $("title").textContent = title;
+    $("sub").textContent = sub;
+    $("dot").className = "dot " + (TITLES[s.state] ? s.state : "starting");
+    $("version").textContent = s.version;
+    $("foot").innerHTML = "Version " + esc(s.version) + " · updated " + new Date().toLocaleTimeString();
+    if (s.step) {
+      $("stepcard").hidden = false;
+      $("step").textContent = s.step.name;
+      const known = s.step.of > 0;
+      $("bar").className = "bar" + (known ? "" : " unknown");
+      $("bar").firstElementChild.style.width = known ? (s.step.percent || 0) + "%" : "";
+      $("count").textContent = known ? s.step.done + " of " + s.step.of : "";
+    } else {
+      $("stepcard").hidden = true;
+    }
+    $("services").innerHTML = s.services.map((x) => {
+      const pill = x.failing ? '<span class="pill bad">failing</span>' : x.running ? '<span class="pill ok">running</span>' : '<span class="pill wait">starting</span>';
+      const extra = x.restarts ? x.restarts + " restart" + (x.restarts === 1 ? "" : "s") : "";
+      const why = x.last_error && !x.running ? '<div class="why">' + esc(x.last_error) + "</div>" : "";
+      return "<tr><td>" + esc(x.name) + " " + pill + why + "</td><td>" + esc(extra) + "</td></tr>";
+    }).join("");
+    $("log").innerHTML = s.log.slice().reverse().map((l) =>
+      "<li>" + new Date(l.at * 1000).toLocaleTimeString() + "  " + esc(l.text) + "</li>").join("");
+    if (s.state === "running" && !reloading) {
+      reloading = true;
+      setTimeout(() => location.reload(), 800);
+    }
+  }
+  async function poll() {
+    try { show(await (await fetch("/system/v1/status", { cache: "no-store" })).json()); } catch (e) {
+      $("foot").textContent = "Can't reach the server; retrying…";
+    }
+  }
+  poll();
+  if (window.EventSource) {
+    const es = new EventSource("/system/v1/events");
+    es.addEventListener("status", (e) => show(JSON.parse(e.data)));
+    es.onerror = () => { $("foot").textContent = "Connection lost; retrying…"; };
+  }
+  setInterval(poll, 5000);
+</script>
+</body>
+</html>

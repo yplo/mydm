@@ -1,0 +1,328 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.branding@1",
+  "title": "Branding images (Windows and Linux)",
+  "description": "Your organization's desktop wallpaper, lock screen image, screensaver and boot logo, and on Windows the logo and support details under Settings > System > About. Upload an image or create one in the console. Each part is optional: leave it out and the device keeps its own.",
+  "x-category": "Device",
+  "x-platforms": [
+    "windows",
+    "linux"
+  ],
+  "x-impact": "Users see the images you pick; with \"Users can't change them\" on, the personalization pages are locked. Windows: the wallpaper and screensaver apply at the next sign-in or policy refresh, the lock screen at the next lock. The Windows boot logo comes from the PC's firmware and can't be changed by an MDM (reported, not failed). Linux: GNOME, Cinnamon and MATE desktops and lock screens through dconf, the LightDM greeter, KDE's lock screen, and a Plymouth boot splash (rebuilds the initramfs; shows only where the kernel command line has `splash`). Removing the setting puts back what was there before.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android; use android.branding@1"
+  },
+  "type": "object",
+  "properties": {
+    "wallpaper": {
+      "type": "object",
+      "title": "Desktop wallpaper",
+      "required": [
+        "image"
+      ],
+      "properties": {
+        "image": {
+          "type": "object",
+          "title": "Image",
+          "description": "PNG or JPEG, ideally the screen's size or larger (3840 × 2160 covers most screens).",
+          "x-editor": "image",
+          "x-image": {
+            "kind": "wallpaper",
+            "width": 3840,
+            "height": 2160,
+            "formats": [
+              "png",
+              "jpeg"
+            ]
+          },
+          "required": [
+            "sha256"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "SHA-256 of the image in the content store"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 52428800,
+              "title": "Size in bytes"
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[^/\\\\:*?\"<>|]{1,100}$",
+              "title": "File name"
+            }
+          }
+        },
+        "style": {
+          "type": "string",
+          "enum": [
+            "fill",
+            "fit",
+            "stretch",
+            "center",
+            "tile",
+            "span"
+          ],
+          "default": "fill",
+          "title": "Placement",
+          "x-enum-descriptions": {
+            "fill": "Fill the screen (crop the edges)",
+            "fit": "Fit the whole image (bars on the sides)",
+            "stretch": "Stretch to the screen",
+            "center": "Center, actual size",
+            "tile": "Tile",
+            "span": "Span across all screens"
+          }
+        }
+      }
+    },
+    "lock_screen": {
+      "type": "object",
+      "title": "Lock screen",
+      "description": "Windows: each user's lock screen, set by the MyDM tray at sign-in (every edition); Enterprise and Education also show it before anyone signs in. Linux: the GNOME, Cinnamon and MATE lock screen, the LightDM greeter and KDE's lock screen. Recent GNOME versions show a blurred copy of the wallpaper on the lock screen instead.",
+      "required": [
+        "image"
+      ],
+      "properties": {
+        "image": {
+          "type": "object",
+          "title": "Image",
+          "description": "PNG or JPEG, ideally 3840 × 2160.",
+          "x-editor": "image",
+          "x-image": {
+            "kind": "wallpaper",
+            "width": 3840,
+            "height": 2160,
+            "formats": [
+              "png",
+              "jpeg"
+            ]
+          },
+          "required": [
+            "sha256"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "SHA-256 of the image in the content store"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 52428800,
+              "title": "Size in bytes"
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[^/\\\\:*?\"<>|]{1,100}$",
+              "title": "File name"
+            }
+          }
+        }
+      }
+    },
+    "screensaver": {
+      "type": "object",
+      "title": "Screensaver (Windows)",
+      "description": "Shows the image full screen when the PC is idle (the MyDM screensaver, installed with the tray). Linux desktops have no screensaver of their own: use the lock screen image and desktop.screen_lock@1.",
+      "required": [
+        "image"
+      ],
+      "properties": {
+        "image": {
+          "type": "object",
+          "title": "Image",
+          "description": "PNG, JPEG or BMP, ideally 3840 × 2160.",
+          "x-editor": "image",
+          "x-image": {
+            "kind": "wallpaper",
+            "width": 3840,
+            "height": 2160,
+            "formats": [
+              "png",
+              "jpeg",
+              "bmp"
+            ]
+          },
+          "required": [
+            "sha256"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "SHA-256 of the image in the content store"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 52428800,
+              "title": "Size in bytes"
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[^/\\\\:*?\"<>|]{1,100}$",
+              "title": "File name"
+            }
+          }
+        },
+        "idle_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 10,
+          "x-unit": "minutes",
+          "title": "Start after idle"
+        },
+        "require_password": {
+          "type": "boolean",
+          "default": true,
+          "title": "Ask for the password when it ends"
+        }
+      }
+    },
+    "boot_logo": {
+      "type": "object",
+      "title": "Boot logo (Linux)",
+      "description": "A Plymouth boot splash: your logo on a plain background while the PC starts, with the disk password prompt where there is one. Windows shows the logo of the PC's firmware, which an MDM can't change.",
+      "required": [
+        "image"
+      ],
+      "properties": {
+        "image": {
+          "type": "object",
+          "title": "Logo",
+          "description": "PNG with a transparent background, up to about 800 × 400.",
+          "x-editor": "image",
+          "x-image": {
+            "kind": "logo",
+            "width": 800,
+            "height": 300,
+            "formats": [
+              "png"
+            ]
+          },
+          "required": [
+            "sha256"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "SHA-256 of the image in the content store"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10485760,
+              "title": "Size in bytes"
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[^/\\\\:*?\"<>|]{1,100}$",
+              "title": "File name"
+            }
+          }
+        },
+        "background": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#000000",
+          "title": "Background color",
+          "description": "#rrggbb, e.g. #10233f."
+        }
+      }
+    },
+    "about": {
+      "type": "object",
+      "title": "About this PC (Windows)",
+      "description": "The organization's logo and support details Windows shows under Settings > System > About (OEM information).",
+      "properties": {
+        "logo": {
+          "type": "object",
+          "title": "Logo",
+          "description": "A 120 × 120 BMP (the console converts an upload or makes one for you).",
+          "x-editor": "image",
+          "x-image": {
+            "kind": "logo",
+            "width": 120,
+            "height": 120,
+            "formats": [
+              "bmp"
+            ]
+          },
+          "required": [
+            "sha256"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "SHA-256 of the image in the content store"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1048576,
+              "title": "Size in bytes"
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[^/\\\\:*?\"<>|]{1,100}$",
+              "title": "File name"
+            }
+          }
+        },
+        "organization": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "title": "Organization",
+          "description": "Shown as the manufacturer, e.g. Example Ltd."
+        },
+        "support_url": {
+          "type": "string",
+          "pattern": "^https://[^\\s\"<>]{3,300}$",
+          "title": "Support website"
+        },
+        "support_phone": {
+          "type": "string",
+          "pattern": "^[0-9+()./ -]{3,40}$",
+          "title": "Support phone"
+        },
+        "support_hours": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "title": "Support hours"
+        }
+      }
+    },
+    "prevent_changes": {
+      "type": "boolean",
+      "default": true,
+      "title": "Users can't change them",
+      "description": "Locks the wallpaper and lock screen pages. On Windows the wallpaper and lock screen are always enforced (Windows has no unlocked default); this also greys out the personalization pages."
+    },
+    "person_override": {
+      "type": "string",
+      "enum": [
+        "never",
+        "allowed"
+      ],
+      "default": "never",
+      "title": "Person may choose their own",
+      "description": "Whether the wallpaper and lock screen are enforced or only a default. With settings sync, a person's own (or synced) pictures then win; logos, the boot logo and the screensaver stay enforced either way.",
+      "x-enum-descriptions": {
+        "never": "Always the organisation's pictures",
+        "allowed": "The organisation's pictures as a default the person may change"
+      }
+    }
+  }
+}

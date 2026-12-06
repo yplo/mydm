@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.time@1",
+  "title": "Time and time zone (Windows and Linux)",
+  "description": "Network time servers and the time zone. Windows: the Windows Time service (w32tm) and tzutil. Linux: systemd-timesyncd (a drop-in in /etc/systemd/timesyncd.conf.d) or chrony (a file in /etc/chrony.d, which the agent includes), and timedatectl.",
+  "x-category": "Device",
+  "x-platforms": [
+    "windows",
+    "linux",
+    "freebsd"
+  ],
+  "x-impact": "Clocks follow the listed servers; certificates, sign-ins and logs depend on a correct clock. An unreachable server leaves the clock drifting: use servers every device can reach, such as your own. Changing the time zone changes the time shown to users at once.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "properties": {
+    "ntp_servers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$|^[0-9A-Fa-f:.]{2,39}$"
+      },
+      "title": "Time servers",
+      "description": "Host names or addresses of NTP servers, e.g. ntp.example.com or 10.0.0.1. Leave out to keep the device's own."
+    },
+    "timezone": {
+      "type": "string",
+      "pattern": "^[A-Za-z]+(/[A-Za-z0-9_+-]+){0,2}$|^UTC$",
+      "title": "Time zone (Linux)",
+      "description": "IANA name, e.g. Europe/Berlin or Asia/Singapore. Leave out to keep the device's own."
+    },
+    "windows_timezone": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9 ().+-]{1,64}$",
+      "title": "Time zone (Windows)",
+      "description": "Windows time zone ID, e.g. W. Europe Standard Time or Singapore Standard Time (tzutil /l lists them). Leave out to keep the device's own."
+    }
+  }
+}

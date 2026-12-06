@@ -1,0 +1,43 @@
+[package]
+name = "mdm-staging"
+description = "Staging role, the only internet client: app feeds and catalogs, driver lookups, agent packages and the malware scan, into the content store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+chrono.workspace = true
+mdm-content.workspace = true
+mdm-core.workspace = true
+mdm-db.workspace = true
+mdm-feeds.workspace = true
+mdm-http.workspace = true
+mdm-pkginfo.workspace = true
+mdm-apk.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+sysinfo.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+mdm-device.workspace = true
+base64.workspace = true
+ed25519-dalek.workspace = true
+http-body-util.workspace = true
+mdm-api.workspace = true
+mdm-signer.workspace = true
+sha1.workspace = true
+tower.workspace = true
+zip = { workspace = true, features = ["deflate"] }

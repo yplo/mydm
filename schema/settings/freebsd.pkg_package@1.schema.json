@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/freebsd.pkg_package@1",
+  "title": "FreeBSD package (pkg)",
+  "description": "Installs, updates or removes one FreeBSD package (.pkg) from the MDM's content store. The agent downloads the package once, checks its SHA-256, installs it with pkg add and locks it, so pkg upgrade on the device leaves it alone and it can be reinstalled with the server unreachable. One setting id per package.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "freebsd"
+  ],
+  "x-impact": "The package is installed silently with pkg add, its dependencies from the device's own repositories, and reinstalled if someone removes it. With \"remove\", it is removed with pkg delete. Agents too old for this setting report \"unsupported\".",
+  "type": "object",
+  "required": [
+    "name",
+    "package_name"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "title": "Name",
+      "description": "Shown in reports and the console, e.g. \"htop\"."
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "install",
+        "remove"
+      ],
+      "default": "install",
+      "title": "Action",
+      "x-enum-descriptions": {
+        "install": "Install and keep installed (reinstall or update when needed)",
+        "remove": "Remove and keep it removed"
+      }
+    },
+    "package_name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9+._-]{0,127}$",
+      "title": "Package name",
+      "description": "The name pkg knows the package by, e.g. htop. It tells whether the package is installed and how to remove it."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9.+~:_,-]{1,64}$",
+      "title": "Version",
+      "description": "The version this package installs, e.g. 3.4.1_1. When set, a device with another version installed is updated. Leave empty to only check that the package is there."
+    },
+    "uninstall_on_removal": {
+      "type": "boolean",
+      "default": false,
+      "title": "Remove when the setting is dropped",
+      "description": "When this setting leaves the device's policy, remove the package again (only if the agent installed it)."
+    },
+    "mdm": {
+      "type": "object",
+      "title": "Package",
+      "description": "The package in the content store. Filled in by the console.",
+      "required": [
+        "sha256"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "SHA-256"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "Size in bytes"
+        },
+        "app_id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Catalog app",
+          "description": "The tracked app this package comes from; rollouts of new approved versions replace the package fields."
+        },
+        "architectures": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "x86_64",
+              "aarch64",
+              "i686"
+            ]
+          },
+          "maxItems": 3,
+          "uniqueItems": true,
+          "title": "Processor architectures",
+          "description": "What the package is built for. Devices with another processor skip it and report it as not for this device (not a failure). Empty: every processor (noarch packages). Filled in from the feed's index.",
+          "x-enum-descriptions": {
+            "x86_64": "x64 (64-bit Intel and AMD)",
+            "aarch64": "Arm64",
+            "i686": "x86 (32-bit)"
+          }
+        }
+      }
+    }
+  },
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  }
+}

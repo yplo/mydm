@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/windows.group_policy@1",
+  "title": "Local group policy (Windows)",
+  "description": "Administrative Template values written into the PC's local group policy (Registry.pol), for the computer or for every user who signs in, followed by a policy refresh. No domain is needed; the values show in the Local Group Policy Editor and gpresult like any group policy. Each value is a registry key below HKLM (computer) or HKCU (users), as listed in the ADMX templates.",
+  "x-category": "Device",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-impact": "Changes Windows behaviour like a domain group policy, at the next refresh (the agent runs gpupdate). Computer values are checked at every sync and put back if changed. Values another tool put into local policy stay; the ones this setting overrides come back when it is removed. A domain policy on a domain-joined PC still wins.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "required": [
+    "values"
+  ],
+  "properties": {
+    "scope": {
+      "type": "string",
+      "enum": [
+        "machine",
+        "users"
+      ],
+      "default": "machine",
+      "title": "Applies to",
+      "x-enum-descriptions": {
+        "machine": "The computer (Computer Configuration, HKLM)",
+        "users": "Every user who signs in (User Configuration, HKCU)"
+      }
+    },
+    "values": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "title": "Policy values",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "type"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^(?![Hh][Kk])[^\\\\\\u0000][^\\u0000]{0,254}$",
+            "title": "Key",
+            "description": "Below HKLM or HKCU, without the hive, e.g. Software\\Policies\\Microsoft\\Windows\\Personalization."
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^(?!\\*\\*)[^\\u0000]{0,255}$",
+            "title": "Value name",
+            "description": "E.g. NoLockScreenCamera."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "dword",
+              "qword",
+              "string",
+              "expand_string",
+              "multi_string",
+              "delete"
+            ],
+            "title": "Type",
+            "x-enum-descriptions": {
+              "dword": "Number (REG_DWORD), e.g. 1 for Enabled",
+              "qword": "Large number (REG_QWORD)",
+              "string": "Text (REG_SZ)",
+              "expand_string": "Text with %variables% (REG_EXPAND_SZ)",
+              "multi_string": "List of texts (REG_MULTI_SZ)",
+              "delete": "Remove the value (Disabled in some templates)"
+            }
+          },
+          "data": {
+            "type": [
+              "integer",
+              "string",
+              "array"
+            ],
+            "title": "Data",
+            "description": "A number for dword and qword, text for string types, a list of texts for multi_string; leave out for delete."
+          }
+        }
+      }
+    }
+  }
+}

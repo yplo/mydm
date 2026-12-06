@@ -1,0 +1,46 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+package net.yplo.mydm.core;
+
+import static org.junit.Assert.assertEquals;
+
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.Test;
+
+public class StoreListTest {
+    private static StoreList.Item app(String name, String cat, boolean installed, boolean update) {
+        return new StoreList.Item(name.toLowerCase(), name, cat, installed, update, null, "pub " + name);
+    }
+
+    @Test
+    public void pagesFiltersAndCategories() {
+        List<StoreList.Item> apps = new ArrayList<>();
+        apps.add(app("VLC", "Media", true, false));
+        apps.add(app("7-Zip", "Utilities", false, false));
+        apps.add(app("NanaZip", "utilities", true, true));
+        apps.add(app("Firefox", null, false, false));
+        for (int i = 0; i < 3000; i++) apps.add(app(String.format("Tool %04d", i), "Tools", false, false));
+
+        StoreList.Page p = StoreList.page(apps, "", null, StoreList.Filter.ALL, 0, 50);
+        assertEquals(3004, p.total);
+        assertEquals(50, p.items.size());
+        assertEquals("7-Zip", p.items.get(0).name);
+        assertEquals(2, p.installed);
+        assertEquals(1, p.updates);
+        assertEquals(3, p.categories.size());
+        assertEquals(Integer.valueOf(2), p.categories.get("Utilities"));
+
+        p = StoreList.page(apps, "zip", null, StoreList.Filter.ALL, 0, 50);
+        assertEquals(2, p.total);
+        p = StoreList.page(apps, "zip", "UTILITIES", StoreList.Filter.UPDATES, 0, 50);
+        assertEquals(1, p.total);
+        assertEquals("NanaZip", p.items.get(0).name);
+        p = StoreList.page(apps, "", null, StoreList.Filter.AVAILABLE, 2990, 50);
+        assertEquals(3002, p.total);
+        assertEquals(12, p.items.size());
+        p = StoreList.page(apps, "pub vlc", null, StoreList.Filter.INSTALLED, 0, 50);
+        assertEquals(1, p.total);
+    }
+}

@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/android.branding@1",
+  "title": "Wallpaper (Android)",
+  "description": "Your organization's home screen and lock screen wallpaper. Upload an image or create one in the console. Leave one out and the device keeps its own.",
+  "x-category": "Device",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "The wallpaper changes at the next sync. With \"Users can't change them\" on, the wallpaper picker is blocked (needs device owner). The boot animation belongs to the system image and can't be changed by an MDM app. Removing the setting puts the system's default wallpaper back.",
+  "x-amapi": {
+    "field": [
+      "setWallpaperDisabled"
+    ],
+    "amapi_mode": "the extension app sets the wallpaper itself; prevent_changes maps to setWallpaperDisabled",
+    "checked_against": "androidmanagement v1, 2026-11"
+  },
+  "type": "object",
+  "properties": {
+    "home_screen": {
+      "type": "object",
+      "title": "Home screen wallpaper",
+      "x-editor": "image",
+      "x-image": {
+        "kind": "wallpaper",
+        "width": 1440,
+        "height": 3120,
+        "formats": [
+          "png",
+          "jpeg"
+        ]
+      },
+      "description": "PNG or JPEG in the phone's portrait shape, e.g. 1440 × 3120.",
+      "required": [
+        "sha256"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "SHA-256 of the image in the content store"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 31457280,
+          "title": "Size in bytes"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[^/\\\\:*?\"<>|]{1,100}$",
+          "title": "File name"
+        }
+      }
+    },
+    "lock_screen": {
+      "type": "object",
+      "title": "Lock screen wallpaper",
+      "x-editor": "image",
+      "x-image": {
+        "kind": "wallpaper",
+        "width": 1440,
+        "height": 3120,
+        "formats": [
+          "png",
+          "jpeg"
+        ]
+      },
+      "description": "PNG or JPEG in the phone's portrait shape. Leave out to use the home screen image on the lock screen too.",
+      "required": [
+        "sha256"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "SHA-256 of the image in the content store"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 31457280,
+          "title": "Size in bytes"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[^/\\\\:*?\"<>|]{1,100}$",
+          "title": "File name"
+        }
+      }
+    },
+    "prevent_changes": {
+      "type": "boolean",
+      "default": true,
+      "title": "Users can't change them",
+      "description": "Blocks the wallpaper picker (Android's DISALLOW_SET_WALLPAPER). Needs device owner."
+    },
+    "person_override": {
+      "type": "string",
+      "enum": [
+        "never",
+        "allowed"
+      ],
+      "default": "never",
+      "title": "Person may choose their own",
+      "description": "Whether the wallpaper and lock screen are enforced or only a default. With settings sync, a person's own (or synced) pictures then win; logos, the boot logo and the screensaver stay enforced either way.",
+      "x-enum-descriptions": {
+        "never": "Always the organisation's pictures",
+        "allowed": "The organisation's pictures as a default the person may change"
+      }
+    }
+  }
+}

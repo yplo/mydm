@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Columns of the app store and the kiosk grid, by window size (layout qualifiers, no
+         runtime size checks): phone portrait here, wider windows in values-land and values-sw*dp. -->
+    <integer name="store_columns">1</integer>
+    <integer name="kiosk_columns">4</integer>
+    <dimen name="page_padding">16dp</dimen>
+    <dimen name="pane_gap">16dp</dimen>
+</resources>

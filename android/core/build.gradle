@@ -1,0 +1,35 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+plugins {
+    id "java-library"
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+// Shared catalog of security products (schema/inventory/security-tools.json), as a resource.
+sourceSets {
+    main {
+        resources {
+            srcDir rootProject.file("../schema/inventory")
+        }
+    }
+}
+
+dependencies {
+    // Pure-Java Ed25519 for every Android version (platform Ed25519 needs API 33+).
+    api "org.bouncycastle:bcprov-jdk18on:$bouncycastleVersion"
+    // org.json API under its own package, so the same code runs on the JVM and on Android.
+    api "com.github.openjson:openjson:$openjsonVersion"
+    testImplementation "junit:junit:$junitVersion"
+}
+
+test {
+    // Shared vectors written by the Rust tests (server/crates/mdm-core/tests/vectors.rs).
+    systemProperty "mdm.vectors", rootProject.file("../schema/test-vectors").absolutePath
+    // The built-in icon packages (ui/assets/icon-packs), checked by IconPackTest.
+    systemProperty "mdm.iconPacks", rootProject.file("../ui/assets/icon-packs").absolutePath
+}

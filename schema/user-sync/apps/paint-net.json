@@ -1,0 +1,44 @@
+{
+  "format": "user_sync_app@1",
+  "id": "paint-net",
+  "name": "Paint.NET",
+  "version": 1,
+  "description": "Interface options such as the theme, language, units and tool defaults. Not recent files, folders, window positions, update or plugin settings.",
+  "platforms": [
+    "windows"
+  ],
+  "detect": {
+    "processes": [
+      "paintdotnet"
+    ],
+    "installed_if": [
+      "HKCU\\Software\\paint.net"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "registry",
+      "platform": "windows",
+      "location": "HKCU\\Software\\paint.net",
+      "allow": [
+        "*"
+      ],
+      "merge": "per_key",
+      "apply_when_closed": true,
+      "deny": [
+        "*Recent*",
+        "*MRU*",
+        "*Path*",
+        "*Dir*",
+        "*Folder*",
+        "*Update*",
+        "*Window*",
+        "*Position*",
+        "*Plugin*",
+        "*Telemetry*",
+        "*Crash*",
+        "*Install*"
+      ]
+    }
+  ]
+}

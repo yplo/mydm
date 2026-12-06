@@ -1,0 +1,71 @@
+{
+  "format": "user_sync_app@1",
+  "id": "openssh",
+  "name": "OpenSSH",
+  "version": 1,
+  "description": "Your ssh config (merged by Host block) and known hosts (merged as a list). Private keys never sync.",
+  "platforms": [
+    "windows",
+    "linux"
+  ],
+  "detect": {
+    "processes": [],
+    "installed_if": []
+  },
+  "stores": [
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${HOME}/.ssh",
+      "allow": [
+        "config"
+      ],
+      "merge": "text_lines",
+      "pattern": "config",
+      "max_file_bytes": 262144,
+      "paths": [
+        "IdentityFile",
+        "CertificateFile",
+        "UserKnownHostsFile"
+      ]
+    },
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${HOME}/.ssh",
+      "allow": [
+        "known_hosts"
+      ],
+      "merge": "set",
+      "pattern": "known_hosts",
+      "max_file_bytes": 1048576
+    },
+    {
+      "kind": "folder",
+      "platform": "linux",
+      "location": "${HOME}/.ssh",
+      "allow": [
+        "config"
+      ],
+      "merge": "text_lines",
+      "pattern": "config",
+      "max_file_bytes": 262144,
+      "paths": [
+        "IdentityFile",
+        "CertificateFile",
+        "UserKnownHostsFile"
+      ]
+    },
+    {
+      "kind": "folder",
+      "platform": "linux",
+      "location": "${HOME}/.ssh",
+      "allow": [
+        "known_hosts"
+      ],
+      "merge": "set",
+      "pattern": "known_hosts",
+      "max_file_bytes": 1048576
+    }
+  ]
+}

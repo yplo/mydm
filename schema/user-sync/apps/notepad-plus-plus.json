@@ -1,0 +1,75 @@
+{
+  "format": "user_sync_app@1",
+  "id": "notepad-plus-plus",
+  "name": "Notepad++",
+  "version": 1,
+  "description": "Preferences (tabs, editing, auto-completion, dark mode, toolbar and the rest of Preferences), the style and theme files and user-defined languages. Not recent files, search history, backup and folder paths, window positions or the command-line interpreter.",
+  "platforms": [
+    "windows"
+  ],
+  "detect": {
+    "processes": [
+      "notepad++"
+    ],
+    "installed_if": [
+      "${APPDATA}/Notepad++/config.xml"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "xml_elements",
+      "platform": "windows",
+      "location": "${APPDATA}/Notepad++/config.xml",
+      "allow": [
+        "GUIConfig/*"
+      ],
+      "merge": "xml_element",
+      "apply_when_closed": true,
+      "deny": [
+        "GUIConfig/Backup",
+        "GUIConfig/commandLineInterpreter",
+        "GUIConfig/*Dir*",
+        "GUIConfig/*Position*",
+        "GUIConfig/*Path*",
+        "GUIConfig/externalEditor*",
+        "GUIConfig/updateUrl*",
+        "GUIConfig/SessionExt",
+        "GUIConfig/workspaceExt"
+      ]
+    },
+    {
+      "kind": "plain",
+      "platform": "windows",
+      "location": "${APPDATA}/Notepad++/stylers.xml",
+      "allow": [
+        "*"
+      ],
+      "merge": "whole_file",
+      "apply_when_closed": true
+    },
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${APPDATA}/Notepad++/userDefineLangs",
+      "allow": [
+        "*.xml"
+      ],
+      "merge": "whole_file",
+      "pattern": "*.xml",
+      "apply_when_closed": true,
+      "max_file_bytes": 262144
+    },
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${APPDATA}/Notepad++/themes",
+      "allow": [
+        "*.xml"
+      ],
+      "merge": "whole_file",
+      "pattern": "*.xml",
+      "apply_when_closed": true,
+      "max_file_bytes": 262144
+    }
+  ]
+}

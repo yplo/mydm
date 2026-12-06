@@ -1,0 +1,62 @@
+{
+  "format": "user_sync_app@1",
+  "id": "gcloud",
+  "name": "Google Cloud CLI configurations",
+  "version": 1,
+  "description": "Named configurations (account, project, region and zone) and which one is active. Sign-ins don't sync: run gcloud auth login once on each PC.",
+  "platforms": [
+    "windows",
+    "linux"
+  ],
+  "detect": {
+    "processes": [],
+    "installed_if": [
+      "${APPDATA}/gcloud",
+      "${CONFIG}/gcloud"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${APPDATA}/gcloud/configurations",
+      "allow": [
+        "config_*"
+      ],
+      "merge": "whole_file",
+      "pattern": "config_*",
+      "max_file_bytes": 65536
+    },
+    {
+      "kind": "plain",
+      "platform": "windows",
+      "location": "${APPDATA}/gcloud/active_config",
+      "allow": [
+        "*"
+      ],
+      "merge": "whole_file",
+      "max_file_bytes": 1024
+    },
+    {
+      "kind": "folder",
+      "platform": "linux",
+      "location": "${CONFIG}/gcloud/configurations",
+      "allow": [
+        "config_*"
+      ],
+      "merge": "whole_file",
+      "pattern": "config_*",
+      "max_file_bytes": 65536
+    },
+    {
+      "kind": "plain",
+      "platform": "linux",
+      "location": "${CONFIG}/gcloud/active_config",
+      "allow": [
+        "*"
+      ],
+      "merge": "whole_file",
+      "max_file_bytes": 1024
+    }
+  ]
+}

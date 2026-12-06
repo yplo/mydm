@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/windows.pinned_apps@1",
+  "title": "Pinned apps (Windows)",
+  "description": "Sets which apps are pinned to the taskbar, through Windows' own taskbar layout policy, and can unpin everything from Start. Use it with Remove apps so removed apps don't stay pinned: Windows lets no program unpin a single taskbar item, so the whole list is set. Windows unpins a removed app from Start by itself, but not the promoted placeholders (LinkedIn, WhatsApp, Get Started); Unpin everything from Start removes those too.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-impact": "At their next sign-in every user's taskbar pins are replaced with this list. With Unpin everything from Start, Start is emptied once for every existing user (Start restarts for users who are signed in) and every new user starts with an empty Start. Users can still pin and unpin apps afterwards. Removing the setting stops the policy and puts the Default profile's Start back; pins users already have stay as they are.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "properties": {
+    "taskbar": {
+      "type": "array",
+      "maxItems": 20,
+      "uniqueItems": true,
+      "title": "Taskbar",
+      "description": "In order. Each is a Store app's ID (e.g. Microsoft.WindowsStore_8wekyb3d8bbwe!App), a desktop app ID (MSEdge, Microsoft.Windows.Explorer) or a shortcut path ending in .lnk (environment variables allowed). Leave the list out to leave the taskbar alone.",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9%:\\\\ ._!()-]+$",
+        "minLength": 2,
+        "maxLength": 260
+      }
+    },
+    "clear_start": {
+      "type": "boolean",
+      "title": "Unpin everything from Start",
+      "description": "Empties Start once for every user profile on the PC and for new users, including Microsoft's promoted placeholders. Users can pin apps again afterwards; the agent doesn't empty Start again for a user it already did."
+    }
+  }
+}

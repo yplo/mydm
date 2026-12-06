@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/android.work_profile@1",
+  "title": "Work profile (Android)",
+  "description": "What may pass between the work profile and the personal side of a phone, the names Android shows for the work profile, and how long a company-owned phone's work profile may stay off. Applies only to phones with a work profile; fully managed phones report it not allowed.",
+  "x-category": "Work profile",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "Copying, sharing and contact lookups between work and personal apps follow these rules. On company-owned phones, personal apps are suspended once the work profile has been off longer than the limit, until the person turns it back on. Removing the setting puts Android's own defaults back.",
+  "x-amapi": {
+    "field": [
+      "crossProfilePolicies.crossProfileCopyPaste",
+      "crossProfilePolicies.crossProfileDataSharing",
+      "crossProfilePolicies.showWorkContactsInPersonalProfile",
+      "personalUsagePolicies.maxDaysWithWorkOff"
+    ],
+    "checked_against": "androidmanagement v1, 2026-12"
+  },
+  "type": "object",
+  "properties": {
+    "crossProfileCopyPaste": {
+      "type": "string",
+      "enum": [
+        "COPY_FROM_WORK_TO_PERSONAL_DISALLOWED",
+        "CROSS_PROFILE_COPY_PASTE_ALLOWED"
+      ],
+      "default": "COPY_FROM_WORK_TO_PERSONAL_DISALLOWED",
+      "title": "Copy and paste",
+      "x-enum-descriptions": {
+        "COPY_FROM_WORK_TO_PERSONAL_DISALLOWED": "Text copied in work apps can't be pasted in personal apps",
+        "CROSS_PROFILE_COPY_PASTE_ALLOWED": "Copy and paste between work and personal apps"
+      }
+    },
+    "crossProfileDataSharing": {
+      "type": "string",
+      "enum": [
+        "CROSS_PROFILE_DATA_SHARING_ALLOWED",
+        "DATA_SHARING_FROM_PERSONAL_TO_WORK_DISALLOWED",
+        "CROSS_PROFILE_DATA_SHARING_DISALLOWED"
+      ],
+      "default": "CROSS_PROFILE_DATA_SHARING_ALLOWED",
+      "title": "Sharing into work apps",
+      "description": "Whether personal apps can share files and links into work apps. Sharing from work apps to personal apps follows Android's own rules.",
+      "x-enum-descriptions": {
+        "CROSS_PROFILE_DATA_SHARING_ALLOWED": "Allowed (Android's default)",
+        "DATA_SHARING_FROM_PERSONAL_TO_WORK_DISALLOWED": "Personal apps can't share into work apps",
+        "CROSS_PROFILE_DATA_SHARING_DISALLOWED": "No sharing into work apps"
+      }
+    },
+    "showWorkContactsInPersonalProfile": {
+      "type": "string",
+      "enum": [
+        "SHOW_WORK_CONTACTS_IN_PERSONAL_PROFILE_ALLOWED",
+        "SHOW_WORK_CONTACTS_IN_PERSONAL_PROFILE_DISALLOWED"
+      ],
+      "default": "SHOW_WORK_CONTACTS_IN_PERSONAL_PROFILE_ALLOWED",
+      "title": "Work contacts on the personal side",
+      "x-enum-descriptions": {
+        "SHOW_WORK_CONTACTS_IN_PERSONAL_PROFILE_ALLOWED": "Personal apps can find work contacts and show them for incoming calls",
+        "SHOW_WORK_CONTACTS_IN_PERSONAL_PROFILE_DISALLOWED": "Work contacts stay in the work profile"
+      }
+    },
+    "bluetoothContactSharingDisabled": {
+      "type": "boolean",
+      "default": false,
+      "title": "Keep work contacts from Bluetooth devices",
+      "description": "Car kits and headsets paired with the phone don't get work contacts."
+    },
+    "organizationName": {
+      "type": "string",
+      "maxLength": 100,
+      "title": "Organization name",
+      "description": "Shown by Android in the work profile's settings and notices. Empty: unchanged."
+    },
+    "profileName": {
+      "type": "string",
+      "maxLength": 50,
+      "title": "Work profile name",
+      "description": "The work profile's name in the phone's settings. Empty: the agent's default (\"Work\")."
+    },
+    "maxDaysWithWorkOff": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 365,
+      "default": 0,
+      "x-unit": "days",
+      "title": "Longest time the work profile may be off",
+      "description": "Company-owned phones with Android 11 or later: personal apps are suspended after the work profile has been off this long (at least 3 days). 0: no limit."
+    }
+  }
+}

@@ -1,0 +1,192 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! The edge's HTTPS client, trusting the server only through the tenant root CA, as the agents do
+//! (`mdm-agent` `net.rs`, mirrored here because the server image doesn't build the agent): the
+//! first start connects once, keeps the root whose SHA-256 matches `MDM_CA_SHA256`, saves it as
+//! `server-root.pem`, and from then on verifies the server normally against it (host name
+//! included). Plain `http://` is accepted for lab servers on a trusted network, with a warning.
+
+use anyhow::{bail, Context, Result};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{DigitallySignedStruct, SignatureScheme};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+/// The client for `server`: pinned TLS (with the edge certificate when it has one: `identity`
+/// is the chain and the PKCS#8 key, PEM), or plain HTTP for a lab server.
+pub async fn client(
+    server: &str,
+    pin: Option<&str>,
+    dir: &Path,
+    identity: Option<(&str, &str)>,
+) -> Result<reqwest::Client> {
+    let builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(3600));
+    if server.starts_with("http://") {
+        tracing::warn!(
+            server,
+            "plain http to the server: use https with MDM_CA_SHA256 outside a lab"
+        );
+        return Ok(builder.build()?);
+    }
+    if !server.starts_with("https://") {
+        bail!("MDM_SERVER_URL must start with https:// (or http:// in a lab)");
+    }
+    let saved = dir.join("server-root.pem");
+    let root = match tokio::fs::read_to_string(&saved).await {
+        Ok(pem) => pem,
+        Err(_) => {
+            let pin = pin.context("MDM_CA_SHA256 is needed to trust the server the first time")?;
+            let pem = fetch_pinned_root(server, pin).await?;
+            tokio::fs::write(&saved, &pem).await?;
+            pem
+        }
+    };
+    let mut roots = rustls::RootCertStore::empty();
+    for c in CertificateDer::pem_slice_iter(root.as_bytes()) {
+        roots.add(c.context("bad root certificate")?)?;
+    }
+    let b = rustls::ClientConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots);
+    let cfg = match identity {
+        Some((chain, key)) => {
+            let certs: Vec<CertificateDer<'static>> =
+                CertificateDer::pem_slice_iter(chain.as_bytes())
+                    .collect::<Result<_, _>>()
+                    .context("bad edge certificate")?;
+            let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(key.as_bytes())
+                .context("bad edge key")?;
+            b.with_client_auth_cert(certs, key)?
+        }
+        None => b.with_no_client_auth(),
+    };
+    Ok(builder.use_preconfigured_tls(cfg).build()?)
+}
+
+/// Connect once, take the chain the server presents and return the root whose SHA-256 matches
+/// the pin. Nothing from this connection is trusted beyond picking that root.
+async fn fetch_pinned_root(base: &str, pin: &str) -> Result<String> {
+    let seen = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let cfg = rustls::ClientConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(Capture(seen.clone())))
+        .with_no_client_auth();
+    let http = reqwest::Client::builder()
+        .use_preconfigured_tls(cfg)
+        .timeout(Duration::from_secs(20))
+        .build()?;
+    let _ = http
+        .get(format!("{}/healthz", base.trim_end_matches('/')))
+        .send()
+        .await;
+    let pin = pin.trim().to_ascii_lowercase().replace(':', "");
+    let chain = seen.lock().unwrap().clone();
+    if chain.is_empty() {
+        bail!("cannot reach {base} over TLS");
+    }
+    for der in &chain {
+        if hex::encode(Sha256::digest(der)) == pin {
+            return Ok(to_pem(der));
+        }
+    }
+    bail!("the server's certificate chain does not include the pinned root CA ({pin})")
+}
+
+fn to_pem(der: &[u8]) -> String {
+    use std::fmt::Write;
+    let b = base64_encode(der);
+    let mut out = String::from("-----BEGIN CERTIFICATE-----\n");
+    for chunk in b.as_bytes().chunks(64) {
+        let _ = writeln!(out, "{}", std::str::from_utf8(chunk).unwrap_or_default());
+    }
+    out.push_str("-----END CERTIFICATE-----\n");
+    out
+}
+
+fn base64_encode(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if c.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Records the presented chain and accepts it, for [`fetch_pinned_root`] only.
+#[derive(Debug)]
+struct Capture(Arc<Mutex<Vec<Vec<u8>>>>);
+
+impl ServerCertVerifier for Capture {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        let mut v = self.0.lock().unwrap();
+        v.push(end_entity.to_vec());
+        v.extend(intermediates.iter().map(|c| c.to_vec()));
+        Ok(ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(
+        &self,
+        _: &[u8],
+        _: &CertificateDer<'_>,
+        _: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Ok(HandshakeSignatureValid::assertion())
+    }
+    fn verify_tls13_signature(
+        &self,
+        _: &[u8],
+        _: &CertificateDer<'_>,
+        _: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Ok(HandshakeSignatureValid::assertion())
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        rustls::crypto::ring::default_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn base64() {
+        assert_eq!(super::base64_encode(b""), "");
+        assert_eq!(super::base64_encode(b"f"), "Zg==");
+        assert_eq!(super::base64_encode(b"fo"), "Zm8=");
+        assert_eq!(super::base64_encode(b"foo"), "Zm9v");
+        assert_eq!(super::base64_encode(b"foobar"), "Zm9vYmFy");
+    }
+}

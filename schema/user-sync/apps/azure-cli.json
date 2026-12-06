@@ -1,0 +1,53 @@
+{
+  "format": "user_sync_app@1",
+  "id": "azure-cli",
+  "name": "Azure CLI settings",
+  "version": 1,
+  "description": "Defaults such as the resource group and location, output format and cloud from ~/.azure/config. Sign-ins don't sync: the Azure CLI keeps them encrypted for each PC, so sign in once on each. Never extension settings (they install code).",
+  "platforms": [
+    "windows",
+    "linux"
+  ],
+  "detect": {
+    "processes": [],
+    "installed_if": [
+      "${HOME}/.azure"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "ini",
+      "platform": "windows",
+      "location": "${HOME}/.azure/config",
+      "allow": [
+        "defaults/*",
+        "core/output",
+        "core/only_show_errors",
+        "core/no_color",
+        "cloud/name"
+      ],
+      "merge": "per_key",
+      "deny": [
+        "extension/*"
+      ],
+      "max_file_bytes": 65536
+    },
+    {
+      "kind": "ini",
+      "platform": "linux",
+      "location": "${HOME}/.azure/config",
+      "allow": [
+        "defaults/*",
+        "core/output",
+        "core/only_show_errors",
+        "core/no_color",
+        "cloud/name"
+      ],
+      "merge": "per_key",
+      "deny": [
+        "extension/*"
+      ],
+      "max_file_bytes": 65536
+    }
+  ]
+}

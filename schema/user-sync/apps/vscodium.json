@@ -1,0 +1,116 @@
+{
+  "format": "user_sync_app@1",
+  "id": "vscodium",
+  "name": "VSCodium",
+  "version": 1,
+  "description": "Settings, key bindings, user tasks and snippets, and the list of installed extensions (the extensions themselves are installed from the Marketplace on each PC). Machine-specific settings and paths to programs stay on each PC.",
+  "platforms": [
+    "windows",
+    "linux"
+  ],
+  "detect": {
+    "processes": [
+      "VSCodium",
+      "codium"
+    ],
+    "installed_if": []
+  },
+  "stores": [
+    {
+      "kind": "jsonc",
+      "platform": "windows",
+      "location": "${APPDATA}/VSCodium/User/settings.json",
+      "allow": [
+        "/"
+      ],
+      "merge": "json_merge",
+      "deny": [
+        "/python.defaultInterpreterPath",
+        "/terminal.integrated.shell.*",
+        "/terminal.integrated.profiles.*",
+        "/*.path",
+        "/*Path",
+        "/http.proxyAuthorization",
+        "/settingsSync.*"
+      ]
+    },
+    {
+      "kind": "jsonc",
+      "platform": "windows",
+      "location": "${APPDATA}/VSCodium/User/keybindings.json",
+      "allow": [
+        "/"
+      ],
+      "merge": "set"
+    },
+    {
+      "kind": "jsonc",
+      "platform": "windows",
+      "location": "${APPDATA}/VSCodium/User/tasks.json",
+      "allow": [
+        "/"
+      ],
+      "merge": "json_merge"
+    },
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${APPDATA}/VSCodium/User/snippets",
+      "allow": [
+        "*.json",
+        "*.code-snippets"
+      ],
+      "merge": "json_merge",
+      "pattern": "*.json",
+      "max_file_bytes": 262144
+    },
+    {
+      "kind": "jsonc",
+      "platform": "linux",
+      "location": "${CONFIG}/VSCodium/User/settings.json",
+      "allow": [
+        "/"
+      ],
+      "merge": "json_merge",
+      "deny": [
+        "/python.defaultInterpreterPath",
+        "/terminal.integrated.shell.*",
+        "/terminal.integrated.profiles.*",
+        "/*.path",
+        "/*Path",
+        "/http.proxyAuthorization",
+        "/settingsSync.*"
+      ]
+    },
+    {
+      "kind": "jsonc",
+      "platform": "linux",
+      "location": "${CONFIG}/VSCodium/User/keybindings.json",
+      "allow": [
+        "/"
+      ],
+      "merge": "set"
+    },
+    {
+      "kind": "jsonc",
+      "platform": "linux",
+      "location": "${CONFIG}/VSCodium/User/tasks.json",
+      "allow": [
+        "/"
+      ],
+      "merge": "json_merge"
+    },
+    {
+      "kind": "folder",
+      "platform": "linux",
+      "location": "${CONFIG}/VSCodium/User/snippets",
+      "allow": [
+        "*.json",
+        "*.code-snippets"
+      ],
+      "merge": "json_merge",
+      "pattern": "*.json",
+      "max_file_bytes": 262144
+    }
+  ]
+}

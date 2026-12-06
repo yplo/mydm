@@ -1,0 +1,61 @@
+{
+  "description": "envelope@1, key_manifest@1, policy@1, group_manifest@1, command@1 and the merged-policy hash (docs/contracts/v1.md §3-6). Keys are Ed25519 from 32-byte seeds of 0x01 (root), 0x02 (policy), 0x03 (command).",
+  "invalid": {
+    "tampered": {
+      "format": "envelope@1",
+      "kid": "policy-1-6a3803d5f059902a",
+      "payload": "eyJmb3JtYXQiOiJwb2xpY3lAMSIsIm5hbWUiOiJGcm9udCBkZXNrIiwicG9saWN5X2lkIjoiMDE5M2E1YjAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMGExIiwicHVibGlzaGVkX2F0IjoiMjAyNC0xMS0yNVQwMDowMDowMFoiLCJzZXR0aW5ncyI6W3siaWQiOiJkZWZhdWx0IiwicGxhdGZvcm1zIjpbImFuZHJvaWQiXSwic2NvcGUiOiJkZXZpY2UiLCJ0eXBlIjoiYW5kcm9pZC5wYXNzd29yZEAxIiwidmFsdWUiOnsicGFzc3dvcmRNaW5pbXVtTGVuZ3RoIjo2LCJwYXNzd29yZFF1YWxpdHkiOiJOVU1FUklDX0NPTVBMRVgifX0seyJpZCI6ImRlZmF1bHQiLCJzY29wZSI6ImRldmljZSIsInR5cGUiOiJhbmRyb2lkLnNjcmVlbl9sb2NrQDEiLCJ2YWx1ZSI6eyJtYXhpbXVtVGltZVRvTG9jayI6IjYwMDAwIn19XSwidGVuYW50X2lkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAxIiwidmVyc2lvbiI6MX0",
+      "sig": "_8zgaz5fHneaP6j-WjRCXz4e3GjpIZqyXTC-xn6a3So1dXrCNmBhHue1ZSWQd55vF47mr4tece9DcCJl9r4UCw",
+      "type": "policy_version"
+    },
+    "wrong_role": {
+      "format": "envelope@1",
+      "kid": "policy-1-6a3803d5f059902a",
+      "payload": "eyJmb3JtYXQiOiJjb21tYW5kQDEifQ",
+      "sig": "BpaAXTPyal5xLQy2o2i6s60_K3xbq8Gmsd3rBBd0FhLirYN4OOYH-Np-Wc4OHx0Zs3aFLGBM0z7N2IBhc7czBg",
+      "type": "command"
+    }
+  },
+  "key_manifest": {
+    "format": "envelope@1",
+    "kid": "trust_root-1-34750f98bd59fcfc",
+    "payload": "eyJmb3JtYXQiOiJrZXlfbWFuaWZlc3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwia2V5cyI6W3siYWxnIjoiZWQyNTUxOSIsImtpZCI6InBvbGljeS0xLTZhMzgwM2Q1ZjA1OTkwMmEiLCJwdWJsaWNfa2V5IjoiZ1RsM0RxaDlGMTlXbzFSbXcweC16TXVOaXBHMDdqZWlYZllQVzRfSnM1USIsInJvbGUiOiJwb2xpY3kiLCJzdGF0dXMiOiJhY3RpdmUiLCJ2YWxpZF9mcm9tIjoiMjAyNi0xMS0wMVQwMDowMDowMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjgtMTEtMDFUMDA6MDA6MDBaIn0seyJhbGciOiJlZDI1NTE5Iiwia2lkIjoiY29tbWFuZC0xLWI2MmU4NjdmYTJmMzNhZmUiLCJwdWJsaWNfa2V5IjoiN1Vrb3hpalJ3c2JxNlFNNGtGbVZZU2xaSnpwY1lfazJOc0ZHRkt5SE45RSIsInJvbGUiOiJjb21tYW5kIiwic3RhdHVzIjoiYWN0aXZlIiwidmFsaWRfZnJvbSI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwidmFsaWRfdW50aWwiOiIyMDI4LTExLTAxVDAwOjAwOjAwWiJ9XSwicmV2b2tlZCI6W10sInRlbmFudF9pZCI6IjAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMSIsInRydXN0X3Jvb3RzIjpbeyJhbGciOiJlZDI1NTE5Iiwia2lkIjoidHJ1c3Rfcm9vdC0xLTM0NzUwZjk4YmQ1OWZjZmMiLCJwdWJsaWNfa2V5IjoiaW9qajNYUUo4Wlg5VXRzdFBMcGRjc3BuQ2I4ZGxCSWI4M1NJQWJRUGIxdyIsInN0YXR1cyI6ImFjdGl2ZSJ9XSwidmVyc2lvbiI6MX0",
+    "sig": "cJwHoNPlDGomeFEOYOWEHVWRETJUwsNrWlmwyHA-rCdAS4CxrwJky37OKNZFOpVEV6CySWMATF3eCIKGbRRqAA",
+    "type": "key_manifest"
+  },
+  "merged_policy_sha256": "7ef71a7cfa3fb72044990d7d483dd157f33a87e424f83e7eecc028bfd42c2619",
+  "merged_settings_canonical": "[{\"id\":\"default\",\"platforms\":[\"android\"],\"scope\":\"device\",\"type\":\"android.password@1\",\"value\":{\"passwordMinimumLength\":6,\"passwordQuality\":\"NUMERIC_COMPLEX\"}},{\"id\":\"default\",\"scope\":\"device\",\"type\":\"android.screen_lock@1\",\"value\":{\"maximumTimeToLock\":\"60000\"}}]",
+  "tenant_id": "00000000-0000-0000-0000-000000000001",
+  "trust_roots": [
+    {
+      "alg": "ed25519",
+      "kid": "trust_root-1-34750f98bd59fcfc",
+      "public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+      "status": "active"
+    }
+  ],
+  "valid": {
+    "command": {
+      "format": "envelope@1",
+      "kid": "command-1-b62e867fa2f33afe",
+      "payload": "eyJjb21tYW5kX2lkIjoiMDE5M2E1YjAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMGMxIiwiZGV2aWNlX2lkIjoiMDE5M2E1YjAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMDAxIiwiZXhwaXJlc19hdCI6IjIwMjYtMTEtMjZUMDA6MDA6MDBaIiwiZm9ybWF0IjoiY29tbWFuZEAxIiwiaXNzdWVkX2F0IjoiMjAyNi0xMS0yNVQwMDowMDowMFoiLCJwYXJhbXMiOnt9LCJ0ZW5hbnRfaWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDEiLCJ0eXBlIjoibG9jayJ9",
+      "sig": "Tt1-9qZOIQtW2DHioZpuPJ7j-mx883Oz8PJMPYRP5eg_4e2HCNqcgwqtqnkgPC1eeWsTj5gRuWV0HkGN1HxTDw",
+      "type": "command"
+    },
+    "group_manifest": {
+      "format": "envelope@1",
+      "kid": "policy-1-6a3803d5f059902a",
+      "payload": "eyJmb3JtYXQiOiJncm91cF9tYW5pZmVzdEAxIiwiZ3JvdXBfaWQiOiIwMTkzYTViMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwYjEiLCJpc3N1ZWRfYXQiOiIyMDI2LTExLTI1VDAwOjAwOjAwWiIsInBvbGljaWVzIjpbeyJwb2xpY3lfaWQiOiIwMTkzYTViMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwYTEiLCJwcmlvcml0eSI6MTAwLCJzaGEyNTYiOiIwZjRkYzU1OGE1MmQzNmQ0NzkzZjcwYzJlYWY1ZmVlMzgyMWNmMjg5YjFlYzVjYWRiZTM1OWI1YWZkNzVmMWEwIiwidmVyc2lvbiI6MX1dLCJyZXZpc2lvbiI6MSwidGVuYW50X2lkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAxIn0",
+      "sig": "UHjkevyr4jd1Z9iFqNdGDELFH_cJhrmrl5kNzKKy-WAGn8vfuK00yD-iZvAGgNA0yTicI9Pb_cftnLBzyClkAw",
+      "type": "group_manifest"
+    },
+    "policy_version": {
+      "format": "envelope@1",
+      "kid": "policy-1-6a3803d5f059902a",
+      "payload": "eyJmb3JtYXQiOiJwb2xpY3lAMSIsIm5hbWUiOiJGcm9udCBkZXNrIiwicG9saWN5X2lkIjoiMDE5M2E1YjAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMGExIiwicHVibGlzaGVkX2F0IjoiMjAyNi0xMS0yNVQwMDowMDowMFoiLCJzZXR0aW5ncyI6W3siaWQiOiJkZWZhdWx0IiwicGxhdGZvcm1zIjpbImFuZHJvaWQiXSwic2NvcGUiOiJkZXZpY2UiLCJ0eXBlIjoiYW5kcm9pZC5wYXNzd29yZEAxIiwidmFsdWUiOnsicGFzc3dvcmRNaW5pbXVtTGVuZ3RoIjo2LCJwYXNzd29yZFF1YWxpdHkiOiJOVU1FUklDX0NPTVBMRVgifX0seyJpZCI6ImRlZmF1bHQiLCJzY29wZSI6ImRldmljZSIsInR5cGUiOiJhbmRyb2lkLnNjcmVlbl9sb2NrQDEiLCJ2YWx1ZSI6eyJtYXhpbXVtVGltZVRvTG9jayI6IjYwMDAwIn19XSwidGVuYW50X2lkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAxIiwidmVyc2lvbiI6MX0",
+      "sig": "_8zgaz5fHneaP6j-WjRCXz4e3GjpIZqyXTC-xn6a3So1dXrCNmBhHue1ZSWQd55vF47mr4tece9DcCJl9r4UCw",
+      "type": "policy_version"
+    }
+  },
+  "verify_at": "2026-12-01T00:00:00Z"
+}

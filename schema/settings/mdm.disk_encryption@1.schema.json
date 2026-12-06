@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.disk_encryption@1",
+  "title": "Disk encryption and startup PIN",
+  "description": "Encrypts the system drive and checks how it unlocks at start-up, on every platform. Windows: turns BitLocker on (the recovery key is stored in the MDM's vault first) and adds the TPM or TPM + PIN unlock. Linux: for installs that are already encrypted with LUKS2, adds a TPM unlock (with a PIN if asked) and stores a recovery key in the vault; an unencrypted Linux install is reported, not encrypted. Android: checks that storage is encrypted and a screen lock is set (phones have no separate startup PIN).",
+  "x-category": "Security",
+  "x-platforms": [
+    "windows",
+    "linux",
+    "android"
+  ],
+  "x-impact": "Windows PCs start encrypting their system drive (and fixed data drives if chosen) in the background; with TPM + PIN, users are asked in the MyDM tray to choose a startup PIN, which they then type every time the PC starts. Recovery keys are stored in the vault and replaced after an admin views them. Linux devices with a LUKS2 system drive get a TPM unlock and, with TPM + PIN, the tray asks for the drive's passphrase once and a new PIN. With Let Windows ask for the PIN too, Windows 11 builds that have it also show their own notification for the PIN. Agents that predate this setting report it as unsupported and stay compliant.",
+  "x-amapi": {
+    "field": "encryptionPolicy",
+    "checked_against": "androidmanagement v1, 2026-11",
+    "amapi_mode": "require_encryption maps to ENABLED_WITH_PASSWORD; startup_unlock is not carried"
+  },
+  "type": "object",
+  "properties": {
+    "require_encryption": {
+      "type": "boolean",
+      "title": "Require encryption",
+      "description": "Windows: BitLocker is turned on where it is off. Linux and Android: an unencrypted device is reported as not compliant (the agent never encrypts a running Linux system).",
+      "default": true
+    },
+    "drives": {
+      "type": "string",
+      "title": "Drives",
+      "enum": [
+        "system",
+        "fixed"
+      ],
+      "x-enum-descriptions": {
+        "system": "The system drive only",
+        "fixed": "The system drive and fixed data drives (never removable drives)"
+      },
+      "default": "system"
+    },
+    "startup_unlock": {
+      "type": "string",
+      "title": "Startup unlock",
+      "description": "How the system drive unlocks when the device starts. Android unlocks with the screen lock and reports this as unsupported.",
+      "enum": [
+        "tpm",
+        "tpm_pin",
+        "tpm_key"
+      ],
+      "x-enum-descriptions": {
+        "tpm": "TPM only: starts without asking for anything",
+        "tpm_pin": "TPM and a PIN the user chooses and types at every start (pre-boot authentication)",
+        "tpm_key": "TPM and a USB startup key (Windows; not supported by this agent version yet)"
+      },
+      "default": "tpm"
+    },
+    "require_tpm": {
+      "type": "boolean",
+      "title": "Require a TPM",
+      "description": "On: the system drive must unlock with the TPM; a device without a ready TPM is reported not compliant and is never encrypted with a password-only unlock. Off: such devices are left as they are.",
+      "default": true
+    },
+    "min_pin_length": {
+      "type": "integer",
+      "title": "Shortest startup PIN",
+      "description": "Digits. The user chooses the PIN; it never leaves the device.",
+      "minimum": 4,
+      "maximum": 20,
+      "default": 6
+    },
+    "users_can_change_pin": {
+      "type": "boolean",
+      "title": "Users may change the startup PIN (Windows)",
+      "description": "Off: standard users can't change the PIN once it is set; an administrator (or the recovery key) is needed. Only with TPM and a PIN.",
+      "default": true
+    },
+    "pin_on_touch_devices": {
+      "type": "boolean",
+      "title": "Allow a startup PIN on PCs without a keyboard at start-up (Windows)",
+      "description": "Tablets and some Modern Standby laptops have no keyboard before Windows starts, and BitLocker refuses a PIN there unless this is on. Turn it on only where users have a keyboard or Windows' on-screen keyboard works at start-up on that model. Only with TPM and a PIN.",
+      "default": false
+    },
+    "windows_pin_prompt": {
+      "type": "boolean",
+      "title": "Let Windows ask for the PIN too (Windows)",
+      "description": "Windows 11 builds that have it (Insider build 28120.3722 and later) then notify standard users themselves and open Windows' own PIN window. The agent sets the BitLocker policies Windows needs for this (device encryption required, silently, also for standard users; TPM + PIN required instead of allowed) only once every fixed drive is encrypted, so Windows never encrypts a drive before MyDM has stored its recovery key. The MyDM tray keeps asking as well; older Windows ignores the policies. Only with TPM and a PIN.",
+      "default": false
+    },
+    "method": {
+      "type": "string",
+      "title": "Encryption method (Windows)",
+      "description": "For drives the agent encrypts. Drives already encrypted keep their method.",
+      "enum": [
+        "xts_aes128",
+        "xts_aes256"
+      ],
+      "x-enum-descriptions": {
+        "xts_aes128": "XTS-AES 128-bit",
+        "xts_aes256": "XTS-AES 256-bit"
+      },
+      "default": "xts_aes256"
+    },
+    "used_space_only": {
+      "type": "boolean",
+      "title": "Encrypt used space only (Windows)",
+      "description": "Faster on new PCs; free space is encrypted as files are written. Off: the whole drive is encrypted, which takes longer.",
+      "default": true
+    },
+    "escrow_recovery_key": {
+      "type": "boolean",
+      "title": "Store the recovery key in the vault",
+      "description": "Recovery keys are made on the device and stored in the vault before they are used. Admins read them on the device page with a reason and a second factor.",
+      "default": true
+    },
+    "after_view_grace_hours": {
+      "type": "integer",
+      "title": "Replace a viewed recovery key after (hours)",
+      "minimum": 0,
+      "maximum": 720,
+      "default": 1
+    }
+  },
+  "additionalProperties": false
+}

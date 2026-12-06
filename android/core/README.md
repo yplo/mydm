@@ -1,0 +1,60 @@
+# android/core: verification and sync in pure Java
+
+The Android agent's logic with no Android APIs, so it runs as plain JVM tests: envelope and key-manifest verification, the policy merge, offline unlock codes, the `SyncEngine`, the vault seal for the passcode reset token, app-control and store-list rules, processor checks and the security-tools catalog (`schema/inventory` is a resource folder). It mirrors `mdm-core` and is tested against the same vectors in `schema/test-vectors`.
+
+<!-- toc:begin -->
+**Contents**
+
+- [Test](#test)
+- [See also](#see-also)
+- [Modules](#modules)
+<!-- toc:end -->
+
+## Test
+
+```sh
+cd android
+JAVA_HOME=<JDK 17> ./gradlew :core:test
+```
+
+Tests: `VectorsTest`, `SyncEngineTest`, `VaultSealTest`, `AppControlTest`, `StoreListTest`, `AbisTest`, `DiskEncryptionTest`, `HelpdeskTest`, `SecurityToolsTest`.
+
+## See also
+
+[`android/README.md`](../../android/README.md).
+
+## Modules
+
+Generated from each file's own doc comment by `python3 scripts/doc-tables.py --write` (CI checks it with `--check`).
+
+<!-- modules:begin -->
+| File | What it holds |
+| --- | --- |
+| `Abis.java` | Whether an app's APK runs on this device's processor (PLAN.md, "App catalog": packages for another CPU). |
+| `AppControl.java` | `android.app_control@1` (PLAN.md, "Application allow and block lists (app control)"): the merge of every held app control setting and the decision for one app. |
+| `B64.java` | base64url without padding, as every binary value in the contract (docs/contracts/v1.md §1). |
+| `Backoff.java` | Shared backoff (ARCHITECTURE.md §9.4): from 1 minute, doubling, ±20% jitter, capped at 3 days. |
+| `DiskEncryption.java` | `mdm.disk_encryption@1` on Android (docs/contracts/v1.md §22): phones from Android 10 on use file-based encryption whose credential-encrypted storage is unlocked by the screen lock, so there is no separate pre-boot PIN. |
+| `Envelope.java` | Signed envelope `envelope@1` (docs/contracts/v1.md §3). |
+| `Helpdesk.java` | Helpdesk details from `mdm.helpdesk@1` (schema/settings/mdm.helpdesk@1.schema.json), the twin of what the Windows and Linux tray show: name, phone, email, website and hours, each shown only when set. |
+| `IconPack.java` | An icon package (`.mdmicons`; owner, 5 Dec 2026), mirroring `mdm_core::icon_pack`: `MYDMICONS1\n`, a 4-byte little-endian index length, a JSON index `{"format": 1, "set": ..., "icons": {"<kind>": [offset, length]`}} and the pictures, … |
+| `InstallPlan.java` | Install plans and short-lived approvals (docs/contracts/v1.md §38), the Java twin of `mdm_core::install_plan`: `#namedItems` says which installable items a merged policy names (the same rule as the server's check), `#verify` checks a … |
+| `Jcs.java` | RFC 8785 JSON canonicalization (docs/contracts/v1.md §2). |
+| `KeyRole.java` | Signing-key roles and which payload types each may sign (mirrors mdm_core::keys). |
+| `ManagementMode.java` | Android management modes and where a setting lands (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31): fully managed, work profile on a personal device (BYOD) and work profile on a company-owned device … |
+| `OfflineTimer.java` | Countdowns for offline codes that never read the date and time (docs/contracts/v1.md §27.1): the challenge's life, the lockout after wrong codes and the kiosk pause are counted on the time since boot (`SystemClock.elapsedRealtime()`), with … |
+| `PolicyMerge.java` | Deterministic merge of group policies (docs/contracts/v1.md §5.3). |
+| `PostQuantum.java` | ML-DSA-65 (FIPS 204), the post-quantum half of dual signatures (docs/contracts/v1.md §29): pure ML-DSA with an empty context string, as `mdm_core::pq` signs. |
+| `SecurityTools.java` | Security tools inventory for Android (PLAN.md, Device inventory and change history: security tools), the twin of `mdm_core::security_tools`: matches installed packages against the shared catalog `schema/inventory/security-tools.json` … |
+| `SignedTime.java` | Signed server time and wrong device clocks (docs/contracts/v1.md §33), the Java twin of `mdm_core::signed_time`: the `timestamp` envelope is checked at the payload's own time, for this device and nonce, never before the last-known-good … |
+| `StoreIcons.java` | The App Store's category kinds (owner, 5 Dec 2026), mirroring `mdm_core::store_icons`: a store category (free text) maps to one of twenty kinds by its words, anything else to `apps`. |
+| `StoreList.java` | One page of the app store, the Android twin of `mdm_core::store::page` (PLAN.md, "App lifecycle and internal app store": full-screen store). |
+| `SyncEngine.java` | One HTTPS sync round (docs/contracts/v1.md §5-7): fetch, verify every envelope against the trust store, refuse downgrades and replays, merge the group policies and hand back what to apply and which commands to run. |
+| `TrustStore.java` | Roots from enrollment plus the newest accepted key manifest (docs/contracts/v1.md §3-4). |
+| `Unlock.java` | Offline unlock codes `unlock@1` (docs/contracts/v1.md §10). |
+| `UpdateSchedule.java` | `mdm.update_schedule@1`: business hours, maintenance windows, activity holds and deferral limits (docs/design/business-hours-and-activity-aware-updates.md). |
+| `UserSync.java` | User settings sync `user_sync@1` on Android (docs/contracts/v1.md §36; twin of `mdm_core::user_sync::crypto`): opens a vault header with the sync password or a recovery code, computes item IDs, and opens and seals items. |
+| `UserSyncView.java` | What the Android agent's My settings screen lists from a person's synced items (docs/design/user-settings-sync.md, "Android"): git logins, `gh` and `glab` tokens and environment variables, each with the secret the person may copy. |
+| `VaultSeal.java` | Credential vault sealing, `vault_seal@1` (docs/contracts/v1.md §13; PLAN.md, "Credential vault"). |
+| `VerifyException.java` | Why a signed item was refused (docs/contracts/v1.md §3). |
+<!-- modules:end -->

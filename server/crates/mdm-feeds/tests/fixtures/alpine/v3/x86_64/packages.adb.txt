@@ -1,0 +1,26 @@
+#%SCHEMA: 78646E69
+# ADB block, size: 392, compat: 0, ver: 0
+description: MyDM test v3
+packages: # 2 items
+  - name: hello
+    version: 1.0-r0
+    hashes: 14ea98597345fe0e193b92b52a09fd544b9a0cbf
+    description: MyDM test package hello
+    arch: noarch
+    license: MIT
+    origin: hello
+    url: https://example.invalid/hello
+    build-time: 1764633600
+    installed-size: 4096
+    file-size: 1179
+  - name: hi
+    version: 2.0-r1
+    hashes: c7d2efe28712c34bcb5de1e8de47ffc60d1dfb342d65fe0d4545fc9815eed1c8
+    description: MyDM test package hi
+    arch: x86_64
+    license: MIT
+    url: https://example.invalid/hi
+    build-time: 1764633600
+    installed-size: 23
+    file-size: 764
+# sig v00 h04 af11b3efe38d57dce4d89bdb522cde06b032281159697db968c8b0ca9c31cfca775731730b961d7265073d3f19e3ab00b09f3e6a776e..: UNTRUSTED signature

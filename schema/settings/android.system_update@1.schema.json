@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/android.system_update@1",
+  "title": "System updates (Android)",
+  "x-category": "Updates",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "Controls when Android OS updates install. Security updates can't be postponed past 30 days by Android.",
+  "x-amapi": {
+    "field": "systemUpdate",
+    "type": "SystemUpdate",
+    "checked_against": "androidmanagement v1, 2026-11"
+  },
+  "type": "object",
+  "properties": {
+    "type": {
+      "type": "string",
+      "enum": [
+        "SYSTEM_UPDATE_TYPE_UNSPECIFIED",
+        "AUTOMATIC",
+        "WINDOWED",
+        "POSTPONE"
+      ],
+      "title": "When to install",
+      "x-enum-descriptions": {
+        "SYSTEM_UPDATE_TYPE_UNSPECIFIED": "Not managed: the user decides",
+        "AUTOMATIC": "As soon as an update is available",
+        "WINDOWED": "Daily during the window below",
+        "POSTPONE": "Postpone for up to 30 days"
+      }
+    },
+    "startMinutes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1439,
+      "title": "Window start (minutes after midnight)",
+      "description": "For \"During the window\": 0 = 00:00, 120 = 02:00."
+    },
+    "endMinutes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1439,
+      "title": "Window end (minutes after midnight)",
+      "description": "May be earlier than the start for a window across midnight."
+    }
+  }
+}

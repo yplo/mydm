@@ -1,0 +1,88 @@
+#!/bin/sh
+# mydm-provision (meta-mydm): enroll this device once, from an enrollment file, at boot.
+#
+# The first readable file wins:
+#   $MDM_AGENT_DIR/enroll.conf            written by a factory or provisioning tool
+#   /boot/mydm-enroll.conf                on the boot partition, editable from any PC
+#   /boot/firmware/mydm-enroll.conf
+#   /etc/mydm/enroll.conf                 baked into the image (package mydm-agent-enroll)
+# Lines `server=https://mdm.example:8443`, `token=mdmenr_...`, `ca_sha256=<64 hex>`.
+# The file is parsed, never sourced. Enrollment retries with backoff until the server answers.
+# After enrolling, the writable copies are deleted (the token is a secret) and the marker
+# `provisioned` is left in the state directory: an unenroll keeps it, so a device that was
+# unenrolled doesn't enroll itself again. Wiping the state directory (factory reset) clears it.
+set -u
+if [ -r /etc/mydm/agent.conf ]; then
+  set -a
+  . /etc/mydm/agent.conf
+  set +a
+fi
+STATE=${MDM_AGENT_DIR:-/var/lib/mydm}
+AGENT=${MDM_AGENT_BIN:-/usr/bin/mydm-agent}
+MARK="$STATE/provisioned"
+
+log() {
+  echo "mydm-provision: $*"
+  logger -t mydm-provision "$*" 2>/dev/null || true
+}
+
+if [ -e "$MARK" ]; then
+  log "already provisioned (remove $MARK to enroll from a file again)"
+  exit 0
+fi
+if [ -e "$STATE/state.json" ]; then
+  mkdir -p "$STATE" && : > "$MARK"
+  log "already enrolled"
+  exit 0
+fi
+
+conf=
+for f in "$STATE/enroll.conf" /boot/mydm-enroll.conf /boot/firmware/mydm-enroll.conf /etc/mydm/enroll.conf; do
+  if [ -r "$f" ]; then
+    conf=$f
+    break
+  fi
+done
+if [ -z "$conf" ]; then
+  log "no enrollment file; enroll with: mydm-agent enroll --server <url> --token <token> --ca-sha256 <hash>"
+  exit 0
+fi
+
+# The last `key=value` line for a key, without quotes, CR or surrounding blanks.
+get() {
+  sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$conf" | tail -n 1 | tr -d '\r"' | sed 's/[[:space:]]*$//'
+}
+server=$(get server)
+token=$(get token)
+pin=$(get ca_sha256)
+if [ -z "$server" ] || [ -z "$token" ]; then
+  log "$conf needs server= and token= lines"
+  exit 1
+fi
+. /etc/os-release 2>/dev/null || true
+detected="os=linux;distro=${ID:-};version=${VERSION_ID:-};arch=$(uname -m);package=image"
+
+delay=15
+while :; do
+  if [ -n "$pin" ]; then
+    set -- --ca-sha256 "$pin"
+  else
+    set --
+  fi
+  if "$AGENT" enroll --server "$server" --token "$token" --detected "$detected" "$@"; then
+    mkdir -p "$STATE" && : > "$MARK"
+    for f in "$STATE/enroll.conf" /boot/mydm-enroll.conf /boot/firmware/mydm-enroll.conf /etc/mydm/enroll.conf; do
+      [ -e "$f" ] && rm -f "$f" 2>/dev/null
+    done
+    log "enrolled with $server"
+    exit 0
+  fi
+  if [ -e "$STATE/state.json" ]; then
+    : > "$MARK"
+    exit 0
+  fi
+  log "enrollment failed; retrying in ${delay}s"
+  sleep "$delay"
+  delay=$((delay * 2))
+  [ "$delay" -gt 900 ] && delay=900
+done

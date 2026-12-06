@@ -1,0 +1,37 @@
+[package]
+name = "mdm-feeds"
+description = "Feed clients for staging (Chocolatey/NuGet, winget, apt, rpm, Alpine, F-Droid, Microsoft Update Catalog) with their signature checks, the malware scan and the quarantine rules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono.workspace = true
+hex.workspace = true
+http.workspace = true
+reqwest.workspace = true
+roxmltree.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+url.workspace = true
+zip.workspace = true
+flate2.workspace = true
+lzma-rs.workspace = true
+pgp.workspace = true
+yaml-rust2.workspace = true
+rsa.workspace = true
+x509-parser.workspace = true
+base64.workspace = true
+quick-xml.workspace = true
+ruzstd.workspace = true
+
+[dev-dependencies]
+mdm-apk.workspace = true
+axum.workspace = true
+tokio.workspace = true
+rustls.workspace = true

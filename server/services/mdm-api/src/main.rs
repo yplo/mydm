@@ -1,0 +1,196 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+use anyhow::{bail, Context};
+use mdm_api::{router, AppState};
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    mdm_http::init_tracing();
+    // One TLS crypto provider for the process (OIDC calls to the identity provider).
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    let db_url = std::env::var("MDM_DATABASE_URL").context("MDM_DATABASE_URL is not set")?;
+    let listen = std::env::var("MDM_API_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".into());
+    // MDM_ADMIN_TOKENS: comma-separated, so old and new can overlap during a roll.
+    let raw = std::env::var("MDM_ADMIN_TOKENS")
+        .or_else(|_| std::env::var("MDM_ADMIN_TOKEN"))
+        .context("MDM_ADMIN_TOKENS (or MDM_ADMIN_TOKEN) is not set")?;
+    let admin_tokens: Vec<String> = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(String::from)
+        .collect();
+    if admin_tokens.is_empty() || admin_tokens.iter().any(|t| t.len() < 32) {
+        bail!("every admin token must be at least 32 characters");
+    }
+
+    let pool = mdm_db::connect(&db_url, 10)
+        .await
+        .context("connecting to PostgreSQL")?;
+    mdm_db::migrate(&pool).await.context("running migrations")?;
+    // MDM_STAGING_DB_PASSWORD: create or update the restricted login role mdm-staging connects
+    // as (single-container deployment; mdm_db::roles).
+    if let Some(pw) = std::env::var("MDM_STAGING_DB_PASSWORD")
+        .ok()
+        .filter(|p| !p.trim().is_empty())
+    {
+        if pw.len() < 16 {
+            bail!("MDM_STAGING_DB_PASSWORD must be at least 16 characters");
+        }
+        mdm_db::roles::provision_staging(&pool, mdm_db::roles::STAGING_ROLE, &pw)
+            .await
+            .context("setting up the staging database role")?;
+    }
+
+    let mut state = AppState::new(pool, mdm_core::DEFAULT_TENANT_ID, &admin_tokens);
+    // One-line enrollment: MDM_PUBLIC_URL is the HTTPS address devices enroll with
+    // (e.g. https://mdm.corp.lan); MDM_BOOTSTRAP_URL is where they fetch
+    // /mdm/install.sh and .ps1 (default: MDM_PUBLIC_URL; http:// on the LAN is fine);
+    // MDM_CA_SHA256 is the root CA hash the agent pins.
+    // Empty values count as unset (compose passes empty strings for optional settings).
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    if let Some(url) = env("MDM_PUBLIC_URL") {
+        let boot = env("MDM_BOOTSTRAP_URL").unwrap_or_else(|| url.clone());
+        let ca = env("MDM_CA_SHA256");
+        state = state
+            .with_install(&boot, &url, ca.as_deref())
+            .map_err(anyhow::Error::msg)?;
+    } else {
+        tracing::warn!("MDM_PUBLIC_URL is not set; one-line enrollment is disabled");
+    }
+    // MDM_KEK: key-encryption keys `kid:<base64url 32 bytes>`, newest first,
+    // comma-separated so the KEK can be rolled. Interim until mdm-supervisor
+    // unlocks it from a TPM or passphrase. Without it, signing is disabled.
+    match std::env::var("MDM_KEK") {
+        Ok(spec) => {
+            let kek = mdm_signer::Kek::parse(&spec)?;
+            // Secret settings sealed under an older KEK move to the newest one.
+            match mdm_api::settings::rewrap_secrets(&state.pool, &kek).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(n, "re-wrapped secret settings under the newest KEK"),
+                Err(e) => tracing::warn!("re-wrapping secret settings: {e:#}"),
+            }
+            state = state.with_kek(kek);
+        }
+        Err(_) => tracing::warn!("MDM_KEK is not set; policy publishing and commands are disabled"),
+    }
+    // MDM_CONTENT_DIR: where blobs live, by SHA-256 (default ./content).
+    let content_dir = std::env::var("MDM_CONTENT_DIR").unwrap_or_else(|_| "content".into());
+    state = state.with_content(mdm_content::ContentStore::new(content_dir));
+    // MDM_CONTENT_MAX_MB locks the `content.max_upload_mb` setting; checked here so a typo stops the start.
+    if let Some(mb) = env("MDM_CONTENT_MAX_MB") {
+        mb.trim().parse::<u64>().context("MDM_CONTENT_MAX_MB")?;
+    }
+    // MDM_CONSOLE_DIR: the built console (console/dist); served at / when set.
+    if let Some(dir) = env("MDM_CONSOLE_DIR") {
+        state.console_dir = Some(dir.into());
+    }
+    // MDM_VAULT_APPROVAL=required: a second admin approves every vault password view (four-eyes).
+    match env("MDM_VAULT_APPROVAL").as_deref() {
+        None | Some("off") => {}
+        Some("required") => state = state.with_vault_approval(true),
+        Some(other) => {
+            anyhow::bail!("MDM_VAULT_APPROVAL must be `required` or `off`, not `{other}`")
+        }
+    }
+    // MDM_CONSOLE_URL: the console's address as browsers see it; enables security-key sign-in.
+    if let Some(url) = env("MDM_CONSOLE_URL") {
+        state = state.with_console_url(&url).map_err(anyhow::Error::msg)?;
+    }
+    // MDM_FEED_SEAL_KEY: public half of the key feed credentials are sealed to (staging holds the
+    // private half in MDM_FEED_KEYS). Without it, feeds can't have credentials.
+    if let Some(spec) = env("MDM_FEED_SEAL_KEY") {
+        state = state
+            .with_feed_seal_key(&spec)
+            .map_err(anyhow::Error::msg)?;
+    }
+    // Upstream app updates: quarantine, approval and rollout engine (MDM_APP_UPDATES_TICK_SECS,
+    // default 300; 0 turns it off, e.g. when another mdm-api process runs it).
+    let tick: u64 = env("MDM_APP_UPDATES_TICK_SECS")
+        .map(|v| v.parse())
+        .transpose()
+        .context("MDM_APP_UPDATES_TICK_SECS")?
+        .unwrap_or(300);
+    if tick > 0 && state.signer.is_some() {
+        mdm_api::app_updates::spawn_engine(
+            state.clone(),
+            std::time::Duration::from_secs(tick.max(10)),
+        );
+    }
+    // Quiet answers, rate limits and bans: MDM_TRUSTED_PROXIES, the supervisor's MDM_INTERNAL_KEY
+    // and admins' MDM_DIAGNOSTIC_KEYS.
+    let mut shield = mdm_http::guard::Shield::from_env(state.pool.clone(), state.tenant_id);
+    // MDM_INTERNAL_KEY: set by the supervisor when it owns the console port; every request must
+    // then come through it (other local callers get a bare 404).
+    if let Some(key) = env("MDM_INTERNAL_KEY") {
+        shield = shield.with_internal_key(key.trim());
+    }
+    state = state.with_shield(shield);
+    // First start of a new installation: the public feed presets as feeds (MDM_DEFAULT_FEEDS,
+    // default `all`) and, with MDM_DEMO=1, demo data (a `demo` Owner, device users, a group per
+    // platform). Each step runs once per tenant (mdm_api::setup).
+    let default_feeds = mdm_api::setup::DefaultFeeds::parse(env("MDM_DEFAULT_FEEDS").as_deref())
+        .map_err(anyhow::Error::msg)?;
+    let demo =
+        mdm_api::setup::demo_requested(env("MDM_DEMO").as_deref()).map_err(anyhow::Error::msg)?;
+    let report = mdm_api::setup::first_start(&state, default_feeds, demo)
+        .await
+        .context("first-start setup")?;
+    if let Some(n) = report.feeds_added {
+        tracing::info!(feeds = n, "added the default feeds");
+    }
+    if report.demo {
+        tracing::info!("added the demo data");
+    }
+    // Demo steps that wait for signing keys (the kiosk policies) are retried every minute.
+    mdm_api::setup::spawn_pending(state.clone());
+    // Nightly cleanup (replaced update approvals, old app versions, unused files).
+    mdm_api::cleanup::spawn(state.clone());
+    mdm_api::storage::spawn(state.clone());
+    mdm_api::backups::spawn(state.clone());
+    // Compliance by framework: index policy versions published before the index existed.
+    {
+        let pool = state.pool.clone();
+        tokio::spawn(async move {
+            match mdm_db::compliance_refs::backfill(&pool).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(versions = n, "compliance framework index filled"),
+                Err(e) => tracing::warn!(error = %e, "compliance framework index"),
+            }
+        });
+    }
+    // Agent packages bundled in the image (the -agents variant), copied when first needed.
+    mdm_api::agent_updates::spawn_bundle(state.clone());
+    // Trial, A/B and gradual rollout of agent releases.
+    mdm_api::agent_updates::spawn_rollouts(state.clone(), std::time::Duration::from_secs(300));
+    // Trial, A/B and gradual deployment of app versions and Windows updates.
+    mdm_api::deployments::spawn(state.clone());
+    // App control: auto-approve rules, request expiry, retention of training data and events.
+    mdm_api::app_control::spawn(state.clone());
+    // Compliance actions: notify, quarantine and lock after each group's grace periods.
+    mdm_api::compliance_actions::spawn(state.clone());
+    // Branch sites: each site's `Edges:` policy follows its edges (also after mdm-device revoked one).
+    if state.signer.is_some() {
+        mdm_api::sites::spawn(state.clone());
+    }
+    {
+        // Categories of feed packages stored before they had one (migration 20261205000500).
+        let pool = state.pool.clone();
+        tokio::spawn(async move {
+            match mdm_db::feed_packages::fill_categories(&pool).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(rows = n, "feed package categories filled"),
+                Err(e) => tracing::warn!(error = %e, "filling feed package categories failed"),
+            }
+        });
+    }
+    let listener = tokio::net::TcpListener::bind(&listen)
+        .await
+        .with_context(|| format!("binding {listen}"))?;
+    tracing::info!(%listen, "mdm-api listening");
+    // Not axum::serve: silenced answers must close the connection (protection.answer = drop).
+    mdm_http::serve::serve(listener, router(state), mdm_http::shutdown_signal()).await?;
+    Ok(())
+}

@@ -1,0 +1,59 @@
+# mdm-supervisor: PID 1 of the container
+
+Starts the services of `MDM_ROLE` (`server`: `mdm-api`, `mdm-device`, `mdm-broker`, and `mdm-staging` with `MDM_STAGING=connected`; `edge`: `mdm-device`; `staging`: `mdm-staging`), restarts them when they exit, and reports health on `MDM_SUPERVISOR_LISTEN` (default `127.0.0.1:8090`).
+
+When `MDM_PUBLIC_LISTEN` is set (the image sets `0.0.0.0:8080`) it owns the console port: while `mdm-api` starts or is down it serves the status page (`status.html`) with the start-up steps services report as `MDM-PROGRESS {json}` lines, `503 starting` for `/api/…`, and always `/system/v1/status`, `/system/v1/events` and `/system/v1/resources` (memory per service, disk space and speed, link speed for the sizing panel). Once the API answers it forwards to it with a fresh per-start `MDM_INTERNAL_KEY`.
+
+<!-- toc:begin -->
+**Contents**
+
+- [Run and test](#run-and-test)
+- [Configuration](#configuration)
+- [See also](#see-also)
+- [Modules](#modules)
+- [Routes](#routes)
+<!-- toc:end -->
+
+## Run and test
+
+```sh
+cd server
+MDM_ROLE=server MDM_BIN_DIR=target/debug cargo run -p mdm-supervisor
+cargo test -p mdm-supervisor     # unit tests in front.rs, status.rs, resources.rs
+```
+
+## Configuration
+
+`MDM_ROLE`, `MDM_BIN_DIR`, `MDM_SUPERVISOR_LISTEN`, `MDM_PUBLIC_LISTEN`, `MDM_API_INTERNAL_LISTEN`, `MDM_STAGING`. Every variable is described in [`AGENTS.md`](../../../AGENTS.md) §5 and [`server/README.md`](../../../server/README.md); numbers an admin may change are server settings (Settings page), not variables.
+
+## See also
+
+`PLAN.md` "First-run setup, recovery and system status in the web admin" and "Server sizing and feature recommendations"; [`ARCHITECTURE.md`](../../../ARCHITECTURE.md) §4 and §5.1.
+
+## Modules
+
+Generated from each file's own doc comment by `python3 scripts/doc-tables.py --write` (CI checks it with `--check`).
+
+<!-- modules:begin -->
+| File | What it holds |
+| --- | --- |
+| `front.rs` | The public console port (`MDM_PUBLIC_LISTEN`, 8080 in the image): the supervisor answers it so the web admin can show boot and upgrade progress while `mdm-api` isn't running (PLAN.md, "First-run setup, recovery and system status in the web … |
+| `main.rs` | `mdm-supervisor`: PID 1 of the `mdm` container (PLAN.md, "Server deployment (Docker)"; ARCHITECTURE.md §4). |
+| `resources.rs` | What the container has to work with, for the sizing page in the web admin and the sizing step of first-run setup (PLAN.md, "Server sizing and feature recommendations"). |
+| `restore.rs` | `mdm-supervisor restore --from <backup folder> --identity <key file> [--content-dir DIR]` (docs/design/backup-upgrade-and-rollback.md, "First build"): checks the backup against its manifest, decrypts it with the offline backup key, loads … |
+| `status.rs` | System status for the web admin (PLAN.md, "First-run setup, recovery and system status in the web admin"): the supervisor's state, the step it is on with its progress, a short log and the services, served at `/system/v1/status` and … |
+<!-- modules:end -->
+
+## Routes
+
+Generated from the service's routers (and, for `mdm-api`, the permissions in `rbac.rs`) by `python3 scripts/doc-tables.py --write`.
+
+<!-- routes:begin -->
+| Path | Methods | Handler module |
+| --- | --- | --- |
+| `/system/v1/status` | GET | `front` |
+| `/system/v1/events` | GET | `front` |
+| `/system/v1/resources` | GET | `front` |
+| `/healthz` | GET | `main` |
+| `/status` | GET | `main` |
+<!-- routes:end -->

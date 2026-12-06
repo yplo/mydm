@@ -1,0 +1,17 @@
+# Windows binaries link the C runtime statically, so they run on a fresh Windows without the
+# Visual C++ redistributable (the agent MSI installs only mdm-agent.exe).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.i686-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# Windows 7, 8 and 8.1 agent (tier-3 targets, nightly with -Z build-std; agent/packaging/build-win7.ps1).
+[target.x86_64-win7-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.i686-win7-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,0 +1,97 @@
+{
+  "format": "user_sync_app@1",
+  "id": "winmerge",
+  "name": "WinMerge",
+  "version": 1,
+  "description": "Compare options, editor and view options, colours, fonts, line and substitution filters, and your own file filters.",
+  "platforms": [
+    "windows"
+  ],
+  "detect": {
+    "processes": [
+      "WinMergeU",
+      "WinMerge"
+    ],
+    "installed_if": [
+      "HKCU\\Software\\Thingamahoochie\\WinMerge"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "registry",
+      "platform": "windows",
+      "location": "HKCU\\Software\\Thingamahoochie\\WinMerge\\Settings",
+      "allow": [
+        "IgnoreBlankLines",
+        "IgnoreCase",
+        "IgnoreEol",
+        "IgnoreSpace",
+        "IgnoreCodepage",
+        "IgnoreMissingTrailingEol",
+        "FilterCommentsLines",
+        "CompareMethod",
+        "MovedBlocks",
+        "MatchSimilarLines",
+        "StopAfterFirst",
+        "TabSize",
+        "TabType",
+        "ViewLineNumbers",
+        "WordWrap",
+        "ViewWhitespace",
+        "HiliteSyntax",
+        "LineFilters/*",
+        "SubstitutionFilters/*",
+        "DefaultSyntaxColors",
+        "CustomColors"
+      ],
+      "merge": "per_key",
+      "deny": [
+        "BackupFolder",
+        "FilterStartPage",
+        "LastUsedProject"
+      ],
+      "apply_when_closed": true
+    },
+    {
+      "kind": "registry",
+      "platform": "windows",
+      "location": "HKCU\\Software\\Thingamahoochie\\WinMerge\\Font",
+      "allow": [
+        "*"
+      ],
+      "merge": "per_key",
+      "apply_when_closed": true
+    },
+    {
+      "kind": "registry",
+      "platform": "windows",
+      "location": "HKCU\\Software\\Thingamahoochie\\WinMerge\\DefaultSyntaxColors",
+      "allow": [
+        "*"
+      ],
+      "merge": "per_key",
+      "apply_when_closed": true
+    },
+    {
+      "kind": "registry",
+      "platform": "windows",
+      "location": "HKCU\\Software\\Thingamahoochie\\WinMerge\\Custom Colors",
+      "allow": [
+        "*"
+      ],
+      "merge": "per_key",
+      "apply_when_closed": true
+    },
+    {
+      "kind": "folder",
+      "platform": "windows",
+      "location": "${DOCUMENTS}/WinMerge/Filters",
+      "allow": [
+        "*.flt"
+      ],
+      "merge": "text_lines",
+      "pattern": "*.flt",
+      "max_file_bytes": 65536
+    }
+  ]
+}

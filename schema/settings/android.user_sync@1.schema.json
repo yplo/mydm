@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/android.user_sync@1",
+  "title": "Sync my settings and credentials (Android)",
+  "description": "The person's synced credentials (to view and copy) and pictures on Android, end-to-end encrypted with their sync password; the server stores only ciphertext.",
+  "x-category": "Security",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "The MyDM app gets a My settings screen. Nothing syncs until the person enters their sync password.",
+  "x-amapi": {
+    "field": null,
+    "api_version": "v1",
+    "amapi_mode": "unsupported in AMAPI mode (needs the MyDM agent)"
+  },
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean",
+      "default": true,
+      "title": "Turned on"
+    },
+    "providers": {
+      "type": "array",
+      "title": "What may be synced",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "git.credentials@1",
+          "cli.tokens@1",
+          "env.tokens@1",
+          "keepass.databases@1",
+          "personal.pictures@1"
+        ],
+        "x-enum-descriptions": {
+          "git.credentials@1": "git logins (HTTPS host, user name, token or password)",
+          "cli.tokens@1": "gh and glab tokens",
+          "env.tokens@1": "Environment variables on the allowed list (GITLAB_TOKEN, GITHUB_TOKEN…)",
+          "keepass.databases@1": "KeePass databases the person picks",
+          "personal.pictures@1": "Wallpaper, lock screen and account picture"
+        }
+      },
+      "default": []
+    },
+    "who": {
+      "type": "string",
+      "enum": [
+        "primary_user",
+        "any_user"
+      ],
+      "default": "primary_user",
+      "title": "Who can sync",
+      "x-enum-descriptions": {
+        "primary_user": "Only the device's assigned user (any person while the device has none)",
+        "any_user": "Any enabled device user who links their account on this device (shared devices)"
+      }
+    },
+    "interval_minutes": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 1440,
+      "default": 15,
+      "title": "Compare everything every",
+      "x-unit": "minutes",
+      "description": "Changes on the device are noticed within seconds and other devices are nudged at once; this full comparison is the safety net."
+    },
+    "provider_limits": {
+      "type": "object",
+      "title": "Storage per kind of data",
+      "description": "Most encrypted bytes one kind of data may use for a person, e.g. keepass.databases@1: 5242880. The device enforces it (the server can't tell kinds apart); the person's overall limit is a server setting.",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1073741824
+      }
+    },
+    "pictures_scope": {
+      "type": "string",
+      "enum": [
+        "same_platform",
+        "everywhere"
+      ],
+      "default": "same_platform",
+      "title": "Pictures",
+      "x-enum-descriptions": {
+        "same_platform": "Only from the person's other Android devices",
+        "everywhere": "Also from Windows and Linux"
+      }
+    },
+    "recovery_code": {
+      "type": "string",
+      "enum": [
+        "offer",
+        "require",
+        "off"
+      ],
+      "default": "offer",
+      "title": "Recovery code",
+      "description": "A code printed once when sync is set up, which opens the data if the sync password is forgotten. Nobody else, not even an admin, can open it.",
+      "x-enum-descriptions": {
+        "offer": "Offered; the person may skip it",
+        "require": "Required: sync starts only after the person confirms they kept it",
+        "off": "Not offered: a forgotten password means starting over"
+      }
+    },
+    "remember_key": {
+      "type": "string",
+      "enum": [
+        "allowed",
+        "secret_service_only",
+        "never"
+      ],
+      "default": "allowed",
+      "title": "Remember the unlocked data",
+      "x-enum-descriptions": {
+        "allowed": "Kept in the OS's protected store (Windows DPAPI, the Secret Service, Android Keystore) so the person types the password once per device",
+        "secret_service_only": "Only where a protected store exists; elsewhere asked at every sign-in",
+        "never": "Asked for at every sign-in"
+      }
+    }
+  }
+}

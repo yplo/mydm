@@ -1,0 +1,161 @@
+{
+  "app_template_format": 1,
+  "id": "media-oss",
+  "name": "Audio and video (open source)",
+  "category": "media",
+  "licensing": "open_source",
+  "description": "Play, convert, record and edit audio and video: VLC, HandBrake, Audacity, OBS Studio, Shotcut, Kdenlive and the ArtCraft SoundCraft and FilmCraft (alpha).",
+  "apps": [
+    {
+      "key": "vlc",
+      "name": "VLC media player",
+      "homepage": "https://www.videolan.org/vlc/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Play and convert",
+      "windows": {
+        "winget": "VideoLAN.VLC"
+      },
+      "linux": {
+        "apt": [
+          "vlc"
+        ],
+        "dnf": [
+          "vlc"
+        ]
+      }
+    },
+    {
+      "key": "handbrake",
+      "name": "HandBrake",
+      "homepage": "https://handbrake.fr/",
+      "licence": "GPL-2.0-only",
+      "licence_kind": "open_source",
+      "group": "Play and convert",
+      "windows": {
+        "winget": "HandBrake.HandBrake"
+      },
+      "linux": {
+        "apt": [
+          "handbrake"
+        ]
+      },
+      "note": "Fedora and EPEL don't ship HandBrake."
+    },
+    {
+      "key": "audacity",
+      "name": "Audacity",
+      "homepage": "https://www.audacityteam.org/",
+      "licence": "GPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Audio",
+      "windows": {
+        "winget": "Audacity.Audacity"
+      },
+      "linux": {
+        "apt": [
+          "audacity"
+        ],
+        "dnf": [
+          "audacity"
+        ]
+      }
+    },
+    {
+      "key": "soundcraft",
+      "name": "SoundCraft (ArtCraft)",
+      "homepage": "https://getartcraft.com/apps/soundcraft",
+      "licence": "MIT OR Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Audio",
+      "windows": {
+        "winget": "ArtCraft.SoundCraft"
+      },
+      "maturity": "alpha",
+      "note": "ArtCraft apps are published for Windows through winget; on Linux only as release downloads and snaps, which MyDM feeds can't track yet."
+    },
+    {
+      "key": "obs",
+      "name": "OBS Studio",
+      "homepage": "https://obsproject.com/",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Record and edit video",
+      "windows": {
+        "winget": "OBSProject.OBSStudio"
+      },
+      "linux": {
+        "apt": [
+          "obs-studio"
+        ],
+        "dnf": [
+          "obs-studio"
+        ]
+      }
+    },
+    {
+      "key": "shotcut",
+      "name": "Shotcut",
+      "homepage": "https://shotcut.org/",
+      "licence": "GPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Record and edit video",
+      "windows": {
+        "winget": "Meltytech.Shotcut"
+      },
+      "linux": {
+        "apt": [
+          "shotcut"
+        ],
+        "dnf": [
+          "shotcut"
+        ]
+      }
+    },
+    {
+      "key": "kdenlive",
+      "name": "Kdenlive",
+      "homepage": "https://kdenlive.org/",
+      "licence": "GPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Record and edit video",
+      "windows": {
+        "winget": "KDE.Kdenlive"
+      },
+      "linux": {
+        "apt": [
+          "kdenlive"
+        ],
+        "dnf": [
+          "kdenlive"
+        ]
+      }
+    },
+    {
+      "key": "filmcraft",
+      "name": "FilmCraft (ArtCraft)",
+      "homepage": "https://getartcraft.com/apps/filmcraft",
+      "licence": "MIT OR Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Record and edit video",
+      "windows": {
+        "winget": "ArtCraft.FilmCraft"
+      },
+      "maturity": "alpha",
+      "note": "ArtCraft apps are published for Windows through winget; on Linux only as release downloads and snaps, which MyDM feeds can't track yet."
+    },
+    {
+      "key": "effectcraft",
+      "name": "EffectCraft (ArtCraft)",
+      "homepage": "https://getartcraft.com/apps/effectcraft",
+      "licence": "MIT OR Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Record and edit video",
+      "windows": {
+        "winget": "ArtCraft.EffectCraft"
+      },
+      "maturity": "alpha",
+      "note": "Motion graphics and visual effects. ArtCraft apps are published for Windows through winget; on Linux only as release downloads and snaps, which MyDM feeds can't track yet."
+    }
+  ]
+}

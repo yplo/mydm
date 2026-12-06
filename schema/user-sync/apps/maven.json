@@ -1,0 +1,51 @@
+{
+  "format": "user_sync_app@1",
+  "id": "maven",
+  "name": "Maven settings",
+  "version": 1,
+  "description": "Your ~/.m2/settings.xml as a whole (servers with their passwords, mirrors, profiles), handled as a secret: a file both PCs changed is asked about. Not settings-security.xml (the master password stays on each PC), so passwords encrypted with it only work where it is.",
+  "platforms": [
+    "windows",
+    "linux"
+  ],
+  "detect": {
+    "processes": [],
+    "installed_if": [
+      "${HOME}/.m2/settings.xml"
+    ]
+  },
+  "stores": [
+    {
+      "kind": "plain",
+      "platform": "windows",
+      "location": "${HOME}/.m2/settings.xml",
+      "allow": [
+        "*"
+      ],
+      "merge": "whole_file",
+      "secrets": [
+        {
+          "key": "",
+          "decoder": "none"
+        }
+      ],
+      "max_file_bytes": 262144
+    },
+    {
+      "kind": "plain",
+      "platform": "linux",
+      "location": "${HOME}/.m2/settings.xml",
+      "allow": [
+        "*"
+      ],
+      "merge": "whole_file",
+      "secrets": [
+        {
+          "key": "",
+          "decoder": "none"
+        }
+      ],
+      "max_file_bytes": 262144
+    }
+  ]
+}

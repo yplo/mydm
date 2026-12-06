@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.user_signin@1",
+  "title": "Sign in with a MyDM account (Windows and Linux)",
+  "description": "People sign in on the Windows sign-in screen or the Linux sign-in screen with their MyDM username and password (set under Device users). The server checks them, makes the person the device's assigned user and the agent creates a local account for them with the same password. Nothing runs before that: there is no desktop until the account exists. While the server is reachable, a password changed in MyDM or on the device is kept the same on both; offline, the device checks its local password as usual.",
+  "x-category": "Security",
+  "x-platforms": [
+    "windows",
+    "linux"
+  ],
+  "x-impact": "A \"Sign in with your work account\" tile appears on the Windows sign-in screen (Linux: the sign-in screen accepts MyDM usernames). Accounts are standard users unless set to administrator. A one-time password set by an admin must be changed at the first sign-in. Dropping the setting removes the tile; accounts already created stay, as chosen below.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android; use android.user_signin@1"
+  },
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean",
+      "default": true,
+      "title": "Turned on"
+    },
+    "who": {
+      "type": "string",
+      "enum": [
+        "assigned_only",
+        "any_user"
+      ],
+      "default": "assigned_only",
+      "title": "Who can sign in",
+      "x-enum-descriptions": {
+        "assigned_only": "The device's assigned user; while it has none, the first person to sign in becomes it",
+        "any_user": "Any enabled device user (shared devices); the first one becomes the assigned user only if there is none"
+      }
+    },
+    "offer": {
+      "type": "string",
+      "enum": [
+        "until_first_account",
+        "always"
+      ],
+      "default": "until_first_account",
+      "title": "When the sign-in is offered",
+      "description": "Only until the first account: the work-account tile (Windows) or sign-in (Linux) sets up one person's account, then the device uses its normal sign-in. Always: the tile stays, so more people can sign in and each gets an account of their own on the same PC. Pair it with \"Any enabled user\" under Who can sign in: otherwise only the device's assigned person can sign in. Agents before 0.9.712 ignore this and offer it until the first account.",
+      "x-enum-descriptions": {
+        "until_first_account": "Until the first account is set up",
+        "always": "Always, so more people can be added"
+      }
+    },
+    "account_type": {
+      "type": "string",
+      "enum": [
+        "standard",
+        "administrator"
+      ],
+      "default": "standard",
+      "title": "Account type",
+      "x-enum-descriptions": {
+        "standard": "Standard user (use temporary admin rights to elevate)",
+        "administrator": "Local administrator"
+      }
+    },
+    "name_prefix": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,7}$|^$",
+      "default": "",
+      "title": "Account name prefix",
+      "description": "Put in front of the account name, e.g. u- gives u-jane. Account names are the part of the username before any @, in lower case, at most 20 characters."
+    },
+    "remove_on_unassign": {
+      "type": "string",
+      "enum": [
+        "never",
+        "disable",
+        "remove_keep_profile",
+        "remove"
+      ],
+      "default": "never",
+      "title": "When the person is no longer assigned",
+      "x-enum-descriptions": {
+        "never": "Keep the account",
+        "disable": "Disable the account (files stay)",
+        "remove_keep_profile": "Remove the account, keep its files",
+        "remove": "Remove the account and its files"
+      }
+    }
+  }
+}
