@@ -194,6 +194,7 @@ pub async fn approve(
     // Two-admin approval: the first approval is recorded and the request keeps waiting; a
     // different admin's approval issues the grant, with the shorter of the two lengths.
     let second = if two_admin(&st).await? {
+        crate::break_glass::refuse_as_second_admin(&st).await?;
         match r.first_approved_by.as_deref() {
             None => {
                 let minutes = check_minutes(b.minutes.unwrap_or(r.minutes as u32))?;

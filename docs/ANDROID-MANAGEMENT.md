@@ -16,6 +16,7 @@ phone. Everything below works offline: the phone only needs your server, never t
 - [Wallpaper](#wallpaper)
 - [Work profiles](#work-profiles)
 - [Remote actions](#remote-actions)
+- [Replace a device](#replace-a-device)
 - [Offline unlock (no network needed)](#offline-unlock-no-network-needed)
 - [Helpdesk details](#helpdesk-details)
 - [Changing passwords](#changing-passwords)
@@ -38,7 +39,7 @@ phone. Everything below works offline: the phone only needs your server, never t
 **Policies → (policy)** edits the next version with forms generated from the setting schemas.
 **Publish** signs it; nothing changes on phones until it is assigned to a group.
 
-![Editing a policy](images/web-policy.png)
+![Editing a policy](images/console-policy.png)
 
 | Setting | What it does on Android |
 | --- | --- |
@@ -63,7 +64,7 @@ certificates uninstalled). Setting types or versions the agent doesn't know are 
 two policies set the same thing). **Save and sign** publishes a new group manifest. To roll back,
 pick an older version and save again.
 
-![Group policy assignment](images/web-groups.png)
+![Group policy assignment](images/console-groups.png)
 
 ## Apps
 
@@ -112,7 +113,7 @@ answer a permission prompt.
 
 ### Apps from F-Droid
 
-Add an F-Droid repository under **App updates → Feeds** (type *F-Droid repository*; the address and
+Add an F-Droid repository under **Settings → App feeds** (type *F-Droid repository*; the address and
 key fingerprint of f-droid.org are filled in, other repositories publish theirs). The MDM reads the
 repository's index only when it is signed by that key, so the **Package browser** can then list and
 search its apps by name. Tick the apps you allow and **Track** them: the MDM downloads each APK,
@@ -125,7 +126,7 @@ without Google Play.
 
 ### Apps from Google Play
 
-On the **Google Play** tab of the Package browser, paste package names or Google Play links. The
+With **Google Play** picked in the feed list under **Apps → Feeds**, paste package names or Google Play links. The
 MDM never contacts Google: it records the package name and gives you an `android.play_app@1`
 value. In a policy:
 
@@ -191,7 +192,59 @@ for every work-profile phone. Commands are signed
 with the command key and expire (wipe and unenroll: 90 days); the phone verifies, runs and
 acknowledges each one once. Wipe and unenroll need the Admin role or higher.
 
-![Device page](images/web-device.png)
+**Reset passcode** (fully managed phones) removes a forgotten passcode while the phone is online and
+asks the person to set a new one. It needs a reason and your own second factor, and works once the
+phone was unlocked after enrollment. Until a new passcode is set, anyone holding the phone can open
+it. For a phone without a network use the offline code below.
+
+![Device page](images/console-device.png)
+
+## Replace a device
+
+When a phone breaks or is swapped for a new model, open the old phone's page and choose
+**Replace device** (Admin role or higher; contract §43). The new phone enrolls as a new device
+record and takes over the old one's group, device user and management mode, so a kiosk or a
+company-owned phone with a work profile comes back the same, with the same policies and apps.
+Certificates, the offline unlock secret and vault entries are never copied: they stay with the
+hardware that made them, and the old phone can never act as the new one. The same works for
+Windows, Linux and FreeBSD computers.
+
+How the new hardware is recognised:
+
+- **QR code** (phones) or **one-time command** (computers): one use, valid for 72 hours unless you
+  choose otherwise. Scan it on the new phone's welcome screen as for any enrollment.
+- **Serial number:** type the new hardware's serial; the next enrollment of that serial with any
+  valid token is linked. Personal phones report no serial, so they use the QR code.
+
+What happens to the old device:
+
+- **Wipe the old device once the new one has enrolled** (default): the wipe is sent a few minutes
+  after the new phone enrolls; the old record is retired when the old phone confirms the wipe.
+- **Wipe the old device now:** sent when you start the replacement.
+- **Keep both for a few days, then wipe the old one:** an overlap of 1 to 90 days.
+- **Retire the old record without a wipe:** retired when the new phone enrolls (its certificates
+  are revoked). This is the only choice for a personal phone, which is never wiped; remove its
+  work profile from its page afterwards.
+
+A replacement waiting for its hardware can be cancelled from the old device's page or with
+`mydmctl devices replace-cancel`; its token stops working. One that waits past its time expires
+the same way. `mdm-api/src/replace.rs` and the enrollment's `link_replacement` move the status:
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: Replace device
+    pending --> enrolled: new hardware enrolls
+    pending --> cancelled: admin cancels
+    pending --> expired: time runs out
+    enrolled --> done: old record retired
+    pending --> done: enrolls with retire
+    done --> [*]
+    cancelled --> [*]
+    expired --> [*]
+```
+
+The new device's change history starts with a **hardware replaced** entry naming the old serial,
+and the audit log records `device.replace`, `device.replaced` and `device.replace_done`.
 
 ## Offline unlock (no network needed)
 
@@ -246,7 +299,7 @@ Each sync reports every setting's state (compliant, applied, pending, failed, un
 device page shows the latest report, command history and inventory (hardware, OS, apps, security
 posture, network), and the **Audit** page shows every admin and device action in a hash chain.
 
-![Audit log](images/web-audit.png)
+![Audit log](images/console-audit.png)
 
 ## Business hours and update timing
 

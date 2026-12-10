@@ -219,6 +219,7 @@ pub fn issue_device_cert(
         tenant_id,
         "device",
         device_id,
+        None,
         days,
     )
 }
@@ -240,10 +241,50 @@ pub fn issue_edge_cert(
         tenant_id,
         "edge",
         edge_id,
+        None,
         days,
     )
 }
 
+/// Issue a device-user certificate (silent single sign-on, contract §41): the URI SAN
+/// (`urn:mydm:device-user:…`) carries the server-assigned device and the person's MyDM ID; the
+/// CSR's own subject is discarded. Never recorded in `issued_certs`, so it is no device identity.
+pub fn issue_device_user_cert(
+    ca_cert_der: &[u8],
+    ca_key_der: &[u8],
+    csr_der: &[u8],
+    tenant_id: &str,
+    device_id: &str,
+    person_id: &str,
+    days: i64,
+) -> Result<Issued, PkiError> {
+    issue_client_cert(
+        ca_cert_der,
+        ca_key_der,
+        csr_der,
+        tenant_id,
+        "device-user",
+        &format!("{device_id}:{person_id}"),
+        Some("MyDM work apps"),
+        days,
+    )
+}
+
+/// The subject of a certificate, DER (what TLS servers name as acceptable issuers).
+pub fn subject_der(cert_der: &[u8]) -> Result<Vec<u8>, PkiError> {
+    use x509_parser::prelude::*;
+    let (_, c) = X509Certificate::from_der(cert_der).map_err(|e| PkiError::Parse(e.to_string()))?;
+    Ok(c.subject().as_raw().to_vec())
+}
+
+/// When a certificate ends.
+pub fn not_after(cert_der: &[u8]) -> Result<chrono::DateTime<chrono::Utc>, PkiError> {
+    use x509_parser::prelude::*;
+    let (_, c) = X509Certificate::from_der(cert_der).map_err(|e| PkiError::Parse(e.to_string()))?;
+    Ok(to_chrono(c.validity().not_after.to_datetime()))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn issue_client_cert(
     ca_cert_der: &[u8],
     ca_key_der: &[u8],
@@ -251,6 +292,8 @@ fn issue_client_cert(
     tenant_id: &str,
     kind: &str,
     device_id: &str,
+    // The subject's name when it isn't the ID (what a browser shows the person).
+    name: Option<&str>,
     days: i64,
 ) -> Result<Issued, PkiError> {
     let ca_key = KeyPair::try_from(ca_key_der)?;
@@ -259,7 +302,7 @@ fn issue_client_cert(
         .map_err(|e| PkiError::Rule(format!("not a valid PKCS#10 request: {e}")))?;
     let mut p = CertificateParams::default();
     let mut dn = DistinguishedName::new();
-    dn.push(DnType::CommonName, device_id);
+    dn.push(DnType::CommonName, name.unwrap_or(device_id));
     dn.push(
         DnType::OrganizationalUnitName,
         format!("tenant {tenant_id}"),

@@ -8,6 +8,33 @@
     "windows"
   ],
   "x-impact": "Encrypted drives get a recovery key the MDM holds. Unless 'Keep keys the MDM doesn't hold' is on, other recovery keys on the drive are removed, including one printed or saved to a Microsoft account when BitLocker was turned on. Keys that TPM, PIN or startup-key unlock use are never touched.",
+  "x-requires": [
+    {
+      "id": "windows-edition",
+      "title": "Windows Pro, Enterprise or Education",
+      "where": "device",
+      "platforms": [
+        "windows"
+      ],
+      "check": {
+        "kind": "edition",
+        "refuse": [
+          "Home"
+        ]
+      },
+      "fix": "Upgrade the PC to Windows Pro, Enterprise or Education: Home has no BitLocker management"
+    },
+    {
+      "id": "vault-key",
+      "title": "Credential vault key",
+      "where": "server",
+      "check": {
+        "kind": "server",
+        "name": "vault_key"
+      },
+      "fix": "Make and activate a vault key under Settings, Signing keys"
+    }
+  ],
   "type": "object",
   "properties": {
     "escrow_recovery_keys": {

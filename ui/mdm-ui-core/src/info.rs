@@ -34,6 +34,10 @@ pub struct Tab {
     pub sections: Vec<Section>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buttons: Vec<Button>,
+    /// Label of the check box that makes the next switch apply only to this device (the
+    /// settings sync tab, when it has switches).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice_scope: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -51,6 +55,45 @@ pub struct Row {
     /// `good`, `attention`, `busy`, `off`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tone: Option<String>,
+    /// An on/off switch for a part of settings sync. Switching it runs the action
+    /// `choose:<part>:on|off`, with `:here` when the window's [`Tab::choice_scope`] box is ticked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch: Option<Switch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Switch {
+    /// `kind:…`, `app:…` or `browser:…` (`mdm_user_sync::choices`).
+    pub part: String,
+    pub on: bool,
+    /// The choice is this device's own.
+    pub here: bool,
+}
+
+/// The action a switch runs.
+pub fn choose_action(part: &str, on: bool, here: bool) -> String {
+    format!(
+        "choose:{part}:{}{}",
+        if on { "on" } else { "off" },
+        if here { ":here" } else { "" }
+    )
+}
+
+/// The parts of `choose:<part>:on|off[:here]`; `None` for anything else.
+pub fn parse_choose(action: &str) -> Option<(String, bool, bool)> {
+    let rest = action.strip_prefix("choose:")?;
+    let (rest, here) = match rest.strip_suffix(":here") {
+        Some(r) => (r, true),
+        None => (rest, false),
+    };
+    let (part, state) = rest.rsplit_once(':')?;
+    let on = match state {
+        "on" => true,
+        "off" => false,
+        _ => return None,
+    };
+    (!part.is_empty() && part.len() <= 80 && !part.contains(char::is_whitespace))
+        .then(|| (part.to_string(), on, here))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -93,6 +136,32 @@ pub struct SyncSummary {
     /// Taskbar pins from another PC were written after Explorer started (Windows): shown with
     /// **Apply now**.
     pub apply_pending: bool,
+    /// What the person can switch on or off, within the policy (empty: an older client).
+    pub parts: Vec<SyncPart>,
+}
+
+/// One part of settings sync the person can switch (`mdm_user_sync::choices::Part`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SyncPart {
+    /// `kind:<family>`, `app:<id>` or `browser:<id>`.
+    pub id: String,
+    /// The app's or browser's name (kinds are named here, [`part_name`]).
+    pub label: String,
+    pub on: bool,
+    pub here: bool,
+    /// For an app: whether it was found on this device.
+    pub found: Option<bool>,
+}
+
+/// A kind part's plain name.
+pub fn part_name(id: &str) -> String {
+    match id {
+        "kind:windows.shell_layout" => tr("Taskbar and Start"),
+        "kind:windows.settings" => tr("Windows settings"),
+        "kind:browser.settings" => tr("Browser settings"),
+        "kind:keepass" => "KeePass".to_string(),
+        other => kind_name(other.strip_prefix("kind:").unwrap_or(other)),
+    }
 }
 
 fn tone(t: Tone) -> String {
@@ -107,6 +176,7 @@ fn tone(t: Tone) -> String {
 
 fn row(label: String, value: impl Into<String>) -> Row {
     Row {
+        switch: None,
         label,
         value: value.into(),
         tone: None,
@@ -160,12 +230,14 @@ fn status_tab(status: Option<&Status>, now: DateTime<Utc>) -> Tab {
     let mut buttons = vec![];
     if let Some(s) = status.filter(|s| s.enrolled) {
         rows.push(Row {
+            switch: None,
             label: tr("Last sync"),
             value: text::sync_line(s, now),
             tone: s.last_error.as_ref().map(|_| tone(Tone::Attention)),
         });
         if let Some(e) = &s.last_error {
             rows.push(Row {
+                switch: None,
                 label: tr("Last error"),
                 value: e.chars().take(300).collect(),
                 tone: Some(tone(Tone::Attention)),
@@ -218,6 +290,7 @@ fn status_tab(status: Option<&Status>, now: DateTime<Utc>) -> Tab {
         }
     }
     Tab {
+        choice_scope: None,
         id: "status".into(),
         title: tr("Status"),
         headline: Some(head),
@@ -250,6 +323,7 @@ fn settings_tab(s: &Status) -> Tab {
                 }
             }
             Row {
+                switch: None,
                 label,
                 value,
                 tone: Some(tone(if text::needs_attention(x.state) {
@@ -266,6 +340,7 @@ fn settings_tab(s: &Status) -> Tab {
         None
     };
     Tab {
+        choice_scope: None,
         id: "settings".into(),
         title: tr("Settings"),
         headline,
@@ -318,6 +393,7 @@ fn sync_tab(y: &SyncSummary, now: DateTime<Utc>) -> Tab {
         )];
         if y.limit > 0 {
             rows.push(Row {
+                switch: None,
                 label: tr("Storage"),
                 value: trf(
                     "{used} of {limit}",
@@ -334,6 +410,7 @@ fn sync_tab(y: &SyncSummary, now: DateTime<Utc>) -> Tab {
         }
         if y.apply_pending {
             rows.push(Row {
+                switch: None,
                 label: tr("Taskbar pins"),
                 value: tr("Changed: shown at your next sign-in, or now with Apply now (open File Explorer windows close)"),
                 tone: Some(tone(Tone::Attention)),
@@ -344,7 +421,9 @@ fn sync_tab(y: &SyncSummary, now: DateTime<Utc>) -> Tab {
             rows,
         });
     }
-    if !y.kinds.is_empty() {
+    if !y.parts.is_empty() {
+        sections.extend(part_sections(y));
+    } else if !y.kinds.is_empty() {
         sections.push(Section {
             title: tr("What is synced"),
             // Kinds that share a plain name (Windows settings and the taskbar layout, the
@@ -365,13 +444,14 @@ fn sync_tab(y: &SyncSummary, now: DateTime<Utc>) -> Tab {
             },
         });
     }
-    if !y.apps.is_empty() {
+    if y.parts.is_empty() && !y.apps.is_empty() {
         sections.push(Section {
             title: tr("Apps found on this PC"),
             rows: y
                 .apps
                 .iter()
                 .map(|(name, found)| Row {
+                    switch: None,
                     label: name.clone(),
                     value: if *found {
                         tr("Found")
@@ -389,6 +469,7 @@ fn sync_tab(y: &SyncSummary, now: DateTime<Utc>) -> Tab {
         headline: Some(head),
         tone: Some(tone(t)),
         sections,
+        choice_scope: (!y.parts.is_empty()).then(|| tr("Only on this PC")),
         buttons: if y.apply_pending {
             vec![Button {
                 action: "apply_now".into(),
@@ -401,9 +482,91 @@ fn sync_tab(y: &SyncSummary, now: DateTime<Utc>) -> Tab {
     }
 }
 
+/// The switches of the settings sync tab: kinds of data with how many items each has, apps with
+/// whether they are here, browsers.
+fn part_sections(y: &SyncSummary) -> Vec<Section> {
+    // Items per part, counted over the providers a kind stands for.
+    let count = |id: &str| -> Option<usize> {
+        let fam = id.strip_prefix("kind:")?;
+        let n: usize = y
+            .kinds
+            .iter()
+            .filter(|(k, _)| {
+                let f = k.split('@').next().unwrap_or(k);
+                f == fam
+                    || (fam == "browser.settings"
+                        && matches!(f, "firefox.prefs" | "chromium.prefs" | "browser.profile"))
+                    || (fam == "keepass" && f.starts_with("keepass."))
+            })
+            .map(|(_, n)| n)
+            .sum();
+        Some(n)
+    };
+    let switch_row = |p: &SyncPart, label: String, value: String, tone_: Option<String>| Row {
+        label,
+        value,
+        tone: tone_,
+        switch: Some(Switch {
+            part: p.id.clone(),
+            on: p.on,
+            here: p.here,
+        }),
+    };
+    let here_note = |p: &SyncPart, v: String| {
+        if p.here {
+            if v.is_empty() {
+                tr("only on this PC")
+            } else {
+                trf("{value}, only on this PC", &[("value", &v)])
+            }
+        } else {
+            v
+        }
+    };
+    let mut kinds = vec![];
+    let mut apps = vec![];
+    let mut browsers = vec![];
+    for p in &y.parts {
+        if p.id.starts_with("kind:") {
+            let v = match (p.on, count(&p.id)) {
+                (false, _) => tr("Off"),
+                (true, Some(n)) if n > 0 => trn(n as i64, "{n} item", "{n} items", &[]),
+                _ => String::new(),
+            };
+            kinds.push(switch_row(p, part_name(&p.id), here_note(p, v), None));
+        } else if p.id.starts_with("app:") {
+            let found = p.found.unwrap_or(false);
+            let v = if !p.on {
+                tr("Off")
+            } else if found {
+                tr("Found")
+            } else {
+                tr("Not installed")
+            };
+            let t = tone(if found && p.on { Tone::Good } else { Tone::Off });
+            apps.push(switch_row(p, p.label.clone(), here_note(p, v), Some(t)));
+        } else {
+            let v = if p.on { String::new() } else { tr("Off") };
+            browsers.push(switch_row(p, p.label.clone(), here_note(p, v), None));
+        }
+    }
+    let mut out = vec![];
+    for (title, rows) in [
+        (tr("What is synced"), kinds),
+        (tr("Apps"), apps),
+        (tr("Browsers"), browsers),
+    ] {
+        if !rows.is_empty() {
+            out.push(Section { title, rows });
+        }
+    }
+    out
+}
+
 fn about_tab() -> Tab {
     use crate::about;
     Tab {
+        choice_scope: None,
         id: "about".into(),
         title: tr("About"),
         headline: Some(tr("About MyDM")),
@@ -489,6 +652,45 @@ mod tests {
             .rows
             .iter()
             .any(|r| r.label == "Taskbar pins"));
+
+        // With the person's choices: switches, counts per part, the box for this PC only.
+        let part = |id: &str, label: &str, on: bool, here: bool, found: Option<bool>| SyncPart {
+            id: id.into(),
+            label: label.into(),
+            on,
+            here,
+            found,
+        };
+        let y = SyncSummary {
+            parts: vec![
+                part("kind:windows.settings", "", true, false, None),
+                part("kind:windows.shell_layout", "", false, true, None),
+                part("app:winmerge", "WinMerge", true, false, Some(true)),
+                part("browser:edge", "Microsoft Edge", true, false, None),
+            ],
+            ..y
+        };
+        let sync = build(Some(&s), Some(&y), Utc::now()).tabs.remove(2);
+        assert_eq!(sync.choice_scope.as_deref(), Some("Only on this PC"));
+        let titles: Vec<&str> = sync.sections.iter().map(|x| x.title.as_str()).collect();
+        assert_eq!(titles, ["", "What is synced", "Apps", "Browsers"]);
+        let kinds = &sync.sections[1].rows;
+        assert_eq!(kinds[0].value, "47 items");
+        assert_eq!(kinds[1].label, "Taskbar and Start");
+        assert_eq!(kinds[1].value, "Off, only on this PC");
+        let sw = kinds[1].switch.as_ref().unwrap();
+        assert!(!sw.on && sw.here && sw.part == "kind:windows.shell_layout");
+        assert_eq!(sync.sections[2].rows[0].value, "Found");
+        assert_eq!(
+            parse_choose(&choose_action("app:winmerge", false, true)),
+            Some(("app:winmerge".into(), false, true))
+        );
+        assert_eq!(
+            parse_choose("choose:browser:edge:on"),
+            Some(("browser:edge".into(), true, false))
+        );
+        assert_eq!(parse_choose("choose:x:maybe"), None);
+        assert_eq!(parse_choose("sync_now"), None);
 
         // Without settings sync and with the settings list turned off: two tabs.
         s.ui.show_settings = "off".into();

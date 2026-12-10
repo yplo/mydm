@@ -151,6 +151,13 @@ pub struct Request {
     /// the caller has, so it returns at once when the agent heard of a newer one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<i64>,
+    /// `sso_certificate` (contract §41): the certificate request (PEM or base64 DER) the tray
+    /// signed with a key in the person's own key store. Added 7 Dec 2026.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub csr: Option<String>,
+    /// `sso_certificate`: where that key lives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_protection: Option<crate::device_sso::KeyProtection>,
 }
 
 impl Request {
@@ -184,6 +191,8 @@ impl Request {
             activity: None,
             body_len: None,
             since: None,
+            csr: None,
+            key_protection: None,
         }
     }
 }
@@ -292,6 +301,16 @@ pub enum Op {
     /// connection, after decoding the picture again, and only while the policy turns sync on with
     /// `personal.pictures@1`. Added 6 Dec 2026; older agents answer `unknown_op`.
     UsersyncSetAccountPicture,
+    /// Silent single sign-on (docs/contracts/v1.md §41; added 7 Dec 2026, older agents answer
+    /// `unsupported`): whether the caller is signed in to work apps, always for the caller's own
+    /// account and OS session (from the connection). Starts the session at the OS sign-in.
+    SsoStatus,
+    /// A device-user certificate for a key in the caller's key store (`csr`, `key_protection`).
+    SsoCertificate,
+    /// **Sign in to work apps** again after signing out of them.
+    SsoSignin,
+    /// **Sign out of work apps**: ends the caller's SSO session and revokes its certificates.
+    SsoSignout,
     #[serde(other)]
     Unknown,
 }
@@ -347,6 +366,12 @@ pub struct Response {
     /// `usersync_*`: the server's answer, passed through (ciphertext only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usersync: Option<UserSyncAnswer>,
+    /// `sso_status`, `sso_signin`, `sso_signout`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sso: Option<crate::device_sso::TrayStatus>,
+    /// `sso_certificate`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sso_certificate: Option<crate::device_sso::CertificateResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<LocalError>,
 }
@@ -884,6 +909,7 @@ pub fn setting_title(setting_type: &str) -> String {
         "desktop.store_app" => "App store",
         "desktop.app_upgrade" => "App upgrades",
         "desktop.credential_rotation" => "Local admin password",
+        "linux.directory_signin" => "Sign-in with directory accounts",
         "linux.sysctl" => "Kernel settings",
         "windows.registry" => "Registry settings",
         "windows.group_policy" => "Group policy",
@@ -892,6 +918,35 @@ pub fn setting_title(setting_type: &str) -> String {
         "mdm.disk_encryption" => "Disk encryption",
         "desktop.temporary_admin" => "Temporary admin rights",
         "desktop.branding" => "Branding images",
+        "desktop.app_control" => "App allow and block lists",
+        "desktop.compliance_profile" => "Compliance checks",
+        "desktop.signin_factor" => "Second factor at sign-in",
+        "desktop.device_sso" => "Work apps",
+        "desktop.user_signin" => "Sign-in with a work account",
+        "desktop.user_sync" => "Settings sync",
+        "desktop.web_app" => "Web apps",
+        "freebsd.pf" => "Firewall (pf)",
+        "freebsd.pkg_package" => "FreeBSD packages",
+        "freebsd.rc_conf" => "System services",
+        "freebsd.sysctl" => "Kernel settings",
+        "freebsd.updates" => "System updates",
+        "linux.apk_package" => "Alpine packages",
+        "linux.kiosk" => "Kiosk",
+        "windows.kiosk" => "Kiosk",
+        "mdm.agent_protection" => "Agent protection",
+        "mdm.content_sources" => "Content sources (branch edges)",
+        "mdm.install_plan" => "Install plan check",
+        "mdm.offline_codes" => "Offline codes",
+        "mdm.script" => "Scripts",
+        "mdm.signed_time" => "Device clock",
+        "mdm.update_schedule" => "Business hours and update timing",
+        "windows.admin_templates" => "Administrative Templates",
+        "windows.driver_updates" => "Driver updates",
+        "windows.pinned_apps" => "Pinned apps",
+        "windows.remove_apps" => "Removed apps",
+        "windows.security_policy" => "Security settings",
+        "windows.service" => "Windows services",
+        "windows.update_source" => "Windows Update source",
         _ => return setting_type.to_string(),
     };
     t.to_string()

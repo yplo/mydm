@@ -88,29 +88,34 @@
           "type": "string",
           "maxLength": 200,
           "title": "Name",
-          "description": "Shown on the device while the app installs and in the app store. Filled from the app catalog; the package name when empty."
+          "description": "Shown on the device while the app installs and in the app store. Filled from the app catalog; the package name when empty.",
+          "x-from-app": true
         },
         "versionCode": {
           "type": "integer",
           "minimum": 0,
-          "title": "Version code"
+          "title": "Version code",
+          "x-from-app": true
         },
         "sha256": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
           "description": "Content-store blob of the APK",
-          "title": "APK SHA-256"
+          "title": "APK SHA-256",
+          "x-from-app": true
         },
         "size": {
           "type": "integer",
           "minimum": 0,
-          "title": "Size (bytes)"
+          "title": "Size (bytes)",
+          "x-from-app": true
         },
         "signingCertSha256": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
           "title": "Signer SHA-256",
-          "description": "The app must be signed by this certificate."
+          "description": "The app must be signed by this certificate.",
+          "x-from-app": true
         },
         "abis": {
           "type": "array",
@@ -120,7 +125,8 @@
             "maxLength": 32
           },
           "title": "Native code ABIs",
-          "description": "The processor types the APK has native code for (arm64-v8a, armeabi-v7a, x86_64, x86). Filled in from the APK when the policy is published. Devices that support none of them skip the app and report it as not for this device; empty: every device."
+          "description": "The processor types the APK has native code for (arm64-v8a, armeabi-v7a, x86_64, x86). Filled in from the APK when the policy is published. Devices that support none of them skip the app and report it as not for this device; empty: every device.",
+          "x-from-app": true
         },
         "uninstallBlocked": {
           "type": "boolean",
@@ -130,7 +136,8 @@
           "type": "string",
           "maxLength": 60,
           "title": "Category",
-          "description": "Where the app is filed in the store, e.g. Office, Development or Utilities. People can filter the store by category. Empty: no category."
+          "description": "Where the app is filed in the store, e.g. Office, Development or Utilities. People can filter the store by category. Empty: no category.",
+          "x-from-app": true
         },
         "icon": {
           "type": "object",

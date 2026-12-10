@@ -11,6 +11,21 @@
     "freebsd"
   ],
   "x-impact": "What the user sees in the MDM agent app (Android) and the tray icon (Windows, Linux): the settings list, Sync now and the support contact.",
+  "x-requires": [
+    {
+      "id": "staging",
+      "title": "Staging",
+      "where": "server",
+      "when": {
+        "store_show_unapproved": true
+      },
+      "check": {
+        "kind": "server",
+        "name": "staging"
+      },
+      "fix": "Run staging, which fills the catalogues unapproved apps are listed from"
+    }
+  ],
   "x-amapi": {
     "field": null,
     "amapi_mode": "delivered to the extension app"

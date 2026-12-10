@@ -21,7 +21,13 @@
       "type": "string",
       "pattern": "^[0-9]+$",
       "description": "Milliseconds as an int64 string, as in AMAPI. 0 = no limit.",
-      "title": "Lock after idle (milliseconds)"
+      "title": "Lock after idle (milliseconds)",
+      "x-stricter": {
+        "order": "lower",
+        "weakest": [
+          "0"
+        ]
+      }
     },
     "keyguardDisabledFeatures": {
       "type": "array",
@@ -58,7 +64,11 @@
         "BIOMETRICS": "All biometric unlock",
         "SHORTCUTS": "Lock screen shortcuts",
         "ALL_FEATURES": "Everything above"
+      },
+      "x-stricter": {
+        "order": "union"
       }
     }
-  }
+  },
+  "x-merge": []
 }

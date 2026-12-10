@@ -107,6 +107,7 @@
     <string name="unlock_use_breakglass">Notfallcode verwenden</string>
     <string name="unlock_breakglass_hint">20-stelliger Notfallcode</string>
     <string name="unlock_reason_wrong_breakglass">falscher Notfallcode</string>
+    <string name="passcode_reset_title">Die IT hat Ihren Sperrcode zurückgesetzt</string>
     <string name="unlock_passcode_removed">Der Sperrcode wurde entfernt. Legen Sie in den Einstellungen einen neuen fest.</string>
     <string name="unlock_passcode_no_token">Der Sperrcode lässt sich auf diesem Gerät noch nicht zurücksetzen (kein aktives Rücksetz-Token).</string>
     <string name="unlock_not_available">%s ist in dieser Agentenversion noch nicht verfügbar.</string>
@@ -131,6 +132,13 @@
     <string name="play_required_title">App erforderlich</string>
     <string name="play_required_text">Ihre Organisation verlangt %s. Tippen Sie, um die App aus Google Play zu installieren.</string>
     <string name="play_update_text">Ihre Organisation verlangt eine neuere Version von %s. Tippen Sie, um sie in Google Play zu aktualisieren.</string>
+    <string name="web_app_add_title">Web-App erforderlich</string>
+    <string name="web_app_add_text">Ihre Organisation möchte %s auf Ihrem Startbildschirm haben. Zum Hinzufügen tippen.</string>
+    <string name="web_app_add">Zum Startbildschirm</string>
+    <string name="web_app_not_added">Der Startbildschirm hat die Verknüpfung nicht angenommen.</string>
+    <string name="web_app_removed">Ihre Organisation stellt diese Web-App nicht mehr bereit.</string>
+    <string name="web_app_no_browser">Keine App auf diesem Gerät kann diese Adresse öffnen.</string>
+    <string name="web_app_reload">Neu laden</string>
     <string name="signin_title">Bei diesem Gerät anmelden</string>
     <string name="signin_intro">Verwenden Sie Ihren Arbeits-Benutzernamen und Ihr Passwort. Das Gerät richtet sich für Sie ein, bevor Sie loslegen.</string>
     <string name="signin_username">Benutzername</string>
@@ -267,5 +275,13 @@
     <string name="usersync_env">Umgebungsvariablen</string>
     <string name="usersync_copy">Kopieren</string>
     <string name="usersync_copy_of">Geheimnis von %1$s kopieren</string>
+    <string name="usersync_bookmarks_folder">Meine Lesezeichen</string>
+    <string name="usersync_bookmarks_other">Weitere Lesezeichen</string>
+    <string name="usersync_bookmarks_mobile">Mobile Lesezeichen</string>
+    <string name="usersync_bookmarks_menu">Lesezeichenmenü</string>
+    <plurals name="usersync_bookmarks_done">
+        <item quantity="one">%1$d Lesezeichen von Ihren Computern ist in Chrome, im schreibgeschützten Ordner %2$s. Es wird bei jedem Öffnen von Meine Einstellungen aktualisiert.</item>
+        <item quantity="other">%1$d Lesezeichen von Ihren Computern sind in Chrome, im schreibgeschützten Ordner %2$s. Sie werden bei jedem Öffnen von Meine Einstellungen aktualisiert.</item>
+    </plurals>
     <string name="usersync_copied">Kopiert. Es wird in 60 Sekunden aus der Zwischenablage gelöscht.</string>
 </resources>

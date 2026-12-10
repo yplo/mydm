@@ -8,7 +8,7 @@
 
 On first use it creates the local Owner account `labvault` with a random password and enrolls a
 TOTP factor; both are kept in .lab/vault-user.json (git-ignored). Needs the lab server
-(server/deploy/lab-run.sh) and the bootstrap admin token in .lab/admin.txt.
+(server/deploy/lab-container.sh) and the bootstrap admin token in .lab/admin.txt.
 """
 import base64
 import hashlib

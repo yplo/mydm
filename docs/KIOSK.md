@@ -93,7 +93,7 @@ Chrome on Android). Change the app before you assign the policy.
 2. Go to **Policies → Start from a template** and pick the kiosk template for your platform. MyDM
    creates a policy with the template's settings and publishes version 1, unassigned.
 
-   ![Choosing a kiosk template](images/kiosk-templates.png)
+   ![Choosing a kiosk template](images/console-kiosk-templates.png)
 
 3. Open the policy and edit the kiosk setting (**Kiosk (Windows)**, **Kiosk (Linux)** or **Kiosk
    (Android)**):
@@ -114,7 +114,7 @@ Chrome on Android). Change the app before you assign the policy.
      by default, 0 turns the offline exit off). On Android this is **Kiosk options → Minutes an unlock
      code opens the kiosk for**.
 
-   ![The Windows kiosk setting in the policy editor](images/kiosk-policy-windows.png)
+   ![The Windows kiosk setting in the policy editor](images/console-kiosk-policy-windows.png)
 
 4. **Publish** the new version and **assign** the policy to a device group. Try it on a group with
    one test device first.
@@ -192,7 +192,7 @@ wide (**Refuse USB drives…**, on by default). The **Admin unlock** tile is add
 while the offline exit is on. Windows applies Assigned Access at the next sign-in: a dedicated kiosk
 with automatic sign-in shows the kiosk after the next restart (or sign-out).
 
-![A Windows kiosk: Edge full screen, signed in by Windows' own kiosk account](images/kiosk-windows-edge.png)
+![A Windows kiosk: Edge full screen, signed in by Windows' own kiosk account](images/windows-11-kiosk-edge.png)
 
 **Linux.** The account's session is *MyDM Kiosk*: `cage` running only the app, restarted when it
 closes. Besides that, with the restrictions on:
@@ -224,7 +224,7 @@ On the device's page, **Pause kiosk** asks for minutes (1 to 1440) and queues a 
 device runs it at its next sync, or at once when push (MQTT) reaches it, and takes the kiosk off.
 **Pause kiosk** with 0 ends a pause early and puts the kiosk back.
 
-![The device page with Pause kiosk among the actions](images/kiosk-device-page.png)
+![The device page with Pause kiosk among the actions](images/console-kiosk-device.png)
 
 ### On the device, with no network
 
@@ -238,7 +238,7 @@ makes a one-time code in the console, and the person types it in.
      and the challenge. Ctrl+Alt+F1 goes back to the kiosk.
    - **Android:** tap the left end of the kiosk's top bar seven times within three seconds.
 
-   ![The Linux kiosk's offline unlock console on Ctrl+Alt+F6](images/kiosk-linux-unlock.png)
+   ![The Linux kiosk's offline unlock console on Ctrl+Alt+F6](images/linux-kiosk-unlock.png)
 
    ![The Android offline unlock screen](images/android-unlock.png)
 
@@ -248,7 +248,7 @@ makes a one-time code in the console, and the person types it in.
    Check that the device ID read to you is the device page you are on: a code works only on its own
    device.
 
-   ![Offline unlock code on the device page](images/kiosk-offline-code.png)
+   ![Offline unlock code on the device page](images/console-kiosk-offline-code.png)
 3. **Type the code on the device.** The kiosk is paused for **Offline exit pauses the kiosk for**
    (Windows and Linux) or **Minutes an unlock code opens the kiosk for** (Android).
 4. **Sign in as an administrator** on Windows or Linux (sign out of the kiosk session first, or
@@ -318,7 +318,7 @@ them in this version. Plan around them:
 | `failed`: "an account named `kiosk` already exists and wasn't made by MyDM" | Linux: the kiosk account name is taken | Pick another **Account name**, or remove the old account |
 | `failed`: "several apps on Linux need the MyDM kiosk launcher …" | `multi_app` on Linux | Use one app |
 | `not_allowed`: "kiosk mode needs a fully managed device" | Android work profile | Enroll the device as fully managed |
-| `unsupported` | The agent is older than the setting type | Update the agent from the **Updates** page |
+| `unsupported` | The agent is older than the setting type | Update the agent from **Settings → Agent and server updates** |
 | Windows signs the kiosk back in before you reach the tile | Automatic sign-in | Sign out and choose the tile at once; or send **Pause kiosk** while the device is online |
 | The Linux unlock console says "Offline exit isn't turned on for this kiosk" | **Offline exit pauses the kiosk for** is 0 | Set it above 0 and sync, or use **Pause kiosk** |
 | "Too many wrong codes. Try again in N minutes." | 5 or more wrong codes | Wait, then use a new challenge; make sure IT used the right device |

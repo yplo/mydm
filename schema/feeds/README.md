@@ -1,7 +1,7 @@
 # Feed presets
 
 `presets.json` lists ready-made feeds the console offers under **App updates → Feeds → Start
-from a preset**: Chocolatey and winget, Debian 11 to 13 and Ubuntu 22.04 and 24.04 with their
+from a preset**: Chocolatey and winget, Debian 11 to 13 and Ubuntu 22.04, 24.04 and 26.04 with their
 updates and security suites, Rocky, Alma, EPEL 9 and 10, Fedora 44 and 45 with their updates, Alpine 3.22, 3.23 and edge (main and community), vendor repositories (Microsoft, Visual Studio
 Code, Docker, Google Chrome) and F-Droid. `mdm-feeds` embeds the file and the keys
 (`mdm_feeds::presets`); `GET /api/v1/app-feeds/presets` serves them with `options.signed_by`
@@ -32,6 +32,7 @@ fingerprints, and its test fails when a file and its pin disagree.
 | `fedora-44.asc` | https://src.fedoraproject.org/rpms/fedora-repos/raw/rawhide/f/RPM-GPG-KEY-fedora-44-primary (same check) | `36F612DCF27F7D1A48A835E4DBFCF71C6D9F90A6` |
 | `fedora-45.asc` | https://src.fedoraproject.org/rpms/fedora-repos/raw/rawhide/f/RPM-GPG-KEY-fedora-45-primary (same check) | `4F50A6114CD5C6976A7F1179655A4B02F577861E` |
 | `microsoft.asc` | https://packages.microsoft.com/keys/microsoft.asc | `BC528686B50D79E339D3721CEB3E94ADBE1229CF` |
+| `microsoft-2025.asc` | https://packages.microsoft.com/keys/microsoft-2025.asc (repositories for releases since 2025, such as Ubuntu 26.04) | `AA86F75E427A19DD33346403EE4D7792F748182B` |
 | `docker.asc` | https://download.docker.com/linux/debian/gpg (the same key for Ubuntu) | `9DC858229FC7DD38854AE2D88D81803C0EBFCD88` |
 | `google-linux.asc` | https://dl.google.com/linux/linux_signing_key.pub | `EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796` |
 | `alpine-4a6a0840.rsa.pub` | https://git.alpinelinux.org/aports/plain/main/alpine-keys/alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub (x86_64, x86) | SHA-256 of the key: `4E0C26751A474DB486B0A8F37E37FF02E12465E8CEA8EF08614AC173CB870F28` |

@@ -44,6 +44,9 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `poll.rs` | Keeps the status current: asks the agent every few seconds (every second while a round or an app install runs), carries out the menu's actions, and says when something worth a notification happened. |
 | `progress.rs` | Install progress of app store apps as notifications (PLAN.md, "Progress and notifications on devices"): which apps are being installed and what changed since the last status, so each desktop only shows, updates and removes its own kind of … |
 | `screensaver.rs` | The MyDM screensaver (PLAN.md, "Branding images"): `desktop.branding@1` copies this program as `MyDM.scr` into `C:\Windows\Web\MyDM` beside `screensaver.<png\|jpg\|bmp>` and points the screensaver policy at it. |
+| `sso.rs` | Silent sign-in to work apps, the person's part (docs/contracts/v1.md §41): the tray asks the agent whether this account is signed in to work apps, and keeps a certificate for the browsers in the person's own key store. |
+| `sso_nss.rs` | The work apps certificate on Linux (`crate::sso`): Chrome, Chromium and Edge read the person's own NSS database. |
+| `sso_win.rs` | The work apps certificate on Windows (`crate::sso`): a P-256 key in the person's CNG key store (the TPM through the Platform Crypto Provider, else Windows' software store), never exportable, and its certificate in the person's own … |
 | `store.rs` | Opening the full-screen app store from the tray (PLAN.md, "Optional settings view and app store (Windows and Linux)"; `mdm_core::store`). |
 | `store_native.rs` | The App Store as a native Win32 window, for Windows 7, 8 and 8.1 (and Windows 10 before 1809), where the WinUI 3 store can't run and the browser may be Internet Explorer (contract §25, owner 4 Dec 2026). |
 | `sync_runner.rs` | Keeps `mydm-sync watch` running while settings sync is on and open on this device (docs/design/user-settings-sync.md, "Where the code runs"). |

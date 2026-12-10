@@ -7,6 +7,7 @@
 import type { JsonSchema, Setting } from "./api";
 import { t } from "./i18n";
 import { type Choice, type DiffRow, effectiveChoice, flatten, scalar } from "./policyMerge";
+import { settingPlatforms } from "./settingPlatforms";
 import type { Cell, Sheet } from "./sheet";
 
 export type SchemaLookup = (type: string) => JsonSchema | undefined;
@@ -111,7 +112,7 @@ export function fieldRows(s: Setting, schema: JsonSchema | undefined): FieldRow[
   return out;
 }
 
-const platformsText = (s: Setting, schema?: JsonSchema) => (s.platforms?.length ? s.platforms : schema?.["x-platforms"] ?? []).join(", ");
+const platformsText = (s: Setting, schema?: JsonSchema) => settingPlatforms(s, schema).join(", ");
 
 /** The settings of a policy version or template as one sheet. */
 export function settingsSheet(name: string, settings: Setting[], schemaFor: SchemaLookup): Sheet {
@@ -134,7 +135,7 @@ export function settingsSheet(name: string, settings: Setting[], schemaFor: Sche
 export const statusLabel = (s: DiffRow["status"]) =>
   ({ same: t("Same on both sides"), different: t("Different"), left_only: t("Only on the left"), right_only: t("Only on the right") })[s];
 
-export const choiceLabel = (c: Choice) => ({ left: t("Left"), right: t("Right"), omit: t("Leave out") })[c];
+export const choiceLabel = (c: Choice) => ({ left: t("Left"), right: t("Right"), strict: t("Stricter"), omit: t("Leave out") })[c];
 
 /** A comparison as one sheet: a row per field, with both values, the status and the merge choice. */
 export function diffSheet(rows: DiffRow[], choices: Record<string, Choice>, leftName: string, rightName: string, schemaFor: SchemaLookup, onlyDifferences = false): Sheet {

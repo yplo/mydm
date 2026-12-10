@@ -9,9 +9,10 @@
 //! new endpoint can't ship unguarded.
 //!
 //! Callers today: the bootstrap admin tokens (role Owner) and API tokens (`mdmapi_…`, stored as a
-//! scheme-prefixed hash, with a role, optional device-group scope, expiry and revocation). OIDC users
-//! and role bindings to user groups, custom roles, four-eyes approvals and MFA re-checks come in the
-//! rest of phase 1/2 and plug into the same `Principal`.
+//! scheme-prefixed hash, with a role, optional device-group scope, expiry and revocation) and the
+//! sessions of OIDC users and local accounts, all resolved to the same `Principal`. A role is
+//! built-in ([`Role`]) or made by an Owner (`custom:<slug>`, [`CallerRole`], `roles.rs`). Four-eyes
+//! approval of role changes comes later.
 
 use axum::http::Method;
 use serde::Serialize;
@@ -71,6 +72,7 @@ impl Role {
             "app_control.view",
             "script.view",
             "site.view",
+            "sso.apps.view",
         ];
         match self {
             Role::Owner => &["*"],
@@ -78,8 +80,10 @@ impl Role {
                 "device.view",
                 "device.command",
                 "device.wipe",
+                "device.replace",
                 "device.offline_code",
                 "device.admin_access",
+                "device.password_reset",
                 "secret.view_admin_password",
                 "secret.view_recovery_key",
                 "secret.view_breakglass",
@@ -124,6 +128,9 @@ impl Role {
                 "script.run",
                 "script.run_adhoc",
                 "script.approve",
+                "sso.apps.view",
+                "sso.apps.manage",
+                "sso.sessions.manage",
             ],
             Role::PolicyAuthor => &[
                 "device.view",
@@ -163,6 +170,7 @@ impl Role {
                 "device.command",
                 "device.offline_code",
                 "device.admin_access",
+                "device.password_reset",
                 "secret.view_admin_password",
                 "secret.view_recovery_key",
                 "group.view",
@@ -176,6 +184,8 @@ impl Role {
                 "app_control.exception",
                 "script.view",
                 "script.run",
+                "sso.apps.view",
+                "sso.sessions.manage",
             ],
             Role::Auditor => &[
                 "device.view",
@@ -191,6 +201,7 @@ impl Role {
                 "boot.view",
                 "app_control.view",
                 "script.view",
+                "sso.apps.view",
             ],
             Role::ReadOnly => VIEW,
         }
@@ -202,12 +213,81 @@ impl Role {
     }
 }
 
+/// The role a caller holds: a built-in one, or a custom role with the permissions stored for it
+/// when the request was authenticated (docs/design/role-based-access-control-for-admins.md,
+/// "Build spec: custom roles").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallerRole {
+    BuiltIn(Role),
+    Custom {
+        key: String,
+        name: String,
+        permissions: Vec<String>,
+    },
+}
+
+impl From<Role> for CallerRole {
+    fn from(r: Role) -> Self {
+        CallerRole::BuiltIn(r)
+    }
+}
+
+impl CallerRole {
+    /// The role as accounts, tokens and sessions store it.
+    pub fn key(&self) -> &str {
+        match self {
+            CallerRole::BuiltIn(r) => r.as_str(),
+            CallerRole::Custom { key, .. } => key,
+        }
+    }
+
+    /// A custom role's name; built-in roles are named by the console.
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            CallerRole::BuiltIn(_) => None,
+            CallerRole::Custom { name, .. } => Some(name),
+        }
+    }
+
+    /// What the role grants. A stored permission a custom role may not hold (one this server
+    /// doesn't know, or an Owner-only one) is left out, whatever the database says.
+    pub fn permissions(&self) -> Vec<&str> {
+        match self {
+            CallerRole::BuiltIn(r) => r.permissions().to_vec(),
+            CallerRole::Custom { permissions, .. } => permissions
+                .iter()
+                .map(String::as_str)
+                .filter(|p| assignable(p))
+                .collect(),
+        }
+    }
+
+    pub fn grants(&self, perm: &str) -> bool {
+        match self {
+            CallerRole::BuiltIn(r) => r.grants(perm),
+            CallerRole::Custom { permissions, .. } => {
+                assignable(perm) && permissions.iter().any(|p| p == perm)
+            }
+        }
+    }
+}
+
+/// Whether a custom role may hold `perm`: only what some built-in role other than Owner holds. So
+/// everything that is Owner-only (`role.manage`, `token.manage`, with which an account could be
+/// made an Owner, `key.manage`, `setting.edit_security`, `server.update`, and any later one) stays
+/// with Owners, and no custom role can equal Owner.
+pub fn assignable(perm: &str) -> bool {
+    Role::ALL
+        .into_iter()
+        .any(|r| r != Role::Owner && r.permissions().contains(&perm))
+}
+
 /// Who is calling, as resolved by the auth middleware.
 #[derive(Debug, Clone)]
 pub struct Principal {
     /// Written to the audit log: `admin:bootstrap-token` or `api_token:<id>:<name>`.
     pub actor: String,
-    pub role: Role,
+    pub role: CallerRole,
     /// Device groups this caller is limited to; `None` = everything.
     pub device_groups: Option<Vec<Uuid>>,
     /// Session subject (`local:<user id>` or the IdP subject) for session callers.
@@ -286,10 +366,21 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/devices/{id}"
         | "/api/v1/devices/{id}/inventory"
         | "/api/v1/devices/{id}/inventory/changes"
+        | "/api/v1/devices/{id}/hardware"
+        | "/api/v1/devices/{id}/timeline"
+        | "/api/v1/inventory/changes"
         | "/api/v1/devices/{id}/apps"
+        | "/api/v1/devices/{id}/app-provenance"
+        | "/api/v1/apps/{id}/provenance"
         | "/api/v1/devices/{id}/reports"
         | "/api/v1/devices/{id}/effective-policy"
-        | "/api/v1/devices/{id}/install-plan" => "device.view",
+        | "/api/v1/devices/{id}/install-plan"
+        | "/api/v1/devices/{id}/readiness" => "device.view",
+                "/api/v1/devices/{id}/replace/preview" => "device.view",
+        "/api/v1/replacements" if get => "device.view",
+        "/api/v1/devices/{id}/replace" | "/api/v1/replacements" | "/api/v1/replacements/{id}" => {
+            "device.replace"
+        }
         "/api/v1/compliance/actions" | "/api/v1/nac/lookup" | "/api/v1/nac/quarantined" => {
             "device.view"
         }
@@ -317,6 +408,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         "/api/v1/app-lists"
         | "/api/v1/app-lists/{id}"
         | "/api/v1/app-lists/{id}/versions/{version}"
+        | "/api/v1/app-lists/{id}/learnt"
         | "/api/v1/app-control/catalog"
         | "/api/v1/app-control/suggest"
         | "/api/v1/app-control/replay"
@@ -339,6 +431,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/app-lists/{id}/rules"
         | "/api/v1/app-lists/{id}/rules/{rid}"
         | "/api/v1/app-lists/{id}/decisions"
+        | "/api/v1/app-lists/{id}/learnt/{vid}"
         | "/api/v1/app-lists/{id}/auto-approve" => "app_control.manage",
         "/api/v1/devices/{id}/app-control/training"
         | "/api/v1/devices/{id}/app-control/suspend" => "app_control.train",
@@ -384,7 +477,14 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         "/api/v1/policies/{id}/versions" | "/api/v1/policies/{id}/draft/publish" => "policy.publish",
         "/api/v1/policies/{id}/setting-history" => "policy.view",
         // Publishes the policy's next version with a tracked app in it.
-        "/api/v1/app-updates/sources/{id}/add-to-policy" => "policy.publish",
+        "/api/v1/app-updates/sources/{id}/add-to-policy" | "/api/v1/apps/{id}/add-to-policy" => {
+            "policy.publish"
+        }
+        // Puts the app on a block list, publishes it and the policies that use it (the handler
+        // also checks group.assign before it moves groups).
+        "/api/v1/apps/{id}/block" => "policy.publish",
+        // Puts the app on the allow lists (or takes it off), as for block.
+        "/api/v1/apps/{id}/approve" => "policy.publish",
         // Pause, resume and roll back a rollout: approval rights; a rollback also moves groups,
         // so the handler checks group.assign as rollouts do.
         "/api/v1/app-updates/sources/{id}/pause"
@@ -392,6 +492,8 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/app-updates/sources/{id}/versions/{version}/rollback" => "app.update.approve",
         // Which setting types devices report they can't run (counts and a few device names).
         "/api/v1/setting-types/support" => "device.view",
+        // Read-only, though a POST (the body names the settings): docs/design/dependency-checks-and-automatic-setup.md.
+        "/api/v1/readiness" => "policy.view",
         "/api/v1/setting-types" | "/api/v1/policy-templates" | "/api/v1/policy-templates/{id}" => {
             "setting.view"
         }
@@ -405,6 +507,8 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
             }
         }
         "/api/v1/settings/history" => "setting.view",
+        // First-start setup steps and what each did (demo mode, the first-run wizard later).
+        "/api/v1/setup" => "setting.view",
         // Banned client addresses: listed with the settings, lifted by Owners and Admins.
         "/api/v1/blocked-addresses" => "setting.view",
         "/api/v1/blocked-addresses/{address}" => "setting.edit",
@@ -471,11 +575,42 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         // Pass-through downloads: status for anyone who sees apps, Store for content uploaders.
         "/api/v1/content/pass-through" => "app.view",
         "/api/v1/content/{sha256}/store" => "content.upload",
-        "/api/v1/apps" | "/api/v1/apps/{id}" | "/api/v1/apps/{id}/icon" => "app.view",
+        "/api/v1/apps" | "/api/v1/apps/{id}/icon" => "app.view",
+        "/api/v1/apps/{id}/family" => "app.upload",
+        // An app's details (name, category, publisher, description): app managers edit them.
+        "/api/v1/apps/{id}" => {
+            if get {
+                "app.view"
+            } else {
+                "app.upload"
+            }
+        }
+        // Single sign-on for web apps (docs/design/identity-sso-and-sign-in-security.md).
+        "/api/v1/sso/status" | "/api/v1/sso/templates" => "sso.apps.view",
+        "/api/v1/sso/apps" | "/api/v1/sso/apps/{id}" => {
+            if get {
+                "sso.apps.view"
+            } else {
+                "sso.apps.manage"
+            }
+        }
+        "/api/v1/sso/apps/{id}/secrets"
+        | "/api/v1/sso/apps/{id}/secrets/{secret}"
+        | "/api/v1/sso/apps/{id}/revoke-tokens" => "sso.apps.manage",
+        "/api/v1/sso/sessions" => "sso.apps.view",
+        "/api/v1/sso/sessions/{id}" | "/api/v1/end-users/{id}/sso/signout" => {
+            "sso.sessions.manage"
+        }
+        "/api/v1/sso/keys" => "key.view",
+        "/api/v1/sso/keys/{key}/next"
+        | "/api/v1/sso/keys/{key}/emergency"
+        | "/api/v1/sso/keys/{key}/activate"
+        | "/api/v1/sso/keys/{key}/retire" => "key.manage",
         // Web app catalogue (docs/contracts/v1.md §28.7).
         "/api/v1/web-apps"
         | "/api/v1/web-apps/{id}"
         | "/api/v1/web-apps/{id}/icon"
+        | "/api/v1/web-apps/{id}/icon/detect"
         | "/api/v1/web-apps/{id}/manifest" => {
             if get {
                 "app.view"
@@ -486,7 +621,9 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         // The package browser: reading what staging stored; a refresh makes staging read the
         // repository again.
         "/api/v1/app-feeds/{id}/packages"
+        | "/api/v1/feed-packages"
         | "/api/v1/app-updates/suggest"
+        | "/api/v1/app-updates/matches"
         | "/api/v1/app-feeds/presets" => "app.view",
         "/api/v1/app-feeds/{id}/refresh" => "app.feed.manage",
         "/api/v1/app-feeds" | "/api/v1/app-feeds/{id}" => {
@@ -523,8 +660,18 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         }
         "/api/v1/update-approvals/{id}" => "app.update.approve",
         // Driver updates: read like apps, approve like other update approvals.
-        "/api/v1/drivers" | "/api/v1/drivers/lookups" | "/api/v1/drivers/{update_id}" => "app.view",
-        "/api/v1/drivers/{update_id}/approve" | "/api/v1/drivers/manual" => "app.update.approve",
+        "/api/v1/drivers" | "/api/v1/drivers/lookups" => "app.view",
+        // Removing a driver added by hand is as adding one.
+        "/api/v1/drivers/{update_id}" => {
+            if get {
+                "app.view"
+            } else {
+                "app.update.approve"
+            }
+        }
+        "/api/v1/drivers/{update_id}/approve"
+        | "/api/v1/drivers/manual"
+        | "/api/v1/drivers/inspect" => "app.update.approve",
         // Windows update catalog: read like apps, import and file mapping like approvals.
         "/api/v1/os-updates"
         | "/api/v1/os-updates/catalogs"
@@ -538,6 +685,9 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         // Nightly cleanup: report and preview like settings, running it like changing them.
         "/api/v1/cleanup" | "/api/v1/cleanup/preview" => "setting.view",
         "/api/v1/cleanup/run" => "setting.edit",
+        // Device reports waiting to be applied: reading like settings, Retry like changing them.
+        "/api/v1/ingest" => "setting.view",
+        "/api/v1/ingest/{id}/retry" => "setting.edit",
         // Storage budget: reading like settings; a check may delete unused files in prune mode.
         "/api/v1/storage" => "setting.view",
         "/api/v1/storage/check" => "setting.edit",
@@ -557,6 +707,8 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         // app.update.approve and group.assign).
         | "/api/v1/app-updates/sources/{id}/versions/{version}/urgent" => "policy.publish",
         "/api/v1/installed-apps" | "/api/v1/installed-apps/devices" => "device.view",
+        // An app devices report, put into the catalog without a feed.
+        "/api/v1/installed-apps/catalog" => "app.upload",
         "/api/v1/compliance/import" | "/api/v1/compliance/baselines/import" => "policy.edit",
         "/api/v1/compliance/summary"
         | "/api/v1/compliance/results"
@@ -640,13 +792,27 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
             "agent_release.upload"
         }
         "/api/v1/api-tokens" | "/api/v1/api-tokens/{id}" => "token.manage",
+        // Custom roles and the permission catalogue: Owners only.
+        "/api/v1/roles"
+        | "/api/v1/roles/{key}"
+        | "/api/v1/roles/{key}/history"
+        | "/api/v1/permissions" => "role.manage",
         "/api/v1/audit" => "audit.view",
         "/api/v1/pki" => "key.view",
         "/api/v1/oidc" => "token.manage",
+        "/api/v1/saml"
+        | "/api/v1/saml/refresh"
+        | "/api/v1/saml/sp-keys"
+        | "/api/v1/saml/sp-keys/next"
+        | "/api/v1/saml/sp-keys/{kid}/activate"
+        | "/api/v1/saml/sp-keys/{kid}/retire" => "token.manage",
         "/api/v1/users"
         | "/api/v1/users/import"
         | "/api/v1/users/{id}"
         | "/api/v1/users/{id}/reset" => "token.manage",
+        "/api/v1/break-glass"
+        | "/api/v1/break-glass/password"
+        | "/api/v1/break-glass/uses/{id}/confirm" => "user.break_glass",
         // Device users (PLAN.md, Device users). Assigning one to a device is
         // PATCH /devices/{id}, which also checks user.manage in the handler.
         "/api/v1/end-users" | "/api/v1/end-users/{id}" => {
@@ -665,6 +831,12 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
             }
         }
         "/api/v1/devices/{id}/user-signin" => "device.view",
+        // Remote password reset (contract §40): the handler also checks a fresh second factor, and
+        // a second admin for administrator accounts.
+        "/api/v1/devices/{id}/password-resets" if get => "device.view",
+        "/api/v1/devices/{id}/password-resets"
+        | "/api/v1/devices/{id}/password-resets/{rid}/approve"
+        | "/api/v1/devices/{id}/password-resets/{rid}/deny" => "device.password_reset",
         // Sign-in factors of a device user (contract §35): the reset also needs a fresh second
         // factor, checked in the handler.
         "/api/v1/end-users/{id}/signin-factors" => "user.view",
@@ -707,9 +879,12 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         // arming a reinstall wipes a disk, so those need boot.approve.
         "/api/v1/boot/images"
         | "/api/v1/boot/images/{id}"
+        | "/api/v1/boot/image-presets"
+        | "/api/v1/boot/downloads"
         | "/api/v1/boot/profiles"
         | "/api/v1/boot/profiles/{id}"
         | "/api/v1/boot/hosts"
+        | "/api/v1/boot/hosts/assign"
         | "/api/v1/boot/hosts/{id}"
         | "/api/v1/boot/codes"
         | "/api/v1/boot/codes/{id}" => {
@@ -761,6 +936,10 @@ mod tests {
         assert!(!Role::Auditor.grants("end_user.factors.manage"));
         assert!(Role::Admin.grants("end_user.tokens.import"));
         assert!(!Role::Helpdesk.grants("end_user.tokens.import"));
+        assert!(Role::Helpdesk.grants("device.password_reset"));
+        assert!(Role::Admin.grants("device.password_reset"));
+        assert!(!Role::Auditor.grants("device.password_reset"));
+        assert!(!Role::PolicyAuthor.grants("device.password_reset"));
         assert!(Role::Helpdesk.grants("device.admin_access"));
         assert!(Role::Admin.grants("device.admin_access"));
         assert!(!Role::Auditor.grants("device.admin_access"));
@@ -785,6 +964,34 @@ mod tests {
         for r in Role::ALL {
             assert_eq!(Role::parse(r.as_str()), Some(r));
         }
+    }
+
+    #[test]
+    fn custom_roles_never_hold_owner_rights() {
+        for p in [
+            "*",
+            "role.manage",
+            "user.break_glass",
+            "token.manage",
+            "key.manage",
+            "setting.edit_security",
+            "server.update",
+            "session",
+            "no.such",
+        ] {
+            assert!(!assignable(p), "{p}");
+            // Even if the database held it.
+            let r = CallerRole::Custom {
+                key: "custom:x".into(),
+                name: "X".into(),
+                permissions: vec![p.into(), "device.view".into()],
+            };
+            assert!(!r.grants(p), "{p}");
+            assert!(r.grants("device.view") && !r.grants("device.wipe"));
+            assert_eq!(r.permissions(), ["device.view"]);
+        }
+        assert!(CallerRole::from(Role::Owner).grants("role.manage"));
+        assert!(!CallerRole::from(Role::Admin).grants("role.manage"));
     }
 
     #[test]

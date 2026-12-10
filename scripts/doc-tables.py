@@ -12,6 +12,8 @@ Generated tables, each between `<!-- name:begin -->` and `<!-- name:end -->` mar
                 (Rust plugin or Android backend) and the mdm-api modules that handle it, in
                 ARCHITECTURE.md
 
+and the OpenAPI documents schema/openapi/*.json (bodies and answers: openapi_schemas.py).
+
   python3 scripts/doc-tables.py            print the tables
   python3 scripts/doc-tables.py --write    update the tables in the files
   python3 scripts/doc-tables.py --check    fail if a table is out of date (CI)
@@ -22,6 +24,8 @@ import re
 import sys
 from collections import OrderedDict
 from pathlib import Path
+
+import openapi_schemas
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVICES = ROOT / "server" / "services"
@@ -167,7 +171,7 @@ def area(path: str) -> str:
 
 def is_public(path: str) -> bool:
     """mdm-api routes outside the sign-in gate (lib.rs `router`)."""
-    return path.startswith("/api/v1/auth/") or path == "/api/v1/openapi.json"
+    return path.startswith(("/api/v1/auth/", "/api/v1/setup/wizard")) or path == "/api/v1/openapi.json"
 
 
 def table(rows, perms=None):
@@ -205,7 +209,7 @@ ANDROID = ROOT / "android" / "app" / "src" / "main" / "java"
 API_SRC = SERVICES / "mdm-api" / "src"
 
 
-TYPE_RE = r"(?:android|desktop|windows|linux|mdm)\.[a-z_]+(?:@\d+)?"
+TYPE_RE = r"(?:android|desktop|windows|linux|freebsd|mdm)\.[a-z_]+(?:@\d+)?"
 _TYPE_CONSTS = None
 
 
@@ -236,7 +240,13 @@ def resolve_type(expr: str, file: Path):
     found = type_constants().get((stem, name))
     if found:
         return found
-    # An imported name (`use …::SETTING_NAME`): accept it when only one constant has that name.
+    # An imported name (`use mdm_core::compliance::{…, SETTING_NAME}`): the module it comes from.
+    src = file.read_text(encoding="utf-8")
+    word = r"(?<!\w)" + re.escape(name) + r"(?!\w)"
+    use = re.search(r"use\s+[\w:]*?(\w+)::(?:\{[^}]*" + word + r"[^}]*\}|" + word + r"\s*;)", src)
+    if use and (use.group(1), name) in type_constants():
+        return type_constants()[(use.group(1), name)]
+    # Otherwise accept it when only one constant has that name.
     values = {v for (s, n), v in type_constants().items() if n == name}
     return values.pop() if len(values) == 1 else None
 
@@ -431,6 +441,15 @@ def module_table(globs):
 
 
 OPENAPI = ROOT / "schema" / "openapi"
+SOURCE = None
+
+
+def source_code():
+    """The server's Rust source, parsed once."""
+    global SOURCE
+    if SOURCE is None:
+        SOURCE = openapi_schemas.Source(ROOT / "server")
+    return SOURCE
 
 
 def handler_doc(svc: str, route_file: Path, target: str) -> str:
@@ -459,13 +478,20 @@ def handler_doc(svc: str, route_file: Path, target: str) -> str:
             doc.insert(0, t[3:].strip())
             continue
         break
-    return first_sentence(" ".join(doc), 200) if doc else ""
+    if not doc:
+        return ""
+    # Many comments open with the route itself, which the document already says.
+    route = r"`(?:" + "|".join(m.upper() for m in METHODS) + r")(?:\|[A-Z]+)* [^`]*`\s*(?:\([^)]*\)\s*)?(?::|\.|$)\s*"
+    text = re.sub("^" + route, "", " ".join(doc))
+    text = first_sentence(text, 200) if text else ""
+    return text[:1].upper() + text[1:]
 
 
 def openapi_doc(svc: str, base: str, title: str, perms):
     """OpenAPI 3.1 document of one versioned router, from the routes in the code (paths, methods,
-    path parameters, handler names and doc comments, mdm-api's permissions). Request and response
-    bodies are not described yet: every operation answers JSON, errors as `Error`."""
+    path and query parameters, bodies and answers, handler names and doc comments, mdm-api's
+    permissions). Errors are always `Error`."""
+    source = source_code()
     paths = OrderedDict()
     seen = set()
     for f in sorted((SERVICES / svc / "src").glob("*.rs")):
@@ -490,14 +516,17 @@ def openapi_doc(svc: str, base: str, title: str, perms):
                 if summary:
                     op["summary"] = summary
                 op["tags"] = [area(full)]
-                if params:
-                    op["parameters"] = [
-                        {"name": p, "in": "path", "required": True, "schema": {"type": "string"}} for p in params
-                    ]
-                if method in ("POST", "PUT", "PATCH"):
-                    op["requestBody"] = {"required": False, "content": {"application/json": {"schema": {"type": "object"}}}}
+                module = (svc.replace("-", "_"),) + (() if f.stem in ("lib", "main") else (f.stem,))
+                shape = source.operation(source.modules[module], target, method, params)
+                parameters = [
+                    {"name": p, "in": "path", "required": True, "schema": s} for p, s in zip(params, shape["path"])
+                ] + shape["query"]
+                if parameters:
+                    op["parameters"] = parameters
+                if shape["body"]:
+                    op["requestBody"] = shape["body"]
                 op["responses"] = {
-                    "200": {"description": "Success (JSON)."},
+                    **shape["responses"],
                     "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
                 }
                 if perms is not None:
@@ -533,15 +562,11 @@ def openapi_doc(svc: str, base: str, title: str, perms):
             }
         },
     }
-    import json
-
-    return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+    return json.dumps(source.finish(doc), indent=1, ensure_ascii=False) + "\n"
 
 
 def public_part(text: str) -> str:
     """The document shown to callers without a credential: public operations only."""
-    import json
-
     doc = json.loads(text, object_pairs_hook=OrderedDict)
     paths = OrderedDict()
     for p, item in doc["paths"].items():
@@ -550,7 +575,7 @@ def public_part(text: str) -> str:
             paths[p] = ops
     doc["paths"] = paths
     doc["info"]["description"] += " Public part: sign in for the full description."
-    return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+    return json.dumps(openapi_schemas.prune(doc), indent=1, ensure_ascii=False) + "\n"
 
 
 def openapi_files(perms):

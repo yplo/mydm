@@ -140,10 +140,31 @@ pub async fn verify_chain(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Option
 }
 
 /// Newest entries first, for the console's audit view.
-pub async fn recent(pool: &PgPool, tenant_id: Uuid, limit: i64) -> sqlx::Result<Vec<AuditEntry>> {
-    sqlx::query_as("SELECT * FROM audit_log WHERE tenant_id = $1 ORDER BY id DESC LIMIT $2")
-        .bind(tenant_id)
-        .bind(limit)
-        .fetch_all(pool)
-        .await
+/// Which entries [`recent`] returns; an empty filter means all.
+#[derive(Debug, Clone, Default)]
+pub struct Filter {
+    pub actor: Option<String>,
+    pub from: Option<DateTime<Utc>>,
+    pub until: Option<DateTime<Utc>>,
+}
+
+pub async fn recent(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    limit: i64,
+    f: &Filter,
+) -> sqlx::Result<Vec<AuditEntry>> {
+    sqlx::query_as(
+        "SELECT * FROM audit_log WHERE tenant_id = $1
+            AND ($3::text IS NULL OR actor = $3)
+            AND ($4::timestamptz IS NULL OR at >= $4) AND ($5::timestamptz IS NULL OR at <= $5)
+          ORDER BY id DESC LIMIT $2",
+    )
+    .bind(tenant_id)
+    .bind(limit)
+    .bind(&f.actor)
+    .bind(f.from)
+    .bind(f.until)
+    .fetch_all(pool)
+    .await
 }

@@ -188,6 +188,7 @@ Maintainer: MyDM <mdm@localhost>
 Section: admin
 Priority: optional
 Depends: mydm-agent
+Recommends: libnss3-tools
 Suggests: gnome-shell-extension-appindicator, zenity | kdialog
 Description: MyDM device management agent: desktop add-on
  The MyDM tray icon and the device status window (applications menu entry), started in every
@@ -223,6 +224,7 @@ Requires: mydm-agent
 Recommends: (gnome-shell-extension-appindicator if gnome-shell)
 Recommends: (zenity if gnome-shell)
 Recommends: (kdialog if plasma-workspace)
+Recommends: nss-tools
 %description desktop
 The MyDM tray icon and the device status window (applications menu entry), started in every
 graphical session. Not needed on servers.

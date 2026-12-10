@@ -5,8 +5,8 @@
 """Lab only: a CIS hardening template or a Microsoft security baseline template (ms-baseline-*,
 docs/CIS-HARDENING.md) on the Windows 11 lab VM.
 
-Uses its own test server (default API http://127.0.0.1:8180, device API :8181; e.g. lab-run.sh
-with LAB=<worktree>/.lab and its own database) and a second agent instance on the VM with its own
+Uses its own test server (default API http://127.0.0.1:8180, device API :8181;
+LAB=.lab lab.sh up cis) and a second agent instance on the VM with its own
 state directory, run as LocalSystem through a scheduled task, so the VM's real enrollment is left
 alone (its service is stopped during the run).
 

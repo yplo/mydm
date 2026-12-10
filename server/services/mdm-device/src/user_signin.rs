@@ -304,7 +304,10 @@ pub async fn signin(
     let device = devices::get(&st.pool, dev.tenant_id, dev.id)
         .await?
         .ok_or(ApiError::Unauthorized)?;
-    let Some(setting) = setting(&st, dev.tenant_id, &device).await? else {
+    let Some(setting) = setting(&st, dev.tenant_id, &device)
+        .await?
+        .filter(|s| s.mydm_password)
+    else {
         return Ok(not_allowed(
             "Sign-in with a MyDM account is not turned on for this device.",
         ));
@@ -410,6 +413,8 @@ pub async fn signin(
         _ => "standard",
     };
     db::upsert_account(&mut tx, dev.tenant_id, dev.id, cred.id, &name, type_str).await?;
+    // The server checked the password: the next SSO session of this account says so (§41).
+    crate::sso::proved(&mut tx, &dev, cred.id, &name, "pwd").await?;
     if primary.is_none() {
         devices::set_primary_user(&mut tx, dev.tenant_id, dev.id, Some(cred.id)).await?;
         audit::append(
@@ -466,6 +471,209 @@ pub async fn signin(
         message: None,
         password_min_length: None,
     }))
+}
+
+/// `POST /device/v1/user-signin/ticket` (contract §23.8, added 6 Dec 2026): sign-in with the work
+/// account. The person signed in at the identity provider through the sign-in broker on the
+/// device's own `bind_user` request; the agent hands in the one-time ticket instead of a password.
+/// The same rules as a password sign-in decide (`who`, the account name, disabled people), and
+/// the answer names the local account. The password the account gets is picked on the device and
+/// never reaches the server. A ticket is used up even when the answer is `not_allowed`.
+pub async fn signin_with_ticket(
+    State(st): State<AppState>,
+    AuthedDevice(dev): AuthedDevice,
+    cert: PeerCert,
+    Json(req): Json<mdm_core::api::SigninTicketUse>,
+) -> ApiResult<Json<SigninResponse>> {
+    require_cert_if_issued(&st, &dev, &cert).await?;
+    let device = devices::get(&st.pool, dev.tenant_id, dev.id)
+        .await?
+        .ok_or(ApiError::Unauthorized)?;
+    let Some(setting) = setting(&st, dev.tenant_id, &device)
+        .await?
+        .filter(|s| s.work_account)
+    else {
+        return Ok(not_allowed(
+            "Sign-in with a work account is not turned on for this device.",
+        ));
+    };
+    let lim = limits(&st, dev.tenant_id).await?;
+    let actor = format!("device:{}", dev.id);
+
+    let mut tx = st.pool.begin().await?;
+    let r = crate::signin::take_ticket(&mut tx, &req.ticket).await?;
+    if r.purpose != "bind_user" || r.device_id != Some(dev.id) || r.tenant_id != dev.tenant_id {
+        // Rolled back: the ticket stays usable on its own device until it expires.
+        return Err(crate::signin::BAD_TICKET);
+    }
+    let person = crate::signin::user_of(&r);
+    let (id, created) = mdm_db::end_users::upsert_from_idp(
+        &mut tx,
+        dev.tenant_id,
+        &mdm_db::end_users::IdpPerson {
+            subject: &person.subject,
+            display_name: &person.display_name,
+            upn: person.upn.as_deref(),
+            email: person.email.as_deref(),
+            groups: &person.groups,
+        },
+        &actor,
+    )
+    .await?;
+    if created {
+        audit::append(
+            &mut tx,
+            dev.tenant_id,
+            &actor,
+            "end_user.create",
+            &format!("end_user:{id}"),
+            json!({"source": "idp", "subject": person.subject, "upn": person.upn,
+                   "signin_request_id": r.id}),
+        )
+        .await?;
+    }
+    audit::append(
+        &mut tx,
+        dev.tenant_id,
+        &actor,
+        "signin_request.used",
+        &format!("signin_request:{}", r.id),
+        json!({"purpose": r.purpose, "device_id": dev.id, "end_user_id": id,
+               "for": "user_signin"}),
+    )
+    .await?;
+    let cred = db::find_by_id(&mut tx, dev.tenant_id, id)
+        .await?
+        .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("the device user just made is gone")))?;
+    let answer = decide(&mut tx, &dev, &device, &setting, &cred, &actor).await?;
+    tx.commit().await?;
+    Ok(Json(match answer {
+        Ok(account) => {
+            let mut a = SigninResponse::only(SigninResult::Ok);
+            a.user = Some(SignedInUser {
+                id: cred.id,
+                username: cred.username,
+                display_name: cred.display_name,
+            });
+            a.account = Some(account);
+            a.password_min_length = Some(lim.min_password as u32);
+            a
+        }
+        Err(message) => {
+            let mut a = SigninResponse::only(SigninResult::NotAllowed);
+            a.message = Some(message.into());
+            a
+        }
+    }))
+}
+
+/// The work-account sign-in's decision for an accepted person: allowed on this device, the
+/// account name, then recorded as a password sign-in records it. `Err` is the message for
+/// `not_allowed`.
+async fn decide(
+    tx: &mut sqlx::PgConnection,
+    dev: &devices::DeviceIdentity,
+    device: &devices::Device,
+    setting: &Setting,
+    cred: &db::Credential,
+    actor: &str,
+) -> ApiResult<Result<LocalAccount, &'static str>> {
+    if cred.disabled {
+        db::insert_event(
+            tx,
+            dev.tenant_id,
+            dev.id,
+            Some(cred.id),
+            &cred.username,
+            "disabled",
+        )
+        .await?;
+        return Ok(Err("This account is disabled. Ask your administrator."));
+    }
+    let primary = device.primary_user_id;
+    let allowed = match setting.who {
+        Who::AnyUser => true,
+        Who::AssignedOnly => primary.is_none() || primary == Some(cred.id),
+        Who::Unknown => primary == Some(cred.id),
+    };
+    if !allowed {
+        db::insert_event(
+            tx,
+            dev.tenant_id,
+            dev.id,
+            Some(cred.id),
+            &cred.username,
+            "not_allowed",
+        )
+        .await?;
+        return Ok(Err("This device is assigned to someone else."));
+    }
+    let Some(name) = account_name(&setting.name_prefix, &cred.username) else {
+        db::insert_event(
+            tx,
+            dev.tenant_id,
+            dev.id,
+            Some(cred.id),
+            &cred.username,
+            "bad_name",
+        )
+        .await?;
+        return Ok(Err(
+            "Your username can't be used as an account name on this device. Ask your administrator.",
+        ));
+    };
+    if db::account_taken(tx, dev.id, cred.id, &name).await? {
+        db::insert_event(
+            tx,
+            dev.tenant_id,
+            dev.id,
+            Some(cred.id),
+            &cred.username,
+            "name_taken",
+        )
+        .await?;
+        return Ok(Err(
+            "Another person already has an account of that name on this device.",
+        ));
+    }
+    let (account_type, type_str) = match setting.account_type {
+        AccountType::Administrator => (AccountType::Administrator, "administrator"),
+        _ => (AccountType::Standard, "standard"),
+    };
+    db::upsert_account(tx, dev.tenant_id, dev.id, cred.id, &name, type_str).await?;
+    crate::sso::proved(tx, dev, cred.id, &name, "fed").await?;
+    if primary.is_none() {
+        devices::set_primary_user(tx, dev.tenant_id, dev.id, Some(cred.id)).await?;
+        audit::append(
+            tx,
+            dev.tenant_id,
+            actor,
+            "device.assign_user",
+            actor,
+            json!({"primary_user_id": cred.id, "reason": "user_signin"}),
+        )
+        .await?;
+    }
+    db::insert_event(
+        tx,
+        dev.tenant_id,
+        dev.id,
+        Some(cred.id),
+        &cred.username,
+        "ok",
+    )
+    .await?;
+    audit::append(
+        tx,
+        dev.tenant_id,
+        actor,
+        "device.user_signin",
+        actor,
+        json!({"end_user_id": cred.id, "username": cred.username, "account": name,
+               "account_type": type_str, "method": "work_account"}),
+    )
+    .await?;
+    Ok(Ok(LocalAccount { name, account_type }))
 }
 
 /// `POST /device/v1/user-password`: a person changed their password on the device; the MyDM

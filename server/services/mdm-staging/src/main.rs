@@ -71,7 +71,7 @@ async fn main() -> anyhow::Result<()> {
     // The role may not exist yet: mdm-api creates it after migrating. Retry until it can connect.
     let pool = loop {
         match sqlx::postgres::PgPoolOptions::new()
-            .max_connections(4)
+            .max_connections(5)
             .connect_with(opts.clone())
             .await
         {
@@ -177,6 +177,48 @@ async fn main() -> anyhow::Result<()> {
             if let Err(e) = mdm_http::serve::serve(listener, app, mdm_http::shutdown_signal()).await
             {
                 tracing::warn!(error = %e, "pass-through fetch endpoint stopped");
+            }
+        });
+    }
+    // Boot images (bundled Linux presets, demo mode): their own task, since an ISO takes minutes.
+    {
+        let staging = staging.clone();
+        tokio::spawn(async move {
+            // What this staging was downloading before a restart starts again at once.
+            match mdm_db::boot_downloads::requeue_interrupted(&staging.pool, staging.tenant_id)
+                .await
+            {
+                Ok(n) if n > 0 => tracing::info!(downloads = n, "boot image downloads resumed"),
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e, "boot image downloads not resumed"),
+            }
+            let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                every.tick().await;
+                if let Err(e) = staging.boot_image_round().await {
+                    tracing::warn!(error = %format!("{e:#}"), "boot image downloads failed");
+                }
+            }
+        });
+    }
+    // Icons of web apps: woken when one is added, every minute for retries.
+    {
+        let staging = staging.clone();
+        let mut listener = sqlx::postgres::PgListener::connect_with(&staging.pool).await?;
+        listener.listen(mdm_db::web_apps::LOOKUP_CHANNEL).await?;
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                tokio::select! {
+                    _ = every.tick() => {}
+                    n = listener.recv() => if let Err(e) = n {
+                        tracing::warn!(error = %e, "web app icon listener");
+                        every.tick().await;
+                    }
+                }
+                if let Err(e) = staging.web_app_icon_round(false).await {
+                    tracing::warn!(error = %format!("{e:#}"), "web app icon lookups failed");
+                }
             }
         });
     }

@@ -96,6 +96,13 @@ impl MdmTray {
                 }
             }
             Action::SigninSecurity => crate::factors::open(),
+            Action::OpenApps(link) => {
+                if menu::safe_link(link) {
+                    let _ = std::process::Command::new("xdg-open").arg(link).spawn();
+                }
+            }
+            Action::SsoSignin => crate::sso::sign_in(),
+            Action::SsoSignout => crate::sso::sign_out(),
             Action::ChangeStartupPin => {
                 if let Some(n) = self
                     .status
@@ -801,9 +808,10 @@ impl ksni::Tray for MdmTray {
         }
     }
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        menu::build(
+        menu::build_with(
             self.status.as_ref(),
             self.admin.as_ref(),
+            crate::sso::status().as_ref(),
             chrono::Utc::now(),
         )
         .iter()

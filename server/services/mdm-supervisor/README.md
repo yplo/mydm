@@ -37,6 +37,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 <!-- modules:begin -->
 | File | What it holds |
 | --- | --- |
+| `demo.rs` | Demo mode's key ceremony (docs/design/first-run-setup-recovery-and-system-status-in-the-web-admin.md, "Signing keys in demo mode"): the part of demo mode's initial setup that `mdm-api` must never do itself, because it makes **offline** … |
 | `front.rs` | The public console port (`MDM_PUBLIC_LISTEN`, 8080 in the image): the supervisor answers it so the web admin can show boot and upgrade progress while `mdm-api` isn't running (PLAN.md, "First-run setup, recovery and system status in the web … |
 | `main.rs` | `mdm-supervisor`: PID 1 of the `mdm` container (PLAN.md, "Server deployment (Docker)"; ARCHITECTURE.md §4). |
 | `resources.rs` | What the container has to work with, for the sizing page in the web admin and the sizing step of first-run setup (PLAN.md, "Server sizing and feature recommendations"). |

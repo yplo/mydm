@@ -41,11 +41,13 @@ import net.yplo.mydm.agent.AdminReceiver;
 import net.yplo.mydm.agent.AgentStore;
 import net.yplo.mydm.agent.R;
 import net.yplo.mydm.agent.backend.AppInstaller;
+import net.yplo.mydm.agent.backend.WebAppShortcuts;
 import net.yplo.mydm.agent.net.HttpClient;
 import net.yplo.mydm.core.PolicyMerge;
 import net.yplo.mydm.core.StoreIcons;
 import net.yplo.mydm.core.StoreList;
 import net.yplo.mydm.core.SyncEngine;
+import net.yplo.mydm.core.WebApps;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -71,10 +73,18 @@ import java.util.Set;
  * column count follows the window size ({@code @integer/store_columns}).
  */
 public final class StoreActivity extends AgentActivity {
+    /** Extra: the web app to ask the launcher for as soon as the screen is in front. */
+    private static final String ADD_WEB_APP = "add_web_app";
 
     /** Marks an {@code android.play_app@1} entry in the list (installed by the Play Store). */
     private static final String FROM_PLAY = "_from_play";
     private static final int CATALOG_PAGE = 50;
+
+    /** Opens the store and asks for this web app's home screen shortcut (from its notification). */
+    public static Intent addWebApp(android.content.Context ctx, String id) {
+        return new Intent(ctx, StoreActivity.class).putExtra(ADD_WEB_APP, id)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+    }
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final List<Object> rows = new ArrayList<>();
@@ -152,6 +162,12 @@ public final class StoreActivity extends AgentActivity {
         if (!allowed) showUnapproved = false;
         unapproved.setChecked(showUnapproved);
         refresh();
+        String add = getIntent().getStringExtra(ADD_WEB_APP);
+        if (add != null) {
+            getIntent().removeExtra(ADD_WEB_APP);
+            WebApps.App app = WebAppActivity.find(this, add);
+            if (app != null) addToHome(app);
+        }
         // An install from the store finishes after the installer returns: redraw when it lands.
         android.content.IntentFilter f = new android.content.IntentFilter();
         f.addAction(Intent.ACTION_PACKAGE_ADDED);
@@ -184,7 +200,16 @@ public final class StoreActivity extends AgentActivity {
         JSONObject kiosk = store.backendState().optJSONObject("kiosk");
         boolean play = net.yplo.mydm.agent.backend.PlayApps.hasPlayStore(this);
         PackageManager pm = getPackageManager();
+        boolean inKiosk = kiosk != null && !kiosk.optBoolean("suspended");
         for (PolicyMerge.Merged x : m.settings) {
+            // Web apps, required ones too: this is where a person adds one to the home screen.
+            if ("android.web_app".equals(x.setting.typeName()) && x.setting.major() == 1) {
+                WebApps.App w = WebApps.of((JSONObject) x.setting.value);
+                if (w.usable() && !inKiosk) {
+                    out.add(new StoreList.Item(w.id, w.title, null, WebAppShortcuts.isPinned(this, w.id), false, w, w.startUrl));
+                }
+                continue;
+            }
             boolean fromPlay = "android.play_app".equals(x.setting.typeName());
             if (fromPlay && !play) continue;
             if (!(fromPlay || "android.applications".equals(x.setting.typeName())) || x.setting.major() != 1) continue;
@@ -412,7 +437,37 @@ public final class StoreActivity extends AgentActivity {
         return t;
     }
 
+    /** A web app: its own icon, and Open or Add to home screen. */
+    private View webAppRow(StoreList.Item it) {
+        WebApps.App app = (WebApps.App) it.data;
+        ImageView icon = new ImageView(this);
+        android.graphics.Bitmap b = WebAppShortcuts.icon(this, app);
+        if (b != null) icon.setImageBitmap(b);
+        else setCategoryIcon(icon, null);
+        LinearLayout words = Ui.column(this);
+        TextView title = Ui.title(this, it.name);
+        title.setMaxLines(2);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        words.addView(title);
+        words.addView(oneLine(Ui.text(this, getString(R.string.setting_android_web_app), false)));
+        boolean canPin = getSystemService(android.content.pm.ShortcutManager.class).isRequestPinShortcutSupported();
+        MaterialButton act;
+        if (it.installed || !canPin) {
+            act = Ui.button(this, getString(R.string.store_open), Ui.ButtonStyle.OUTLINED, 0);
+            act.setOnClickListener(x -> WebAppShortcuts.launch(this, app.id));
+        } else {
+            act = Ui.button(this, getString(R.string.web_app_add), Ui.ButtonStyle.FILLED, 0);
+            act.setOnClickListener(x -> addToHome(app));
+        }
+        return rowShell(words, icon, act);
+    }
+
+    private void addToHome(WebApps.App app) {
+        if (!WebAppShortcuts.pin(this, app)) Snackbar.make(grid, R.string.web_app_not_added, Snackbar.LENGTH_LONG).show();
+    }
+
     private View appRow(StoreList.Item it) {
+        if (it.data instanceof WebApps.App) return webAppRow(it);
         JSONObject v = (JSONObject) it.data;
         String pkg = it.id;
         PackageManager pm = getPackageManager();

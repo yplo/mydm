@@ -26,3 +26,6 @@ body.info { display: block; overflow: auto; }
   color: var(--text); cursor: pointer; text-decoration: none;
 }
 .buttons .primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.switch { display: inline-flex; align-items: center; gap: 6px; color: var(--text); cursor: pointer; }
+.switch input, .scope input { accent-color: var(--accent); width: 16px; height: 16px; }
+.scope { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 16px; color: var(--text); cursor: pointer; }

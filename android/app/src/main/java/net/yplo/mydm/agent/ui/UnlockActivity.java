@@ -284,6 +284,7 @@ public final class UnlockActivity extends AgentActivity {
     @SuppressWarnings("deprecation")
     private void release() {
         DevicePolicyManager dpm = getSystemService(DevicePolicyManager.class);
+        net.yplo.mydm.agent.backend.WebAppShortcuts.removeAll(this);
         store.clear();
         if (dpm.isDeviceOwnerApp(getPackageName())) dpm.clearDeviceOwnerApp(getPackageName());
         else if (dpm.isProfileOwnerApp(getPackageName())) dpm.clearProfileOwner(AdminReceiver.component(this));

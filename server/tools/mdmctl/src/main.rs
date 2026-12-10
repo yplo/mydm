@@ -31,7 +31,25 @@ fn exit_code(e: &anyhow::Error) -> u8 {
     }
 }
 
+/// On a thread of its own: the command tree needs more than the 1 MB of stack Windows gives the
+/// main thread (unoptimised builds ran out of it).
 fn main() -> ExitCode {
+    match std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(start)
+        .map(std::thread::JoinHandle::join)
+    {
+        Ok(Ok(code)) => code,
+        // It panicked and said so already.
+        Ok(Err(_)) => ExitCode::from(101),
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn start() -> ExitCode {
     let args = cli::Cli::parse();
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_all()

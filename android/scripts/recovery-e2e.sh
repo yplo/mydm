@@ -6,7 +6,7 @@
 # reconnecting): mark the device's certificate expired in the database, trigger a sync, and expect a
 # new certificate issued through /device/v1/recover/renew.
 #   SERIAL=emulator-5554 sh android/scripts/recovery-e2e.sh
-# Needs the lab server (server/deploy/lab-run.sh, HTTPS with client certificates) and the mdm-db
+# Needs the lab server (server/deploy/lab-container.sh, HTTPS with client certificates) and the mdm-db
 # container. Never point it at a real phone.
 set -eu
 SERIAL=${SERIAL:?set SERIAL to the emulator serial, e.g. emulator-5554}

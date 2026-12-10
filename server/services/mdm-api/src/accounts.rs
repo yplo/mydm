@@ -11,6 +11,7 @@
 //! `require_phishing_resistant` must use its key once it has one. Interim: account resets don't
 //! need a second admin yet (four-eyes approvals are a later phase-2 item).
 
+use crate::break_glass;
 use crate::otp;
 use crate::rbac::{actor, Role};
 use crate::webauthn;
@@ -22,7 +23,7 @@ use argon2::Argon2;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
-    Json,
+    Extension, Json,
 };
 use chrono::{Duration, Utc};
 use mdm_core::secrets;
@@ -89,7 +90,7 @@ fn dummy_verify(pw: &str) {
     let _ = verify_password(pw, h);
 }
 
-fn check_password(pw: &str, min: usize) -> ApiResult<()> {
+pub(crate) fn check_password(pw: &str, min: usize) -> ApiResult<()> {
     if pw.chars().count() < min || pw.len() > 256 {
         return Err(ApiError::BadRequest(format!(
             "passwords need at least {min} characters"
@@ -189,17 +190,17 @@ pub async fn create(
 ) -> ApiResult<(StatusCode, Json<users::User>)> {
     let name = parse_username(&b.username).map_err(ApiError::BadRequest)?;
     check_len("display", b.display.as_deref(), 200)?;
-    let role = Role::parse(&b.role).ok_or_else(|| ApiError::BadRequest("unknown `role`".into()))?;
     check_password(&b.password, policy(&st).await?.min_password)?;
     kek(&st)?;
     let mut tx = st.pool.begin().await?;
+    let role = crate::roles::assign(&mut tx, st.tenant_id, &b.role).await?;
     let u = users::create(
         &mut tx,
         st.tenant_id,
         &name,
         b.display.as_deref().unwrap_or(&name),
         &hash_password(&b.password),
-        role.as_str(),
+        role,
         b.device_group_ids.as_deref(),
         b.require_phishing_resistant,
         &actor(),
@@ -242,6 +243,7 @@ pub async fn reset(
     let u = users::get(&st.pool, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    break_glass::not_here(&u)?;
     let mut tx = st.pool.begin().await?;
     if b.disabled == Some(true) && u.disabled_at.is_none() {
         keep_an_owner(&mut tx, &st, &u).await?;
@@ -305,7 +307,7 @@ async fn keep_an_owner(
     Ok(())
 }
 
-fn parse_username(raw: &str) -> Result<String, String> {
+pub(crate) fn parse_username(raw: &str) -> Result<String, String> {
     let name = raw.trim().to_ascii_lowercase();
     if name.len() < 2
         || name.len() > 64
@@ -351,12 +353,6 @@ pub async fn update(
     if b.display.as_deref().is_some_and(|d| d.trim().is_empty()) {
         return Err(ApiError::BadRequest("`display` can't be empty".into()));
     }
-    let role = match &b.role {
-        Some(r) => {
-            Some(Role::parse(r).ok_or_else(|| ApiError::BadRequest("unknown `role`".into()))?)
-        }
-        None => None,
-    };
     if let Some(Some(g)) = &b.device_group_ids {
         if g.len() > 500 {
             return Err(ApiError::BadRequest("too many device groups".into()));
@@ -373,8 +369,13 @@ pub async fn update(
     let u = users::get(&st.pool, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    break_glass::not_here(&u)?;
     let mut tx = st.pool.begin().await?;
-    if role.is_some_and(|r| r != Role::Owner) && u.role == Role::Owner.as_str() {
+    let role = match &b.role {
+        Some(r) => Some(crate::roles::assign(&mut tx, st.tenant_id, r).await?),
+        None => None,
+    };
+    if role.is_some_and(|r| r != Role::Owner.as_str()) && u.role == Role::Owner.as_str() {
         keep_an_owner(&mut tx, &st, &u).await?;
     }
     let out = users::update(
@@ -382,7 +383,7 @@ pub async fn update(
         st.tenant_id,
         id,
         b.display.as_deref().map(str::trim),
-        role.map(|r| r.as_str()),
+        role,
         b.device_group_ids.as_ref().map(|o| o.as_deref()),
         b.require_phishing_resistant,
     )
@@ -414,6 +415,7 @@ pub async fn delete(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
     let u = users::get(&st.pool, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    break_glass::not_here(&u)?;
     let mut tx = st.pool.begin().await?;
     keep_an_owner(&mut tx, &st, &u).await?;
     if !users::delete(&mut tx, st.tenant_id, id).await? {
@@ -495,21 +497,23 @@ fn first_password(min: usize) -> String {
 fn import_row(
     r: &ImportUser,
     groups: &[mdm_db::groups::DeviceGroup],
-) -> Result<(String, Role, Option<Vec<Uuid>>), String> {
+    custom: &[mdm_db::custom_roles::CustomRole],
+) -> Result<(String, String, Option<Vec<Uuid>>), String> {
     let name = parse_username(&r.username)?;
     if r.display.as_deref().is_some_and(|d| d.len() > 200) {
         return Err("`display` is longer than 200 characters".into());
     }
-    // "Help desk", "policy-author", "Read only": letters and digits only, case ignored.
-    let key = |x: &str| -> String {
-        x.chars()
-            .filter(char::is_ascii_alphanumeric)
-            .collect::<String>()
-            .to_ascii_lowercase()
-    };
-    let role = Role::ALL
-        .into_iter()
-        .find(|x| key(x.as_str()) == key(&r.role))
+    // "Help desk", "policy-author", "Read only" are built-in roles; a custom role goes by its key
+    // or its name.
+    let wanted = r.role.trim();
+    let role = crate::roles::built_in_named(wanted)
+        .map(|x| x.as_str().to_string())
+        .or_else(|| {
+            custom
+                .iter()
+                .find(|c| c.key == wanted || c.name.to_lowercase() == wanted.to_lowercase())
+                .map(|c| c.key.clone())
+        })
         .ok_or_else(|| format!("unknown role `{}`", r.role))?;
     let mut ids = vec![];
     for g in r
@@ -545,13 +549,14 @@ pub async fn import(
     }
     let min = policy(&st).await?.min_password;
     let groups = mdm_db::groups::list(&st.pool, st.tenant_id).await?;
+    let custom = mdm_db::custom_roles::list(&st.pool, st.tenant_id).await?;
     let actor = actor();
     let mut tx = st.pool.begin().await?;
     let mut rows = Vec::with_capacity(b.users.len());
     let mut seen = std::collections::BTreeSet::new();
     let mut created = vec![];
     for (row, r) in b.users.iter().enumerate() {
-        let (name, role, scope) = match import_row(r, &groups) {
+        let (name, role, scope) = match import_row(r, &groups, &custom) {
             Ok(v) => v,
             Err(e) => {
                 let mut x = ImportRow::new(row, r.username.trim().into(), "invalid");
@@ -572,6 +577,7 @@ pub async fn import(
             rows.push(ImportRow::new(row, name, "would_create"));
             continue;
         }
+        let role = crate::roles::assign(&mut tx, st.tenant_id, &role).await?;
         let pw = first_password(min);
         let display = r
             .display
@@ -586,13 +592,13 @@ pub async fn import(
             &name,
             &display,
             &hash_password(&pw),
-            role.as_str(),
+            role,
             scope.as_deref(),
             r.require_phishing_resistant,
             &actor,
         )
         .await?;
-        created.push(json!({"id": u.id, "username": name, "role": role.as_str()}));
+        created.push(json!({"id": u.id, "username": name, "role": role}));
         let mut x = ImportRow::new(row, name, "created");
         x.password = Some(pw);
         rows.push(x);
@@ -627,7 +633,11 @@ pub struct Login {
     password: String,
 }
 
-pub async fn login(State(st): State<AppState>, Json(b): Json<Login>) -> ApiResult<Json<Value>> {
+pub async fn login(
+    State(st): State<AppState>,
+    client: Option<Extension<mdm_http::guard::Context>>,
+    Json(b): Json<Login>,
+) -> ApiResult<Json<Value>> {
     const BAD: ApiError = ApiError::Forbidden {
         code: "invalid_login",
         message: "wrong username or password",
@@ -639,6 +649,10 @@ pub async fn login(State(st): State<AppState>, Json(b): Json<Login>) -> ApiResul
         dummy_verify(&b.password);
         return Err(BAD);
     };
+    if u.break_glass {
+        let ip = client.and_then(|c| c.ip);
+        return break_glass::login(&st, &u, &b.password, ip).await;
+    }
     if u.locked_until.is_some_and(|t| t > Utc::now()) {
         return Err(ApiError::Forbidden {
             code: "locked",
@@ -853,7 +867,11 @@ async fn check_assertion(
     }
 }
 
-pub async fn verify(State(st): State<AppState>, Json(b): Json<Verify>) -> ApiResult<Json<Value>> {
+pub async fn verify(
+    State(st): State<AppState>,
+    client: Option<Extension<mdm_http::guard::Context>>,
+    Json(b): Json<Verify>,
+) -> ApiResult<Json<Value>> {
     const BAD: ApiError = ApiError::Forbidden {
         code: "invalid_code",
         message: "that code is not valid",
@@ -867,6 +885,10 @@ pub async fn verify(State(st): State<AppState>, Json(b): Json<Verify>) -> ApiRes
                 message: "this sign-in expired; start again",
             })?;
     let u = users::get(&st.pool, tenant, user_id).await?.ok_or(BAD)?;
+    if u.break_glass {
+        let ip = client.and_then(|c| c.ip);
+        return break_glass::sign_in(&st, &u, &hashes, &b.kind, ip).await;
+    }
     if u.disabled_at.is_some() || u.locked_until.is_some_and(|t| t > Utc::now()) {
         return Err(BAD);
     }
@@ -1025,6 +1047,7 @@ pub async fn add_factor(
     Json(b): Json<NewFactor>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let u = me(&st).await?;
+    break_glass::not_here(&u)?;
     check_len("label", b.label.as_deref(), 100)?;
     let kek = kek(&st)?;
     let mut tx = st.pool.begin().await?;
@@ -1326,6 +1349,11 @@ pub struct SecondFactor {
     pub challenge: Option<String>,
 }
 
+const NO_STEP_UP: ApiError = ApiError::Forbidden {
+    code: "step_up_unavailable",
+    message: "the emergency account can't do this: use a normal account with a second step",
+};
+
 /// `POST /api/v1/me/step-up`: start a step-up for the signed-in local account. Returns which
 /// factors it may use and, when it has security keys, a WebAuthn challenge to sign.
 pub async fn start_step_up(State(st): State<AppState>) -> ApiResult<Json<Value>> {
@@ -1340,6 +1368,9 @@ pub async fn start_step_up(State(st): State<AppState>) -> ApiResult<Json<Value>>
         }
     }
     let u = me(&st).await?;
+    if u.break_glass {
+        return Err(NO_STEP_UP);
+    }
     let factors = users::factors(&st.pool, u.id).await?;
     let keys: Vec<&users::Factor> = factors
         .iter()
@@ -1407,6 +1438,9 @@ pub async fn check_step_up(st: &AppState, f: &SecondFactor, purpose: &str) -> Ap
         message:
             "this needs a fresh second factor: sign in with a local console account that has one",
     })?;
+    if u.break_glass {
+        return Err(NO_STEP_UP);
+    }
     if u.disabled_at.is_some() || u.locked_until.is_some_and(|t| t > Utc::now()) {
         return Err(BAD);
     }

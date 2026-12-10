@@ -55,7 +55,7 @@ WL = r"HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
 TARGET = os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "server", "target"))
 
 p = argparse.ArgumentParser()
-p.add_argument("--vmx", default=r"C:\VirtualMachines\mydm-lab\mdm-win11\mdm-win11.vmx")
+p.add_argument("--vmx", default=r"E:\VirtualMachines\mydm-lab\mdm-win11\mdm-win11.vmx")
 p.add_argument("--agent", default=os.path.join(TARGET, "release", "mdm-agent.exe"))
 p.add_argument("--key", default=None)
 p.add_argument("--password-file", default=None)
@@ -79,7 +79,7 @@ def ok(cond, what):
 
 
 def wsl(cmd, timeout=900):
-    r = subprocess.run(["wsl", "-d", "podman-machine-default", "-u", "root", "--", "sh", "-c", cmd],
+    r = subprocess.run(["wsl", "-d", os.environ.get("MYDM_WSL", "podman-machine-default"), "-u", "root", "--", "sh", "-c", cmd],
                        capture_output=True, text=True, timeout=timeout)
     return (r.stdout + r.stderr).strip()
 
@@ -232,7 +232,7 @@ try:
     ct("apt-get update -q >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -q curl python3 >/dev/null 2>&1; "
        "mkdir -p /opt/sc && cp /opt/bin/* /opt/sc/ && chmod +x /opt/sc/*", timeout=1200)
     kek = "kek-1:" + base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
-    env = f"MDM_DATABASE_URL=postgres://mdm:mdm@127.0.0.1:5432/{DB} MDM_KEK={kek} MDM_CONTENT_DIR=/tmp/content RUST_LOG=info"
+    env = f"MDM_DATABASE_URL=postgres://mdm:mdm@127.0.0.1:{os.environ.get('MYDM_DB_PORT', '5432')}/{DB} MDM_KEK={kek} MDM_CONTENT_DIR=/tmp/content RUST_LOG=info"
     ct(f"mkdir -p /tmp/content && {env} MDM_API_LISTEN=0.0.0.0:18890 MDM_ADMIN_TOKENS={admin} MDM_APP_UPDATES_TICK_SECS=0 "
        f"MDM_PUBLIC_URL=http://127.0.0.1:{DEV_PORT} nohup /opt/sc/mdm-api > /tmp/api.log 2>&1 &")
     ct(f"{env} MDM_DEVICE_LISTEN=0.0.0.0:{DEV_PORT} nohup /opt/sc/mdm-device > /tmp/device.log 2>&1 &")

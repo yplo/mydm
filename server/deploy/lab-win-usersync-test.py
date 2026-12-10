@@ -282,7 +282,7 @@ try:
         ok("apply_now" not in step("mydm-tray --info-json"), "Apply now is gone once Explorer has restarted")
         vm("Stop-Process -Name MyDM.Store -Force -ErrorAction SilentlyContinue; schtasks /Delete /F /TN MyDMUsyncUi 2>$null | Out-Null")
 
-    dump = subprocess.run(["wsl", "-d", "podman-machine-default", "-u", "root", "--", "podman", "exec", "mdm-db",
+    dump = subprocess.run(["wsl", "-d", os.environ.get("MYDM_WSL", "podman-machine-default"), "-u", "root", "--", "podman", "exec", "mdm-db",
                            "pg_dump", "-U", "mdm", DB], capture_output=True, text=True).stdout
     ok(dump and not any(s in dump for s in (gitpw, envv, envv2, syncpw, credpw)),
        "the database holds none of the secrets or the sync password")

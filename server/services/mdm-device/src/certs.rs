@@ -18,9 +18,7 @@ use uuid::Uuid;
 /// Device certificate lifetime (PLAN.md settings table default: 1 year).
 pub const DEVICE_CERT_DAYS: i64 = 365;
 
-/// SHA-256 (hex) of the TLS client certificate, put in request extensions by the TLS listener.
-#[derive(Debug, Clone)]
-pub struct PeerCertSha256(pub String);
+pub use mdm_http::tls::PeerCertSha256;
 
 /// CSR as PEM, or base64 / base64url DER.
 pub fn csr_der(text: &str) -> Result<Vec<u8>, ApiError> {

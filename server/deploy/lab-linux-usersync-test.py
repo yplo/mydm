@@ -200,7 +200,7 @@ try:
     ok("prefer-dark" in as_user("lab", "a", "gsettings get org.gnome.desktop.interface color-scheme"), "A: its own settings stay")
 
     # The server holds only ciphertext.
-    dump = subprocess.run(["wsl", "-d", "podman-machine-default", "-u", "root", "--", "podman", "exec", "mdm-db",
+    dump = subprocess.run(["wsl", "-d", os.environ.get("MYDM_WSL", "podman-machine-default"), "-u", "root", "--", "podman", "exec", "mdm-db",
                            "pg_dump", "-U", "mdm", DB], capture_output=True, text=True).stdout
     ok(dump and not any(s in dump for s in (gitpw, envv, syncpw, "prefer-dark", "close:")),
        "the database holds none of the secrets, the sync password or the settings in the clear")

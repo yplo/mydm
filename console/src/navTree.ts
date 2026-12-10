@@ -1,0 +1,173 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+// The navigation tree (owner, 7 Dec 2026; docs/WEB-ADMIN.md "Pages"): a few areas in the sidebar, each
+// opening to its pages, and pages that used to have tabs opening to their parts. Every node is an
+// address. A new page gets a node in the area it belongs to, never an area of its own.
+import { AppWindow, Boxes, ClipboardCheck, CloudCog, Cog, Contact, Cpu, Disc3, Eye, FileCheck, FileSliders, FileUp, Globe, GraduationCap, HardDrive, Hourglass, Inbox, KeyRound, LayoutTemplate, Library, ListChecks, MonitorSmartphone, Network, Package, PackageCheck, PackageSearch, QrCode, RefreshCw, ScrollText, Settings as SettingsIcon, ShieldBan, ShieldCheck, ShieldOff, SquareTerminal, UserCog, Users, VolumeX, type LucideIcon } from "lucide-react";
+import { t } from "./i18n";
+
+export interface NavNode {
+  /** Its address, without `#/`. The first child of a node shares its parent's. */
+  route: string;
+  label: string;
+  icon: LucideIcon;
+  /** Permission needed to see it (none: its parent's). */
+  perm?: string;
+  /** The line under the page's title (none: its parent's). */
+  subtitle?: string;
+  /** First address parts of detail pages that belong to it (`device` for `#/device/<id>`). */
+  details?: string[];
+  /** Items waiting for an admin: the list to load and which of its rows count. */
+  waiting?: { path: string; status?: string };
+  children?: NavNode[];
+}
+
+const part = (route: string, label: string, icon: LucideIcon): NavNode => ({ route, label, icon });
+
+export const NAV: NavNode[] = [
+  {
+    route: "devices",
+    label: t("Devices"),
+    icon: MonitorSmartphone,
+    children: [
+      { route: "devices", label: t("All devices"), icon: MonitorSmartphone, perm: "device.view", details: ["device"], subtitle: t("Every enrolled phone, tablet and computer, their state and the commands sent to them.") },
+      { route: "groups", label: t("Groups"), icon: Boxes, perm: "group.view", subtitle: t("Devices are managed in groups. Each group gets a signed set of policies.") },
+      { route: "enroll", label: t("Enrollment"), icon: QrCode, perm: "enrollment.create", subtitle: t("Add Android devices with a QR code, Windows and Linux with one command.") },
+      {
+        route: "netboot",
+        label: t("Network boot"),
+        icon: Network,
+        perm: "boot.view",
+        subtitle: t("Install Windows and Linux from the network, approve new machines and reinstall known ones."),
+        children: [
+          { ...part("netboot", t("Machines"), Hourglass), waiting: { path: "/boot/pairings", status: "waiting" } },
+          part("netboot/hardware", t("Hardware"), HardDrive),
+          part("netboot/codes", t("Enrollment codes"), KeyRound),
+          part("netboot/profiles", t("Boot profiles"), Cpu),
+          part("netboot/images", t("Boot images"), Disc3),
+        ],
+      },
+      { route: "scripts", label: t("Scripts"), icon: SquareTerminal, perm: "script.view", details: ["script"], subtitle: t("Scripts and commands for Windows, Linux and FreeBSD: a library with approval, runs on demand or through policies, and what each run printed.") },
+    ],
+  },
+  {
+    route: "end-users",
+    label: t("People"),
+    icon: Users,
+    children: [
+      { route: "end-users", label: t("Device users"), icon: Contact, perm: "user.view", details: ["end-user"], subtitle: t("The people who use your devices. Devices enroll without a user; create users here or import them, then assign their devices.") },
+      { route: "admin-rights", label: t("Admin rights"), icon: UserCog, perm: "device.view", subtitle: t("Users' requests for temporary local administrator rights on Windows and Linux: approve, deny or end them early.") },
+      { route: "user-sync", label: t("Settings sync"), icon: CloudCog, perm: "user_sync.view", subtitle: t("People's settings synced end-to-end encrypted between their devices: storage, limits, linked accounts and the apps whose settings can sync.") },
+    ],
+  },
+  {
+    route: "policies",
+    label: t("Policies"),
+    icon: FileSliders,
+    children: [
+      { route: "policies", label: t("All policies"), icon: FileSliders, perm: "policy.view", details: ["policy", "policy-merge"], subtitle: t("Settings for devices, published as signed versions.") },
+      { route: "templates", label: t("Admin Templates"), icon: LayoutTemplate, perm: "policy.view", subtitle: t("Windows Administrative Templates (ADMX): import them, then set any of their policies in a policy.") },
+    ],
+  },
+  {
+    route: "apps",
+    label: t("Apps"),
+    icon: Package,
+    perm: "app.view",
+    subtitle: t("The app catalog: add apps from your feeds, keep them up to date and add them to policies. Also what devices have installed, web apps, app control and the MyDM agent packages."),
+    children: [
+      { ...part("apps", t("Catalog"), AppWindow), details: ["app", "app-update"] },
+      part("apps/add", t("Feeds"), PackageSearch),
+      part("apps/updates", t("Updates"), RefreshCw),
+      part("apps/installed", t("Installed"), ListChecks),
+      part("apps/web", t("Web apps"), Globe),
+      {
+        ...part("apps/control", t("App control"), ShieldBan),
+        subtitle: t("Which apps may run on your devices: allow and block lists, training, what was blocked and what people ask for."),
+        children: [
+          part("apps/control", t("Lists"), ListChecks),
+          part("apps/control/training", t("Training"), GraduationCap),
+          part("apps/control/events", t("Events"), Eye),
+          { ...part("apps/control/requests", t("Requests"), Inbox), waiting: { path: "/app-control/requests?open=true&limit=200" } },
+          part("apps/control/quiet", t("Quiet reporting"), VolumeX),
+        ],
+      },
+      part("apps/agent", t("Agent packages"), PackageCheck),
+      { route: "drivers", label: t("Driver updates"), icon: Cpu, subtitle: t("Driver updates for the hardware your Windows devices report, from the Microsoft Update Catalog. Approved drivers are kept by the MDM; devices never contact Microsoft for them.") },
+    ],
+  },
+  {
+    route: "compliance",
+    label: t("Security"),
+    icon: ShieldCheck,
+    children: [
+      {
+        route: "compliance",
+        label: t("Compliance"),
+        icon: ClipboardCheck,
+        perm: "device.view",
+        subtitle: t("Compliance profiles (CIS, PCI DSS, NIST and other benchmarks): how many devices pass, the rules failing most, and benchmark import."),
+        children: [
+          part("compliance", t("Profiles"), ListChecks),
+          part("compliance/frameworks", t("By framework"), Library),
+          part("compliance/services", t("Services"), Cog),
+          part("compliance/evidence", t("Evidence"), FileCheck),
+          part("compliance/actions", t("Actions"), ShieldOff),
+          part("compliance/import", t("Import"), FileUp),
+        ],
+      },
+      { route: "security-tools", label: t("Security tools"), icon: ShieldCheck, perm: "device.view", subtitle: t("Anti-malware, EDR, SIEM, vulnerability and network access agents on your devices, and how fresh their signatures are.") },
+      { route: "audit", label: t("Audit log"), icon: ScrollText, perm: "audit.view", subtitle: t("Every change, who made it and when, in a hash chain that shows tampering.") },
+    ],
+  },
+  { route: "settings", label: t("Settings"), icon: SettingsIcon, perm: "setting.view", details: ["api-docs"], subtitle: t("Everything you configure, in one tree: console accounts and sign-in, keys, devices, app feeds and updates, MyDM updates, sites and the server itself.") },
+];
+
+/** The nodes a caller may see. A node with children shows when one of them does, and opens at the first. */
+export function visibleNav(nodes: NavNode[], can: (perm: string) => boolean): NavNode[] {
+  return nodes.flatMap((n) => {
+    if (n.perm && !can(n.perm)) return [];
+    if (!n.children) return [n];
+    const children = visibleNav(n.children, can);
+    return children.length ? [{ ...n, children, route: children[0].route }] : [];
+  });
+}
+
+/** The nodes from an area down to the one an address is in (empty: none, such as `about`). The longest
+ * matching address wins, and the deepest node among equals. */
+export function navPath(nodes: NavNode[], route: string): NavNode[] {
+  let best: NavNode[] = [];
+  let score = 0;
+  const parts = route.split("?")[0].split("/");
+  const walk = (list: NavNode[], above: NavNode[]) => {
+    for (const n of list) {
+      const path = [...above, n];
+      const own = n.route.split("/");
+      const hit = own.every((x, i) => parts[i] === x) ? own.length : n.details?.includes(parts[0]) ? 1 : 0;
+      if (hit && hit >= score && (hit > score || path[path.length - 2] === best[best.length - 1])) {
+        best = path;
+        score = hit;
+      }
+      if (n.children) walk(n.children, path);
+    }
+  };
+  walk(nodes, []);
+  return best;
+}
+
+/** Title, icon and subtitle of the page at the end of a path, with the names above it. */
+export function pageInfo(path: NavNode[]): { title: string; icon: LucideIcon; subtitle?: string; trail: string[] } | null {
+  const last = path[path.length - 1];
+  if (!last) return null;
+  const subtitle = [...path].reverse().find((n) => n.subtitle)?.subtitle;
+  return { title: last.label, icon: last.icon, subtitle, trail: path.slice(0, -1).map((n) => n.label) };
+}
+
+/** What a page is kept alive by: pages with a tree of their own (a device, Settings, Groups) stay
+ * mounted while their section changes, so nothing is loaded again and a search stays. */
+export function pageKey(route: string): string {
+  const [page, id] = route.split("/");
+  if (page === "settings" || page === "groups") return page;
+  return page === "device" ? `${page}/${id}` : route;
+}

@@ -80,11 +80,16 @@ def sync():
     return vm("sudo %s --dir %s sync 2>&1 | tail -n 40" % (BIN, DIR))
 
 
+if vm("echo ok") != "ok":
+    sys.exit("no SSH to lab@%s: nothing tested" % a.vm)
+
 # ---- 1. the template ----
 summary = {t["id"]: t for t in api("GET", "/policy-templates?summary=true")["items"]}
 check(a.template in summary and "settings" not in summary[a.template], "summary lists %s without settings" % a.template)
 t = api("GET", "/policy-templates/" + a.template)
-profile = next(s["value"]["profile"] for s in t["settings"] if s["type"] == "desktop.compliance_profile@1")
+compliance = next(s for s in t["settings"] if s["type"] == "desktop.compliance_profile@1")
+profile = compliance["value"]["profile"]
+max_age = next(s["value"]["max_age_days"] for s in t["settings"] if s["type"] == "desktop.password@1")
 enforced = {r["id"] for r in profile["rules"] if r.get("remediation")}
 print("%s: %d rules, %d enforced" % (a.template, len(profile["rules"]), len(enforced)))
 stamp = time.strftime("%H%M%S")
@@ -122,8 +127,8 @@ check(vm("true; echo ok") == "ok", "SSH still works after hardening")
 # ---- 3. compliance result ----
 devs = [d for d in api("GET", "/devices?limit=200")["items"] if d.get("device_group_id") == group["id"] and d.get("status") != "retired"]
 check(len(devs) == 1, "test device enrolled")
-res = api("GET", "/compliance/results?device_id=%s&setting_id=cis" % devs[0]["id"]) if devs else {"rules": []}
-rules = {r["rule_id"]: r for r in res.get("rules", [])}
+res = api("GET", "/compliance/results?device_id=%s&setting_id=%s" % (devs[0]["id"], compliance["id"])) if devs else {"rules": []}
+rules = {r["rule_id"]: r for r in res.get("rules") or []}
 check(len(rules) == len(profile["rules"]), "compliance result has all %d rules (%d)" % (len(profile["rules"]), len(rules)))
 counts = {}
 for r in rules.values():
@@ -140,7 +145,7 @@ print("report-only rules failing (expected, fix by hand): %s" % (", ".join(sorte
 after = {k: vm(c) for k, c in PROBES.items()}
 print("applied:", after)
 check(after["send_redirects"] == "0" and after["accept_redirects"] == "0" and after["log_martians"] == "1", "kernel parameters set")
-check("365" in after["PASS_MAX_DAYS"], "PASS_MAX_DAYS 365")
+check(after["PASS_MAX_DAYS"].split()[-1:] == [str(max_age)], "PASS_MAX_DAYS %d" % max_age)
 check(after["pwquality drop-in"] == "present", "pwquality drop-in written")
 
 # ---- 4. dropped: values come back, then unenroll ----

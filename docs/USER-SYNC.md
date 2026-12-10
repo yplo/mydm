@@ -21,6 +21,8 @@ wire contract is [`docs/contracts/v1.md` §36](contracts/v1.md).
 - [Linking a person's account on a device](#linking-a-persons-account-on-a-device)
 - [Storage limits](#storage-limits)
 - [Conflicts](#conflicts)
+- [Choosing what syncs](#choosing-what-syncs)
+- [Bookmarks across browsers](#bookmarks-across-browsers)
 - [Browser profiles](#browser-profiles)
 - [Firefox saved logins](#firefox-saved-logins)
 - [KeePass databases](#keepass-databases)
@@ -67,7 +69,7 @@ Nothing syncs until the person turns it on with their own sync password.
 | git logins (`git.credentials@1`) | HTTPS host, user name and token, through `mydm-sync` as git's credential helper | Windows, Linux |
 | Command-line tokens (`cli.tokens@1`) | `gh` and `glab` logins | Windows, Linux |
 | Environment tokens (`env.tokens@1`) | Variables on the policy's list (`GITLAB_TOKEN`, `GITHUB_TOKEN`, ...), given to shells on demand or written to the user environment | Windows, Linux |
-| Bookmarks (`browser.bookmarks@1`) | Edge, Chrome, Chromium and Firefox, each browser with itself and each profile with itself (see [Browser profiles](#browser-profiles)) | Windows, Linux |
+| Bookmarks (`browser.bookmarks@1`) | Edge, Chrome, Chromium and Firefox. By default each browser syncs with the same browser, each profile with itself (see [Browser profiles](#browser-profiles)); with the policy's **Bookmarks** set to one set for all browsers, the default profiles of every browser share one set (see [Bookmarks across browsers](#bookmarks-across-browsers)) | Windows, Linux |
 | Browser settings (`chromium.prefs@1`, `firefox.prefs@1`) | Home page, start-up, downloads, fonts, languages, tabs, toolbar layout, search suggestions; never security, proxy, extensions or update settings | Windows, Linux |
 | Thunderbird (`thunderbird.prefs@1`) | Message list and reading layout, composing, fonts, tabs, start page, new-mail alerts; never accounts or servers | Windows, Linux |
 | Firefox saved logins (`firefox.logins@1`) | Website logins saved in Firefox (user name and password), per profile. **Off unless the policy's provider list names it.** A profile with a Firefox primary password needs it once per run (`--firefox-password`); it is kept in memory only | Windows, Linux |
@@ -124,7 +126,8 @@ keys, shell, PowerShell and Vim profiles and Wi-Fi passwords are never synced.
 
 Windows and Linux: the tray's **Device status...** window has a **Settings sync** tab. It shows
 whether sync is on, when it last synced, storage used, conflicts, how many items of each kind are
-synced and which described apps were found. While sync is on, the tray keeps `mydm-sync watch`
+synced and which described apps were found, each with a switch (see
+[Choosing what syncs](#choosing-what-syncs)). While sync is on, the tray keeps `mydm-sync watch`
 running, which syncs after each change on another device and compares everything every
 **interval_minutes**.
 
@@ -174,6 +177,18 @@ On the My settings screen:
 The phone only reads: sync has to be set up on a computer first, and nothing changes from the
 phone. The policy's **What may be synced** limits what is listed.
 
+Bookmarks on Android: Android lets no app read or change another browser's own bookmarks, so the
+phone gets the person's synced bookmarks as a read-only folder in Chrome, named **My bookmarks**.
+Each time the person opens My settings and types their sync password, the folder is filled again
+from the bookmarks synced on their computers: with one set of bookmarks for all browsers the
+folder holds that set, otherwise one subfolder per browser. Bookmarks added on the phone stay on
+the phone, and the folder can't be changed there. On a phone with a work profile only the work
+profile's Chrome gets the folder. Managed bookmarks an admin already gives Chrome stay, with
+**My bookmarks** added at their end. The folder goes away when the policy no longer allows
+bookmarks or the person switches bookmarks off on a computer.
+
+![Chrome on Android with the read-only folder My bookmarks filled from the person's computers](images/android-chrome-my-bookmarks.png)
+
 ## Linking a person's account on a device
 
 A device knows whose data to sync from the account that is signed in:
@@ -200,6 +215,52 @@ the same secret (a token or a password) differently, nothing is overwritten: the
 with `mydm-sync resolve` (or in the tray window), and the value they didn't keep stays in the
 item's history.
 
+## Choosing what syncs
+
+Within what the policy allows, each person decides what syncs. The **Settings sync** tab of the
+MyDM window lists every kind of data (git logins, bookmarks, browser settings, Windows settings,
+the taskbar and Start, pictures, ...), every app the policy describes and every browser, each
+with a switch. The person can only switch off what the policy turns on; what the policy leaves
+out isn't listed.
+
+![The Settings sync tab with a switch for each kind of data and each browser](images/windows-info-sync-choices.png)
+
+- A switch applies to **all the person's devices**: the choice itself syncs (encrypted like
+  everything else).
+- With **Only on this PC** ticked, the next switch applies to this device only, for example to
+  keep a work laptop's taskbar apart. The row then says "only on this PC", and switching it again
+  without the box makes it follow the other devices again.
+- Switched off, that part is neither read nor written on the device. Nothing is deleted: what is
+  already synced stays on the server and on the other devices, and switching it on again merges
+  what changed meanwhile.
+
+From the command line:
+
+```sh
+mydm-sync choices                          # every part with on or off
+mydm-sync choose kind:windows.shell_layout off --here
+mydm-sync choose app:winmerge off          # on all your devices
+mydm-sync choose browser:chrome off
+```
+
+## Bookmarks across browsers
+
+With the policy's **Bookmarks** set to **One set of bookmarks for all of the person's browsers**,
+the default profiles of Firefox, Edge, Chrome and Chromium share one set of bookmarks, on
+Windows and Linux alike: a bookmark added in Edge on one PC appears in Firefox on another, and in
+Firefox on the same PC too.
+
+- The top-level folders line up: Firefox's bookmarks toolbar with the favourites or bookmarks
+  bar, Firefox's Other Bookmarks with Other bookmarks, and Firefox's Bookmarks Menu with a folder
+  **Bookmarks menu** at the end of Other bookmarks in Edge, Chrome and Chromium.
+- A bookmark already in several browsers (same address, same folder) is matched, so turning
+  this on doesn't double anything.
+- Firefox separators, tags and keywords stay in Firefox; Edge's collections stay in Edge.
+- Other profiles (work, project) keep syncing with the same browser's profile of that name.
+- Changes for a browser that is open are written when it closes, as always.
+- Switching the policy between the two choices deletes nothing: the bookmarks synced under the
+  other choice wait on the server and come back if it is switched back.
+
 ## Browser profiles
 
 Firefox, Edge, Chrome and Chromium can each have several profiles, such as work and personal.
@@ -219,7 +280,8 @@ profile's bookmarks reach only the work profile on your other devices.
   `--everywhere` to take it out of sync on all your devices (its synced bookmarks, settings and
   logins are deleted from sync, the profiles themselves stay).
 - Bookmarks or settings for a browser or profile a device doesn't have wait there and are
-  written once it appears; they are never taken for deleted.
+  written once it appears; they are never taken for deleted. The same goes for a browser the
+  policy's **Browsers** list or the person's choices leave out.
 
 ## Firefox saved logins
 

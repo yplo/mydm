@@ -26,7 +26,7 @@ API=$APIBASE/api/v1
 DEVICE_URL=${DEVICE_URL:-http://10.0.2.2:18871}
 APK=${APK:-android/app/build/outputs/apk/offline/debug/mydm-agent-offline-debug.apk}
 LAB=${LAB:-.lab-offcodes}
-: "${ADMIN:?set ADMIN to the test server's admin token}"
+: "${ADMIN:?set ADMIN to the admin token of the test server}"
 SHOTS=${SHOTS:-}
 PKG=net.yplo.mydm.agent
 . "$(dirname "$0")/ui.sh"

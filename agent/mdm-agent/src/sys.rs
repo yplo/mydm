@@ -46,6 +46,30 @@ impl Output {
     }
 }
 
+/// A Windows local account (contract §40; [`crate::winaccounts`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocalUser {
+    pub name: String,
+    pub full_name: Option<String>,
+    /// The last part of its SID (500: the built-in Administrator).
+    pub rid: u32,
+    pub admin: bool,
+    pub disabled: bool,
+    pub never_expires: bool,
+    pub cannot_change: bool,
+    pub must_change: bool,
+    pub microsoft: bool,
+}
+
+/// What to change about a Windows local account's password; `None` leaves it as it is.
+#[derive(Default)]
+pub struct PasswordChange<'a> {
+    pub password: Option<&'a str>,
+    pub never_expires: Option<bool>,
+    pub must_change: Option<bool>,
+    pub unlock: bool,
+}
+
 /// A Windows service or driver as the Service Control Manager reports it (contract §26).
 /// Values are the wire strings of `mdm_core::services`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -100,6 +124,16 @@ pub struct Shortcut {
     pub icon: PathBuf,
     pub app_user_model_id: String,
     pub description: String,
+}
+
+/// One person's desktop session (`crate::device_sso`, contract §41).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OsSession {
+    /// Different for every OS sign-in.
+    pub key: String,
+    /// It has the screen (or its remote connection); false while another user does.
+    pub active: bool,
+    pub signed_in_secs_ago: u64,
 }
 
 /// The platform this agent was built for.
@@ -170,6 +204,15 @@ pub trait Sys: Send + Sync {
     /// Run with `input` on standard input: how secrets (passwords) reach a tool, never as an
     /// argument, which other users could read from the process list.
     fn run_input(&self, program: &str, args: &[&str], input: &[u8]) -> io::Result<Output>;
+    /// Runs an app's installer and says which programs it wrote (crate::install_trace); `None`
+    /// where that can't be told. The install itself never depends on the trace.
+    fn run_installer(
+        &self,
+        program: &str,
+        args: &[&str],
+    ) -> io::Result<(Output, Option<Vec<crate::install_trace::Traced>>)> {
+        self.run(program, args).map(|o| (o, None))
+    }
     /// Run with extra environment variables: for tools that take secrets only from the
     /// environment (systemd-cryptenroll's `PASSWORD`, `NEWPASSWORD`, `NEWPIN`). The variables are
     /// readable only by the same user (root) and are never on the command line.
@@ -264,6 +307,28 @@ pub trait Sys: Send + Sync {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "only on Windows",
+        ))
+    }
+    /// Windows: the accounts kept on this PC.
+    fn local_users(&self) -> io::Result<Vec<LocalUser>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "only on Windows",
+        ))
+    }
+    /// Windows: change a local account's password and its marks.
+    fn change_local_password(&self, _name: &str, _c: &PasswordChange<'_>) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "only on Windows",
+        ))
+    }
+    /// The desktop session of `user_id` (SID in the Windows session `session`, or `uid:<n>`).
+    /// `None`: that person isn't signed in there. An error says nothing either way.
+    fn os_session(&self, _user_id: &str, _session: Option<u32>) -> io::Result<Option<OsSession>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "not on this platform",
         ))
     }
     /// Windows: one service or driver (`None`: not installed) ([`crate::winsvc`]).
@@ -361,6 +426,17 @@ impl Sys for OsSys {
         Ok(())
     }
     #[cfg(windows)]
+    fn os_session(&self, user_id: &str, session: Option<u32>) -> io::Result<Option<OsSession>> {
+        match session {
+            Some(s) => crate::script_exec::os_session(user_id, s),
+            None => Ok(None),
+        }
+    }
+    #[cfg(target_os = "linux")]
+    fn os_session(&self, user_id: &str, _session: Option<u32>) -> io::Result<Option<OsSession>> {
+        crate::device_sso::linux_os_session(self, user_id)
+    }
+    #[cfg(windows)]
     fn prompt_program(&self, consent_pid: u32) -> io::Result<Vec<String>> {
         crate::elevate::prompt_program(consent_pid)
     }
@@ -377,6 +453,14 @@ impl Sys for OsSys {
         cwd: Option<&str>,
     ) -> io::Result<u32> {
         crate::elevate::start_elevated(user_sid, session, argv, cwd)
+    }
+    #[cfg(windows)]
+    fn local_users(&self) -> io::Result<Vec<LocalUser>> {
+        crate::winaccounts::list()
+    }
+    #[cfg(windows)]
+    fn change_local_password(&self, name: &str, c: &PasswordChange<'_>) -> io::Result<()> {
+        crate::winaccounts::change(name, c)
     }
     #[cfg(windows)]
     fn svc_query(&self, name: &str) -> io::Result<Option<SvcInfo>> {
@@ -443,6 +527,30 @@ impl Sys for OsSys {
             stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
         })
+    }
+    #[cfg(windows)]
+    fn run_installer(
+        &self,
+        program: &str,
+        args: &[&str],
+    ) -> io::Result<(Output, Option<Vec<crate::install_trace::Traced>>)> {
+        let (out, trace) = crate::install_trace::run(program, args);
+        let o = out?;
+        let trace = match trace {
+            Ok(t) => Some(t),
+            Err(e) => {
+                tracing::warn!(error = %e, "install not traced");
+                None
+            }
+        };
+        Ok((
+            Output {
+                code: o.status.code().unwrap_or(-1),
+                stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+            },
+            trace,
+        ))
     }
     fn run_spawning(&self, program: &str, args: &[&str]) -> io::Result<Output> {
         use std::io::{Read, Seek};
@@ -703,6 +811,10 @@ pub struct FakeSys {
     pub services: Mutex<BTreeMap<String, SvcInfo>>,
     /// Services whose configuration Windows refuses to change (protected services).
     pub protected_services: Mutex<Vec<String>>,
+    /// Windows local accounts; a password set on one is the file `/fake/logon/<account>`.
+    pub users: Mutex<Vec<LocalUser>>,
+    /// Desktop sessions by user ID.
+    pub os_sessions: Mutex<BTreeMap<String, OsSession>>,
 }
 
 impl FakeSys {
@@ -723,6 +835,8 @@ impl FakeSys {
             elevated: Default::default(),
             services: Default::default(),
             protected_services: Default::default(),
+            users: Default::default(),
+            os_sessions: Default::default(),
         }
     }
     /// A local HTTP API at `endpoint` answers `path` with `body`.
@@ -769,6 +883,9 @@ impl Sys for FakeSys {
     }
     fn boot_time(&self) -> Option<u64> {
         *self.boot.lock().unwrap()
+    }
+    fn os_session(&self, user_id: &str, _session: Option<u32>) -> io::Result<Option<OsSession>> {
+        Ok(self.os_sessions.lock().unwrap().get(user_id).cloned())
     }
     fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
         Ok(self.files.lock().unwrap().get(path).cloned())
@@ -936,6 +1053,23 @@ impl Sys for FakeSys {
             .get(&consent_pid)
             .cloned()
             .ok_or_else(|| io::Error::other("no such prompt"))
+    }
+    fn local_users(&self) -> io::Result<Vec<LocalUser>> {
+        Ok(self.users.lock().unwrap().clone())
+    }
+    fn change_local_password(&self, name: &str, c: &PasswordChange<'_>) -> io::Result<()> {
+        let mut users = self.users.lock().unwrap();
+        let u = users
+            .iter_mut()
+            .find(|u| u.name.eq_ignore_ascii_case(name))
+            .ok_or(io::ErrorKind::NotFound)?;
+        if let Some(p) = c.password {
+            let f = PathBuf::from(format!("/fake/logon/{}", u.name));
+            self.files.lock().unwrap().insert(f, p.into());
+        }
+        u.never_expires = c.never_expires.unwrap_or(u.never_expires);
+        u.must_change = c.must_change.unwrap_or(u.must_change);
+        Ok(())
     }
     /// The password of a fake account is the file `/fake/logon/<account>`.
     fn logon_check(&self, account: &str, password: &str) -> io::Result<bool> {

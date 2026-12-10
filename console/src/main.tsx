@@ -1,34 +1,37 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-import { StrictMode, useEffect, useState } from "react";
+import { BreakGlassWarning } from "./breakGlass";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, getToken, setToken } from "./api";
-import { WebAppsPage } from "./webApps";
 import { AboutPage } from "./about";
-import { Access, Audit, can, MyFactors, Sso, Users, type Me } from "./access";
-import { Boxes, CloudCog, Globe, Info, MapPin, ClipboardCheck, Contact, FileSliders, KeyRound, LayoutTemplate, LogOut, MonitorSmartphone, Network, Package, PackageSearch, QrCode, RefreshCw, ScrollText, Settings as SettingsIcon, CloudDownload, ShieldCheck, ShieldBan, SquareTerminal, UserCog, Users as UsersIcon, Cpu, type LucideIcon } from "lucide-react";
+import { ApiDocsPage } from "./apiDocsView";
+import { Audit, can, MyFactors, type Me } from "./access";
+import { Braces, Info, KeyRound, LogOut, Menu, MonitorSmartphone, X } from "lucide-react";
 import { loadBranding, productName, useBranding } from "./branding";
+import { fillRegionFromBrowser } from "./region";
 import { SettingsPage } from "./settings";
-import { UpdatesPage } from "./updatesPage";
 import { SecurityToolsPage } from "./security";
 import { EndUserDetail, EndUsers } from "./endUsers";
 import { UserSyncPage } from "./userSync";
 import { CompliancePage } from "./compliance";
 import { AdminRights } from "./adminAccess";
 import { ScriptDetail, ScriptsPage, type ScriptPerms } from "./scripts";
-import { AppControlPage } from "./appControl";
 import { NetBoot } from "./netboot";
-import { Sites } from "./sites";
+import { NAV, navPath, pageInfo, pageKey, visibleNav } from "./navTree";
+import { settingsRedirect } from "./settingsTree";
+import { NavTree, PartStrip } from "./sidebar";
 import { SignIn } from "./signin";
+import { FirstRunWizard, wizardInfo, type WizardInfo } from "./wizard";
 import { AdminTemplates } from "./admx";
-import { AppUpdateDetail, AppUpdates } from "./appUpdates";
-import { PackageBrowser } from "./packageBrowser";
+import { AppPage, AppsPage, AppUpdateRedirect, appsRedirect } from "./apps";
 import { DriverUpdates } from "./drivers";
 import { PolicyCompare } from "./policyCompare";
-import { Apps, DeviceDetail, Devices, Enrollment, Groups, Keys, Policies, PolicyEditor } from "./pages";
+import { DeviceDetail, Devices, Enrollment, Groups, Policies, PolicyEditor } from "./pages";
 import { applySavedTheme, LanguageSwitch, PageHeader, ThemeSwitch } from "./ui";
 import { ServerStatusOverlay } from "./systemStatus";
+import { useNarrowLayout } from "./narrow";
 import "./style.css";
 
 import { applyAccountChoice, setServerDefault, t } from "./i18n";
@@ -40,63 +43,6 @@ loadBranding().then((b) => {
   const tag = b["locale.default"];
   setServerDefault(typeof tag === "string" ? tag : null);
 });
-
-interface PageInfo {
-  label: string;
-  icon: LucideIcon;
-  perm: string;
-  subtitle: string;
-}
-
-// Navigation, in groups. Each page: label, icon, permission needed to see it, one line under its title.
-const NAV: [string, [string, PageInfo][]][] = [
-  [
-    t("Fleet"),
-    [
-      ["devices", { label: t("Devices"), icon: MonitorSmartphone, perm: "device.view", subtitle: t("Every enrolled phone, tablet and computer, their state and the commands sent to them.") }],
-      ["end-users", { label: t("Device users"), icon: Contact, perm: "user.view", subtitle: t("The people who use your devices. Devices enroll without a user; create users here or import them, then assign their devices.") }],
-      ["user-sync", { label: t("Settings sync"), icon: CloudCog, perm: "user_sync.view", subtitle: t("People's settings synced end-to-end encrypted between their devices: storage, limits, linked accounts and the apps whose settings can sync.") }],
-      ["groups", { label: t("Groups"), icon: Boxes, perm: "group.view", subtitle: t("Devices are managed in groups. Each group gets a signed set of policies.") }],
-      ["compliance", { label: t("Compliance"), icon: ClipboardCheck, perm: "device.view", subtitle: t("Compliance profiles (CIS, PCI DSS, NIST and other benchmarks): how many devices pass, the rules failing most, and benchmark import.") }],
-      ["security-tools", { label: t("Security tools"), icon: ShieldCheck, perm: "device.view", subtitle: t("Anti-malware, EDR, SIEM, vulnerability and network access agents on your devices, and how fresh their signatures are.") }],
-      ["admin-rights", { label: t("Admin rights"), icon: UserCog, perm: "device.view", subtitle: t("Users' requests for temporary local administrator rights on Windows and Linux: approve, deny or end them early.") }],
-      ["scripts", { label: t("Scripts"), icon: SquareTerminal, perm: "script.view", subtitle: t("Scripts and commands for Windows, Linux and FreeBSD: a library with approval, runs on demand or through policies, and what each run printed.") }],
-      ["enroll", { label: t("Enrollment"), icon: QrCode, perm: "enrollment.create", subtitle: t("Add Android devices with a QR code, Windows and Linux with one command.") }],
-      ["netboot", { label: t("Network boot"), icon: Network, perm: "boot.view", subtitle: t("Install Windows and Linux from the network, approve new machines and reinstall known ones.") }],
-      ["sites", { label: t("Sites"), icon: MapPin, perm: "site.view", subtitle: t("Branch sites and their edges: content caches on the branch network that devices download from first.") }],
-    ],
-  ],
-  [
-    t("Configuration"),
-    [
-      ["policies", { label: t("Policies"), icon: FileSliders, perm: "policy.view", subtitle: t("Settings for devices, published as signed versions.") }],
-      ["templates", { label: t("Admin Templates"), icon: LayoutTemplate, perm: "policy.view", subtitle: t("Windows Administrative Templates (ADMX): import them, then set any of their policies in a policy.") }],
-      ["apps", { label: t("Apps"), icon: Package, perm: "app.view", subtitle: t("Apps on your devices, the app catalog and the MyDM agent packages.") }],
-      ["web-apps", { label: t("Web apps"), icon: Globe, perm: "app.view", subtitle: t("Web sites that devices install as apps, with their own name, icon and window.") }],
-      ["app-updates", { label: t("App updates"), icon: RefreshCw, perm: "app.view", subtitle: t("New versions from Chocolatey, NuGet, winget, apt and yum/dnf repositories and F-Droid, held in quarantine, then approved and rolled out per group.") }],
-      ["drivers", { label: t("Driver updates"), icon: Cpu, perm: "app.view", subtitle: t("Driver updates for the hardware your Windows devices report, from the Microsoft Update Catalog. Approved drivers are kept by the MDM; devices never contact Microsoft for them.") }],
-      ["app-control", { label: t("App control"), icon: ShieldBan, perm: "app_control.view", subtitle: t("Allow and block lists for Windows, Linux and Android: train on devices, approve what they run, then enforce. Users' requests for blocked apps land here too.") }],
-      ["packages", { label: t("Package browser"), icon: PackageSearch, perm: "app.view", subtitle: t("Browse what Chocolatey, NuGet, winget, apt and yum/dnf repositories, F-Droid and Google Play offer and the Windows Update products, and pick the apps you allow.") }],
-    ],
-  ],
-  [
-    t("Security"),
-    [
-      ["keys", { label: t("Signing keys"), icon: KeyRound, perm: "key.view", subtitle: t("The keys that sign policies and commands, and the key manifest devices trust.") }],
-      ["access", { label: t("Access"), icon: UsersIcon, perm: "token.manage", subtitle: t("Who can use this console: accounts, sign-in steps, API tokens and single sign-on.") }],
-      ["audit", { label: t("Audit log"), icon: ScrollText, perm: "audit.view", subtitle: t("Every change, who made it and when, in a hash chain that shows tampering.") }],
-    ],
-  ],
-  [
-    t("System"),
-    [
-      ["updates", { label: t("Updates"), icon: CloudDownload, perm: "app.view", subtitle: t("Update this server and the Windows and Linux agents: automatically on a schedule, or now from here.") }],
-      ["settings", { label: t("Settings"), icon: SettingsIcon, perm: "setting.view", subtitle: t("Server-wide settings: console sign-in, credential vault, signing, enrollment, branding, helpdesk, language, internet access and app update defaults.") }],
-    ],
-  ],
-];
-
-const PAGES: Record<string, PageInfo> = Object.fromEntries(NAV.flatMap(([, items]) => items));
 
 // The OIDC callback ends at #/auth/<session token>. Take the token and drop it from the address bar
 // and history at once (fragments are never sent to a server).
@@ -132,19 +78,70 @@ function useRoute(): [string, (r: string) => void] {
 
 function App() {
   const [signed, setSigned] = useState(!!getToken());
-  const [route, go] = useRoute();
+  let [route, go] = useRoute(); // eslint-disable-line prefer-const
   const [me, setMe] = useState<Me | null>(null);
   const branding = useBranding();
+  // First-run setup: a new server waits for its wizard before anyone can sign in (undefined: asking).
+  const [wizard, setWizard] = useState<WizardInfo | null | undefined>(signed ? null : undefined);
+  const [newOwner, setNewOwner] = useState("");
+  useEffect(() => {
+    if (!signed) void wizardInfo().then(setWizard);
+  }, [signed]);
+  // Narrow screens: the navigation is a drawer opened from the top bar.
+  const [menu, setMenu] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const content = useRef<HTMLElement>(null);
+  useNarrowLayout(content, `${signed} ${route}`);
+  useEffect(() => {
+    if (!menu) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return; // i18n-ignore
+      setMenu(false);
+      menuButton.current?.focus();
+    };
+    document.body.classList.add("menu-open");
+    window.addEventListener("keydown", esc);
+    return () => {
+      document.body.classList.remove("menu-open");
+      window.removeEventListener("keydown", esc);
+    };
+  }, [menu]);
   useEffect(() => {
     if (signed)
       api
         .get<Me>("/me")
         .then((m) => {
           if (!applyAccountChoice(m.preferences?.locale)) setMe(m);
+          // The organization's region, from the first admin's browser while it is still empty.
+          if (can(m, "setting.edit"))
+            loadBranding().then((b) => {
+              if (b["locale.region"] === "") void fillRegionFromBrowser().then((r) => {
+                if (r) void loadBranding();
+              });
+            });
         })
         .catch(() => setSigned(false));
   }, [signed]);
-  if (!signed || !getToken()) return <SignIn onDone={() => setSigned(true)} />;
+  if (!signed || !getToken()) {
+    if (wizard === undefined) return null;
+    if (wizard)
+      return (
+        <FirstRunWizard
+          info={wizard}
+          onDone={(u) => {
+            setNewOwner(u);
+            setWizard(null);
+          }}
+        />
+      );
+    return <SignIn username={newOwner} onDone={() => setSigned(true)} />;
+  }
+  // Pages that moved under Apps keep their old addresses working.
+  const moved = appsRedirect(route) ?? settingsRedirect(route);
+  if (moved) {
+    history.replaceState(null, "", `#/${moved}`);
+    route = moved;
+  }
   const [page, arg] = route.split("/");
   let body;
   switch (page) {
@@ -165,8 +162,16 @@ function App() {
         </>
       );
       break;
+    case "api-docs":
+      body = (
+        <>
+          <PageHeader icon={Braces} title={t("API documentation")} subtitle={t("The admin API for scripts and integrations: what each call takes and answers.")} />
+          <ApiDocsPage operation={arg} />
+        </>
+      );
+      break;
     case "device":
-      body = <DeviceDetail id={arg} tab={route.split("/")[2]} canAssign={can(me, "user.manage")} canSeeUsers={can(me, "user.view")} canResetFactors={can(me, "end_user.factors.manage")} scriptPerms={scriptPerms(me)} canSeeSync={can(me, "user_sync.view")} canManageSync={can(me, "user_sync.manage")} go={go} />;
+      body = <DeviceDetail id={arg} tab={route.split("/")[2]} canAssign={can(me, "user.manage")} canSeeUsers={can(me, "user.view")} canResetFactors={can(me, "end_user.factors.manage")} canResetPasswords={can(me, "device.password_reset")} scriptPerms={scriptPerms(me)} canSeeSync={can(me, "user_sync.view")} canManageSync={can(me, "user_sync.manage")} canManageBoot={can(me, "boot.manage")} go={go} />;
       break;
     case "user-sync":
       body = <UserSyncPage go={go} canManage={can(me, "user_sync.manage")} canManageApps={can(me, "user_sync.manage_apps")} />;
@@ -175,10 +180,10 @@ function App() {
       body = <EndUsers go={go} canImportTokens={can(me, "end_user.tokens.import")} canManageTokens={can(me, "end_user.factors.manage")} />;
       break;
     case "end-user":
-      body = <EndUserDetail id={arg} go={go} canManage={can(me, "user.manage")} canResetFactors={can(me, "end_user.factors.manage")} canSeeSync={can(me, "user_sync.view")} canManageSync={can(me, "user_sync.manage")} />;
+      body = <EndUserDetail id={arg} go={go} canManage={can(me, "user.manage")} canResetFactors={can(me, "end_user.factors.manage")} canSeeSso={can(me, "sso.apps.view")} canEndSso={can(me, "sso.sessions.manage")} canSeeSync={can(me, "user_sync.view")} canManageSync={can(me, "user_sync.manage")} />;
       break;
     case "groups":
-      body = <Groups />;
+      body = <Groups id={arg} go={go} />;
       break;
     case "policies":
       body = <Policies go={go} />;
@@ -205,92 +210,66 @@ function App() {
       body = <Enrollment />;
       break;
     case "netboot":
-      body = <NetBoot />;
-      break;
-    case "sites":
-      body = <Sites canManage={can(me, "site.manage")} />;
+      body = <NetBoot part={arg} canManage={can(me, "boot.manage")} />;
       break;
     case "apps":
-      body = <Apps go={go} />;
+      body = <AppsPage args={route.split("/").slice(1)} go={go} can={(p) => can(me, p)} />;
       break;
-    case "web-apps":
-      body = <WebAppsPage />;
-      break;
-    case "app-updates":
-      body = <AppUpdates go={go} />;
+    case "app":
+      body = <AppPage id={arg} go={go} />;
       break;
     case "app-update":
-      body = <AppUpdateDetail id={arg} />;
+      body = <AppUpdateRedirect id={arg} />;
       break;
     case "drivers":
       body = <DriverUpdates />;
       break;
-    case "app-control":
-      body = <AppControlPage go={go} args={route.split("/").slice(1)} />;
-      break;
-    case "packages":
-      body = <PackageBrowser go={go} />;
-      break;
     case "compliance":
-      body = <CompliancePage go={go} />;
+      body = <CompliancePage part={arg} go={go} can={(p) => can(me, p)} />;
       break;
     case "security-tools":
       body = <SecurityToolsPage go={go} />;
       break;
-    case "keys":
-      body = <Keys />;
-      break;
-    case "access":
-      body = (
-        <>
-          <MyFactors />
-          <Users />
-          <Access />
-          <Sso />
-        </>
-      );
-      break;
     case "audit":
-      body = <Audit />;
+      body = <Audit only={route.split("/").slice(1)} />;
       break;
     case "settings":
-      body = <SettingsPage />;
-      break;
-    case "updates":
-      body = <UpdatesPage />;
+      body = <SettingsPage section={arg} go={go} can={(p) => can(me, p)} />;
       break;
     default:
       body = <Devices go={go} />;
   }
-  const active = page === "about" ? "" : page === "device" ? "devices" : page === "end-user" ? "end-users" : page === "policy" || page === "policy-merge" ? "policies" : page === "app-update" ? "app-updates" : page === "script" ? "scripts" : PAGES[page] ? page : "devices";
-  const info = PAGES[active];
+  const nav = visibleNav(NAV, (p) => can(me, p));
+  const path = page === "about" || page === "account" ? [] : navPath(nav, route);
+  const info = pageInfo(path);
   // Detail pages (one device, one policy) carry their own title.
-  const header = page !== "device" && page !== "policy" && page !== "app-update" && page !== "end-user" && page !== "account" && page !== "about";
+  const header = page !== "device" && page !== "policy" && page !== "app-update" && page !== "app" && page !== "end-user" && page !== "account" && page !== "about" && page !== "api-docs";
   const who = me ? (me.actor.startsWith("user:") ? me.actor.slice(5) : me.actor.split(":")[0]) : "";
   return (
     <div className="shell">
-      <nav>
+      <header className="topbar">
+        <button ref={menuButton} className="icon-only" aria-label={menu ? t("Close menu") : t("Open menu")} aria-expanded={menu} aria-controls="main-nav" onClick={() => setMenu(!menu)}>
+          {menu ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
+        </button>
+        <a className="topbar-brand" href="#/devices">
+          {productName(branding)}
+        </a>
+      </header>
+      {menu && <div className="nav-backdrop" onClick={() => setMenu(false)} />}
+      <nav
+        id="main-nav"
+        className={menu ? "main-nav open" : "main-nav"}
+        onClick={(e) => {
+          if ((e.target as Element).closest("a")) setMenu(false);
+        }}
+      >
         <a className="brand" href="#/devices">
           <span className="brand-mark" aria-hidden="true">
             <MonitorSmartphone size={18} />
           </span>
           {productName(branding)}
         </a>
-        {NAV.map(([group, items]) => {
-          const shown = items.filter(([, p]) => can(me, p.perm));
-          if (shown.length === 0) return null;
-          return (
-            <div key={group} className="nav-group">
-              <div className="nav-title">{group}</div>
-              {shown.map(([r, p]) => (
-                <a key={r} href={`#/${r}`} className={active === r ? "active" : ""} aria-current={active === r ? "page" : undefined}>
-                  <p.icon size={18} aria-hidden="true" />
-                  {p.label}
-                </a>
-              ))}
-            </div>
-          );
-        })}
+        <NavTree nodes={nav} path={path} />
         <div className="nav-foot">
           <ThemeSwitch />
           <LanguageSwitch onSave={(locale) => api.put("/me/preferences", { locale })} />
@@ -301,7 +280,7 @@ function App() {
               </span>
               <span>
                 <span className="who-name">{who}</span>
-                <span className="who-role">{me.role.replace(/_/g, " ")}</span>
+                <span className="who-role">{me.role_name ?? me.role.replace(/_/g, " ")}</span>
               </span>
             </a>
           )}
@@ -323,8 +302,10 @@ function App() {
           </a>
         </div>
       </nav>
-      <main key={route}>
-        {header && info && <PageHeader icon={info.icon} title={info.label} subtitle={info.subtitle} />}
+      <main key={pageKey(route)} ref={content}>
+        {can(me, "user.break_glass") && <BreakGlassWarning route={route} />}
+        {header && info && <PageHeader icon={info.icon} title={info.title} subtitle={info.subtitle} trail={info.trail} />}
+        {header && <PartStrip path={path} />}
         {body}
       </main>
     </div>

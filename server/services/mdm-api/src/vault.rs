@@ -24,25 +24,32 @@ use axum::{
     extract::{Path, State},
     Json,
 };
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use mdm_core::vault;
 use mdm_db::{audit, devices, vault as db};
 use mdm_http::{ApiError, ApiResult};
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use uuid::Uuid;
+
+#[derive(Serialize)]
+pub struct DeviceVault {
+    accounts: Vec<db::Account>,
+    /// Stored versions without their secrets, newest first.
+    versions: Vec<db::Version>,
+}
 
 /// `GET /api/v1/devices/{id}/credentials`
 pub async fn list(
     State(st): State<AppState>,
     Path(device_id): Path<Uuid>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<DeviceVault>> {
     devices::get(&st.pool, st.tenant_id, device_id)
         .await?
         .ok_or(ApiError::NotFound)?;
     let accounts = db::accounts(&st.pool, st.tenant_id, device_id).await?;
     let versions = db::device_versions(&st.pool, st.tenant_id, device_id, 500).await?;
-    Ok(Json(json!({"accounts": accounts, "versions": versions})))
+    Ok(Json(DeviceVault { accounts, versions }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -62,12 +69,25 @@ pub struct ViewRequest {
     checkout_minutes: Option<i64>,
 }
 
+/// A password or recovery key, shown to the person who asked. Never `Debug`: it must not be logged.
+#[derive(Serialize)]
+pub struct ViewedPassword {
+    account: String,
+    counter: i64,
+    status: String,
+    set_at: DateTime<Utc>,
+    password: String,
+    /// When the device replaces it because it was viewed.
+    rotate_after: Option<DateTime<Utc>>,
+    checked_out_until: Option<DateTime<Utc>>,
+}
+
 /// `POST /api/v1/devices/{id}/credentials/{account}/view`
 pub async fn view(
     State(st): State<AppState>,
     Path((device_id, account)): Path<(Uuid, String)>,
     Json(b): Json<ViewRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ViewedPassword>> {
     let reason = b.reason.trim();
     if !(3..=500).contains(&reason.chars().count()) {
         return Err(ApiError::BadRequest(
@@ -218,15 +238,15 @@ pub async fn view(
     let rotate_after = db::get_account(&st.pool, st.tenant_id, device_id, &account)
         .await?
         .and_then(|a| a.rotate_after);
-    Ok(Json(json!({
-        "account": account,
-        "counter": counter,
-        "status": v.status,
-        "set_at": v.applied_at.unwrap_or(v.created_at),
-        "password": password,
-        "rotate_after": rotate_after,
-        "checked_out_until": checkout_until,
-    })))
+    Ok(Json(ViewedPassword {
+        account,
+        counter,
+        status: v.status,
+        set_at: v.applied_at.unwrap_or(v.created_at),
+        password,
+        rotate_after,
+        checked_out_until: checkout_until,
+    }))
 }
 
 /// Viewing a BitLocker recovery key needs `secret.view_recovery_key` as well.
@@ -254,12 +274,17 @@ pub struct KeyQuery {
     key_id: String,
 }
 
+#[derive(Serialize)]
+pub struct KeyMatches {
+    keys: Vec<db::KeyMatch>,
+}
+
 /// `GET /api/v1/recovery-keys?key_id=1A2B3C4D`: which device and version a BitLocker recovery key
 /// ID belongs to (no secret), within the caller's device-group scope.
 pub async fn find_keys(
     State(st): State<AppState>,
     axum::extract::Query(q): axum::extract::Query<KeyQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<KeyMatches>> {
     let prefix: String = q
         .key_id
         .trim()
@@ -283,7 +308,15 @@ pub async fn find_keys(
                 .is_none_or(|g| k.device_group_id.is_some_and(|d| g.contains(&d)))
         })
         .collect();
-    Ok(Json(json!({ "keys": keys })))
+    Ok(Json(KeyMatches { keys }))
+}
+
+#[derive(Serialize)]
+pub struct CheckedIn {
+    account: String,
+    checked_in: bool,
+    /// The device was told to sync now.
+    device_nudged: bool,
 }
 
 /// `POST /api/v1/devices/{id}/credentials/{account}/checkin`: hand a checked-out password back;
@@ -291,7 +324,7 @@ pub async fn find_keys(
 pub async fn checkin(
     State(st): State<AppState>,
     Path((device_id, account)): Path<(Uuid, String)>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<CheckedIn>> {
     if !vault::valid_account(&account) {
         return Err(ApiError::NotFound);
     }
@@ -310,9 +343,19 @@ pub async fn checkin(
     .await?;
     tx.commit().await?;
     let nudged = crate::policy::send_sync(&st, device_id).await.is_ok();
-    Ok(Json(
-        json!({"account": account, "checked_in": true, "device_nudged": nudged}),
-    ))
+    Ok(Json(CheckedIn {
+        account,
+        checked_in: true,
+        device_nudged: nudged,
+    }))
+}
+
+#[derive(Serialize)]
+pub struct RotationRequested {
+    account: String,
+    requested: bool,
+    /// The device was told to sync now.
+    device_nudged: bool,
 }
 
 /// `POST /api/v1/devices/{id}/credentials/{account}/rotate`: rotate at the device's next round,
@@ -320,7 +363,7 @@ pub async fn checkin(
 pub async fn rotate(
     State(st): State<AppState>,
     Path((device_id, account)): Path<(Uuid, String)>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<RotationRequested>> {
     if !vault::valid_account(&account) {
         return Err(ApiError::NotFound);
     }
@@ -339,9 +382,11 @@ pub async fn rotate(
     .await?;
     tx.commit().await?;
     let nudged = crate::policy::send_sync(&st, device_id).await.is_ok();
-    Ok(Json(
-        json!({"account": account, "requested": true, "device_nudged": nudged}),
-    ))
+    Ok(Json(RotationRequested {
+        account,
+        requested: true,
+        device_nudged: nudged,
+    }))
 }
 
 // ---- four-eyes approval (MDM_VAULT_APPROVAL=required) ----
@@ -449,7 +494,12 @@ pub struct Decision {
     second_factor: Option<SecondFactor>,
 }
 
-async fn decide(st: AppState, rid: Uuid, approve: bool, b: Decision) -> ApiResult<Json<Value>> {
+async fn decide(
+    st: AppState,
+    rid: Uuid,
+    approve: bool,
+    b: Decision,
+) -> ApiResult<Json<db::ViewRequest>> {
     let me = actor();
     {
         let mut conn = st.pool.acquire().await?;
@@ -505,7 +555,7 @@ async fn decide(st: AppState, rid: Uuid, approve: bool, b: Decision) -> ApiResul
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(json!(r)))
+    Ok(Json(r))
 }
 
 /// `POST /api/v1/credential-requests/{rid}/approve`
@@ -513,7 +563,7 @@ pub async fn approve(
     State(st): State<AppState>,
     Path(rid): Path<Uuid>,
     Json(b): Json<Decision>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<db::ViewRequest>> {
     decide(st, rid, true, b).await
 }
 
@@ -522,6 +572,6 @@ pub async fn deny(
     State(st): State<AppState>,
     Path(rid): Path<Uuid>,
     Json(b): Json<Decision>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<db::ViewRequest>> {
     decide(st, rid, false, b).await
 }

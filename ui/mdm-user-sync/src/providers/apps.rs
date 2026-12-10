@@ -301,6 +301,14 @@ impl Apps {
     /// Each definition for this platform by name, and whether the app was found here (one of
     /// its `installed_if` entries or one of its stores exists).
     pub fn found(&self) -> Vec<(String, bool)> {
+        self.found_by_id()
+            .into_iter()
+            .map(|(_, name, f)| (name, f))
+            .collect()
+    }
+
+    /// The definitions for this platform: (id, name, found here), found ones first.
+    pub fn found_by_id(&self) -> Vec<(String, String, bool)> {
         let there = |loc: &str| {
             if loc.to_lowercase().starts_with("hk") {
                 registry::exists(loc)
@@ -308,7 +316,7 @@ impl Apps {
                 self.env.resolve(loc).is_some_and(|p| p.exists())
             }
         };
-        let mut out: Vec<(String, bool)> = self
+        let mut out: Vec<(String, String, bool)> = self
             .defs
             .iter()
             .filter(|d| d.platforms.iter().any(|p| p == self.platform))
@@ -318,12 +326,12 @@ impl Apps {
                         .iter()
                         .filter(|s| s.platform == self.platform)
                         .any(|s| there(&s.location));
-                (d.name.clone(), found)
+                (d.id.clone(), d.name.clone(), found)
             })
             .collect();
         out.sort_by(|a, b| {
-            b.1.cmp(&a.1)
-                .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+            b.2.cmp(&a.2)
+                .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
         });
         out
     }

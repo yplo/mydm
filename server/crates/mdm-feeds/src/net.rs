@@ -181,7 +181,11 @@ impl ProxySettings {
 
 fn builder(egress: &Egress) -> reqwest::ClientBuilder {
     let mut b = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(300))
+        // No limit on a whole request: an ISO or a large installer from a slow mirror takes
+        // longer than any fixed time. A stalled connection still fails (nothing read for 2
+        // minutes), and so does one that never connects.
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .read_timeout(std::time::Duration::from_secs(120))
         .user_agent(concat!("mydm-staging/", env!("CARGO_PKG_VERSION")));
     match &egress.proxy {
         Some(p) => {

@@ -768,6 +768,45 @@ mod imp {
         out
     }
 
+    /// The desktop session `session` while `sid` is signed in to it (`crate::device_sso`).
+    pub fn os_session(sid: &str, session: u32) -> io::Result<Option<crate::sys::OsSession>> {
+        let mut t: HANDLE = null_mut();
+        if unsafe { WTSQueryUserToken(session, &mut t) } == 0 {
+            let e = io::Error::last_os_error();
+            // No such file, no token (nobody signed in), no such session.
+            return match e.raw_os_error() {
+                Some(2 | 1008 | 7022) => Ok(None),
+                _ => Err(e),
+            };
+        }
+        let t = Owned(t);
+        if token_sid(t.0).as_deref() != Some(sid) {
+            return Ok(None);
+        }
+        let mut p: *mut u16 = null_mut();
+        let mut bytes = 0u32;
+        if unsafe {
+            WTSQuerySessionInformationW(null_mut(), session, WTSSessionInfo, &mut p, &mut bytes)
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        if (bytes as usize) < std::mem::size_of::<WTSINFOW>() {
+            unsafe { WTSFreeMemory(p as *mut c_void) };
+            return Err(io::Error::other("short session information"));
+        }
+        let wi = unsafe { &*(p as *const WTSINFOW) };
+        // File times: 100 ns.
+        let secs = wi.CurrentTime.saturating_sub(wi.LogonTime).max(0) as u64 / 10_000_000;
+        let out = crate::sys::OsSession {
+            key: format!("wts:{session}:{sid}:{}", wi.LogonTime),
+            active: wi.State == WTSActive,
+            signed_in_secs_ago: secs,
+        };
+        unsafe { WTSFreeMemory(p as *mut c_void) };
+        Ok(Some(out))
+    }
+
     /// Let the user read the run folder (it is created for SYSTEM and Administrators only).
     /// Windows needs no traversable parents (every account may pass through folders), so user
     /// runs stay in the agent's own run folder.
@@ -792,6 +831,8 @@ mod imp {
     }
 }
 
+#[cfg(windows)]
+pub use imp::os_session;
 pub use imp::{execute, hand_to, interpreter_path, sessions, user_runs_root};
 
 #[cfg(test)]

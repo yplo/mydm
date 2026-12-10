@@ -279,6 +279,43 @@ pub(crate) mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
+    /// Setting types (`<type>@<major>`) whose schema reaches Windows, Linux or FreeBSD.
+    pub(crate) fn desktop_setting_types() -> Vec<String> {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../schema/settings");
+        let mut out = vec![];
+        for e in std::fs::read_dir(dir).unwrap() {
+            let path = e.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            let Some(t) = name.strip_suffix(".schema.json") else {
+                continue;
+            };
+            let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let reaches = match v["x-platforms"].as_array() {
+                None => true,
+                Some(p) => p
+                    .iter()
+                    .any(|x| matches!(x.as_str(), Some("windows" | "linux" | "freebsd"))),
+            };
+            if reaches {
+                out.push(t.to_string());
+            }
+        }
+        assert!(out.len() > 40, "{out:?}");
+        out
+    }
+
+    #[test]
+    fn every_desktop_setting_type_has_a_name() {
+        let raw: Vec<String> = desktop_setting_types()
+            .into_iter()
+            .filter(|t| mdm_core::local::setting_title(t) == *t)
+            .collect();
+        assert!(
+            raw.is_empty(),
+            "add these to mdm_core::local::setting_title: {raw:?}"
+        );
+    }
+
     /// Every literal passed to tr/trf/trn in these sources (the user apps' text).
     pub(crate) fn keys_in(src: &str) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
@@ -357,6 +394,7 @@ pub(crate) mod tests {
             include_str!("../../mdm-tray/src/win.rs"),
             include_str!("../../mdm-tray/src/linux.rs"),
             include_str!("../../mdm-tray/src/poll.rs"),
+            include_str!("../../mdm-tray/src/sso.rs"),
             include_str!("../../mdm-tray/src/main.rs"),
             include_str!("../../mdm-tray/src/screensaver.rs"),
             include_str!("menu.rs"),
@@ -374,29 +412,10 @@ pub(crate) mod tests {
         for s in sources {
             keys.extend(keys_in(s));
         }
-        // Setting names come from mdm_core::local::setting_title.
-        for t in [
-            "mdm.agent_config",
-            "mdm.agent_ui",
-            "desktop.password",
-            "desktop.screen_lock",
-            "desktop.firewall",
-            "desktop.ca_certificates",
-            "desktop.network",
-            "desktop.time",
-            "desktop.applications",
-            "desktop.store_app",
-            "desktop.credential_rotation",
-            "linux.sysctl",
-            "windows.registry",
-            "windows.group_policy",
-            "windows.updates",
-            "windows.bitlocker",
-            "mdm.disk_encryption",
-            "desktop.temporary_admin",
-            "desktop.branding",
-        ] {
-            keys.insert(mdm_core::local::setting_title(&format!("{t}@1")));
+        // Setting names come from mdm_core::local::setting_title, for every setting type that
+        // reaches Windows, Linux or FreeBSD (its schema's x-platforms names one, or none).
+        for t in desktop_setting_types() {
+            keys.insert(mdm_core::local::setting_title(&t));
         }
         assert!(keys.len() > 60, "found {} strings", keys.len());
         for tag in CATALOG_TAGS {

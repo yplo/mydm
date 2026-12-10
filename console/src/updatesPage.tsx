@@ -38,7 +38,7 @@ interface GroupRule {
   pin_version?: string | null;
 }
 
-interface SourcePackage {
+export interface SourcePackage {
   sha256: string;
   version: string;
   flavour: string;
@@ -48,7 +48,7 @@ interface SourcePackage {
   cached_at?: string | null;
 }
 
-interface Overview {
+export interface Overview {
   settings: {
     mode: string;
     delay_hours: number;
@@ -81,7 +81,7 @@ interface ServerUpdate {
   requests: { id: string; version: string; status: string; message?: string | null; automatic: boolean; created_by: string; created_at: string; updated_at: string }[];
 }
 
-interface Group {
+export interface Group {
   id: string;
   name: string;
 }

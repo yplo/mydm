@@ -9,7 +9,7 @@
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{broadcast, Mutex};
 
 /// What the server is doing as a whole. New states may be added (wire enums are additive; the
@@ -108,7 +108,10 @@ pub fn redact(line: &str) -> String {
 pub struct Snapshot {
     pub v: u32,
     pub state: State,
-    pub version: &'static str,
+    /// The server's version: only in answers to a signed-in admin or while the host updater waits
+    /// for it (`front.rs`), never in the event stream.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<&'static str>,
     pub role: String,
     /// Unix seconds when the current state began.
     pub since: u64,
@@ -133,7 +136,12 @@ struct Inner {
     step: Option<Step>,
     log: VecDeque<LogLine>,
     services: Vec<ServiceView>,
+    /// Until when the host updater may read the version without a credential.
+    update_until: Option<Instant>,
 }
+
+/// Longest time the version stays readable for a waiting host updater.
+const HOST_UPDATE_WINDOW: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone)]
 pub struct Status {
@@ -162,6 +170,7 @@ impl Status {
                         last_error: None,
                     })
                     .collect(),
+                update_until: None,
             })),
             role: role.to_string(),
             tx,
@@ -181,7 +190,7 @@ impl Status {
         Snapshot {
             v: 1,
             state: i.state,
-            version: env!("CARGO_PKG_VERSION"),
+            version: None,
             role: self.role.clone(),
             since: i.since,
             step: i.step.clone(),
@@ -248,6 +257,20 @@ impl Status {
         .await;
     }
 
+    /// The host updater waits for this server's version, or has finished.
+    pub async fn host_update(&self, waiting: bool) {
+        self.inner.lock().await.update_until = waiting.then(|| Instant::now() + HOST_UPDATE_WINDOW);
+    }
+
+    /// Whether a host update is being finished right now (`host_update`).
+    pub async fn host_update_waiting(&self) -> bool {
+        self.inner
+            .lock()
+            .await
+            .update_until
+            .is_some_and(|t| Instant::now() < t)
+    }
+
     pub async fn any_failing(&self) -> bool {
         self.inner.lock().await.services.iter().any(|s| s.failing)
     }
@@ -282,6 +305,15 @@ pub fn parse_progress(line: &str) -> Option<Step> {
         of: v["of"].as_u64().unwrap_or(0),
         percent: None,
     })
+}
+
+/// `MDM-HOST-UPDATE waiting|finished` from `mdm-api` (`mdm_db::report_host_update`).
+pub fn parse_host_update(line: &str) -> Option<bool> {
+    match line.trim().strip_prefix("MDM-HOST-UPDATE ")? {
+        "waiting" => Some(true),
+        "finished" => Some(false),
+        _ => None,
+    }
 }
 
 /// The next state from what the supervisor sees: whether the admin API answers, whether a service

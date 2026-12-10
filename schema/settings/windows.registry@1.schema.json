@@ -128,7 +128,15 @@
           }
         ]
       },
-      "title": "Values"
+      "title": "Values",
+      "x-key": [
+        "key",
+        "name"
+      ],
+      "x-stricter": {
+        "order": "checks"
+      }
     }
-  }
+  },
+  "x-merge": []
 }

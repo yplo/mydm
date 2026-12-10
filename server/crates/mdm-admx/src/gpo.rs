@@ -945,7 +945,8 @@ pub fn convert(gpos: &[Gpo], opts: &Options) -> Result<Baseline, String> {
     });
     if rules > 0 {
         settings.push(
-            json!({"type": "desktop.compliance_profile@1", "id": "ms-baseline", "value": profile}),
+            // The type also runs on Linux and FreeBSD; a Windows baseline doesn't.
+            json!({"type": "desktop.compliance_profile@1", "id": "ms-baseline", "platforms": ["windows"], "value": profile}),
         );
     }
     let names: Vec<String> = gpos.iter().map(|g| g.name.clone()).collect();

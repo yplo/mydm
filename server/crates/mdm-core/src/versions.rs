@@ -12,6 +12,8 @@
 //!   version with [`negotiate`], and on `404`, `410` or `426` retry the next
 //!   lower version ([`fallback_order`]) down to the one they enrolled with.
 
+use crate::envelope::{Envelope, TrustStore, VerifyError};
+use crate::keys::PayloadType;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -92,9 +94,10 @@ pub fn versions_response(
     VersionsResponse { current, versions }
 }
 
-/// `GET /device/discovery`. Signed with the tenant's command key once
-/// `mdm-signer` exists; until then `kid` and `signature` are `None` and
-/// agents must treat the document as unsigned.
+/// `GET /device/discovery` (contract §8). A caller that names its device (credential or
+/// certificate) gets the same document again in `signed`, an `envelope@1` of type `discovery`
+/// signed with the tenant's command key; agents that hold a key manifest use only that copy
+/// ([`DiscoveryDocument::open_signed`]). The interim `kid` and `signature` fields stay `None`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoveryDocument {
     pub format: String,
@@ -115,6 +118,61 @@ pub struct DiscoveryDocument {
     pub kid: Option<String>,
     #[serde(default)]
     pub signature: Option<String>,
+    /// The document signed for the caller's tenant (payload: this document with `signed`,
+    /// `kid` and `signature` left out). Absent for anonymous callers and while the tenant has
+    /// no command key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed: Option<Envelope>,
+}
+
+/// How far a signed discovery document's `server_time` may be from the agent's time (agents pass
+/// their own best time, `crate::clock::now` on the desktop). Old copies are refused so a replayed
+/// document can't hold an agent on an old API version for long.
+pub const DISCOVERY_MAX_SKEW_HOURS: i64 = 48;
+
+/// Why a signed discovery document was not used.
+#[derive(Debug, thiserror::Error)]
+pub enum DiscoveryError {
+    #[error("the discovery document is not signed")]
+    Unsigned,
+    #[error("the discovery signature is not valid: {0}")]
+    Signature(#[from] VerifyError),
+    #[error("the envelope is a {0:?}, not a discovery document")]
+    WrongType(PayloadType),
+    #[error("the signed discovery document is from {0}, too far from now")]
+    Stale(DateTime<Utc>),
+}
+
+impl DiscoveryDocument {
+    /// The signed copy, verified against `store` (role, key, revocation, both algorithms) and
+    /// checked to be recent. Agents holding a key manifest use only this, never the plain fields.
+    pub fn open_signed(
+        &self,
+        store: &TrustStore,
+        now: DateTime<Utc>,
+    ) -> Result<DiscoveryDocument, DiscoveryError> {
+        let env = self.signed.as_ref().ok_or(DiscoveryError::Unsigned)?;
+        if env.payload_type != PayloadType::Discovery {
+            return Err(DiscoveryError::WrongType(env.payload_type));
+        }
+        let mut doc: DiscoveryDocument = store.open(env, now)?;
+        if (doc.server_time - now).num_hours().abs() >= DISCOVERY_MAX_SKEW_HOURS {
+            return Err(DiscoveryError::Stale(doc.server_time));
+        }
+        // A signed copy never nests another.
+        doc.signed = None;
+        Ok(doc)
+    }
+
+    /// The payload the server signs: the document without its signature fields.
+    pub fn unsigned(&self) -> DiscoveryDocument {
+        DiscoveryDocument {
+            kid: None,
+            signature: None,
+            signed: None,
+            ..self.clone()
+        }
+    }
 }
 
 /// The highest version both sides support, if any.
@@ -212,5 +270,92 @@ mod tests {
         .unwrap();
         assert_eq!(doc.device_api.versions[1].status, VersionStatus::Unknown);
         assert_eq!(negotiate(&[1], &doc.device_api), Some(1));
+    }
+
+    /// Signed discovery (contract §8): only a recent copy signed by a command key verifies.
+    #[test]
+    fn signed_discovery_is_checked() {
+        use crate::envelope::{b64, KeyManifest, ManifestKey, RootKey, KEY_MANIFEST_FORMAT};
+        use crate::keys::{signing_kid, KeyRole, KeyStatus};
+        use ed25519_dalek::SigningKey;
+        let t = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+        let (rk, ck, pk) = (
+            SigningKey::from_bytes(&[1; 32]),
+            SigningKey::from_bytes(&[2; 32]),
+            SigningKey::from_bytes(&[3; 32]),
+        );
+        let mk = |role, k: &SigningKey| ManifestKey {
+            kid: signing_kid(role, 1, k.verifying_key().as_bytes()),
+            role,
+            alg: "ed25519".into(),
+            public_key: b64(k.verifying_key().as_bytes()),
+            status: KeyStatus::Active,
+            valid_from: t("2026-11-01T00:00:00Z"),
+            valid_until: t("2028-11-01T00:00:00Z"),
+        };
+        let root = RootKey {
+            kid: signing_kid(KeyRole::TrustRoot, 1, rk.verifying_key().as_bytes()),
+            alg: "ed25519".into(),
+            public_key: b64(rk.verifying_key().as_bytes()),
+            status: KeyStatus::Active,
+        };
+        let (cmd, pol) = (mk(KeyRole::Command, &ck), mk(KeyRole::Policy, &pk));
+        let manifest = KeyManifest {
+            format: KEY_MANIFEST_FORMAT.into(),
+            tenant_id: crate::DEFAULT_TENANT_ID,
+            version: 1,
+            issued_at: t("2026-11-25T00:00:00Z"),
+            trust_roots: vec![root.clone()],
+            keys: vec![cmd.clone(), pol.clone()],
+            revoked: vec![],
+            require_algs: vec![],
+        };
+        let mut store = TrustStore::new(crate::DEFAULT_TENANT_ID, vec![root.clone()]);
+        let env = Envelope::sign(PayloadType::KeyManifest, &root.kid, &rk, &manifest).unwrap();
+        assert!(store.accept_manifest(&env).unwrap());
+
+        let now = t("2026-12-06T00:00:00Z");
+        let mut doc: DiscoveryDocument = serde_json::from_value(serde_json::json!({
+            "format": "discovery@1",
+            "server_time": "2026-12-06T00:00:00Z",
+            "device_api": versions_response("/device", &[1], &[]),
+            "mqtt_topic_versions": [1],
+            "envelope_formats": ["envelope@1"],
+        }))
+        .unwrap();
+        assert!(matches!(
+            doc.open_signed(&store, now),
+            Err(DiscoveryError::Unsigned)
+        ));
+        let sign = |doc: &DiscoveryDocument, ty, kid: &str, k: &SigningKey| {
+            Envelope::sign(ty, kid, k, &doc.unsigned()).unwrap()
+        };
+        doc.signed = Some(sign(&doc, PayloadType::Discovery, &cmd.kid, &ck));
+        let opened = doc.open_signed(&store, now).unwrap();
+        assert_eq!(opened.device_api.current, 1);
+        assert!(opened.signed.is_none());
+        // Older agents read the plain fields; the new field doesn't upset them.
+        let text = serde_json::to_string(&doc).unwrap();
+        assert!(serde_json::from_str::<serde_json::Value>(&text).unwrap()["signed"].is_object());
+        // Too old (a replay) or from the future.
+        assert!(matches!(
+            doc.open_signed(&store, t("2026-12-09T00:00:00Z")),
+            Err(DiscoveryError::Stale(_))
+        ));
+        assert!(matches!(
+            doc.open_signed(&store, t("2026-12-03T00:00:00Z")),
+            Err(DiscoveryError::Stale(_))
+        ));
+        // A policy key may not sign discovery; another payload type is not discovery.
+        doc.signed = Some(sign(&doc, PayloadType::Discovery, &pol.kid, &pk));
+        assert!(matches!(
+            doc.open_signed(&store, now),
+            Err(DiscoveryError::Signature(VerifyError::WrongRole { .. }))
+        ));
+        doc.signed = Some(sign(&doc, PayloadType::Command, &cmd.kid, &ck));
+        assert!(matches!(
+            doc.open_signed(&store, now),
+            Err(DiscoveryError::WrongType(PayloadType::Command))
+        ));
     }
 }

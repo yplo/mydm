@@ -19,7 +19,7 @@ use chrono::{DateTime, Utc};
 use mdm_db::{app_updates, audit, groups, update_approvals as db};
 use mdm_http::{ApiError, ApiResult};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -85,7 +85,7 @@ pub(crate) fn may_approve_for(group: Option<Uuid>) -> ApiResult<()> {
 pub async fn put(
     State(st): State<AppState>,
     Json(b): Json<NewApproval>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<db::Approval>)> {
     may_approve_for(b.group_id)?;
     // `uninstall` rolls an update back: Windows Update removes it where it can be removed.
     if !matches!(b.action.as_str(), "install" | "optional" | "uninstall") {
@@ -184,7 +184,7 @@ pub async fn put(
     )
     .await?;
     tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(json!(row))))
+    Ok((StatusCode::CREATED, Json(row)))
 }
 
 #[derive(Deserialize, Default)]

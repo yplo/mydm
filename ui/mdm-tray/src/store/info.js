@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // The information window as a page (Linux): tabs from /api/info (mdm_ui_core::info), drawn with
-// textContent only. It can ask for a sync round and nothing else.
+// textContent only. It can ask for a sync round and switch parts of settings sync on or off
+// (within the policy; the tray runs `mydm-sync choose`), and nothing else.
 "use strict";
 let info = null;
 let current = new URLSearchParams(location.search).get("tab") || "status";
@@ -36,11 +37,41 @@ function draw() {
     if (s.title) box.append(el("h2", "", s.title));
     const dl = el("dl");
     for (const r of s.rows) {
-      dl.append(el("dt", "", r.label));
+      const dt = el("dt");
+      if (r.switch) {
+        const label = el("label", "switch");
+        const box = el("input");
+        box.type = "checkbox";
+        box.setAttribute("role", "switch");
+        box.checked = r.switch.on;
+        box.addEventListener("change", async () => {
+          box.disabled = true;
+          const here = document.getElementById("here");
+          await fetch("/api/choose", {
+            method: "POST",
+            headers: { "X-MyDM-Store": "1" },
+            body: JSON.stringify({ part: r.switch.part, on: box.checked, here: !!(here && here.checked) }),
+          });
+          setTimeout(load, 1500);
+        });
+        label.append(box, document.createTextNode(" " + r.label));
+        dt.append(label);
+      } else {
+        dt.textContent = r.label;
+      }
+      dl.append(dt);
       dl.append(el("dd", r.tone ? "tone-" + r.tone : "", r.value || ""));
     }
     box.append(dl);
     page.append(box);
+  }
+  if (tab.choice_scope) {
+    const label = el("label", "scope");
+    const box = el("input");
+    box.type = "checkbox";
+    box.id = "here";
+    label.append(box, document.createTextNode(" " + tab.choice_scope));
+    page.append(label);
   }
   if (tab.buttons && tab.buttons.length) {
     const bar = el("div", "buttons");

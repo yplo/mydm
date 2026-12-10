@@ -6,7 +6,9 @@
 //! **Device status…** and **About MyDM…**. Plain Win32 controls (a tab control over a two-column
 //! list with groups, buttons below), so it runs on Windows 7 to 11 alike. One window per tray;
 //! opening it again brings it to the front on the asked tab. The content is read on a worker
-//! thread and refreshed every 15 seconds, and soon after **Sync now**.
+//! thread and refreshed every 15 seconds, and soon after **Sync now**. Rows with a switch (the
+//! parts of settings sync the person can turn on or off) show a check box; ticking one runs
+//! `mydm-sync choose` (`info::choose`), for all devices or, with **Only on this PC**, this one.
 
 use crate::info;
 use mdm_ui_core::i18n::tr;
@@ -27,6 +29,7 @@ const ID_TABS: i32 = 201;
 const ID_HEAD: i32 = 202;
 const ID_LIST: i32 = 203;
 const ID_CLOSE: i32 = 204;
+const ID_HERE: i32 = 205;
 /// Buttons of the current tab: `ID_BUTTON + i`.
 const ID_BUTTON: i32 = 210;
 const MAX_BUTTONS: usize = 3;
@@ -45,6 +48,10 @@ struct State {
     font: HFONT,
     head_font: HFONT,
     groups: bool,
+    /// The switch of each list row, if it has one: (part, on).
+    switches: Vec<Option<(String, bool)>>,
+    /// The list is being filled: its check box changes are ours, not the person's.
+    filling: bool,
 }
 
 thread_local! {
@@ -208,6 +215,8 @@ unsafe fn open(tab: &str) -> anyhow::Result<()> {
             font,
             head_font,
             groups: false,
+            switches: vec![],
+            filling: false,
         })
     });
     let inst = GetModuleHandleW(std::ptr::null());
@@ -341,8 +350,11 @@ unsafe fn fill(h: HWND) {
     STATE.with(|s| {
         if let Some(s) = s.borrow_mut().as_mut() {
             s.groups = groups;
+            s.filling = true;
+            s.switches.clear();
         }
     });
+    let mut switches: Vec<Option<(String, bool)>> = vec![];
     let mut row = 0i32;
     for (g, sec) in tab.sections.iter().enumerate() {
         let title = wide(&sec.title);
@@ -361,6 +373,7 @@ unsafe fn fill(h: HWND) {
         } else if !sec.title.is_empty() {
             // No group view (comctl32 before version 6): the title as a row of its own.
             add(list, row, &sec.title.to_uppercase(), "", None, None);
+            switches.push(None);
             row += 1;
         }
         for r in &sec.rows {
@@ -372,7 +385,36 @@ unsafe fn fill(h: HWND) {
                 r.tone.as_deref(),
                 groups.then_some(g as i32),
             );
+            // A check box only on rows with a switch (state image 2 ticked, 1 not, 0 none).
+            let image = r.switch.as_ref().map_or(0, |w| if w.on { 2 } else { 1 });
+            let mut st: LVITEMW = std::mem::zeroed();
+            st.stateMask = LVIS_STATEIMAGEMASK;
+            st.state = (image as u32) << 12;
+            SendMessageW(
+                list,
+                LVM_SETITEMSTATE,
+                row as WPARAM,
+                &st as *const _ as LPARAM,
+            );
+            switches.push(r.switch.as_ref().map(|w| (w.part.clone(), w.on)));
             row += 1;
+        }
+    }
+    STATE.with(|s| {
+        if let Some(s) = s.borrow_mut().as_mut() {
+            s.switches = switches;
+            s.filling = false;
+        }
+    });
+    let here = item(h, ID_HERE);
+    match &tab.choice_scope {
+        Some(label) => {
+            let w = wide(label);
+            SetWindowTextW(here, w.as_ptr());
+            ShowWindow(here, SW_SHOW);
+        }
+        None => {
+            ShowWindow(here, SW_HIDE);
         }
     }
     SendMessageW(list, WM_SETREDRAW, 1, 0);
@@ -482,6 +524,10 @@ unsafe fn layout(h: HWND) {
         MoveWindow(b, x, bottom, w, btn_h, 1);
         x += w + pad;
     }
+    if current().is_some_and(|t| t.choice_scope.is_some()) {
+        let c = item(h, ID_HERE);
+        MoveWindow(c, x, bottom, text_width(c), btn_h, 1);
+    }
     MoveWindow(
         item(h, ID_CLOSE),
         rc.right - pad - btn_w,
@@ -561,6 +607,37 @@ unsafe fn button(h: HWND, i: usize) {
     }
 }
 
+/// The person ticked or cleared a row's check box: choose that part on or off.
+unsafe fn switched(h: HWND, row: i32, on: bool) {
+    let part = STATE.with(|s| {
+        let s = s.borrow();
+        let s = s.as_ref()?;
+        if s.filling {
+            return None;
+        }
+        match s.switches.get(row as usize)? {
+            Some((part, was)) if *was != on => Some(part.clone()),
+            _ => None,
+        }
+    });
+    let Some(part) = part else { return };
+    STATE.with(|s| {
+        if let Some(Some((_, was))) = s
+            .borrow_mut()
+            .as_mut()
+            .and_then(|s| s.switches.get_mut(row as usize))
+        {
+            *was = on;
+        }
+    });
+    let here = SendMessageW(item(h, ID_HERE), BM_GETCHECK, 0, 0) == BST_CHECKED as isize;
+    let action = mdm_ui_core::info::choose_action(&part, on, here);
+    std::thread::spawn(move || {
+        info::choose(&action);
+    });
+    SetTimer(h, TIMER_SOON, 4_000, None);
+}
+
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_CREATE => {
@@ -593,7 +670,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 list,
                 LVM_SETEXTENDEDLISTVIEWSTYLE,
                 0,
-                (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP) as LPARAM,
+                (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP | LVS_EX_CHECKBOXES)
+                    as LPARAM,
             );
             let explorer = wide("Explorer");
             SetWindowTheme(list, explorer.as_ptr(), std::ptr::null());
@@ -614,6 +692,15 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     font,
                 );
             }
+            control(
+                h,
+                "BUTTON",
+                "",
+                WS_TABSTOP | BS_AUTOCHECKBOX as u32,
+                0,
+                ID_HERE,
+                font,
+            );
             control(
                 h,
                 "BUTTON",
@@ -653,6 +740,15 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             if hdr.idFrom == ID_TABS as usize && hdr.code == TCN_SELCHANGE {
                 let i = SendMessageW(hdr.hwndFrom, TCM_GETCURSEL, 0, 0);
                 select(h, i.max(0) as usize);
+                return 0;
+            }
+            if hdr.idFrom == ID_LIST as usize && hdr.code == LVN_ITEMCHANGED {
+                let nm = &*(lp as *const NMLISTVIEW);
+                if nm.uChanged & LVIF_STATE != 0
+                    && (nm.uNewState ^ nm.uOldState) & LVIS_STATEIMAGEMASK != 0
+                {
+                    switched(h, nm.iItem, (nm.uNewState & LVIS_STATEIMAGEMASK) >> 12 == 2);
+                }
                 return 0;
             }
             if hdr.idFrom == ID_LIST as usize && hdr.code == NM_CUSTOMDRAW {

@@ -41,7 +41,8 @@ pub fn valid_guid(g: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
 }
 
-fn new_guid() -> String {
+/// A new Firefox GUID.
+pub fn new_guid() -> String {
     const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut r = rand::thread_rng();
     (0..12).map(|_| ABC[r.gen_range(0..64)] as char).collect()
@@ -402,6 +403,17 @@ pub fn place(conn: &mut Connection, guid: &str, v: &Value) -> Result<bool> {
                 "UPDATE moz_bookmarks SET parent = ?1, position = -1, title = ?2, fk = ?3 WHERE id = ?4",
                 params![dest, title, fk, id],
             )?;
+            // The added date is part of the value: keep it in step, or the next read differs.
+            if let Some(a) = v["added"]
+                .as_str()
+                .and_then(|a| a.parse::<i64>().ok())
+                .filter(|a| *a > 0 && *a <= t)
+            {
+                tx.execute(
+                    "UPDATE moz_bookmarks SET dateAdded = ?1 WHERE id = ?2",
+                    params![a, id],
+                )?;
+            }
             touch(&tx, id, t)?;
             if old_parent != dest {
                 touch(&tx, old_parent, t)?;
@@ -449,6 +461,21 @@ pub fn place(conn: &mut Connection, guid: &str, v: &Value) -> Result<bool> {
     touch(&tx, dest, t)?;
     tx.commit()?;
     Ok(true)
+}
+
+/// The children of a folder (`root:<label>` or a GUID) in order: (GUID, type 1 bookmark, 2
+/// folder, 3 separator); `None` when the folder isn't here.
+pub fn children(conn: &Connection, parent: &str) -> Result<Option<Vec<(String, i64)>>> {
+    let Some(id) = parent_id(conn, parent)? else {
+        return Ok(None);
+    };
+    let mut st = conn.prepare_cached(
+        "SELECT guid, type FROM moz_bookmarks WHERE parent = ?1 ORDER BY position",
+    )?;
+    let rows = st
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(Some(rows))
 }
 
 /// Removes a bookmark, or a folder with everything in it; `false` when it isn't here.

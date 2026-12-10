@@ -56,9 +56,14 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `admx.rs` | Administrative Templates (docs/contracts/v1.md §16; PLAN.md, "Windows group policy without a domain"): import ADMX/ADML files, search the policies they define, and resolve `windows.admin_templates@1` settings into registry values when a … |
 | `agent_settings.rs` | Device-side settings and group levels (PLAN.md, Device-side settings and group levels). |
 | `agent_updates.rs` | Agent and server updates from the console (PLAN.md, "Agent and server updates from the console"; docs/contracts/v1.md §14). |
+| `answers.rs` | Answer types several handlers share. |
+| `app_approve.rs` | Catalog apps approved in app control by where they come from (docs/design/app-provenance-tracing.md, "Step 1: install-origin trust in app control"). |
 | `app_arch.rs` | Processor architectures of app packages, written into the settings at publish (`mdm_core::arch`; PLAN.md, "App catalog": packages for another CPU). |
+| `app_block.rs` | Block and unblock a catalog app from the Apps page (docs/design/app-lifecycle-and-internal-app-store.md, "Console flow"). |
 | `app_control.rs` | App control in the admin API (PLAN.md, "Application allow and block lists (app control)"). |
+| `app_details.rs` | App details owned by the app (docs/design/app-lifecycle-and-internal-app-store.md, "App details"): at publish, every app setting that names a catalog app in `mdm.app_id` takes the app's name, category, publisher and description, and its … |
 | `app_discovery.rs` | Apps found on devices, linked to Chocolatey, NuGet or winget packages so they become tracked apps (PLAN.md, "Installed apps linked to feed packages"). |
+| `app_family.rs` | One app, several platforms (docs/design/app-lifecycle-and-internal-app-store.md, "One app, several platforms"): which catalog apps and feed packages are the same app, so Firefox from winget, Debian and F-Droid is one entry. |
 | `app_templates.rs` | Application templates (PLAN.md, "Application templates (pre-approved app bundles)"): ready-made sets of free apps (`schema/app-templates`, embedded) that an admin applies to a device group. |
 | `app_updates.rs` | Upstream app updates on the server: feeds, tracked apps, approval and rollout (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"). |
 | `apps.rs` | Content uploads, the Android app catalog, agent releases and QR provisioning (PLAN.md "Offline content", "App lifecycle and internal app store", "Android kiosk mode and QR provisioning"). |
@@ -67,28 +72,37 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `baselines.rs` | Microsoft security baselines and compliance by framework (PLAN.md, "Compliance configuration", Microsoft security baselines). |
 | `boot.rs` | `/api/v1/boot`: network boot images, profiles, hardware, pairing approvals, enrolment codes, install sessions, and arming a reinstall of a device (PLAN.md, Network boot installs and recovery (PXE)). |
 | `branding.rs` | Branding images (PLAN.md, "Branding images"): the wallpapers, lock screens, screensaver and logos of `desktop.branding@1` and `android.branding@1`. |
+| `break_glass.rs` | The emergency ("break-glass") Owner account (docs/design/role-based-access-control-for-admins.md, "Build spec: break-glass owner account"; security path): the way into the console when the identity provider is down or every Owner lost … |
 | `cleanup.rs` | Nightly cleanup (PLAN.md, "One place for apps and updates": retention). |
 | `compliance.rs` | Compliance profiles in the admin API (PLAN.md, Compliance configuration; docs/contracts/v1.md §20): XCCDF/OVAL import into a draft profile, the fleet summary and per-device results. |
 | `compliance_actions.rs` | Compliance actions (docs/design/compliance-configuration.md, "Actions when a device isn't compliant"): per device group, steps that run once a device has been non-compliant for a while (tell the user, quarantine it, lock it), quarantine by … |
+| `demo_traces.rs` | Demo mode's sample devices with app origins (owner, 7 Dec 2026: "also add trace samples to the demo"; docs/design/app-provenance-tracing.md, "The chain in the console"). |
 | `deployments.rs` | Trial, A/B and gradual deployment of approved app versions and Windows updates (PLAN.md, "Agent and server updates from the console"). |
 | `drivers.rs` | `/api/v1/drivers`: driver updates delivered from the MDM's cache (PLAN.md, "Driver updates from Windows Update"). |
 | `effective.rs` | Effective policy of a device or a device group (docs/design/policy-model.md, "Effective policy"): the group's signed manifest merged for one platform exactly as the agents merge it (`mdm_core::policy::merge`), with every kept setting … |
 | `end_users.rs` | `/api/v1/end-users`: device users, the people who use managed devices (PLAN.md, "Device users"). |
 | `evidence.rs` | Signed compliance evidence reports (docs/design/compliance-configuration.md, "Signed evidence reports"; contract §30). |
 | `handlers.rs` | Core admin handlers: device groups, enrollment tokens and one-liners, and the device list and detail (paging, filters, search, retired devices hidden on request). |
+| `ingest.rs` | Ingest queue in the console (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: ingest queue"): how many device reports wait to be applied, the ones that could not be applied, and Retry. |
 | `lib.rs` | Admin REST API, `/api/v1` (PLAN.md, REST API and webhooks). |
 | `main.rs` | Binary entry point: reads the environment and starts the program. |
 | `oidc.rs` | OIDC sign-in for the console (PLAN.md, "Role-based access control for admins": roles bound to identity-provider groups). |
 | `os_updates.rs` | `/api/v1/os-updates`: the Windows update catalog (PLAN.md, "One place for apps and updates"; build plan phase 14). |
 | `otp.rs` | One-time passwords for console second factors: the shared code in `mdm_core::otp`. |
 | `pass_through.rs` | Pass-through downloads in the admin API (PLAN.md, "Pass-through downloads (proxy instead of storing)"): whether pass-through is in effect and why, how much lives upstream, the items whose upstream changed or failed, and Store (keep a copy … |
+| `password_resets.rs` | Remote password reset (docs/design/remote-unlock-and-password-reset.md; docs/contracts/v1.md §40): |
 | `pdf.rs` | A small PDF writer for text reports (docs/design/compliance-configuration.md, "Signed evidence reports"): A4 pages of left-aligned text lines in the standard Helvetica fonts, with page numbers. |
 | `pki.rs` | PKI administration (PLAN.md, "Built-in certificate authority"): register the offline root, create intermediates (key wrapped under the KEK, CSR signed offline by the root), list the CAs. |
 | `play.rs` | Google Play apps in the app catalog (PLAN.md, "App catalog import from Google Play and F-Droid"): by package name only. |
 | `policy.rs` | Policies, group assignments, commands, offline unlock codes and signing keys (PLAN.md "Policy model", "Key inventory and rotation"; contracts v1). |
 | `policy_drafts.rs` | Policy drafts (docs/design/policy-drafts-and-install-plans.md, "A. |
+| `provenance.rs` | The way of an app onto a device, for the console (docs/design/app-provenance-tracing.md, "The chain in the console"): feed, catalog app, policy version, installer, install, programs. |
 | `rbac.rs` | Role-based access control for admins (PLAN.md, "Role-based access control for admins"). |
+| `readiness.rs` | Readiness report (docs/design/dependency-checks-and-automatic-setup.md, "Build spec, step 1"): before a policy is published, which devices can carry out each of its settings, which will set something up first and which are blocked, with … |
 | `releases.rs` | Offline release keys and signed agent releases (README phase 5, "signed self-update with rollback"; docs/contracts/v1.md §14). |
+| `replace.rs` | Replace device (docs/contracts/v1.md §43): start a replacement (a one-use token or QR, or a serial to wait for), preview what carries over, list and cancel them, and the background step that wipes the old hardware when its time comes and … |
+| `roles.rs` | Custom roles and the permission catalogue: `/api/v1/roles`, `/api/v1/permissions` (docs/design/role-based-access-control-for-admins.md, "Build spec: custom roles"). |
+| `saml.rs` | SAML 2.0 sign-in for the console, step-up and the sign-in broker page (docs/design/identity-sso-and-sign-in-security.md, "SAML 2.0"). |
 | `scripts.rs` | Remote commands and scripts (docs/design/remote-commands-and-scripts.md): the script library with versions and two-admin approval, on-demand runs on a device or a group (signed `run_script` commands), free commands, run history and output. |
 | `security_tools.rs` | Security tools across the fleet (PLAN.md, Device inventory and change history: security tools): which anti-malware, EDR, SIEM, vulnerability and NAC agents run where, and whose signatures are stale. |
 | `services.rs` | Windows services across the fleet and the service catalogue (contract §26.4; PLAN.md, Windows service hardening). |
@@ -99,18 +113,27 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `signin_page.rs` | The sign-in broker's web page `/s/<code>` (docs/design/identity-sso-and-sign-in-security.md, "One web sign-in for every device flow (the sign-in broker)"; contract §34). |
 | `signin_tokens.rs` | Hardware OTP tokens for second factors at the OS sign-in (contract §35.8; docs/design/identity-sso-and-sign-in-security.md, "Add a hardware HOTP or TOTP token"). |
 | `sites.rs` | Sites and edges (docs/design/network-edge-and-staging-sites.md, phase 1): `/api/v1/sites` (a branch location and the device groups it serves) and `/api/v1/edges` (its content caches). |
+| `sso/admin.rs` | `/api/v1/sso/*`: the console's side of MyDM's single sign-on (docs/design/identity-sso-and-sign-in-security.md, "MyDM as an identity provider (SSO for web apps)"): status, app templates, SSO apps (client, redirect addresses, who may use … |
+| `sso/device.rs` | Silent sign-on on managed devices, the server's browser side (contract §41; docs/design/identity-sso-and-sign-in-security.md, "Silent SSO on managed devices (device-bound)"). |
+| `sso/keys.rs` | Token signing keys of MyDM's SSO provider (docs/design/identity-sso-and-sign-in-security.md, "Token signing keys"; docs/design/key-inventory-and-rotation.md). |
+| `sso/mod.rs` | MyDM as an OpenID Connect provider for the organisation's web apps (docs/design/identity-sso-and-sign-in-security.md, "MyDM as an identity provider (SSO for web apps)", build step 10). |
+| `sso/page.rs` | The sign-in, consent and account pages of MyDM's single sign-on (docs/design/identity-sso-and-sign-in-security.md, "MyDM as an identity provider (SSO for web apps)"). |
+| `sso/provider.rs` | The OpenID Connect provider endpoints (docs/design/identity-sso-and-sign-in-security.md, "MyDM as an identity provider (SSO for web apps)"): discovery, JWKS, the authorization code flow with PKCE (S256 only; no implicit or hybrid flow, no … |
 | `storage.rs` | Storage budget on the server (docs/design/storage-limits-and-logging-controls.md, "Storage budget" and "What goes first"), over the shared planner `mdm_core::storage`. |
 | `store_requests.rs` | App store requests for unapproved apps (PLAN.md, "App lifecycle and internal app store": full-screen store, unapproved apps; `mdm_db::store`). |
 | `token_import.rs` | Reading hardware OTP token seeds from a vendor file (contract §35.8; docs/design/identity-sso-and-sign-in-security.md, "Add a hardware HOTP or TOTP token"): PSKC (RFC 6030) with plain seeds, seeds encrypted with a pre-shared AES key, or … |
 | `tokens.rs` | `/api/v1/me`, API tokens and the audit view (PLAN.md, "Role-based access control for admins"). |
+| `trace_learning.rs` | New versions of approved catalog apps learnt from install traces (docs/design/ app-provenance-tracing.md, "Learnt traces in policy"; security path: with `update_policies` the server signs policies that allow more programs). |
 | `update_approvals.rs` | `/api/v1/update-approvals`: which Windows updates and app versions go to which groups, required or optional, through WSUS or the agent (PLAN.md, "App and update management in the console"). |
 | `updates.rs` | Windows update deferral at publish (docs/contracts/v1.md §17): every approved update in a `windows.updates@1` install list gets `approved_at`, kept from the policy's previous version when the same update was approved there, so republishing … |
 | `user_sync.rs` | `/api/v1/user-sync`: settings sync as admins see it (docs/design/user-settings-sync.md, "Policy, server, API and RBAC"; contract docs/contracts/v1.md §36). |
 | `user_sync_apps.rs` | `/api/v1/user-sync/apps`: settings sync app definitions (docs/design/user-settings-sync.md, "Adding apps: definitions uploaded by admins"; contract docs/contracts/v1.md §36). |
 | `vault.rs` | Admin side of the credential vault (PLAN.md, "Credential vault: rotating device admin accounts"): list managed accounts and their versions (no secrets), view one version with a fresh second factor and a stated reason, and ask for a … |
+| `web_app_detect.rs` | Icons of web apps found on their sites (docs/contracts/v1.md §28.3): a lookup is queued when an entry is made or moves to another address, staging reads the site, and this module makes the icon set from what it stored. |
 | `web_app_icons.rs` | Icon sets of web apps (docs/contracts/v1.md §28.3): from one square PNG (at least 512 px) or SVG (at most 1 MB) the server makes every PNG size, the maskable sizes with a 20 % safe zone and a Windows `.ico`. |
 | `web_apps.rs` | Web app catalogue and the server-filled fields of `desktop.web_app@1` / `android.web_app@1` (docs/contracts/v1.md §28; PLAN.md "Web apps as installable apps"). |
 | `webauthn.rs` | WebAuthn / FIDO2 security keys and passkeys for console sign-in (PLAN.md, "Console sign-in": phishing-resistant factor; older U2F keys work through WebAuthn). |
+| `wizard.rs` | The first-run wizard's setup API (docs/design/first-run-setup-recovery-and-system-status-in-the-web-admin.md, "Choice 1: new server", build order step 2): on a new installation the console shows the wizard instead of the sign-in page, and … |
 <!-- modules:end -->
 
 ## Routes
@@ -124,9 +147,15 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/auth/oidc` | GET | `oidc` | public |
 | `/api/v1/auth/oidc/login` | GET | `oidc` | public |
 | `/api/v1/auth/oidc/callback` | GET | `oidc` | public |
+| `/api/v1/auth/saml/login` | GET | `saml` | public |
+| `/api/v1/saml/acs` | POST | `saml` | **none: refused (403)** |
+| `/api/v1/saml/metadata` | GET | `saml` | **none: refused (403)** |
 | `/api/v1/auth/logout` | POST | `oidc` | public |
 | `/api/v1/auth/login` | POST | `accounts` | public |
 | `/api/v1/auth/login/verify` | POST | `accounts` | public |
+| `/api/v1/setup/wizard` | GET | `wizard` | public |
+| `/api/v1/setup/wizard` | POST | `wizard` | public |
+| `/api/v1/setup/wizard/code` | POST | `wizard` | public |
 | `/api/v1/auth/branding` | GET | `settings` | public |
 | `/api/v1/openapi.json` | GET | `lib` | public |
 | `/healthz` | GET | `lib` | public |
@@ -152,6 +181,9 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/signin-tokens/{id}/assign` | POST | `signin_tokens` | `end_user.factors.manage` |
 | `/api/v1/signin-tokens/{id}/unassign` | POST | `signin_tokens` | `end_user.factors.manage` |
 | `/api/v1/signin-tokens/{id}/retire` | POST | `signin_tokens` | `end_user.factors.manage` |
+| `/api/v1/devices/{id}/password-resets` | GET/POST | `password_resets` | `device.view` (GET); `device.password_reset` |
+| `/api/v1/devices/{id}/password-resets/{rid}/approve` | POST | `password_resets` | `device.password_reset` |
+| `/api/v1/devices/{id}/password-resets/{rid}/deny` | POST | `password_resets` | `device.password_reset` |
 | `/api/v1/devices/{id}/signin-factors` | GET | `signin_factors` | `device.view` |
 | `/api/v1/devices/{id}/signin-factors/reset` | POST | `signin_factors` | `end_user.factors.manage` |
 | `/api/v1/end-users/{id}/signin-factors/reset` | POST | `signin_factors` | `end_user.factors.manage` |
@@ -167,10 +199,18 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/devices/{id}/inventory` | GET | `handlers` | `device.view` |
 | `/api/v1/devices/{id}/inventory/changes` | GET | `handlers` | `device.view` |
 | `/api/v1/devices/{id}/apps` | GET | `handlers` | `device.view` |
+| `/api/v1/devices/{id}/hardware` | GET | `handlers` | `device.view` |
+| `/api/v1/devices/{id}/timeline` | GET | `handlers` | `device.view` |
+| `/api/v1/inventory/changes` | GET | `handlers` | `device.view` |
+| `/api/v1/devices/{id}/replace` | POST | `replace` | `device.replace` |
+| `/api/v1/devices/{id}/replace/preview` | GET | `replace` | `device.view` |
+| `/api/v1/replacements` | GET | `replace` | `device.view` (GET); `device.replace` |
+| `/api/v1/replacements/{id}` | DELETE | `replace` | `device.replace` |
 | `/api/v1/devices/{id}/commands` | GET/POST | `policy` | `device.view` (GET), `device.command` (others) |
 | `/api/v1/devices/{id}/reports` | GET | `policy` | `device.view` |
 | `/api/v1/devices/{id}/effective-policy` | GET | `effective` | `device.view` |
 | `/api/v1/devices/{id}/install-plan` | GET | `effective` | `device.view` |
+| `/api/v1/devices/{id}/readiness` | GET | `readiness` | `device.view` |
 | `/api/v1/devices/{id}/unlock-codes` | POST | `policy` | `device.offline_code` |
 | `/api/v1/devices/{id}/credentials` | GET | `vault` | `device.view` |
 | `/api/v1/recovery-keys` | GET | `vault` | `device.view` |
@@ -207,6 +247,8 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/app-lists/{id}/rules` | POST | `app_control` | `app_control.manage` |
 | `/api/v1/app-lists/{id}/rules/{rid}` | DELETE | `app_control` | `app_control.manage` |
 | `/api/v1/app-lists/{id}/decisions` | POST | `app_control` | `app_control.manage` |
+| `/api/v1/app-lists/{id}/learnt` | GET | `trace_learning` | `app_control.view` (GET) |
+| `/api/v1/app-lists/{id}/learnt/{vid}` | POST | `trace_learning` | `app_control.manage` |
 | `/api/v1/app-lists/{id}/auto-approve` | POST | `app_control` | `app_control.manage` |
 | `/api/v1/app-control/catalog` | GET | `app_control` | `app_control.view` (GET) |
 | `/api/v1/app-control/suggest` | GET | `app_control` | `app_control.view` (GET) |
@@ -228,8 +270,24 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/credential-requests/{rid}/deny` | POST | `vault` | `secret.view_admin_password` |
 | `/api/v1/me/step-up` | POST | `accounts` | `session` |
 | `/api/v1/web-apps` | GET/POST | `web_apps` | `app.view` (GET), `app.upload` (others) |
+| `/api/v1/sso/status` | GET | `sso` | `sso.apps.view` |
+| `/api/v1/sso/templates` | GET | `sso` | `sso.apps.view` |
+| `/api/v1/sso/apps` | GET/POST | `sso` | `sso.apps.view` (GET), `sso.apps.manage` (others) |
+| `/api/v1/sso/apps/{id}` | GET/PUT/DELETE | `sso` | `sso.apps.view` (GET), `sso.apps.manage` (others) |
+| `/api/v1/sso/apps/{id}/secrets` | POST | `sso` | `sso.apps.manage` |
+| `/api/v1/sso/apps/{id}/secrets/{secret}` | DELETE | `sso` | `sso.apps.manage` |
+| `/api/v1/sso/apps/{id}/revoke-tokens` | POST | `sso` | `sso.apps.manage` |
+| `/api/v1/sso/sessions` | GET | `sso` | `sso.apps.view` |
+| `/api/v1/sso/sessions/{id}` | DELETE | `sso` | `sso.sessions.manage` |
+| `/api/v1/end-users/{id}/sso/signout` | POST | `sso` | `sso.sessions.manage` |
+| `/api/v1/sso/keys` | GET | `sso` | `key.view` |
+| `/api/v1/sso/keys/{key}/next` | POST | `sso` | `key.manage` |
+| `/api/v1/sso/keys/{key}/emergency` | POST | `sso` | `key.manage` |
+| `/api/v1/sso/keys/{key}/activate` | POST | `sso` | `key.manage` |
+| `/api/v1/sso/keys/{key}/retire` | POST | `sso` | `key.manage` |
 | `/api/v1/web-apps/{id}` | GET/PATCH/DELETE | `web_apps` | `app.view` (GET), `app.upload` (others) |
 | `/api/v1/web-apps/{id}/icon` | POST | `web_apps` | `app.view` (GET), `app.upload` (others) |
+| `/api/v1/web-apps/{id}/icon/detect` | POST | `web_app_detect` | `app.view` (GET), `app.upload` (others) |
 | `/api/v1/web-apps/{id}/manifest` | GET | `web_apps` | `app.view` (GET), `app.upload` (others) |
 | `/api/v1/policies` | GET/POST | `policy` | `policy.view` (GET), `policy.edit` (others) |
 | `/api/v1/policies/{id}` | GET/PATCH/DELETE | `policy` | `policy.view` (GET), `policy.edit` (others) |
@@ -262,10 +320,11 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/app-feeds/{id}` | PATCH | `app_updates` | `app.view` (GET), `app.feed.manage` (others) |
 | `/api/v1/app-feeds/{id}/packages` | GET | `app_discovery` | `app.view` |
 | `/api/v1/app-feeds/{id}/refresh` | POST | `app_discovery` | `app.feed.manage` |
+| `/api/v1/feed-packages` | GET | `app_discovery` | `app.view` |
 | `/api/v1/app-feeds/presets` | GET | `app_discovery` | `app.view` |
 | `/api/v1/app-updates/suggest` | GET | `app_discovery` | `app.view` |
 | `/api/v1/app-updates/sources` | GET/POST | `app_updates` | `app.view` (GET), `app.feed.manage` (others) |
-| `/api/v1/app-updates/sources/{id}` | GET/PATCH | `app_updates` | `app.view` (GET), `app.feed.manage` (others) |
+| `/api/v1/app-updates/sources/{id}` | GET/PATCH/DELETE | `app_updates` | `app.view` (GET), `app.feed.manage` (others) |
 | `/api/v1/app-updates/sources/{id}/versions/{version}/approve` | POST | `app_updates` | `app.update.approve` |
 | `/api/v1/app-updates/sources/{id}/versions/{version}/reject` | POST | `app_updates` | `app.update.approve` |
 | `/api/v1/app-updates/sources/{id}/rules/{group_id}` | PUT/DELETE | `app_updates` | `policy.publish` |
@@ -285,12 +344,15 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/cleanup` | GET | `cleanup` | `setting.view` |
 | `/api/v1/cleanup/preview` | GET | `cleanup` | `setting.view` |
 | `/api/v1/cleanup/run` | POST | `cleanup` | `setting.edit` |
+| `/api/v1/ingest` | GET | `ingest` | `setting.view` |
+| `/api/v1/ingest/{id}/retry` | POST | `ingest` | `setting.edit` |
 | `/api/v1/storage` | GET | `storage` | `setting.view` |
 | `/api/v1/storage/check` | POST | `storage` | `setting.edit` |
 | `/api/v1/drivers` | GET | `drivers` | `app.view` |
 | `/api/v1/drivers/lookups` | GET | `drivers` | `app.view` |
 | `/api/v1/drivers/manual` | POST | `drivers` | `app.update.approve` |
-| `/api/v1/drivers/{update_id}` | GET | `drivers` | `app.view` |
+| `/api/v1/drivers/inspect` | POST | `drivers` | `app.update.approve` |
+| `/api/v1/drivers/{update_id}` | GET/DELETE | `drivers` | `app.view` (GET), `app.update.approve` (others) |
 | `/api/v1/drivers/{update_id}/approve` | POST | `drivers` | `app.update.approve` |
 | `/api/v1/os-updates` | GET | `os_updates` | `app.view` |
 | `/api/v1/os-updates/import` | POST | `os_updates` | `app.update.approve` |
@@ -304,10 +366,18 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/apps/android` | POST | `apps` | `app.upload` |
 | `/api/v1/apps/desktop` | POST | `apps` | `app.upload` |
 | `/api/v1/apps/play` | GET/POST | `play` | `app.view` (GET), `app.upload` (others) |
-| `/api/v1/apps/{id}` | GET | `apps` | `app.view` |
+| `/api/v1/apps/{id}` | GET/PATCH | `apps` | `app.view` (GET), `app.upload` (others) |
 | `/api/v1/apps/{id}/icon` | GET | `apps` | `app.view` |
+| `/api/v1/apps/{id}/provenance` | GET | `provenance` | `device.view` |
+| `/api/v1/devices/{id}/app-provenance` | GET | `provenance` | `device.view` |
+| `/api/v1/apps/{id}/family` | PUT | `app_family` | `app.upload` |
+| `/api/v1/app-updates/matches` | GET | `app_family` | `app.view` |
+| `/api/v1/apps/{id}/add-to-policy` | POST | `apps` | `policy.publish` |
+| `/api/v1/apps/{id}/block` | POST/DELETE | `app_block` | `policy.publish` |
+| `/api/v1/apps/{id}/approve` | POST/DELETE | `app_approve` | `policy.publish` |
 | `/api/v1/installed-apps` | GET | `apps` | `device.view` |
 | `/api/v1/installed-apps/devices` | GET | `apps` | `device.view` |
+| `/api/v1/installed-apps/catalog` | POST | `apps` | `app.upload` |
 | `/api/v1/compliance/import` | POST | `compliance` | `policy.edit` |
 | `/api/v1/compliance/summary` | GET | `compliance` | `device.view` |
 | `/api/v1/compliance/results` | GET | `compliance` | `device.view` |
@@ -363,13 +433,17 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/enrollment/android-byod` | POST | `apps` | `enrollment.create` |
 | `/api/v1/setting-types` | GET | `policy` | `setting.view` |
 | `/api/v1/setting-types/support` | GET | `setting_support` | `device.view` |
+| `/api/v1/readiness` | POST | `readiness` | `policy.view` |
 | `/api/v1/policy-templates` | GET | `policy` | `setting.view` |
 | `/api/v1/policy-templates/{id}` | GET | `policy` | `setting.view` |
+| `/api/v1/boot/image-presets` | GET | `boot` | `boot.view` (GET), `boot.manage` (others) |
+| `/api/v1/boot/downloads` | GET/POST | `boot` | `boot.view` (GET), `boot.manage` (others) |
 | `/api/v1/boot/images` | GET/POST | `boot` | `boot.view` (GET), `boot.manage` (others) |
 | `/api/v1/boot/images/{id}` | DELETE/PATCH | `boot` | `boot.view` (GET), `boot.manage` (others) |
 | `/api/v1/boot/profiles` | GET/POST | `boot` | `boot.view` (GET), `boot.manage` (others) |
 | `/api/v1/boot/profiles/{id}` | PUT/DELETE | `boot` | `boot.view` (GET), `boot.manage` (others) |
 | `/api/v1/boot/hosts` | GET/POST | `boot` | `boot.view` (GET), `boot.manage` (others) |
+| `/api/v1/boot/hosts/assign` | POST | `boot` | `boot.view` (GET), `boot.manage` (others) |
 | `/api/v1/boot/hosts/{id}` | PUT/DELETE | `boot` | `boot.view` (GET), `boot.manage` (others) |
 | `/api/v1/boot/pairings` | GET | `boot` | `boot.view` |
 | `/api/v1/boot/pairings/{id}/approve` | POST | `boot` | `boot.approve` |
@@ -388,6 +462,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/admx/resolve` | POST | `admx` | `policy.view` |
 | `/api/v1/settings` | GET/PATCH | `settings` | `setting.view` (GET), `setting.edit` (others) |
 | `/api/v1/settings/history` | GET | `settings` | `setting.view` |
+| `/api/v1/setup` | GET | `setup` | `setting.view` |
 | `/api/v1/settings/export` | GET | `settings` | `setting.edit` |
 | `/api/v1/settings/import` | POST | `settings` | `setting.edit` |
 | `/api/v1/settings/requests` | GET | `settings` | `setting.view` |
@@ -400,11 +475,24 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/audit` | GET | `tokens` | `audit.view` |
 | `/api/v1/api-tokens` | GET/POST | `tokens` | `token.manage` |
 | `/api/v1/api-tokens/{id}` | DELETE | `tokens` | `token.manage` |
+| `/api/v1/roles` | GET/POST | `roles` | `role.manage` |
+| `/api/v1/roles/{key}` | GET/PATCH/DELETE | `roles` | `role.manage` |
+| `/api/v1/roles/{key}/history` | GET | `roles` | `role.manage` |
+| `/api/v1/permissions` | GET | `roles` | `role.manage` |
 | `/api/v1/oidc` | GET/PUT | `oidc` | `token.manage` |
+| `/api/v1/saml` | GET/PUT | `saml` | `token.manage` |
+| `/api/v1/saml/refresh` | POST | `saml` | `token.manage` |
+| `/api/v1/saml/sp-keys` | GET | `saml` | `token.manage` |
+| `/api/v1/saml/sp-keys/next` | POST | `saml` | `token.manage` |
+| `/api/v1/saml/sp-keys/{kid}/activate` | POST | `saml` | `token.manage` |
+| `/api/v1/saml/sp-keys/{kid}/retire` | POST | `saml` | `token.manage` |
 | `/api/v1/users` | GET/POST | `accounts` | `token.manage` |
 | `/api/v1/users/import` | POST | `accounts` | `token.manage` |
 | `/api/v1/users/{id}` | PATCH/DELETE | `accounts` | `token.manage` |
 | `/api/v1/users/{id}/reset` | POST | `accounts` | `token.manage` |
+| `/api/v1/break-glass` | GET/POST/DELETE | `break_glass` | `user.break_glass` |
+| `/api/v1/break-glass/password` | POST | `break_glass` | `user.break_glass` |
+| `/api/v1/break-glass/uses/{id}/confirm` | POST | `break_glass` | `user.break_glass` |
 | `/api/v1/me/factors` | GET/POST | `accounts` | `session` |
 | `/api/v1/me/factors/{id}` | DELETE | `accounts` | `session` |
 | `/api/v1/me/factors/{id}/confirm` | POST | `accounts` | `session` |

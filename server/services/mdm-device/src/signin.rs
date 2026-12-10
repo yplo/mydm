@@ -224,7 +224,7 @@ pub async fn poll(
     Ok(Json(status(&st, r).await?))
 }
 
-fn user_of(r: &signin::Request) -> SigninUser {
+pub(crate) fn user_of(r: &signin::Request) -> SigninUser {
     SigninUser {
         id: None,
         subject: r.idp_subject.clone().unwrap_or_default(),
@@ -266,7 +266,7 @@ async fn status(st: &AppState, r: signin::Request) -> ApiResult<SigninRequestSta
 }
 
 /// The ticket refusal: unknown, used, expired or for another device look the same.
-const BAD_TICKET: ApiError = ApiError::Forbidden {
+pub(crate) const BAD_TICKET: ApiError = ApiError::Forbidden {
     code: "signin_ticket_invalid",
     message: "the sign-in ticket is not valid for this device",
 };

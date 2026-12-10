@@ -69,7 +69,7 @@ export JAVA_HOME=<JDK 17>                       # Gradle 8.14 does not run on JD
 2. `ADMIN=<token> sh server/deploy/lab-setup.sh` once, to create the lab trust root and keys.
 3. `sh android/scripts/fresh-emulator-e2e.sh` wipes and boots the AVD headless and runs
    `android/scripts/emulator-e2e.sh` (or run that yourself against a booted emulator). Set `CA_DER` to a
-   DER certificate to include the CA step. `server/deploy/lab-run.sh` runs both services for the lab.
+   DER certificate to include the CA step. `server/deploy/lab-container.sh` runs the lab server.
 
 The script installs the agent, makes it device owner (`dpm set-device-owner`), enrolls it over adb
 (`AdbEnrollActivity`, the same path QR provisioning takes with the admin extras), publishes policy

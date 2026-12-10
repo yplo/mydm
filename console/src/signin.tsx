@@ -79,6 +79,8 @@ interface Challenge {
   webauthn?: any;
   /** The setup may be skipped for now (`auth.require_second_factor` off); absent on older servers. */
   skip_allowed?: boolean;
+  /** The emergency account: no second step, straight in. */
+  break_glass?: boolean;
 }
 
 const FACTOR_NAMES: Record<string, string> = {
@@ -99,13 +101,13 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return v as T;
 }
 
-export function SignIn({ onDone }: { onDone: () => void }) {
+export function SignIn({ onDone, username = "" }: { onDone: () => void; /** Filled in after first-run setup. */ username?: string }) {
   const fromSso = window.location.hash.match(/^#\/signin\?error=(.*)$/);
   const [err, setErr] = useState<string | null>(
     fromSso ? decodeURIComponent(fromSso[1]) : null,
   );
   const [sso, setSso] = useState(false);
-  const [user, setUser] = useState({ username: "", password: "" });
+  const [user, setUser] = useState({ username, password: "" });
   const [ch, setCh] = useState<Challenge | null>(null);
   const [kind, setKind] = useState("totp");
   const [code, setCode] = useState("");
@@ -274,6 +276,11 @@ export function SignIn({ onDone }: { onDone: () => void }) {
             try {
               const c = await post<Challenge>("/auth/login", user);
               setErr(null);
+              if (c.break_glass) {
+                const v = await post<{ token: string }>("/auth/login/verify", { challenge: c.challenge, kind: "break_glass", code: "" });
+                await finish(v.token);
+                return;
+              }
               setKind(
                 c.enroll
                   ? "totp"

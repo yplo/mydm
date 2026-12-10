@@ -11,6 +11,9 @@
     {
       "type": "desktop.compliance_profile@1",
       "id": "baseline",
+      "platforms": [
+        "windows"
+      ],
       "value": {
         "mode": "audit",
         "check_interval_hours": 24,

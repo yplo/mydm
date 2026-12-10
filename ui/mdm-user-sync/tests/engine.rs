@@ -424,3 +424,39 @@ fn a_first_round_larger_than_one_upload_is_split() {
     // The estimate keeps uploads under the default size; a lower limit costs a refusal or two.
     assert!(w.server.lock().unwrap().refused_batches <= 3);
 }
+
+#[test]
+fn changes_made_while_a_provider_is_off_arrive_when_it_is_on_again() {
+    // Found in the GNOME lab run: the cursor moved past items of a provider the device didn't
+    // run (switched off by the person), so they never arrived once it was switched on again.
+    let w = World::new();
+    let (da, db) = (tmp(), tmp());
+    let mut a = w.device(&da);
+    a.create(PW, false).unwrap();
+    set(&mut a, env_tokens::NAME, "ONE", json!({"value": "1"}));
+    a.sync(&ps()).unwrap();
+    let mut b = w.device(&db);
+    b.unlock(PW).unwrap();
+    b.sync(&ps()).unwrap();
+    assert!(get(&b, env_tokens::NAME, "ONE").is_some());
+
+    // B runs without tokens; A adds and changes some meanwhile.
+    let only_git = || -> Vec<Box<dyn Provider>> { vec![git::provider()] };
+    set(&mut a, env_tokens::NAME, "TWO", json!({"value": "2"}));
+    set(&mut a, env_tokens::NAME, "ONE", json!({"value": "1b"}));
+    a.sync(&ps()).unwrap();
+    b.sync(&only_git()).unwrap();
+    b.sync(&only_git()).unwrap();
+    assert_eq!(get(&b, env_tokens::NAME, "TWO"), None);
+
+    // On again: both changes arrive.
+    b.sync(&ps()).unwrap();
+    assert_eq!(
+        get(&b, env_tokens::NAME, "TWO"),
+        Some(json!({"value": "2"}))
+    );
+    assert_eq!(
+        get(&b, env_tokens::NAME, "ONE"),
+        Some(json!({"value": "1b"}))
+    );
+}

@@ -919,13 +919,20 @@ pub fn linux_unsupported(sys: &dyn Sys) -> Option<&'static str> {
     }
     let has = |p: &str| sys.path_exists(std::path::Path::new(p));
     if !has("/usr/bin/systemd-cryptenroll") {
-        return Some("systemd-cryptenroll is not installed (systemd 248 or newer)");
+        return Some(
+            "systemd-cryptenroll is not installed (systemd 248 or newer; package systemd-cryptsetup on Debian and Ubuntu)",
+        );
     }
     // The start-up image must be able to unlock with a TPM: dracut builds one that can.
     if !has("/usr/bin/dracut") && !has("/usr/sbin/dracut") {
         return Some(
             "the start-up image (initramfs) can't unlock with a TPM here; dracut is needed",
         );
+    }
+    // dracut refuses to build with its tpm2-tss module when the `tpm2` program is missing, as on
+    // a stock Ubuntu 26.04: say so before anything is enrolled.
+    if !has("/usr/bin/tpm2") {
+        return Some("tpm2-tools is not installed (dracut needs it for the TPM unlock)");
     }
     None
 }
@@ -1764,6 +1771,7 @@ mod tests {
         sys.put("/sys/class/tpm/tpm0/tpm_version_major", "2\n");
         sys.put("/usr/bin/systemd-cryptenroll", "");
         sys.put("/usr/sbin/dracut", "");
+        sys.put("/usr/bin/tpm2", "");
         sys.put(
             "/etc/crypttab",
             &format!("# comment\nroot UUID={LUKS_UUID} none luks,discard\n"),
@@ -1845,6 +1853,17 @@ mod tests {
         let a = DiskEncryption.apply(&sys, "d", &m.settings[0].setting.value, None);
         assert_eq!(a.state, SettingState::Compliant, "{:?}", a.detail);
         assert_eq!(enforce(&sys, &m, &st).luks_setup, None);
+    }
+
+    #[test]
+    fn linux_without_tpm2_tools_is_reported_not_enrolled() {
+        let sys = linux_lab("{}");
+        sys.remove(std::path::Path::new("/usr/bin/tpm2")).unwrap();
+        let m = merged(json!({}));
+        let a = DiskEncryption.apply(&sys, "d", &m.settings[0].setting.value, None);
+        assert_eq!(a.state, SettingState::Failed);
+        assert!(a.detail.unwrap().contains("tpm2-tools"));
+        assert!(set_pin(&sys, &m, None, Some("lab pass")).is_err());
     }
 
     #[test]

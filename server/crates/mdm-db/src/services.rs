@@ -12,13 +12,15 @@ use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
 /// Every service item of every visible, non-retired device.
-const ITEMS: &str = "SELECT d.id AS device_id, d.hostname, lower(e->>'name') AS key,
+const ITEMS: &str = "SELECT d.id AS device_id, d.hostname,
+            d.device_group_id AS group_id, g.name AS group_name, lower(e->>'name') AS key,
             e->>'name' AS name, e->>'display_name' AS display_name,
             e->>'startup' AS startup, e->>'state' AS state, e->>'account' AS account,
             e->>'binary_path' AS binary_path,
             COALESCE(e->'findings', '[]'::jsonb) AS findings
        FROM devices d
        JOIN device_inventory i ON i.device_id = d.id AND i.section = 'services'
+       LEFT JOIN device_groups g ON g.id = d.device_group_id AND g.tenant_id = d.tenant_id AND g.deleted_at IS NULL
        CROSS JOIN LATERAL jsonb_array_elements(COALESCE(i.data->'items', '[]'::jsonb)) e
       WHERE d.tenant_id = $1 AND d.status <> 'retired'
         AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))";
@@ -90,6 +92,44 @@ pub async fn fleet(
     Ok((total, items))
 }
 
+/// A device group with devices that have a service.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct GroupCount {
+    /// The service's name in lower case.
+    #[serde(skip)]
+    pub key: String,
+    pub id: Uuid,
+    pub name: String,
+    pub devices: i64,
+}
+
+/// The device groups whose devices have the services `keys` (names in lower case), with how many
+/// devices each; `finding` as in [`fleet`]. Devices in no group are left out.
+pub async fn groups_with(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    groups: Option<&[Uuid]>,
+    keys: &[String],
+    finding: Option<&str>,
+) -> sqlx::Result<Vec<GroupCount>> {
+    let sql = format!(
+        "WITH s AS ({ITEMS})
+         SELECT key, group_id AS id, group_name AS name, count(DISTINCT device_id) AS devices
+           FROM s
+          WHERE key = ANY($3) AND group_name IS NOT NULL
+            AND ($4::text IS NULL OR findings ? $4)
+          GROUP BY key, group_id, group_name
+          ORDER BY devices DESC, lower(group_name)"
+    );
+    sqlx::query_as(&sql)
+        .bind(tenant_id)
+        .bind(groups)
+        .bind(keys)
+        .bind(finding)
+        .fetch_all(pool)
+        .await
+}
+
 /// Fleet totals for the console's Services tile: from each device's latest report, devices with a
 /// `windows.service@1` setting failed, rolled back by safe apply or waiting for a restart; from
 /// the inventory, devices reporting services and devices with a privilege-escalation finding.
@@ -137,6 +177,8 @@ pub async fn summary(
 pub struct DeviceService {
     pub device_id: Uuid,
     pub hostname: Option<String>,
+    pub group_id: Option<Uuid>,
+    pub group_name: Option<String>,
     pub name: String,
     pub startup: Option<String>,
     pub state: Option<String>,
@@ -158,7 +200,7 @@ pub async fn devices_with(
 ) -> sqlx::Result<Vec<DeviceService>> {
     let sql = format!(
         "WITH s AS ({ITEMS})
-         SELECT device_id, hostname, name, startup, state, account, binary_path, findings
+         SELECT device_id, hostname, group_id, group_name, name, startup, state, account, binary_path, findings
            FROM s
           WHERE key = lower($3)
             AND ($4::text IS NULL OR startup = $4)

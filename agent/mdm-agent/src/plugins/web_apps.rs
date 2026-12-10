@@ -315,6 +315,24 @@ fn apply_linux(
     Ok(Want { files })
 }
 
+/// Where the `.ico` goes on Windows. The name changes with the icon: Explorer keeps showing what it
+/// cached for a path, so a new icon under the old name would not appear.
+fn win_icon(value: &Value, id: &str) -> String {
+    let tag: String = value
+        .pointer("/mdm/icons")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|i| i["format"] == "ico")
+        .and_then(|i| i["sha256"].as_str())
+        .unwrap_or_default()
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .take(12)
+        .collect();
+    format!(r"{WIN_ICON_DIR}\{id}-{tag}.ico")
+}
+
 fn shortcut(value: &Value, id: &str, exe: &str, engine: &str) -> Result<Shortcut, String> {
     let url = start_url(value)?;
     Ok(Shortcut {
@@ -328,7 +346,7 @@ fn shortcut(value: &Value, id: &str, exe: &str, engine: &str) -> Result<Shortcut
             .map(|a| quote_arg(a))
             .collect::<Vec<_>>()
             .join(" "),
-        icon: PathBuf::from(format!(r"{WIN_ICON_DIR}\{id}.ico")),
+        icon: PathBuf::from(win_icon(value, id)),
         app_user_model_id: format!("MyDM.WebApp.{id}"),
         description: text(value, "description").unwrap_or_default().to_string(),
     })
@@ -348,10 +366,7 @@ fn uninstall_values(
             "DisplayName",
             RegValue::String(text(value, "name").unwrap_or(label(value)?).to_string()),
         ),
-        (
-            "DisplayIcon",
-            RegValue::String(format!(r"{WIN_ICON_DIR}\{id}.ico")),
-        ),
+        ("DisplayIcon", RegValue::String(win_icon(value, id))),
         (
             "Publisher",
             RegValue::String(text(value, "publisher").unwrap_or("MyDM").to_string()),
@@ -459,10 +474,7 @@ impl Plugin for WebApps {
                 let ico = icon_path(value, 256, "ico", "any")
                     .ok_or("icons are not in the content cache yet")?;
                 let want = Want {
-                    files: vec![(
-                        PathBuf::from(format!(r"{WIN_ICON_DIR}\{id}.ico")),
-                        read_icon(sys, &ico)?,
-                    )],
+                    files: vec![(PathBuf::from(win_icon(value, &id)), read_icon(sys, &ico)?)],
                 };
                 changed = write_wanted(sys, &want)?;
                 let sc = shortcut(value, &id, exe, engine)?;
@@ -712,9 +724,29 @@ mod tests {
         );
         assert_eq!(sc["app_user_model_id"], format!("MyDM.WebApp.{ID}"));
         assert_eq!(
-            sys.file(&format!(r"{WIN_ICON_DIR}\{ID}.ico")).unwrap(),
+            sys.file(&format!(r"{WIN_ICON_DIR}\{ID}-b.ico")).unwrap(),
             "ico"
         );
+        // A new icon gets a new file name, the shortcut and the entry point at it, the old file goes.
+        let mut newer = v.clone();
+        let icons = newer["mdm"]["icons"].as_array_mut().unwrap();
+        icons.last_mut().unwrap()["sha256"] = json!("c0ffee");
+        let moved = WebApps.apply(&sys, ID, &newer, a.record.as_ref());
+        assert_eq!(moved.state, SettingState::Applied, "{:?}", moved.detail);
+        let path = format!(r"{WIN_ICON_DIR}\{ID}-c0ffee.ico");
+        assert!(sys.file(&path).is_some());
+        assert!(sys.file(&format!(r"{WIN_ICON_DIR}\{ID}-b.ico")).is_none());
+        let lnk = sys.file(&format!(r"{WIN_START_MENU}\Intra.lnk")).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&lnk).unwrap()["icon"],
+            json!(path)
+        );
+        assert_eq!(
+            sys.reg_get(&format!(r"{WIN_UNINSTALL}\MyDM.WebApp.{ID}"), "DisplayIcon")
+                .unwrap(),
+            Some(RegValue::String(path))
+        );
+        let a = WebApps.apply(&sys, ID, &v, moved.record.as_ref());
         let key = format!(r"{WIN_UNINSTALL}\MyDM.WebApp.{ID}");
         assert_eq!(
             sys.reg_get(&key, "DisplayName").unwrap(),

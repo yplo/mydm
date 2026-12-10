@@ -88,7 +88,7 @@ pub async fn catalog(
            FROM feed_packages p
            JOIN app_feeds f ON f.tenant_id = p.tenant_id AND f.id = p.feed_id
            LEFT JOIN app_sources s ON s.tenant_id = p.tenant_id AND s.feed_id = p.feed_id
-                                  AND lower(s.package_id) = lower(p.package_id)
+                                  AND lower(s.package_id) = lower(p.package_id) AND s.untracked_at IS NULL
            LEFT JOIN LATERAL (
              SELECT id, state, requested_at, decided_at, note FROM store_requests r
               WHERE r.tenant_id = p.tenant_id AND r.device_id = $2 AND r.feed_id = p.feed_id

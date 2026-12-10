@@ -20,6 +20,7 @@ Linux), hand changes are put back, and enforcement continues offline.
 - [Signing in with a MyDM account](#signing-in-with-a-mydm-account)
   - [Setting it up](#setting-it-up)
   - [What the person sees (Windows)](#what-the-person-sees-windows)
+  - [Signing in with the organisation's account (QR code)](#signing-in-with-the-organisations-account-qr-code)
   - [Linux](#linux)
   - [Android](#android)
 - [Second factors at the sign-in](#second-factors-at-the-sign-in)
@@ -38,7 +39,7 @@ In the console open **Enrollment → Windows and Linux: one-line install** and c
 **Generate commands**. You get a PowerShell command for Windows and a bash command for Linux, with
 the token masked unless you tick **show token**.
 
-![One-line install commands](images/web-enroll-oneliner.png)
+![One-line install commands](images/console-enroll-oneliner.png)
 
 Run the matching command as administrator (Windows) or root (Linux). What it does:
 
@@ -50,7 +51,7 @@ Run the matching command as administrator (Windows) or root (Linux). What it doe
    server wrote into the script (and, on Windows, its Authenticode signature), installs it and
    enrolls with the token.
 
-Upload the agent packages first, under **Apps → Agent releases → Windows and Linux agent package**.
+Upload the agent packages first, under **Apps → Agent packages → Windows and Linux agent package**.
 Uploading a new package changes the scripts, so install commands copied before stop working with a
 hash mismatch; generate new ones.
 3. The token is passed only as an argument, never in a URL, and only sent over TLS pinned to your
@@ -77,7 +78,7 @@ Logs: `%ProgramData%\MyDM\enroll.log` on Windows, `/var/log/mydm/enroll.log` on 
 
 ### Enrolling for the person who signs in
 
-When single sign-on is set up (**Access → Single sign-on**, see [the web console guide](WEB-ADMIN.md#setting-up-single-sign-on-owner)),
+When single sign-on is set up (**Settings → Single sign-on**, see [the web console guide](WEB-ADMIN.md#setting-up-single-sign-on-owner)),
 a device can enroll for the person who signs in instead of for nobody. Run the agent with
 `--signin`:
 
@@ -129,7 +130,7 @@ as before.
 ## Older Windows versions
 
 These older Windows get their own agent build (`mydm-agent-<version>-win7-<arch>.msi`, 64-bit and
-32-bit). Upload it under **Apps → Agent releases** like the other packages; the one-line install
+32-bit). Upload it under **Apps → Agent packages** like the other packages; the one-line install
 picks it on builds 7601 to 9600. Before running the command, install on each PC:
 
 - Windows 7 Service Pack 1 (Windows 8 needs the 8.1 update for WMF 5.1),
@@ -184,13 +185,20 @@ On Windows it is a native window (Windows 7 to 11; Ctrl+Tab switches tabs); on L
 opens it as a page in the browser, like the web App Store. The window on Windows shows the same
 tabs and rows.
 
-![The MyDM window's Status tab (Linux page, sample data)](images/linux-tray-info-status.png)
+![The MyDM window's Status tab on Ubuntu GNOME](images/linux-tray-info-status.png)
 
 ![The Settings sync tab (Linux page, sample data)](images/linux-tray-info-sync.png)
 
-![The MyDM tray menu on Windows 11](images/windows-tray-menu.png)
+![The MyDM tray menu on Windows 11](images/windows-11-tray-menu.png)
 
-![Device status on Windows 11](images/windows-tray-details.png)
+![Device status on Windows 11](images/windows-11-tray-details.png)
+
+Step by step, from the tray icon to the window's tabs:
+
+![The tray menu, Device status, Settings and About on Windows 11, step by step](images/windows-11-tray.gif)
+
+Where IT turned it on, the menu also shows **Signed in to work apps as …**, with **Open my work apps** and
+**Sign out of work apps** ([guide](WEB-ADMIN.md#signing-in-silently-on-managed-devices)).
 
 ### Helpdesk details
 
@@ -207,15 +215,35 @@ The tray menu is the same on every desktop: Windows, KDE Plasma, GNOME, Xfce and
 tray area. On GNOME the icon needs the AppIndicator extension (Ubuntu turns it on; the .rpm installs
 it where GNOME is installed, and the .deb suggests it). Without it the tray says once how to turn it
 on, and **MyDM** in the applications menu (Start menu on Windows) opens Device status on every
-desktop. Device status is a dialog with **Sync now** (kdialog on KDE, zenity on GNOME and others).
+desktop. Device status opens as a page in an app window of the browser; where no browser can be
+started it is a dialog with **Sync now** (kdialog on KDE, zenity on GNOME and others). On Cinnamon
+the menu opens with a right-click on the icon.
 
-![The MyDM tray menu on KDE Plasma, with helpdesk details](images/kde-tray-menu.png)
+The wallpaper in these pictures comes from the demo policy (`desktop.branding@1`), which sets it on
+GNOME, Cinnamon and MATE. On KDE Plasma the setting covers the lock screen only, so Plasma keeps its
+own wallpaper.
 
-![Device status on KDE Plasma](images/kde-tray-details.png)
+Ubuntu with GNOME (AppIndicator extension):
 
-![The MyDM tray menu in the GNOME top bar (AppIndicator extension)](images/gnome-tray-menu.png)
+![The MyDM tray menu in the GNOME top bar, with helpdesk details](images/linux-gnome-tray-menu.png)
 
-![Device status on GNOME](images/gnome-tray-details.png)
+![The tray menu, Device status and Settings on Ubuntu GNOME, step by step](images/linux-gnome-tray.gif)
+
+Rocky Linux with GNOME:
+
+![The tray menu, Device status and Settings on Rocky Linux GNOME, step by step](images/linux-rocky-tray.gif)
+
+KDE Plasma:
+
+![The MyDM tray menu on KDE Plasma, with helpdesk details](images/linux-kde-tray-menu.png)
+
+![Device status on KDE Plasma](images/linux-kde-tray-details.png)
+
+![The tray menu, Device status and Settings on KDE Plasma, step by step](images/linux-kde-tray.gif)
+
+Cinnamon:
+
+![The tray menu, Device status and Settings on Cinnamon, step by step](images/linux-cinnamon-tray.gif)
 
 ### App store
 
@@ -242,9 +270,17 @@ shows **Update**. If an install fails, the app says why and offers **Try again**
 another processor are never listed. Apps you want on every device belong in an **Application**
 setting instead. `show_app_store: false` in `mdm.agent_ui@1` hides the store and its menu entry.
 
-![The App Store on Windows 11 (WinUI 3) with five approved apps in five categories](images/windows-store.png)
+![The App Store on Windows 11 with the apps of the demo policies](images/windows-11-store.png)
 
-![Team Notes installed from the store; the Installed filter](images/windows-store-installed.png)
+![VLC installed from the store; the Installed filter](images/windows-11-store-installed.png)
+
+Installing an app, step by step:
+
+![Open App Store, search, Install, and the app is installed](images/windows-11-store-install.gif)
+
+Finding one by category or by what is installed:
+
+![The store's categories and the Installed filter, step by step](images/windows-11-store-browse.gif)
 
 **Which store opens.** On Windows 10 1809 and later the store is a WinUI 3 app installed with the
 agent (`store\MyDM.Store.exe`). On Linux, and on older Windows or when the MSI was built without
@@ -253,9 +289,25 @@ of Microsoft Edge or Chromium, or in the default browser. Only the browser the t
 that page: each opening carries a one-time address, and the page can only ask the agent for what
 the store shows.
 
-![The web store in an Edge app window on Windows 11, with Team Notes installed](images/windows-web-store.png)
+![The web store in an Edge app window on Windows 11, with Team Notes installed](images/windows-11-web-store.png)
 
-![The same web store served by the tray on Ubuntu 24.04 (an update for Team Notes offered)](images/linux-web-store.png)
+![The same web store served by the tray on Ubuntu 24.04, with the apps of the demo policies](images/linux-web-store.png)
+
+Installing an app on Linux, step by step (Ubuntu GNOME; the icons follow the desktop in use):
+
+![Open App Store, Install, and the app is installed on Ubuntu GNOME](images/linux-gnome-store-install.gif)
+
+On KDE Plasma the install also shows as a job with a progress bar:
+
+![Open App Store, Install, and the app is installed on KDE Plasma](images/linux-kde-store-install.gif)
+
+On Cinnamon:
+
+![Open App Store, Install, and the app is installed on Cinnamon](images/linux-cinnamon-store-install.gif)
+
+Rocky Linux is offered only the .rpm packages (here Firefox, the demo's only one):
+
+![Open App Store, Install, and Firefox is installed on Rocky Linux GNOME](images/linux-rocky-store-install.gif)
 
 #### Unapproved apps
 
@@ -264,15 +316,15 @@ unapproved apps** (`store_show_unapproved` in **Agent app on the device**, `mdm.
 store gets a **Show unapproved apps** switch. It searches the packages your feeds hold (Chocolatey
 and winget for Windows, apt and rpm repositories for Linux, F-Droid for Android), for the device's platform only and
 never anything on the blocklist. People can't install these; they pick **Request**, say why, and
-the request waits under **App store requests** on the console's **App updates** page.
+the request waits under **App store requests** under the console's **Apps → Updates**.
 **Approve** tracks the package, so its newest version goes through the usual quarantine and
 approval before you offer it with **Add to a policy**; **Deny** sends a note the store shows. Every
 open request for the same app is decided at once. Listing unapproved apps needs the connection to
 the server; agents older than this store ignore the setting.
 
-![Unapproved apps from the Chocolatey feed, one requested](images/windows-store-unapproved.png)
+![Unapproved apps from the Chocolatey feed, one requested](images/windows-11-store-unapproved.png)
 
-![App store requests in the console](images/web-store-requests.png)
+![App store requests in the console](images/console-store-requests.png)
 
 #### Install progress
 
@@ -312,25 +364,25 @@ stateDiagram-v2
 | GNOME | A notification updated in place, with the percent in the text (GNOME draws no bar in notifications) |
 | Xfce and others | A notification updated in place; servers that draw a bar from the `value` hint (dunst, Mako) show one |
 
-![Windows 11: the install as a notification with Windows' progress bar](images/windows-install-progress.png)
+![Windows 11: the install as a notification with Windows' progress bar](images/windows-11-install-progress.png)
 
-![Windows 11: the same notification in the notification centre, updated in place](images/windows-install-progress-center.png)
+![Windows 11: the same notification in the notification centre, updated in place](images/windows-11-install-progress-center.png)
 
-![GNOME: the install starts with a banner](images/gnome-install-progress.png)
+![GNOME: the install starts with a banner](images/linux-gnome-install-progress.png)
 
-![GNOME: the notification list while the app downloads](images/gnome-install-progress-list.png)
+![GNOME: the notification list while the app downloads](images/linux-gnome-install-progress-list.png)
 
-![GNOME: the app is installed](images/gnome-install-done.png)
+![GNOME: the app is installed](images/linux-gnome-install-done.png)
 
-![KDE Plasma: the install as a job with a progress bar](images/kde-install-progress.png)
+![KDE Plasma: the install as a job with a progress bar](images/linux-kde-install-progress.png)
 
-![KDE Plasma: job details with the download size](images/kde-install-progress-details.png)
+![KDE Plasma: job details with the download size](images/linux-kde-install-progress-details.png)
 
-![KDE Plasma: the job finished and the app is installed](images/kde-install-done.png)
+![KDE Plasma: the job finished and the app is installed](images/linux-kde-install-done.png)
 
-![Xfce: the progress notification](images/xfce-install-progress.png)
+![Xfce: the progress notification](images/linux-xfce-install-progress.png)
 
-![The notification when an app from the store is installed (Xfce)](images/linux-tray-installed.png)
+![The notification when an app from the store is installed (Xfce)](images/linux-xfce-install-done.png)
 
 The tray runs as the user and needs no admin rights; it only reads the agent's status over a local
 socket and can ask for a sync or for an app you offer (the store too), never change a setting or see a password. Control it with the
@@ -379,9 +431,9 @@ sequenceDiagram
   AG->>S: Report removed
 ```
 
-![Request admin rights in the GNOME tray menu: pick how long](images/gnome-tray-admin-request.png)
+![Request admin rights in the GNOME tray menu: pick how long](images/linux-gnome-tray-admin-request.png)
 
-![The KDE Plasma tray menu while admin rights last](images/kde-tray-admin-granted.png)
+![The KDE Plasma tray menu while admin rights last](images/linux-kde-tray-admin-granted.png)
 
 **Waiting for an answer:** after you ask, MyDM waits up to a minute for your IT department. If
 nobody answers in that time your request stays queued, and you get the rights by themselves (with a
@@ -401,9 +453,9 @@ stays queued: MyDM starts the program as soon as it is approved. While your righ
 starts any further program at once. To use an administrator's password instead, pick that account
 in the prompt.
 
-![The Windows administrator prompt with the Ask IT tile](images/windows-uac-ask-it.png)
+![The Windows administrator prompt with the Ask IT tile](images/windows-11-uac-ask-it.png)
 
-![While the rights last, the tile starts the program at once](images/windows-uac-ask-it-granted.png)
+![While the rights last, the tile starts the program at once](images/windows-11-uac-ask-it-granted.png)
 
 **Linux: sudo on demand.** `mydm-agent admin sudo -- apt install htop` runs the command with sudo
 straight away when you have the rights. Otherwise it asks, waits up to a minute, and runs it if IT
@@ -436,7 +488,7 @@ with the server out of reach.
    choose **Generate password** (shown once) or type one. With **Must change at first sign-in**
    (the default) it is a one-time password: the person picks their own at the first sign-in.
 
-   ![The device user's sign-in password](images/signin-console-user.png)
+   ![The device user's sign-in password](images/console-device-user-signin-password.png)
 
 2. Add **Sign in with a MyDM account** (`desktop.user_signin@1`) to the device group's policy:
    who may sign in (the assigned person, or anyone for shared PCs), standard or administrator
@@ -448,26 +500,26 @@ with the server out of reach.
 The sign-in screen shows a **Sign in with your work account** tile. Enter moves from the username to
 the password.
 
-![The work-account tile on the Windows sign-in screen](images/signin-win-tile.png)
+![The work-account tile on the Windows sign-in screen](images/windows-11-signin-tile.png)
 
-![Username and one-time password typed](images/signin-win-typed.png)
+![Username and one-time password typed](images/windows-11-signin-typed.png)
 
 A one-time password asks for a new password, twice:
 
-![Choosing a new password](images/signin-win-must-change.png)
+![Choosing a new password](images/windows-11-signin-must-change.png)
 
 The PC then installs its apps and applies its settings (this can take several minutes the first
 time), creates the account and signs in:
 
-![Windows signs the new account in](images/signin-win-welcome.png)
+![Windows signs the new account in](images/windows-11-signin-welcome.png)
 
 From then on the tile is gone and the person's own account is on the sign-in screen:
 
-![After the first account: Windows' own sign-in](images/signin-win-after.png)
+![After the first account: Windows' own sign-in](images/windows-11-signin-after.png)
 
 If the MyDM server can't be reached, the tile says so; the first sign-in needs the network:
 
-![The server out of reach](images/signin-win-offline.png)
+![The server out of reach](images/windows-11-signin-offline.png)
 
 Wrong passwords lock the person out for a while (on every device), and a device that tries many
 names is slowed down; both limits are under **Settings → Device user sign-in**. Passwords are never
@@ -515,6 +567,67 @@ sequenceDiagram
     end
 ```
 
+### Signing in with the organisation's account (QR code)
+
+Where single sign-on is set up on the server (an identity provider under **Settings**, and the
+console address in `MDM_CONSOLE_URL`), the Windows tile can also let people sign in with the
+account they use everywhere else at work, without a MyDM password:
+
+1. In **Sign in with a MyDM account**, turn on **Sign in with the work account (QR code)**. To
+   offer only this, turn off **Sign in with a MyDM password**.
+2. On the sign-in screen the tile shows a **QR code** and a short code such as `ABCD-EFGH`. The
+   person scans the QR code with their phone (or opens the address under it on any other device),
+   signs in at the organisation's identity provider, checks that the page shows the same code, and
+   approves.
+
+   ![The tile with its QR code and short code](images/signin-win-workaccount-qr.png)
+
+3. Back at the PC, the tile greets them by name and asks for a password **for this PC** (twice).
+   That password is only for the local account: it never goes to MyDM. The PC then sets itself up
+   and creates the account as for a MyDM password, and the person becomes the device's user.
+
+   ![Choosing the PC's password after the approval](images/signin-win-workaccount-password.png)
+
+Like the MyDM password sign-in, this needs a device that enrolled with its certificate (the
+one-line install does): the server refuses the ticket from a device without one.
+
+**Sign in with a MyDM password instead** switches the tile back, and **Get a new code** starts
+again once a code has expired (after a few minutes) or been turned down. From then on the person
+signs in to their local account with the password they chose, also offline. The tray's
+**Change password…** doesn't apply to these accounts; they change it as any local password.
+
+The phone sees only MyDM's sign-in page and the identity provider. The PC never gets the identity
+provider's tokens: the server hands the agent a one-time ticket (valid two minutes), the agent uses
+it at once, and the approval waits in the agent's memory for at most ten minutes while the person
+chooses the password. `agent/mdm-agent/src/work_account.rs` holds this; the server side is
+`POST /device/v1/user-signin/ticket` (`mdm-device/src/user_signin.rs` `signin_with_ticket`).
+
+```mermaid
+sequenceDiagram
+    participant T as Sign-in tile
+    participant A as Agent (SYSTEM)
+    participant S as MyDM server
+    participant P as Phone
+    T->>A: signin_request
+    A->>S: POST /signin-requests (bind_user)
+    S-->>A: code and address
+    A-->>T: QR code and code
+    P->>S: open /s/code and sign in at the identity provider
+    P->>S: Approve
+    T->>A: signin_poll (every few seconds)
+    A->>S: GET /signin-requests/id
+    S-->>A: approved, one-time ticket
+    A->>S: POST /user-signin/ticket
+    S-->>A: account name and person
+    A-->>T: approved, choose a password
+    T->>A: signin_complete with the password
+    A->>A: full round, then the local account
+    A-->>T: ok, sign in
+```
+
+Older agents and servers don't know the QR code sign-in: the tile then shows only the MyDM
+password sign-in, and Linux sign-in screens always do.
+
 ### Linux
 
 The same sign-in works on the Linux sign-in screen (GDM, LightDM, SDDM) and on the text console:
@@ -522,7 +635,7 @@ the setting adds the MyDM PAM module to those sign-ins only (never to SSH). User
 that were on the device already are left to the normal sign-in, and their passwords are never sent
 to MyDM.
 
-![Signing in at the Ubuntu console with a one-time password](images/signin-linux-console.png)
+![Signing in at the Ubuntu console with a one-time password](images/linux-signin-console.png)
 
 ### Android
 
@@ -530,9 +643,9 @@ With `android.user_signin@1`, a newly enrolled phone or tablet shows only the si
 (lock task: no launcher, notifications or Settings) until the person signs in. It sets itself up
 before letting them in, and the phone is then assigned to them.
 
-![The Android sign-in screen](images/signin-android-screen.png)
+![The Android sign-in screen](images/android-signin-screen.png)
 
-![Choosing a new password on Android](images/signin-android-new-password.png)
+![Choosing a new password on Android](images/android-signin-new-password.png)
 
 ## Second factors at the sign-in
 
@@ -558,9 +671,9 @@ while the setting is on. It shows what the policy asks and the factors they hold
   Any FIDO2 or U2F key on USB works; one key can be added on every PC the person uses.
 - **Remove** a factor: again with their password.
 
-![Sign-in security in the tray on Windows 11: the factors held and what can be added](images/windows-factor-tray.png)
+![Sign-in security in the tray on Windows 11: the factors held and what can be added](images/windows-11-factor-tray.png)
 
-![Adding an authenticator app: the QR code, the key to type by hand, and the code field](images/windows-factor-qr.png)
+![Adding an authenticator app: the QR code, the key to type by hand, and the code field](images/windows-11-factor-qr.png)
 
 Adding and removing need the MyDM server; checking codes at the sign-in doesn't. Five wrong
 passwords or codes in a row lock for a minute, then longer, up to an hour.
@@ -579,9 +692,9 @@ accounts lose them too. Setting it back, or dropping the setting, brings them ba
 and restores Windows' option as it was. If the agent isn't
 running, password sign-ins are refused except for the built-in Administrator.
 
-![Unlocking Windows 11: the Verification code field after the password](images/windows-factor-code.png)
+![Unlocking Windows 11: the Verification code field after the password](images/windows-11-factor-code.png)
 
-![The agent stopped: the sign-in is refused](images/windows-factor-agent-down.png)
+![The agent stopped: the sign-in is refused](images/windows-11-factor-agent-down.png)
 
 On Linux the setting adds the MyDM PAM module's factor check after the password to the PAM
 services of the places it lists: the sign-in screens (GDM, LightDM, SDDM), the text console, screen
@@ -612,7 +725,7 @@ offline unlock code for **Skip the sign-in factor** (signs in without the factor
 [Offline codes](OFFLINE-CODES.md)), or resets their factors on the device user's page in the
 console ([Device users](WEB-ADMIN.md#device-users)), after which they add a new one.
 
-![I can't use my authenticator app: the device ID and challenge to read to IT, and the unlock code field](images/windows-factor-unlock-code.png)
+![I can't use my authenticator app: the device ID and challenge to read to IT, and the unlock code field](images/windows-11-factor-unlock-code.png)
 
 ## Kiosks
 
@@ -635,9 +748,9 @@ and Linux, and *Hardened kiosk* for Android.
 
 The full guide, with every field, the setup steps and troubleshooting, is [Kiosks](KIOSK.md).
 
-![A Windows kiosk: Edge full screen, signed in by Windows' own kiosk account](images/kiosk-windows-edge.png)
+![A Windows kiosk: Edge full screen, signed in by Windows' own kiosk account](images/windows-11-kiosk-edge.png)
 
-![The Linux kiosk's offline unlock console on Ctrl+Alt+F6](images/kiosk-linux-unlock.png)
+![The Linux kiosk's offline unlock console on Ctrl+Alt+F6](images/linux-kiosk-unlock.png)
 
 ## Branding images
 
@@ -667,8 +780,8 @@ send the console to `ttyS0`, which makes Plymouth show text);
 servers and cloud images boot in text mode and the agent says so in the setting's state. It never
 edits the boot loader.
 
-![Windows desktop with a generated wallpaper](images/win-branding-desktop.png)
-![Windows lock screen](images/win-branding-lockscreen.png)
+![Windows desktop with a generated wallpaper](images/windows-11-branding-desktop.png)
+![Windows lock screen](images/windows-11-branding-lockscreen.png)
 ![Linux boot logo with the disk password prompt](images/linux-branding-plymouth.png)
 
 ## Business hours and update timing
@@ -780,7 +893,7 @@ sequenceDiagram
   AG->>BL: Remove recovery passwords the vault doesn't hold
 ```
 
-![BitLocker recovery keys on a Windows device page](images/web-bitlocker-device.png)
+![BitLocker recovery keys on a Windows device page](images/console-bitlocker-device.png)
 
 **Disk encryption and the startup PIN.** With `mdm.disk_encryption@1` (*Disk encryption and startup
 PIN* in the policy editor), Windows PCs turn BitLocker on by themselves: the agent first stores a
@@ -805,11 +918,12 @@ never encrypts a drive before MyDM has stored its recovery key; until then the s
 says which drive it waits for. The tray keeps asking either way. Dropping the
 setting puts the BitLocker policy values back; encryption stays on. On Linux the system drive must
 already be LUKS2-encrypted (the agent never encrypts a running system). On distributions with
-`systemd-cryptenroll` and dracut (Fedora, RHEL, Rocky, AlmaLinux) the tray asks the user once for
+`systemd-cryptenroll`, dracut and `tpm2-tools` (Fedora, RHEL, Rocky, AlmaLinux; Ubuntu 26.04 after
+installing the packages `systemd-cryptsetup` and `tpm2-tools`) the tray asks the user once for
 the drive's passphrase (and the new PIN); the agent then stores a recovery key in the vault, adds
 it to the drive and enrolls the TPM, so the next start asks only for the PIN (or nothing). The
 user's own passphrase keeps working. When you view the recovery key, the tray asks for the
-passphrase once more so the agent can replace it. Ubuntu's initramfs-tools can't unlock with the
+passphrase once more so the agent can replace it. Ubuntu 24.04's initramfs-tools can't unlock with the
 TPM and is reported not compliant with the reason. On Android it checks that storage is encrypted and a
 screen lock is set.
 
@@ -828,7 +942,7 @@ stateDiagram-v2
     TpmAndPin --> [*]: setting dropped, protectors kept
 ```
 
-![The BitLocker startup PIN prompt on a Windows 11 lab VM](images/win-bitlocker-preboot-pin.png)
+![The BitLocker startup PIN prompt on a Windows 11 lab VM](images/windows-11-bitlocker-preboot-pin.png)
 
 **Applications.** Upload the package (MSI, EXE, .deb or .rpm) under Apps, **Desktop applications**: the
 console shows a ready `desktop.applications@1` value with the hash, the MSI product code or package name and
@@ -850,7 +964,9 @@ manager.
 
 Remote actions on the device page: sync, message (`wall` on Linux, a pop-up on Windows), lock,
 restart (after one minute), unlock account (clears a lockout after too many failed sign-ins) and
-unenroll. Wipe isn't available on desktops.
+unenroll. Wipe isn't available on desktops. A forgotten password of a local account is reset under
+**Local accounts** on the same page: a temporary password, changed by the person at the next sign-in
+([how it works](WEB-ADMIN.md#devices)).
 `mydm-agent status` and `mydm-agent sync` on the device show what the agent holds and did.
 
 **Unenroll** opens a panel with two choices. By default it undoes every setting, putting back the

@@ -18,7 +18,7 @@ KEY=${KEY:-$ROOT/../mydm/.lab/vm_ed25519}
 [ -f "$KEY" ] || KEY=$ROOT/.lab/vm_ed25519
 API=${API:-http://127.0.0.1:18580/api/v1}
 DEV_PORT=${DEV_PORT:-18581}
-: "${ADMIN:?set ADMIN to the test server's admin token}"
+: "${ADMIN:?set ADMIN to the admin token of the test server}"
 : "${AGENT:?set AGENT to the Linux mdm-agent binary}"
 BIN=/usr/local/lib/mydm-admin-test/mdm-agent
 STATE=/var/lib/mdm-admin-test

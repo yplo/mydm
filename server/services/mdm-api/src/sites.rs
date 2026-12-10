@@ -12,6 +12,7 @@
 //! priority 0 to the site's groups and taken off groups that leave it; a new signed version only
 //! when the list changed.
 
+use crate::answers::Items;
 use crate::AppState;
 use axum::{
     extract::{Path, State},
@@ -22,8 +23,9 @@ use chrono::{Duration, Utc};
 use mdm_core::secrets;
 use mdm_db::{audit, edges, groups};
 use mdm_http::{check_len, ApiError, ApiResult};
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -82,49 +84,80 @@ async fn check_groups(st: &AppState, conn: &mut sqlx::PgConnection, ids: &[Uuid]
     Ok(())
 }
 
-async fn site_json(st: &AppState, site: &edges::Site) -> ApiResult<Value> {
+#[derive(Serialize)]
+pub struct ReportCount {
+    reports: i64,
+    devices: i64,
+}
+
+#[derive(Serialize)]
+pub struct EdgeView {
+    #[serde(flatten)]
+    edge: edges::Edge,
+    /// What devices reported about it in the last 24 hours, per kind.
+    reports_24h: BTreeMap<String, ReportCount>,
+}
+
+#[derive(Serialize)]
+pub struct SiteView {
+    id: Uuid,
+    name: String,
+    created_at: chrono::DateTime<Utc>,
+    /// Device groups that belong to the site.
+    group_ids: Vec<Uuid>,
+    edges: Vec<EdgeView>,
+}
+
+async fn site_view(st: &AppState, site: &edges::Site) -> ApiResult<SiteView> {
     let group_ids = edges::site_groups(&st.pool, st.tenant_id, site.id).await?;
     let reports = edges::report_summary(&st.pool, st.tenant_id).await?;
-    let site_edges: Vec<Value> = edges::list_edges(&st.pool, st.tenant_id)
+    let site_edges = edges::list_edges(&st.pool, st.tenant_id)
         .await?
         .into_iter()
         .filter(|e| e.site_id == site.id)
         .map(|e| {
             // What devices reported about the edge in the last 24 hours, per kind.
-            let mut r = serde_json::Map::new();
+            let mut reports_24h = BTreeMap::new();
             for (id, kind, n, devices) in &reports {
                 if *id == e.id {
-                    r.insert(kind.clone(), json!({ "reports": n, "devices": devices }));
+                    reports_24h.insert(
+                        kind.clone(),
+                        ReportCount {
+                            reports: *n,
+                            devices: *devices,
+                        },
+                    );
                 }
             }
-            let mut v = serde_json::to_value(&e).unwrap_or_default();
-            v["reports_24h"] = Value::Object(r);
-            v
+            EdgeView {
+                edge: e,
+                reports_24h,
+            }
         })
         .collect();
-    Ok(json!({
-        "id": site.id,
-        "name": site.name,
-        "created_at": site.created_at,
-        "group_ids": group_ids,
-        "edges": site_edges,
-    }))
+    Ok(SiteView {
+        id: site.id,
+        name: site.name.clone(),
+        created_at: site.created_at,
+        group_ids,
+        edges: site_edges,
+    })
 }
 
 /// `GET /api/v1/sites`: every site with its groups and edges.
-pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Items<SiteView>>> {
     let mut items = vec![];
     for s in edges::list_sites(&st.pool, st.tenant_id).await? {
-        items.push(site_json(&st, &s).await?);
+        items.push(site_view(&st, &s).await?);
     }
-    Ok(Json(json!({ "items": items })))
+    Ok(Json(Items { items }))
 }
 
 /// `POST /api/v1/sites`
 pub async fn create(
     State(st): State<AppState>,
     Json(body): Json<NewSite>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<SiteView>)> {
     let name = clean_name(&body.name)?;
     let mut tx = st.pool.begin().await?;
     check_groups(&st, &mut tx, &body.group_ids).await?;
@@ -143,7 +176,7 @@ pub async fn create(
     .await?;
     tx.commit().await?;
     resync(&st, site.id).await;
-    Ok((StatusCode::CREATED, Json(site_json(&st, &site).await?)))
+    Ok((StatusCode::CREATED, Json(site_view(&st, &site).await?)))
 }
 
 /// `PATCH /api/v1/sites/{id}`: rename, or set the groups it serves.
@@ -151,7 +184,7 @@ pub async fn update(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(body): Json<SitePatch>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<SiteView>> {
     let mut tx = st.pool.begin().await?;
     let mut site = edges::site(&mut tx, st.tenant_id, id)
         .await?
@@ -180,7 +213,7 @@ pub async fn update(
     .await?;
     tx.commit().await?;
     resync(&st, id).await;
-    Ok(Json(site_json(&st, &site).await?))
+    Ok(Json(site_view(&st, &site).await?))
 }
 
 /// `DELETE /api/v1/sites/{id}`: its groups are released and its edges revoked.
@@ -216,12 +249,20 @@ async fn join_token(st: &AppState) -> ApiResult<(String, String, chrono::DateTim
     Ok((token, hash, Utc::now() + Duration::hours(hours.max(1))))
 }
 
+#[derive(Serialize)]
+pub struct NewEdgeOut {
+    edge: edges::Edge,
+    /// One-time token the edge joins with, in this answer only.
+    join_token: String,
+    join_expires_at: chrono::DateTime<Utc>,
+}
+
 /// `POST /api/v1/sites/{id}/edges`: a new edge, with its one-time join token (shown once).
 pub async fn add_edge(
     State(st): State<AppState>,
     Path(site_id): Path<Uuid>,
     Json(body): Json<NewEdge>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<NewEdgeOut>)> {
     let name = clean_name(&body.name)?;
     let url = clean_url(&body.url)?;
     let (token, hash, expires) = join_token(&st).await?;
@@ -255,8 +296,19 @@ pub async fn add_edge(
     resync(&st, site_id).await;
     Ok((
         StatusCode::CREATED,
-        Json(json!({ "edge": edge, "join_token": token, "join_expires_at": expires })),
+        Json(NewEdgeOut {
+            edge,
+            join_token: token,
+            join_expires_at: expires,
+        }),
     ))
+}
+
+#[derive(Serialize)]
+pub struct JoinToken {
+    /// One-time token the edge joins with, in this answer only.
+    join_token: String,
+    join_expires_at: chrono::DateTime<Utc>,
 }
 
 /// `POST /api/v1/edges/{id}/join-token`: a new join token (the edge joins again; its old
@@ -264,7 +316,7 @@ pub async fn add_edge(
 pub async fn new_join_token(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<JoinToken>> {
     let (token, hash, expires) = join_token(&st).await?;
     let mut tx = st.pool.begin().await?;
     if !edges::renew_join(&mut tx, st.tenant_id, id, &hash, expires).await? {
@@ -280,9 +332,10 @@ pub async fn new_join_token(
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(
-        json!({ "join_token": token, "join_expires_at": expires }),
-    ))
+    Ok(Json(JoinToken {
+        join_token: token,
+        join_expires_at: expires,
+    }))
 }
 
 /// `DELETE /api/v1/edges/{id}`: revoke at once (its credential and join token stop working).

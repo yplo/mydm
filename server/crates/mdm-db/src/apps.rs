@@ -78,10 +78,40 @@ pub struct App {
     pub latest_version_code: Option<i64>,
     /// Content-store blob of the icon, served at `GET /api/v1/apps/{id}/icon`.
     pub icon_sha256: Option<String>,
+    /// Where the store files the app (free text, at most 60 characters).
+    pub category: Option<String>,
+    /// Shown under the name in the store (at most 100 characters).
+    pub publisher: Option<String>,
+    /// Who last edited the details by hand; feed refreshes leave them alone after that.
+    pub details_edited_by: Option<String>,
+    pub details_edited_at: Option<DateTime<Utc>>,
+    /// The group an admin put the app in; `None` = worked out (`mdm-api` `app_family`).
+    #[serde(skip)]
+    pub family: Option<String>,
+    /// The app came from a feed and is no longer tracked since.
+    pub untracked_at: Option<DateTime<Utc>>,
 }
 
 const APP_COLS: &str = "a.id, a.platform, a.identifier, a.name, a.description, a.created_at, a.icon_sha256,
+    a.category, a.publisher, a.details_edited_by, a.details_edited_at, a.family,
+    (SELECT s.untracked_at FROM app_sources s WHERE s.tenant_id = a.tenant_id AND s.app_id = a.id) AS untracked_at,
     (SELECT MAX(version_code) FROM app_versions v WHERE v.tenant_id = a.tenant_id AND v.app_id = a.id) AS latest_version_code";
+
+/// Put an app in a group of the same app on other platforms, or back to automatic (`None`).
+pub async fn set_family(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    family: Option<&str>,
+) -> sqlx::Result<bool> {
+    let r = sqlx::query("UPDATE apps SET family = $3 WHERE tenant_id = $1 AND id = $2")
+        .bind(tenant_id)
+        .bind(id)
+        .bind(family)
+        .execute(conn)
+        .await?;
+    Ok(r.rows_affected() == 1)
+}
 
 /// The app with this identifier, created if new. An existing app whose name is still only its
 /// identifier (the placeholder when nothing better was known) takes the new name; a real name is
@@ -117,6 +147,23 @@ pub async fn upsert_app(
     .await
 }
 
+/// The app with this identifier on the platform, if the catalog holds it.
+pub async fn find_app(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    platform: &str,
+    identifier: &str,
+) -> sqlx::Result<Option<App>> {
+    sqlx::query_as(&format!(
+        "SELECT {APP_COLS} FROM apps a WHERE a.tenant_id = $1 AND a.platform = $2 AND a.identifier = $3"
+    ))
+    .bind(tenant_id)
+    .bind(platform)
+    .bind(identifier)
+    .fetch_optional(conn)
+    .await
+}
+
 pub async fn list_apps(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<App>> {
     sqlx::query_as(&format!(
         "SELECT {APP_COLS} FROM apps a WHERE a.tenant_id = $1 ORDER BY a.name"
@@ -134,6 +181,44 @@ pub async fn get_app(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> sqlx::Result<O
     .bind(id)
     .fetch_optional(pool)
     .await
+}
+
+/// What an admin may change about an app (docs/design/app-lifecycle-and-internal-app-store.md,
+/// "App details"). `None` leaves a field as it is; an empty string clears an optional one.
+#[derive(Debug, Clone, Default)]
+pub struct DetailsEdit<'a> {
+    pub name: Option<&'a str>,
+    pub description: Option<&'a str>,
+    pub category: Option<&'a str>,
+    pub publisher: Option<&'a str>,
+}
+
+/// Write an admin's edit of the details and record who made it. Returns `false` when no such app.
+pub async fn set_details(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    edit: &DetailsEdit<'_>,
+    actor: &str,
+) -> sqlx::Result<bool> {
+    let done = sqlx::query(
+        "UPDATE apps SET name = COALESCE($3, name),
+                description = CASE WHEN $4::text IS NULL THEN description ELSE NULLIF($4, '') END,
+                category = CASE WHEN $5::text IS NULL THEN category ELSE NULLIF($5, '') END,
+                publisher = CASE WHEN $6::text IS NULL THEN publisher ELSE NULLIF($6, '') END,
+                details_edited_by = $7, details_edited_at = now()
+          WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .bind(edit.name)
+    .bind(edit.description)
+    .bind(edit.category)
+    .bind(edit.publisher)
+    .bind(actor)
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]

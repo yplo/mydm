@@ -6,12 +6,13 @@
 // results. Devices whose agent can't test profiles are "not reporting", never "non-compliant"
 // (owner rule: new features never break older agents).
 import { Fragment, useState } from "react";
-import { ClipboardCheck, Cog, FileCheck, FileUp, Library, ListChecks, Play, ShieldAlert, ShieldCheck, ShieldOff, ShieldQuestion } from "lucide-react";
+import { ClipboardCheck, FileUp, ListChecks, Play, ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-react";
 import { api, type Device, type Policy } from "./api";
 import { fail, type Flash, Msg, useLoad } from "./pages";
 import { Empty, Note, PlatformIcon, platformLabel, Section, Stat, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import { Paged } from "./readable";
+import { rulePlatforms } from "./settingPlatforms";
 import { BaselineImport, Frameworks } from "./frameworks";
 import { ServicesFleet } from "./services";
 import { Evidence } from "./evidence";
@@ -64,7 +65,7 @@ interface ManualReview {
 }
 
 interface Imported {
-  profile: { id: string; name: string; version: number; rules: unknown[]; benchmark?: { title?: string; version?: string; profile?: string } };
+  profile: { id: string; name: string; version: number; rules: { platforms?: string[] }[]; benchmark?: { title?: string; version?: string; profile?: string } };
   manual_review: ManualReview[];
 }
 
@@ -139,7 +140,7 @@ function Import({ go }: { go: Go }) {
     try {
       const p = await api.post<Policy>("/policies", { name: result.profile.name, description: t("Compliance profile imported from XCCDF/OVAL (audit mode).") });
       await api.post(`/policies/${p.id}/versions`, {
-        settings: [{ type: SETTING_TYPE, id: settingId(result.profile.id), value: { mode: "audit", profile: result.profile } }],
+        settings: [{ type: SETTING_TYPE, id: settingId(result.profile.id), platforms: rulePlatforms(result.profile.rules), value: { mode: "audit", profile: result.profile } }],
       });
       go(`policy/${p.id}`);
     } catch (e) {
@@ -242,42 +243,29 @@ function FailingRules({ profileId }: { profileId: string }) {
   );
 }
 
-type Tab = "profiles" | "frameworks" | "services" | "evidence" | "actions" | "import";
-
-/** Fleet page in tabs: profiles (rate per profile and platform, rules failing most), by framework
- * (with export for review), signed evidence reports and import (Microsoft baselines, XCCDF/OVAL). */
-export function CompliancePage({ go }: { go: Go }) {
-  const [tab, setTab] = useState<Tab>("profiles");
-  const tabs: [Tab, string, typeof ListChecks][] = [
-    ["profiles", t("Profiles"), ListChecks],
-    ["frameworks", t("By framework"), Library],
-    ["services", t("Services"), Cog],
-    ["evidence", t("Evidence"), FileCheck],
-    ["actions", t("Actions"), ShieldOff],
-    ["import", t("Import"), FileUp],
-  ];
-  return (
-    <>
-      <div className="tabs page-tabs" role="tablist">
-        {tabs.map(([id, label, I]) => (
-          <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "tab active" : "tab"} onClick={() => setTab(id)}>
-            <I size={16} aria-hidden="true" /> {label}
-          </button>
-        ))}
-      </div>
-      {tab === "profiles" && <Profiles go={go} />}
-      {tab === "frameworks" && <Frameworks />}
-      {tab === "services" && <ServicesFleet />}
-      {tab === "evidence" && <Evidence />}
-      {tab === "actions" && <ComplianceActions />}
-      {tab === "import" && (
+/** Compliance, at `#/compliance/<part>` (navTree.ts lists the parts in the sidebar): profiles (rate per
+ * profile and platform, rules failing most), by framework (with export for review), Windows services,
+ * signed evidence reports, actions and import (Microsoft baselines, XCCDF/OVAL). */
+export function CompliancePage({ part, go, can }: { part?: string; go: Go; can: (perm: string) => boolean }) {
+  switch (part) {
+    case "frameworks":
+      return <Frameworks />;
+    case "services":
+      return <ServicesFleet go={go} canEdit={can("policy.edit")} />;
+    case "evidence":
+      return <Evidence />;
+    case "actions":
+      return <ComplianceActions />;
+    case "import":
+      return (
         <>
           <BaselineImport go={go} />
           <Import go={go} />
         </>
-      )}
-    </>
-  );
+      );
+    default:
+      return <Profiles go={go} />;
+  }
 }
 
 function Profiles({ go }: { go: Go }) {

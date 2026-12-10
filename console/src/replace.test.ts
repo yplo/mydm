@@ -1,0 +1,26 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+import { describe, expect, it } from "vitest";
+import { replaceBody, replaceProblem, type ReplaceForm } from "./replace";
+
+const base: ReplaceForm = { method: "token", serial: "", retireOld: "wipe_on_contact", overlapDays: 7, hours: 72 };
+
+describe("replace device form", () => {
+  it("sends only what differs from the server's defaults", () => {
+    expect(replaceBody(base)).toEqual({ method: "token", retire_old: "wipe_on_contact" });
+    expect(replaceBody({ ...base, method: "serial", serial: " SN-1234 ", retireOld: "overlap", overlapDays: 3, hours: 24 })).toEqual({
+      method: "serial",
+      serial: "SN-1234",
+      retire_old: "overlap",
+      overlap_days: 3,
+      expires_in_hours: 24,
+    });
+  });
+  it("needs a serial for the serial method and sane numbers", () => {
+    expect(replaceProblem(base)).toBeNull();
+    expect(replaceProblem({ ...base, method: "serial", serial: "ab" })).not.toBeNull();
+    expect(replaceProblem({ ...base, retireOld: "overlap", overlapDays: 0 })).not.toBeNull();
+    expect(replaceProblem({ ...base, hours: 1000 })).not.toBeNull();
+  });
+});

@@ -9,6 +9,7 @@
 //! Devices whose agent doesn't know compliance profiles are counted as "not reporting", never
 //! as failing (AGENTS.md rule 5).
 
+use crate::answers::Items;
 use crate::AppState;
 use axum::{
     extract::{Query, State},
@@ -17,8 +18,8 @@ use axum::{
 use mdm_core::compliance::scap::{import as scap_import, ImportError, ImportOptions};
 use mdm_db::{audit, compliance as db};
 use mdm_http::{check_len, ApiError, ApiResult};
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -51,13 +52,22 @@ pub struct ImportBody {
     name: Option<String>,
 }
 
+#[derive(Serialize)]
+pub struct ImportedProfile {
+    /// The profile to put in a `desktop.compliance_profile@1` setting.
+    profile: mdm_core::compliance::Profile,
+    /// Rules that couldn't be converted, with the reason.
+    manual_review: Vec<mdm_core::compliance::scap::ManualReview>,
+    sha256: String,
+}
+
 /// `POST /api/v1/compliance/import`: converts XCCDF/OVAL into a draft `compliance_profile@1`
 /// (version 1, no remediations) and lists the rules that need manual review. Nothing is stored:
 /// the admin edits the draft and publishes it in a policy.
 pub async fn import(
     State(st): State<AppState>,
     Json(b): Json<ImportBody>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ImportedProfile>> {
     if b.xccdf.len() > MAX_DOC || b.oval.as_ref().is_some_and(|o| o.len() > MAX_DOC) {
         return Err(ApiError::BadRequest(
             "each document is at most 64 MiB".into(),
@@ -132,11 +142,11 @@ pub async fn import(
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({
-        "profile": profile,
-        "manual_review": manual,
-        "sha256": sha,
-    })))
+    Ok(Json(ImportedProfile {
+        profile,
+        manual_review: manual,
+        sha256: sha,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -145,23 +155,36 @@ pub struct SummaryQuery {
     group_id: Option<Uuid>,
 }
 
+#[derive(Serialize)]
+pub struct PlatformCount {
+    platform: String,
+    devices: i64,
+}
+
+#[derive(Serialize)]
+pub struct ComplianceSummary {
+    profiles: Vec<db::ProfileSummary>,
+    /// Devices that report no compliance results; they never count as failing.
+    not_reporting: Vec<PlatformCount>,
+}
+
 /// `GET /api/v1/compliance/summary`: rate per profile and platform, plus the devices that
 /// report no compliance result (older agents or no profile assigned).
 pub async fn summary(
     State(st): State<AppState>,
     Query(q): Query<SummaryQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ComplianceSummary>> {
     let groups = caller_groups();
     let profiles = db::summary(&st.pool, st.tenant_id, groups.as_deref(), q.group_id).await?;
-    let not_reporting: Vec<Value> =
-        db::not_reporting(&st.pool, st.tenant_id, groups.as_deref(), q.group_id)
-            .await?
-            .into_iter()
-            .map(|(platform, devices)| json!({"platform": platform, "devices": devices}))
-            .collect();
-    Ok(Json(
-        json!({"profiles": profiles, "not_reporting": not_reporting}),
-    ))
+    let not_reporting = db::not_reporting(&st.pool, st.tenant_id, groups.as_deref(), q.group_id)
+        .await?
+        .into_iter()
+        .map(|(platform, devices)| PlatformCount { platform, devices })
+        .collect();
+    Ok(Json(ComplianceSummary {
+        profiles,
+        not_reporting,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -182,12 +205,19 @@ pub struct ResultsQuery {
     limit: Option<i64>,
 }
 
+#[derive(Serialize)]
+pub struct ComplianceResults {
+    items: Vec<db::DeviceCompliance>,
+    /// Each rule's result, when the query names a device and its setting; null otherwise.
+    rules: Option<Vec<db::RuleResultRow>>,
+}
+
 /// `GET /api/v1/compliance/results`: latest result per device and setting; with `device_id` and
 /// `setting_id` also every rule's result (optionally one `outcome`).
 pub async fn results(
     State(st): State<AppState>,
     Query(q): Query<ResultsQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ComplianceResults>> {
     for (name, v, max) in [
         ("setting_id", &q.setting_id, 128),
         ("profile_id", &q.profile_id, 200),
@@ -227,7 +257,7 @@ pub async fn results(
             );
         }
     }
-    Ok(Json(json!({"items": items, "rules": rules})))
+    Ok(Json(ComplianceResults { items, rules }))
 }
 
 #[derive(Deserialize)]
@@ -241,7 +271,7 @@ pub struct FailingQuery {
 pub async fn failing_rules(
     State(st): State<AppState>,
     Query(q): Query<FailingQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Items<db::FailingRule>>> {
     check_len("profile_id", Some(&q.profile_id), 200)?;
     let groups = caller_groups();
     let items = db::failing_rules(
@@ -252,5 +282,5 @@ pub async fn failing_rules(
         q.limit.unwrap_or(20).clamp(1, 200),
     )
     .await?;
-    Ok(Json(json!({"items": items})))
+    Ok(Json(Items { items }))
 }

@@ -533,6 +533,37 @@ async fn approved_driver_reaches_the_group_once_kept(
             .contains("not signed"),
         "{v}"
     );
+    // What the package says about itself fills in the form.
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/drivers/inspect",
+        Some(json!({"sha256": unsigned})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let read = json!({"sha256": cab});
+    let (s, v) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/drivers/inspect",
+        Some(read.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["signer"], "MyDM Hardware Publisher");
+    assert_eq!(v["package"]["version"], "12.19.2.68");
+    assert_eq!(v["package"]["date"], "2026-02-08");
+    assert_eq!(v["package"]["class"], "Net");
+    assert_eq!(v["package"]["architectures"], json!(["AMD64"]));
+    assert_eq!(
+        v["package"]["hardware_ids"],
+        json!([r"PCI\VEN_8086&DEV_15BB", r"PCI\VEN_8086&DEV_15BC"])
+    );
+    assert_eq!(v["hardware_ids_total"], 2);
+    // The device has the hardware and runs this very version: it fits, and isn't an update.
+    assert_eq!(v["devices"], json!({"fitting": 1, "needing": 0}));
+    assert_eq!(v["existing"], json!([]));
     let mut bad = manual.clone();
     bad["hardware_ids"] = json!(["not an id"]);
     let (s, _) = admin(&l, Method::POST, "/api/v1/drivers/manual", Some(bad)).await;
@@ -541,7 +572,48 @@ async fn approved_driver_reaches_the_group_once_kept(
     assert_eq!(s, StatusCode::CREATED, "{v}");
     let id = v["driver"]["update_id"].as_str().unwrap().to_string();
     assert_eq!(v["driver"]["file_sha256"], cab.as_str());
-    assert_eq!(v["driver"]["signer"], "MyDM Test Hardware Publisher");
+    assert_eq!(v["driver"]["signer"], "MyDM Hardware Publisher");
+    // Added before: said when the file is read again. A copy added by mistake can be removed,
+    // a driver from the catalog can't.
+    let (_, v) = admin(&l, Method::POST, "/api/v1/drivers/inspect", Some(read)).await;
+    assert_eq!(v["existing"][0]["update_id"], id.as_str(), "{v}");
+    let copy = json!({"sha256": cab, "title": "Copy", "version": "1.0",
+        "version_date": "2026-02-08", "hardware_ids": [r"PCI\VEN_8086&DEV_0000"]});
+    let (s, v) = admin(&l, Method::POST, "/api/v1/drivers/manual", Some(copy)).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["driver"]["version_date"], "2026-02-08");
+    let uri = format!(
+        "/api/v1/drivers/{}",
+        v["driver"]["update_id"].as_str().unwrap()
+    );
+    // Added long ago and never approved: cleanup leaves it, since it can't be downloaded again.
+    sqlx::query(
+        "UPDATE driver_updates SET fetched_at = now() - interval '90 days' WHERE title = 'Copy'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (_, plan) = admin(&l, Method::GET, "/api/v1/cleanup/preview", None).await;
+    assert!(
+        plan["drivers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|d| d["title"] != "Copy"),
+        "{plan}"
+    );
+    let (s, _) = admin(&l, Method::DELETE, &uri, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = admin(&l, Method::GET, &uri, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = admin(
+        &l,
+        Method::DELETE,
+        &format!("/api/v1/drivers/{DRIVER}"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
     let (_, list) = admin(&l, Method::GET, "/api/v1/drivers?needed=true", None).await;
     let m = list["drivers"]
         .as_array()
@@ -560,6 +632,8 @@ async fn approved_driver_reaches_the_group_once_kept(
     )
     .await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (s, _) = admin(&l, Method::DELETE, &format!("/api/v1/drivers/{id}"), None).await;
+    assert_eq!(s, StatusCode::CONFLICT, "approved drivers stay");
     let r = sync(&l, &mut a).await;
     let v = drivers_setting(&r, &a).expect("manual driver delivered");
     assert!(

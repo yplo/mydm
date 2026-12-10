@@ -37,6 +37,12 @@ pub struct DeviceApp {
     pub source: Option<String>,
     pub first_seen: DateTime<Utc>,
     pub last_seen: DateTime<Utc>,
+    /// How it got onto the device: mdm, repository, store, other; `None` = not reported.
+    pub origin: Option<String>,
+    /// What the MDM installed it for: the catalog app and the feed it is tracked from.
+    pub catalog_app_id: Option<Uuid>,
+    pub catalog_app_name: Option<String>,
+    pub feed_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -194,9 +200,33 @@ pub async fn apply_report(
                 None => None,
             };
             diff_containers(old_c.as_ref(), &new_c)
+        } else if name == mdm_core::provenance::SECTION {
+            // The app list's own changes say what was installed; accounts and download hosts
+            // don't belong in a history without their retention.
+            Vec::new()
         } else {
             diff_object(prev.map(|p| &p.data), &value)
         };
+        let mut changes = changes;
+        if name == HARDWARE_SECTION {
+            changes.extend(
+                sync_hardware(&mut *conn, tenant_id, device_id, &value, observed_at).await?,
+            );
+        }
+        // The section's full value, for the as-of view (§44.3).
+        sqlx::query(
+            "INSERT INTO inventory_section_versions
+               (tenant_id, device_id, section, data, sha256, observed_at)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(tenant_id)
+        .bind(device_id)
+        .bind(name)
+        .bind(&value)
+        .bind(&sha)
+        .bind(observed_at)
+        .execute(&mut *conn)
+        .await?;
 
         // Quiet reporting's inventory churn: an app that changes version again the same day
         // adds no second entry (the current copy keeps the newest version).
@@ -261,6 +291,350 @@ pub async fn apply_report(
     })
 }
 
+/// The inventory section hardware components are read from.
+pub const HARDWARE_SECTION: &str = "hardware";
+
+/// Make `device_hardware` match the components in a new `hardware` section and return the
+/// change-log rows for them (`item` = `<kind>:<identity>`; §44.1).
+async fn sync_hardware(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    device_id: Uuid,
+    hw: &Value,
+    seen: DateTime<Utc>,
+) -> sqlx::Result<Vec<mdm_core::inventory::Change>> {
+    use mdm_core::inventory::{Change, ChangeKind};
+    let new = mdm_core::hardware::components(hw);
+    let old: Vec<HardwareComponent> = sqlx::query_as(&format!(
+        "SELECT {HW_COLS} FROM device_hardware WHERE device_id = $1 AND removed_at IS NULL"
+    ))
+    .bind(device_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let item = |c: &mdm_core::hardware::Component| serde_json::json!({"kind": c.kind, "slot": c.slot, "model": c.model, "serial": c.serial, "capacity": c.capacity});
+    let old_item = |c: &HardwareComponent| serde_json::json!({"kind": c.kind, "slot": c.slot, "model": c.model, "serial": c.serial, "capacity": c.capacity});
+    let mut out = Vec::new();
+    for c in &new {
+        let id = c.identity();
+        match old.iter().find(|o| o.identity == id) {
+            Some(o) => {
+                let changed = o.slot != c.slot || o.model != c.model || o.capacity != c.capacity;
+                sqlx::query(
+                    "UPDATE device_hardware SET slot = $2, model = $3, serial = $4, capacity = $5, last_seen = $6
+                      WHERE id = $1",
+                )
+                .bind(o.id)
+                .bind(&c.slot)
+                .bind(&c.model)
+                .bind(&c.serial)
+                .bind(c.capacity)
+                .bind(seen)
+                .execute(&mut *conn)
+                .await?;
+                if changed {
+                    out.push(Change {
+                        item: id,
+                        kind: ChangeKind::Changed,
+                        old: Some(old_item(o)),
+                        new: Some(item(c)),
+                    });
+                }
+            }
+            None => {
+                sqlx::query(
+                    "INSERT INTO device_hardware
+                       (tenant_id, device_id, kind, identity, slot, model, serial, capacity, first_seen, last_seen)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)",
+                )
+                .bind(tenant_id)
+                .bind(device_id)
+                .bind(&c.kind)
+                .bind(&id)
+                .bind(&c.slot)
+                .bind(&c.model)
+                .bind(&c.serial)
+                .bind(c.capacity)
+                .bind(seen)
+                .execute(&mut *conn)
+                .await?;
+                out.push(Change {
+                    item: id,
+                    kind: ChangeKind::Added,
+                    old: None,
+                    new: Some(item(c)),
+                });
+            }
+        }
+    }
+    for o in old
+        .iter()
+        .filter(|o| !new.iter().any(|c| c.identity() == o.identity))
+    {
+        sqlx::query("UPDATE device_hardware SET removed_at = $2 WHERE id = $1")
+            .bind(o.id)
+            .bind(seen)
+            .execute(&mut *conn)
+            .await?;
+        out.push(Change {
+            item: o.identity.clone(),
+            kind: ChangeKind::Removed,
+            old: Some(old_item(o)),
+            new: None,
+        });
+    }
+    Ok(out)
+}
+
+const HW_COLS: &str =
+    "id, kind, identity, slot, model, serial, capacity, first_seen, last_seen, removed_at";
+
+/// One hardware component of a device (`device_hardware`).
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct HardwareComponent {
+    pub id: i64,
+    pub kind: String,
+    pub identity: String,
+    pub slot: Option<String>,
+    pub model: Option<String>,
+    pub serial: Option<String>,
+    pub capacity: Option<i64>,
+    pub first_seen: DateTime<Utc>,
+    pub last_seen: DateTime<Utc>,
+    pub removed_at: Option<DateTime<Utc>>,
+}
+
+/// A device's components: present ones, and with `removed` also those that left, newest first.
+pub async fn hardware(
+    pool: &PgPool,
+    device_id: Uuid,
+    removed: bool,
+) -> sqlx::Result<Vec<HardwareComponent>> {
+    sqlx::query_as(&format!(
+        "SELECT {HW_COLS} FROM device_hardware
+          WHERE device_id = $1 AND ($2 OR removed_at IS NULL)
+          ORDER BY removed_at IS NOT NULL, kind, identity, first_seen DESC"
+    ))
+    .bind(device_id)
+    .bind(removed)
+    .fetch_all(pool)
+    .await
+}
+
+/// One section as it was at `as_of` (§44.3).
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct SectionVersion {
+    pub section: String,
+    pub data: Value,
+    pub sha256: String,
+    pub observed_at: DateTime<Utc>,
+    pub received_at: DateTime<Utc>,
+}
+
+/// The device's inventory as the server held it at `as_of`: for each section, the newest
+/// value received at or before then (server time; device clocks can be wrong). Sections the
+/// device hadn't sent by then are absent. Empty when nothing had been received.
+pub async fn as_of(
+    pool: &PgPool,
+    device_id: Uuid,
+    as_of: DateTime<Utc>,
+) -> sqlx::Result<Vec<SectionVersion>> {
+    sqlx::query_as(
+        "SELECT DISTINCT ON (section) section, data, sha256, observed_at, received_at
+           FROM inventory_section_versions
+          WHERE device_id = $1 AND received_at <= $2
+          ORDER BY section, received_at DESC, id DESC",
+    )
+    .bind(device_id)
+    .bind(as_of)
+    .fetch_all(pool)
+    .await
+}
+
+/// Drop section versions received before `cutoff`, except the newest one of each section
+/// before it (so the as-of view at the cutoff stays exact). Returns how many went.
+pub async fn prune_versions(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    cutoff: DateTime<Utc>,
+) -> sqlx::Result<u64> {
+    let r = sqlx::query(
+        "DELETE FROM inventory_section_versions v
+          WHERE v.tenant_id = $1 AND v.received_at < $2
+            AND EXISTS (SELECT 1 FROM inventory_section_versions n
+                         WHERE n.device_id = v.device_id AND n.section = v.section
+                           AND n.received_at < $2
+                           AND (n.received_at, n.id) > (v.received_at, v.id))",
+    )
+    .bind(tenant_id)
+    .bind(cutoff)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected())
+}
+
+/// One row of a device's timeline (§44.4), newest first.
+#[derive(Debug, Clone, Serialize)]
+pub struct TimelineRow {
+    pub at: DateTime<Utc>,
+    /// `apps`, `hardware`, `security`, `inventory` or `management`.
+    pub kind: String,
+    /// What the console translates: `inventory.changed` or `audit.<action>`.
+    pub title_key: String,
+    pub params: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actor: Option<String>,
+}
+
+/// Timeline kinds the console can filter by.
+pub const TIMELINE_KINDS: &[&str] = &["apps", "hardware", "security", "inventory", "management"];
+
+/// Most changes listed in one inventory row; `count` says how many there were.
+const TIMELINE_ITEMS: i64 = 20;
+
+/// A device's timeline before `before` (exclusive), newest first: inventory changes grouped by
+/// section and received time (one report's change to one section is one row), and audit rows
+/// whose target is the device. A page never ends between rows of the same time, so it may hold
+/// a few more than `limit`.
+pub async fn timeline(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    device_id: Uuid,
+    before: Option<DateTime<Utc>>,
+    limit: i64,
+    kinds: &[String],
+) -> sqlx::Result<Vec<TimelineRow>> {
+    let fetch = limit + 50;
+    let inv: Vec<(String, DateTime<Utc>, String, i64, Value)> = sqlx::query_as(
+        "SELECT section, received_at, kind, count(*),
+                to_jsonb((array_agg(jsonb_build_object('item', item, 'change', change,
+                                                      'old', old_value, 'new', new_value)
+                                    ORDER BY item))[1:$5])
+           FROM (SELECT *, CASE WHEN section = 'apps' THEN 'apps'
+                                WHEN section = 'hardware' THEN 'hardware'
+                                WHEN section IN ('security', 'security_tools', 'agent_protection',
+                                                 'disk_encryption') THEN 'security'
+                                ELSE 'inventory' END AS kind
+                   FROM inventory_changes
+                  WHERE device_id = $1 AND ($2::timestamptz IS NULL OR received_at < $2)) c
+          WHERE kind = ANY($3)
+          GROUP BY section, received_at, kind
+          ORDER BY received_at DESC, section
+          LIMIT $4",
+    )
+    .bind(device_id)
+    .bind(before)
+    .bind(kinds)
+    .bind(fetch)
+    .bind(TIMELINE_ITEMS as i32)
+    .fetch_all(pool)
+    .await?;
+    let mut rows: Vec<TimelineRow> = inv
+        .into_iter()
+        .map(|(section, at, kind, n, items)| TimelineRow {
+            at,
+            kind,
+            title_key: "inventory.changed".into(),
+            params: serde_json::json!({"section": section, "count": n, "changes": items}),
+            actor: None,
+        })
+        .collect();
+    if kinds.iter().any(|k| k == "management") {
+        let audit: Vec<(DateTime<Utc>, String, String, Value)> = sqlx::query_as(
+            "SELECT at, action, actor, detail FROM audit_log
+              WHERE tenant_id = $1 AND target = $2 AND ($3::timestamptz IS NULL OR at < $3)
+              ORDER BY at DESC, id DESC LIMIT $4",
+        )
+        .bind(tenant_id)
+        .bind(format!("device:{device_id}"))
+        .bind(before)
+        .bind(fetch)
+        .fetch_all(pool)
+        .await?;
+        rows.extend(
+            audit
+                .into_iter()
+                .map(|(at, action, actor, detail)| TimelineRow {
+                    at,
+                    kind: "management".into(),
+                    title_key: format!("audit.{action}"),
+                    params: detail,
+                    actor: Some(actor),
+                }),
+        );
+    }
+    rows.sort_by_key(|r| std::cmp::Reverse(r.at));
+    let limit = limit.max(1) as usize;
+    if rows.len() > limit {
+        let last = rows[limit - 1].at;
+        let end = rows.iter().rposition(|r| r.at == last).unwrap_or(limit - 1) + 1;
+        rows.truncate(end);
+    }
+    Ok(rows)
+}
+
+type FleetRow = (
+    i64,
+    Uuid,
+    Option<String>,
+    String,
+    String,
+    Option<Value>,
+    Option<Value>,
+    DateTime<Utc>,
+    DateTime<Utc>,
+);
+
+/// Fleet question (§44.4): changes to one section (and optionally one item) between two
+/// received times, newest first, with the device's name. Scoped callers pass their groups.
+#[allow(clippy::too_many_arguments)]
+pub async fn fleet_changes(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    groups: Option<&[Uuid]>,
+    section: &str,
+    item: Option<&str>,
+    from: Option<DateTime<Utc>>,
+    to: Option<DateTime<Utc>>,
+    group_id: Option<Uuid>,
+    before: Option<i64>,
+    limit: i64,
+) -> sqlx::Result<Vec<Value>> {
+    let rows: Vec<FleetRow> = sqlx::query_as(
+        "SELECT c.id, c.device_id, d.hostname, c.item, c.change, c.old_value, c.new_value,
+                    c.observed_at, c.received_at
+               FROM inventory_changes c JOIN devices d ON d.id = c.device_id
+              WHERE c.tenant_id = $1 AND c.section = $2
+                AND ($3::text IS NULL OR c.item = $3)
+                AND ($4::timestamptz IS NULL OR c.received_at >= $4)
+                AND ($5::timestamptz IS NULL OR c.received_at < $5)
+                AND ($6::uuid IS NULL OR d.device_group_id = $6)
+                AND ($7::uuid[] IS NULL OR d.device_group_id = ANY($7))
+                AND ($8::bigint IS NULL OR c.id < $8)
+              ORDER BY c.id DESC LIMIT $9",
+    )
+    .bind(tenant_id)
+    .bind(section)
+    .bind(item)
+    .bind(from)
+    .bind(to)
+    .bind(group_id)
+    .bind(groups)
+    .bind(before)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, dev, host, item, change, old, new, observed, received)| {
+                serde_json::json!({"id": id, "device_id": dev, "hostname": host, "item": item,
+                "change": change, "old_value": old, "new_value": new,
+                "observed_at": observed, "received_at": received})
+            },
+        )
+        .collect())
+}
+
 /// Make `device_security_tools` match the new list, keeping `first_seen` for products that stay.
 async fn sync_tools(
     conn: &mut PgConnection,
@@ -319,6 +693,14 @@ async fn sync_apps(
     let versions: Vec<Option<&str>> = apps.iter().map(|a| a.version.as_deref()).collect();
     let publishers: Vec<Option<&str>> = apps.iter().map(|a| a.publisher.as_deref()).collect();
     let sources: Vec<Option<&str>> = apps.iter().map(|a| a.source.as_deref()).collect();
+    let origins: Vec<Option<&str>> = apps
+        .iter()
+        .map(|a| a.origin.as_ref().map(|o| o.channel.as_str()))
+        .collect();
+    let catalog: Vec<Option<Uuid>> = apps
+        .iter()
+        .map(|a| a.origin.as_ref().and_then(|o| o.app_id))
+        .collect();
 
     sqlx::query("DELETE FROM device_apps WHERE device_id = $1 AND NOT (app_key = ANY($2))")
         .bind(device_id)
@@ -326,12 +708,15 @@ async fn sync_apps(
         .execute(&mut *conn)
         .await?;
     sqlx::query(
-        "INSERT INTO device_apps (device_id, app_key, name, version, publisher, source, first_seen, last_seen)
-         SELECT $1, k, n, v, p, s, $7, $7
-           FROM UNNEST($2::text[], $3::text[], $4::text[], $5::text[], $6::text[]) AS t(k, n, v, p, s)
+        "INSERT INTO device_apps (device_id, app_key, name, version, publisher, source, first_seen, last_seen,
+                                  origin, catalog_app_id)
+         SELECT $1, k, n, v, p, s, $7, $7, o, c
+           FROM UNNEST($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $8::text[], $9::uuid[])
+                AS t(k, n, v, p, s, o, c)
          ON CONFLICT (device_id, app_key) DO UPDATE
            SET name = EXCLUDED.name, version = EXCLUDED.version, publisher = EXCLUDED.publisher,
-               source = EXCLUDED.source, last_seen = EXCLUDED.last_seen",
+               source = EXCLUDED.source, last_seen = EXCLUDED.last_seen,
+               origin = EXCLUDED.origin, catalog_app_id = EXCLUDED.catalog_app_id",
     )
     .bind(device_id)
     .bind(&keys)
@@ -340,6 +725,8 @@ async fn sync_apps(
     .bind(&publishers)
     .bind(&sources)
     .bind(seen)
+    .bind(&origins)
+    .bind(&catalog)
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -354,10 +741,43 @@ pub async fn current(pool: &PgPool, device_id: Uuid) -> sqlx::Result<Vec<Section
 
 pub async fn apps(pool: &PgPool, device_id: Uuid) -> sqlx::Result<Vec<DeviceApp>> {
     sqlx::query_as(
-        "SELECT app_key, name, version, publisher, source, first_seen, last_seen
-           FROM device_apps WHERE device_id = $1 ORDER BY lower(name), app_key",
+        "SELECT a.app_key, a.name, a.version, a.publisher, a.source, a.first_seen, a.last_seen,
+                a.origin, c.id AS catalog_app_id, c.name AS catalog_app_name,
+                (SELECT f.name FROM app_sources s JOIN app_feeds f ON f.id = s.feed_id
+                  WHERE s.app_id = c.id ORDER BY s.created_at LIMIT 1) AS feed_name
+           FROM device_apps a JOIN devices d ON d.id = a.device_id
+           LEFT JOIN apps c ON c.id = a.catalog_app_id AND c.tenant_id = d.tenant_id
+          WHERE a.device_id = $1 ORDER BY lower(a.name), a.app_key",
     )
     .bind(device_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// Versions of a catalog app the MDM installed, with how many devices report each.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Installs {
+    pub version: Option<String>,
+    pub devices: i64,
+}
+
+/// What devices (of these groups; `None` = all) report as installed by the MDM for a catalog app.
+pub async fn installs_of(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    app_id: Uuid,
+    groups: Option<&[Uuid]>,
+) -> sqlx::Result<Vec<Installs>> {
+    sqlx::query_as(
+        "SELECT a.version, count(DISTINCT a.device_id) AS devices
+           FROM device_apps a JOIN devices d ON d.id = a.device_id
+          WHERE d.tenant_id = $1 AND d.status <> 'retired' AND a.catalog_app_id = $2
+            AND a.origin = 'mdm' AND ($3::uuid[] IS NULL OR d.device_group_id = ANY($3))
+          GROUP BY a.version ORDER BY devices DESC, a.version",
+    )
+    .bind(tenant_id)
+    .bind(app_id)
+    .bind(groups)
     .fetch_all(pool)
     .await
 }
@@ -402,6 +822,9 @@ pub struct InstalledApp {
 
 /// Installed apps collated across the tenant's live devices (retired ones left out), optionally
 /// limited to some device groups, a platform, a name search, or without OS packages.
+/// `not_in_catalog` keeps only apps no catalog app stands for (none with that identifier or
+/// name on the platform) and that aren't linked to a feed package.
+#[allow(clippy::too_many_arguments)]
 pub async fn installed_apps(
     pool: &PgPool,
     tenant_id: Uuid,
@@ -409,6 +832,7 @@ pub async fn installed_apps(
     platform: Option<&str>,
     q: Option<&str>,
     include_os: bool,
+    not_in_catalog: bool,
     limit: i64,
 ) -> sqlx::Result<Vec<InstalledApp>> {
     sqlx::query_as(
@@ -420,6 +844,15 @@ pub async fn installed_apps(
                AND ($3::text IS NULL OR d.platform = $3)
                AND ($4::text IS NULL OR a.name ILIKE '%' || $4 || '%' OR a.app_key ILIKE '%' || $4 || '%' OR a.publisher ILIKE '%' || $4 || '%')
                AND ($5 OR a.source IS DISTINCT FROM 'os')
+               AND (NOT $7 OR (
+                    NOT EXISTS (SELECT 1 FROM app_inventory_links l
+                                 WHERE l.tenant_id = $1 AND l.platform = d.platform AND l.app_key = a.app_key)
+                AND NOT EXISTS (SELECT 1 FROM apps c
+                                 WHERE c.tenant_id = $1 AND c.platform = d.platform
+                                   AND (c.identifier = a.app_key OR lower(c.name) = lower(a.name))
+                                   AND NOT EXISTS (SELECT 1 FROM app_sources s
+                                                    WHERE s.tenant_id = $1 AND s.app_id = c.id
+                                                      AND s.untracked_at IS NOT NULL))))
          ), v AS (
             SELECT platform, app_key, coalesce(version, '') AS version, count(DISTINCT device_id) AS n FROM a GROUP BY 1, 2, 3
          )
@@ -437,6 +870,7 @@ pub async fn installed_apps(
     .bind(q)
     .bind(include_os)
     .bind(limit)
+    .bind(not_in_catalog)
     .fetch_all(pool)
     .await
 }

@@ -70,7 +70,7 @@ export const api = {
   /** PUT with extra headers (`If-Match`). */
   putWith: <T>(p: string, b: unknown, headers: Record<string, string>) => request<T>("PUT", p, b, undefined, headers),
   patch: <T>(p: string, b: unknown) => request<T>("PATCH", p, b),
-  del: <T>(p: string) => request<T>("DELETE", p),
+  del: <T>(p: string, b?: unknown) => request<T>("DELETE", p, b),
   upload: <T>(p: string, file: File, extra: Record<string, string> = {}) =>
     request<T>("POST", p, undefined, file, { "Content-Type": file.type || "application/octet-stream", "X-Filename": file.name, ...extra }),
 };
@@ -124,6 +124,8 @@ export interface Device {
   /** The device user it is assigned to (PLAN.md, Device users). */
   primary_user_id?: string;
   primary_user_name?: string;
+  /** On `GET /devices/{id}`: reports that arrived while the server was busy and wait to be applied. */
+  waiting_reports?: number;
 }
 
 /** A device user: a person who uses devices, not a console account. */
@@ -220,6 +222,16 @@ export interface SettingType {
   schema: JsonSchema;
 }
 
+/** `order`: `higher`, `lower`, `on`, `off`, `union` (both lists together), `checks` (the compliance rules
+ * of both sides decide), `user_rights`, `audit`, `ask` (always the person's choice), or the values from
+ * weakest to strictest (one list, or several that can't be compared with each other). `weakest` and
+ * `strictest` name values outside the order, such as 0 for "never". */
+export interface Stricter {
+  order: string | string[] | string[][];
+  weakest?: (number | string)[];
+  strictest?: (number | string)[];
+}
+
 export interface JsonSchema {
   type?: string | string[];
   title?: string;
@@ -235,7 +247,17 @@ export interface JsonSchema {
   "x-list-platforms"?: string[];
   /** Filled in by the server; not edited in forms. */
   readOnly?: boolean;
+  /** Filled in at publish from the catalog app the setting names in `mdm.app_id` (its details and
+   * package fields): shown read-only while the setting names one. */
+  "x-from-app"?: boolean;
   "x-enum-descriptions"?: Record<string, string>;
+  /** On a setting type: two settings of this type can be merged value by value when they reach the same
+   * platforms and agree on these fields (policyStrict.ts). */
+  "x-merge"?: string[];
+  /** On a list: the fields that tell its entries apart. */
+  "x-key"?: string[];
+  /** Which of two values is stricter (docs/design/policy-model.md "Stricter wins"). */
+  "x-stricter"?: Stricter;
   /** Unit a duration is stored in (seconds, minutes, hours, days…): the form offers a unit picker. */
   "x-unit"?: string;
   /** Image fields (`x-editor: "image"`): what the image is for, its size and the formats devices take. */

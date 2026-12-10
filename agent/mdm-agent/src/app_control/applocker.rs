@@ -61,6 +61,16 @@ pub struct Generated {
     pub any_product: bool,
 }
 
+/// A program allowed by its Authenticode hash (hex).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Hashed {
+    /// SHA-256.
+    pub authenticode: String,
+    /// SHA-1, for App Control only.
+    pub sha1: String,
+    pub path: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Input {
     pub allow_list: bool,
@@ -68,11 +78,12 @@ pub struct Input {
     pub own_dir: Option<String>,
     pub allow_paths: Vec<String>,
     pub deny_paths: Vec<String>,
+    pub allow_hashes: Vec<Hashed>,
     pub families: Vec<Family>,
     pub generated: Vec<Generated>,
 }
 
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -111,6 +122,17 @@ fn path_rule(name: &str, sid: &str, allow: bool, path: &str, exceptions: &[&str]
         )),
         name = esc(name),
         path = esc(path),
+    )
+}
+
+fn hash_rule(h: &Hashed) -> String {
+    let file = h.path.rsplit('\\').next().unwrap_or_default();
+    format!(
+        r#"<FileHashRule Id="{id}" Name="{name}" Description="MyDM app control" UserOrGroupSid="{EVERYONE}" Action="Allow"><Conditions><FileHashCondition><FileHash Type="SHA256" Data="0x{hash}" SourceFileName="{file}" SourceFileLength="0" /></FileHashCondition></Conditions></FileHashRule>"#,
+        id = rule_id(&format!("hash|{}", h.authenticode)),
+        name = esc(&format!("MyDM installed {file}")),
+        hash = h.authenticode.to_ascii_uppercase(),
+        file = esc(file),
     )
 }
 
@@ -256,6 +278,13 @@ pub fn policy_xml(input: &Input) -> String {
                     c,
                     path_rule("MyDM: allowed folder", EVERYONE, true, p, &[]),
                 );
+            }
+        }
+        // AppLocker's Exe rules cover .exe and .com (DLL rules stay off).
+        for h in &input.allow_hashes {
+            let l = h.path.to_lowercase();
+            if l.ends_with(".exe") || l.ends_with(".com") {
+                push(&mut rules, "Exe", hash_rule(h));
             }
         }
     } else {
@@ -446,12 +475,25 @@ mod tests {
 
     #[test]
     fn allow_list_policy_keeps_windows_the_agent_and_admins() {
+        let hashes = vec![
+            Hashed {
+                authenticode: "ab".repeat(32),
+                sha1: String::new(),
+                path: r"C:\Tools\a.exe".into(),
+            },
+            Hashed {
+                authenticode: "cd".repeat(32),
+                sha1: String::new(),
+                path: r"C:\Tools\a.dll".into(),
+            },
+        ];
         let x = policy_xml(&Input {
             allow_list: true,
             audit: false,
             own_dir: Some(r"C:\Program Files\MyDM\".into()),
             allow_paths: vec![r"C:\Tools\*".into()],
             deny_paths: vec![],
+            allow_hashes: hashes.clone(),
             families: vec![Family {
                 name: "Mozilla.Firefox".into(),
                 publisher: "CN=Mozilla".into(),
@@ -471,6 +513,11 @@ mod tests {
         assert!(x.contains(r#"UserOrGroupSid="S-1-5-32-544" Action="Allow"><Conditions><FilePathCondition Path="*" />"#));
         assert!(x.contains(r#"ProductName="Mozilla.Firefox""#));
         assert!(x.contains("MOZILLA FIREFOX"));
+        assert!(x.contains(&format!(
+            r#"Data="0x{}" SourceFileName="a.exe""#,
+            "AB".repeat(32)
+        )));
+        assert!(!x.contains(&"CD".repeat(32)));
         assert!(x.contains(r#"<RuleCollection Type="Dll" EnforcementMode="NotConfigured" />"#));
         assert!(!x.contains(r#"Action="Deny""#));
         // The same input gives the same XML (ids from content).
@@ -482,6 +529,7 @@ mod tests {
                 own_dir: Some(r"C:\Program Files\MyDM\".into()),
                 allow_paths: vec![r"C:\Tools\*".into()],
                 deny_paths: vec![],
+                allow_hashes: hashes,
                 families: vec![Family {
                     name: "Mozilla.Firefox".into(),
                     publisher: "CN=Mozilla".into(),

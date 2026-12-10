@@ -32,6 +32,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `alpine.rs` | Alpine (apk) repositories as a feed (`FeedKind::Alpine`; PLAN.md, "Upstream updates", Alpine sources): Alpine's own `main` and `community` repositories, mirrors, and repositories made with `abuild` or `apk mkndx`, as an … |
 | `apt.rs` | APT repositories as a feed (`FeedKind::Apt`; PLAN.md, "Upstream updates", apt sources). |
 | `authenticode.rs` | Authenticode signatures of cabinet files, for driver packages from the Microsoft Update Catalog (PLAN.md, "Driver updates from Windows Update"; spec approved by the owner on 2 Dec 2026). |
+| `boot_images.rs` | Linux installation media for network boot (`schema/boot-images/presets.json`; first-run design, "Boot images for network installs"): which ISO each bundled release is, where its signed checksum list is, and the distribution keys that sign … |
 | `cache.rs` | On-disk cache of feed index files (owner, 5 Dec 2026: cache the feeds for the local lab container, so a new database or a rebuilt image doesn't fetch every index again). |
 | `catalog.rs` | Whole-catalog reads of feeds that have no signed index of their own (Chocolatey and other NuGet v2 feeds, the winget community repository), so the console can search and suggest their packages offline and fast (PLAN.md, "Upstream updates", … |
 | `choco.rs` | Chocolatey packages: read a `.nupkg`, and turn its `tools/chocolateyInstall.ps1` into one silent installer (PLAN.md, "Chocolatey stays invisible to devices and users"). |
@@ -46,8 +47,10 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `nuget_v2.rs` | NuGet v2 OData feeds: the Chocolatey community repository and company Chocolatey feeds (Nexus, ProGet, Artifactory). |
 | `nuget_v3.rs` | NuGet v3 feeds (`index.json`): Azure Artifacts, GitHub Packages, BaGet, nuget.org. |
 | `presets.rs` | Ready-made feeds (`schema/feeds/presets.json`): Chocolatey, winget, Debian and Ubuntu releases with their updates and security suites, Rocky, Alma, EPEL and Fedora, Alpine, vendor repositories (Microsoft, Docker, Google) and F-Droid, each … |
+| `progress.rs` | Download progress of a feed refresh (docs/design/app-lifecycle-and-internal-app-store.md, "Feed refresh"): staging runs an index or catalog read inside [`scope`] and reads the counter while it runs, so the console can show how far a … |
 | `rpm.rs` | RPM (yum/dnf) repositories as a feed (`FeedKind::Rpm`; PLAN.md, "Upstream updates", rpm sources): Rocky, Alma, RHEL, Fedora, EPEL and vendor repositories, as a `.repo` file's `baseurl` names them (the directory that holds `repodata/`), for … |
 | `scan.rs` | Malware scan of staged packages (PLAN.md "Malware scan of staged packages before approval"): a clamd client (`INSTREAM`, the file streamed from disk, never read into memory) and a VirusTotal client (hash lookup; for public feeds also … |
+| `site_icons.rs` | The icons a web site offers for itself (docs/contracts/v1.md §28.3): its web app manifest, its `apple-touch-icon` and `icon` links, and the well-known files browsers ask for. |
 | `sqlite.rs` | A small read-only SQLite reader: walks the b-tree of one table and decodes its rows. |
 | `version.rs` | Ordering of upstream version strings: NuGet/SemVer (`1.2.3-beta.1+build`), Chocolatey four-part dates (`2024.11.29`), winget free-form versions (`23.01`, `1.0.0.0`, `v2.1`). |
 | `winget.rs` | winget sources: the community `winget-pkgs` repository on GitHub (or a fork) and private winget REST sources. |

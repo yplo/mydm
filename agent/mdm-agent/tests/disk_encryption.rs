@@ -145,6 +145,15 @@ fn ops(sys: &FakeSys) -> Vec<String> {
         .collect()
 }
 
+/// Whether a tool was given anything in its environment besides its language, which is how
+/// secrets reach systemd-cryptenroll.
+fn enrolled(sys: &FakeSys) -> bool {
+    let envs = sys.envs.lock().unwrap();
+    envs.iter().any(|(l, env)| {
+        l.contains("cryptenroll") || env.iter().any(|(k, _)| k != "LC_ALL" && k != "LANG")
+    })
+}
+
 fn setting_state(r: &agent::Round, t: &str) -> SettingState {
     r.settings
         .iter()
@@ -398,6 +407,7 @@ async fn linux_tpm_enrolment_end_to_end(opts: PgPoolOptions, connect: PgConnectO
     sys.put("/sys/class/tpm/tpm0/tpm_version_major", "2\n");
     sys.put("/usr/bin/systemd-cryptenroll", "");
     sys.put("/usr/bin/dracut", "");
+    sys.put("/usr/bin/tpm2", "");
     sys.put("/etc/crypttab", &format!("root UUID={UUID} none luks\n"));
     let st = agent::enroll(
         &store,
@@ -448,7 +458,7 @@ async fn linux_tpm_enrolment_end_to_end(opts: PgPoolOptions, connect: PgConnectO
         setting_state(&r, "mdm.disk_encryption"),
         SettingState::Pending
     );
-    assert!(sys.envs.lock().unwrap().is_empty(), "nothing enrolled yet");
+    assert!(!enrolled(&sys), "nothing enrolled yet");
     let local = mdm_agent::local::Local::new(store.dir.clone(), Default::default(), sys.clone());
     let need = local.status().startup_pin.expect("asked");
     assert!(need.passphrase && need.pin);
@@ -533,7 +543,7 @@ async fn linux_tpm_enrolment_end_to_end(opts: PgPoolOptions, connect: PgConnectO
         "{:?}",
         r.problems
     );
-    assert!(sys.envs.lock().unwrap().is_empty(), "nothing changed");
+    assert!(!enrolled(&sys), "nothing changed");
     let need = local.status().startup_pin.expect("asked again");
     assert!(need.passphrase && !need.pin, "{need:?}");
     sys.answer(

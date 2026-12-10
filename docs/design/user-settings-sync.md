@@ -27,6 +27,7 @@ Design of one part of MyDM. **Status: approved by the owner on 5 Dec 2026 with a
   - [Pictures: wallpaper, lock screen, account picture](#pictures-wallpaper-lock-screen-account-picture)
   - [Android](#android)
   - [Not in the first step](#not-in-the-first-step)
+- [The person's own choices](#the-persons-own-choices)
 - [Across platforms](#across-platforms)
 - [Cryptography](#cryptography)
   - [The sync password and the KDF](#the-sync-password-and-the-kdf)
@@ -150,6 +151,18 @@ Profile discovery reads only `profiles.ini` (Firefox) and `Local State` (Chromiu
   - Chromium-family: the profile's `Bookmarks` JSON, written atomically (temporary file, rename) with the checksum recomputed as Chromium computes it, and the previous file kept as `Bookmarks.mydm-bak`.
   - Firefox: `places.sqlite` (tables `moz_bookmarks`, `moz_places`) changed in one SQLite transaction while Firefox is closed, after Firefox's own backup is copied to `places.sqlite.mydm-bak`. Built with `rusqlite` and bundled SQLite (decision 5, `ui/mdm-user-sync/src/providers/places.rs`): since Firefox's own triggers exist only while it runs, the transaction does their work (contiguous positions, page rows found by `url_hash` and address or added with their origin and reversed host, `foreign_count`, `lastModified`, `syncChangeCounter`, tombstones in `moz_bookmarks_deleted` for bookmarks Firefox Sync knows); `moz_origins`, `moz_places` and frecency are left for Firefox to recalculate (`recalc_frecency`). Read from a copy while Firefox runs; written only while it is closed.
 - Managed bookmarks set by browser policy (Admin Templates) are never synced and never changed.
+
+#### One set of bookmarks for all browsers (`bookmarks_scope: shared`)
+
+Owner, 6 Dec 2026: "Can the bookmark sync be cross browser and cross platform?". With `per_browser`, Firefox on Windows already syncs with Firefox on Linux; `shared` makes the default profiles of every browser the policy's `browsers` lists (and the person hasn't switched off) one bookmark tree (`ui/mdm-user-sync/src/providers/shared_bookmarks.rs`):
+
+- **Items** are keyed `shared|default|<id>`, `<id>` being 32 hex digits. A bookmark or folder first seen gets an id derived from its place: SHA-256 over its folder's id, its kind and its address (a folder: its title), and a counter for identical siblings. So the same bookmark already in Edge and Firefox, or on two PCs before sync was turned on, gets the same id and is merged rather than doubled. Each device keeps the map between ids and each browser's own GUIDs (sealed in the sync store, never uploaded); after the first sight a bookmark keeps its id when renamed or moved.
+- **Top-level folders:** Firefox's toolbar and Edge's or Chrome's favourites bar are `root:toolbar`; Firefox's Other Bookmarks and the Chromium browsers' Other bookmarks are `root:other`; the mobile folders are `root:mobile`; Firefox's Bookmarks Menu is `root:menu`, which the Chromium browsers show as a folder **Bookmarks menu** kept last in Other bookmarks (made when first needed, never an item of its own).
+- **Not shared:** Firefox separators stay in Firefox (positions are counted without them), tags and keywords stay in Firefox, Edge's collections and workspaces stay in Edge. Dates are carried as Unix microseconds and converted to each browser's own epoch.
+- **Several browsers on one device:** the provider reports one entry per id. It remembers, per browser, the value it last saw or wrote; a browser whose bookmark differs from that changed it, and its value is the device's. Other browsers on the same device get that value (or the delete) the next time they are closed, so a bookmark added in Edge reaches Firefox on the same PC too. A browser installed later receives the whole tree. A change waiting for a running browser is never read back from it as a change.
+- **Other profiles** (work, project) keep syncing per browser, as in [Browser profiles](#browser-profiles).
+- **Switching scope:** items of the other scope wait unchanged on the server (never deleted); switching back picks them up again. Switching to `shared` merges the browsers' existing trees by the derived ids.
+- **Older `mydm-sync`:** it reads only `per_browser` keys and treats the shared items as having no place (they wait).
 
 ### Items with no place on a device
 
@@ -365,13 +378,35 @@ Owner, 5 Dec 2026: "also include wallpaper etc". Provider `personal.pictures@1`,
 
 ### Android
 
-Android browsers keep their data where other apps can't reach it, so on Android the agent takes part in sync for the credential providers and pictures (wallpaper and lock screen) only: the person can see their synced logins, tokens and variables in the agent's **My settings** screen and copy one (the clipboard is marked sensitive and cleared after 60 s). An Android device also counts as an unlocked device for a [password reset](#password-change-reset-and-a-forgotten-password). Bookmark and browser setting items pass through untouched.
+Android browsers keep their data where other apps can't reach it, so on Android the agent takes part in sync for the credential providers and pictures (wallpaper and lock screen) only: the person can see their synced logins, tokens and variables in the agent's **My settings** screen and copy one (the clipboard is marked sensitive and cleared after 60 s). An Android device also counts as an unlocked device for a [password reset](#password-change-reset-and-a-forgotten-password). Browser setting items pass through untouched; bookmarks reach Chrome read-only (below).
 
 **Built** (6 Dec 2026, first step): `android/app` `ui/SyncActivity` (button on the status screen while the held policy has `android.user_sync@1` on) links the phone as OS account `android` with the person's MyDM user name and password (`/device/v1/user-sync/link`), opens the vault with the sync password (`UserSync.unlockPassword`, in memory only), pulls every item as ciphertext and lists git logins, `gh`/`glab` tokens and environment variables (`android/core` `UserSyncView`, which also applies the policy's `providers`) with a Copy button (`IS_SENSITIVE`, cleared after 60 s); `FLAG_SECURE` keeps the screen out of screenshots and recents. Read-only. Lab: `android/scripts/usersync-emulator-test.sh` against `server/deploy/lab-usersync-run.sh` (11/11 on the API 35 emulator, 6 Dec 2026; the screen is checked through the accessibility tree, since FLAG_SECURE blanks screenshots, and the server's database is searched for the secrets afterwards). Still to do on Android: remembering the key in the Keystore, pictures, KeePass databases in a chosen folder, the password reset as an unlocked device.
+
+#### Bookmarks on Android
+
+Built 6 Dec 2026 (owner's request). No Android browser lets another app read or write its bookmarks, but Chrome takes **managed bookmarks** from its managed configuration (key `ManagedBookmarks`, a JSON string in Chrome's policy format `[{"toplevel_name": …}, {"name", "url"}, {"name", "children"}]`), set by the device or profile owner with `DevicePolicyManager.setApplicationRestrictions`. So the phone receives a read-only folder and sends nothing back.
+
+- `android/core` `ManagedBookmarks.tree` turns the opened `browser.bookmarks@1` items into the folder: the shared tree (`shared|default|…`) when there is one, otherwise one subfolder per browser and profile (the profile named only where a browser has several). The bar's items go at the top, Other, Mobile and Menu become subfolders. Only `http`/`https` addresses, no deleted items, separators or empty folders; at most 5,000 entries and 32 levels, loops ignored.
+- `wanted`: the policy's `providers` allow `browser.bookmarks@1` (an empty list allows everything) and the person's `sync.choices@1` item doesn't switch `kind:browser.bookmarks` off.
+- `app` `backend/ChromeBookmarks` writes it when the person unlocks **My settings** (the opened items are never stored, so it can't refresh in the background). Other keys of Chrome's configuration stay; managed bookmarks someone else set (found there and not ours by hash) are kept as the base, with the folder added at their end (`ManagedBookmarks.combine`). Only the SHA-256 of what was written and the base are stored. On a work-profile phone the agent is the work profile's owner, so only the work profile's Chrome gets the folder.
+- `DpcBackend` takes the folder away in the next round when the policy no longer allows bookmarks or drops `android.user_sync@1`; `SyncActivity` does when the person switched bookmarks off.
+- Lab: `android/scripts/usersync-emulator-test.sh` 16/16 on the API 35 emulator (6 Dec 2026): Chrome accepts the value on chrome://policy and shows the folder; the `javascript:` bookmark never reaches its configuration.
+- Other browsers (Firefox, Edge, Samsung Internet) get nothing: none of them reads managed bookmarks from Android's managed configuration.
 
 ### Not in the first step
 
 Edge's and Chrome's saved passwords (encrypted by the browser with DPAPI or the OS keyring and, on Windows, app-bound encryption meant to keep other programs out; best left to a password manager or KeePass), extensions, open tabs and history, SSH and GPG private keys, and arbitrary files (that is phase 12 file sync). Each could be a later provider.
+
+## The person's own choices
+
+Owner, 6 Dec 2026: "Allow user to configure via mdm tray which apps to participate in the sync". Within what the policy allows, the person switches parts of sync on and off in the MyDM window's **Settings sync** tab (Windows WinUI 3 window, the tray's own window, the Linux page) or with `mydm-sync choose` (`ui/mdm-user-sync/src/choices.rs`):
+
+- **What can be switched:** each kind of data (git logins, command-line sign-ins, environment tokens, bookmarks, browser settings, Firefox saved logins, Thunderbird, KeePass, Windows saved credentials, Windows settings, the taskbar and Start, pictures), each app the policy describes (WinMerge, VS Code, PuTTY, ...) and each browser (Firefox, Edge, Chrome, Chromium). Only what the policy turns on is listed; the person can never turn on something the policy leaves out.
+- **Where a choice applies:** by default on all the person's devices: the choices are one encrypted item (`sync.choices@1`, key `choices`, value `{"off": [...]}`) synced like any other. A device can keep its own choice for a part ("only on this PC"), stored in the device's sync store and never uploaded; it wins over the shared one there.
+- **Switched off** means this device neither reads nor writes that part: its items stay on the server and on the other devices, and nothing is deleted. Switched on again, the device merges what changed meanwhile as usual (three-way, against what it last synced). Deleting one part's items from the server ("remove from sync") is not built: a device that still syncs that part would take the deletes as its own and remove the local data, so it waits for a delete that only clears the server; meanwhile **Start over** (`mydm-sync reset`) clears everything.
+- **How it works:** the client narrows the policy setting before a round (providers, `apps`, `browsers`), so providers need no change; a browser switched off has no place (`holds` false), so its items wait.
+- **Ids** of parts: `kind:<provider family>` (`kind:git.credentials`, `kind:browser.settings` for `firefox.prefs` and `chromium.prefs`, `kind:keepass` for both KeePass providers), `app:<definition id>`, `browser:<id>`. Unknown ids in the item are ignored (a newer client's parts on an older one).
+- **Window:** each row of **What is synced** and **Apps found on this PC** gets a switch, and a **Browsers** section lists the browsers; a check box **Only on this PC** decides where the next switch applies. The window runs `mydm-tray --info-action choose:<id>:on|off[:here]`, which runs `mydm-sync choose`.
 
 ## Across platforms
 

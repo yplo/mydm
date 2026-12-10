@@ -82,7 +82,8 @@ set_version() { # set MDM_VERSION in the env file
 wait_ready() { # wait_ready VERSION: the supervisor reports "running" and that version
     end=$(( $(date +%s) + MDM_UPDATE_WAIT ))
     while [ "$(date +%s)" -lt "$end" ]; do
-        st="$($CURL "$MDM_URL/system/v1/status" 2>/dev/null | tr -d ' \n' || true)"
+        # The server shows its version only to a signed-in caller, so send the token.
+        st="$(printf 'Authorization: Bearer %s\n' "$TOKEN" | $CURL -H @- "$MDM_URL/system/v1/status" 2>/dev/null | tr -d ' \n' || true)"
         case "$st" in *'"state":"running"'*)
             case "$1" in dev) return 0 ;; esac
             case "$st" in *"\"version\":\"$1\""*) return 0 ;; esac ;;

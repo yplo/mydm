@@ -24,42 +24,70 @@
           "minimum": 0,
           "maximum": 14,
           "title": "Minimum password length",
-          "description": "Characters; 0 allows an empty password."
+          "description": "Characters; 0 allows an empty password.",
+          "x-stricter": {
+            "order": "higher"
+          }
         },
         "PasswordComplexity": {
           "type": "boolean",
-          "title": "Password must meet complexity requirements"
+          "title": "Password must meet complexity requirements",
+          "x-stricter": {
+            "order": "on"
+          }
         },
         "MaximumPasswordAge": {
           "type": "integer",
           "minimum": -1,
           "maximum": 999,
           "title": "Maximum password age (days)",
-          "description": "-1: passwords never expire."
+          "description": "-1: passwords never expire.",
+          "x-stricter": {
+            "order": "lower",
+            "weakest": [
+              -1,
+              0
+            ]
+          }
         },
         "MinimumPasswordAge": {
           "type": "integer",
           "minimum": 0,
           "maximum": 998,
-          "title": "Minimum password age (days)"
+          "title": "Minimum password age (days)",
+          "x-stricter": {
+            "order": "higher"
+          }
         },
         "PasswordHistorySize": {
           "type": "integer",
           "minimum": 0,
           "maximum": 24,
-          "title": "Enforce password history (passwords remembered)"
+          "title": "Enforce password history (passwords remembered)",
+          "x-stricter": {
+            "order": "higher"
+          }
         },
         "ClearTextPassword": {
           "type": "boolean",
           "title": "Store passwords using reversible encryption",
-          "description": "Never needed on a stand-alone PC; leave off."
+          "description": "Never needed on a stand-alone PC; leave off.",
+          "x-stricter": {
+            "order": "off"
+          }
         },
         "LockoutBadCount": {
           "type": "integer",
           "minimum": 0,
           "maximum": 999,
           "title": "Account lockout threshold (failed attempts)",
-          "description": "0: accounts are never locked out."
+          "description": "0: accounts are never locked out.",
+          "x-stricter": {
+            "order": "lower",
+            "weakest": [
+              0
+            ]
+          }
         },
         "LockoutDuration": {
           "type": "integer",
@@ -67,25 +95,43 @@
           "maximum": 99999,
           "title": "Account lockout duration",
           "x-unit": "minutes",
-          "description": "-1: until an administrator unlocks the account."
+          "description": "-1: until an administrator unlocks the account.",
+          "x-stricter": {
+            "order": "higher",
+            "strictest": [
+              -1
+            ]
+          }
         },
         "ResetLockoutCount": {
           "type": "integer",
           "minimum": 1,
           "maximum": 99999,
-          "title": "Reset account lockout counter after (minutes)"
+          "title": "Reset account lockout counter after (minutes)",
+          "x-stricter": {
+            "order": "higher"
+          }
         },
         "AllowAdministratorLockout": {
           "type": "boolean",
-          "title": "Allow Administrator account lockout"
+          "title": "Allow Administrator account lockout",
+          "x-stricter": {
+            "order": "on"
+          }
         },
         "EnableAdminAccount": {
           "type": "boolean",
-          "title": "Accounts: Administrator account status (enabled)"
+          "title": "Accounts: Administrator account status (enabled)",
+          "x-stricter": {
+            "order": "off"
+          }
         },
         "EnableGuestAccount": {
           "type": "boolean",
-          "title": "Accounts: Guest account status (enabled)"
+          "title": "Accounts: Guest account status (enabled)",
+          "x-stricter": {
+            "order": "off"
+          }
         },
         "NewAdministratorName": {
           "type": "string",
@@ -103,11 +149,17 @@
         },
         "LSAAnonymousNameLookup": {
           "type": "boolean",
-          "title": "Network access: Allow anonymous SID/Name translation"
+          "title": "Network access: Allow anonymous SID/Name translation",
+          "x-stricter": {
+            "order": "off"
+          }
         },
         "ForceLogoffWhenHourExpire": {
           "type": "boolean",
-          "title": "Network security: Force logoff when logon hours expire"
+          "title": "Network security: Force logoff when logon hours expire",
+          "x-stricter": {
+            "order": "on"
+          }
         }
       }
     },
@@ -235,6 +287,12 @@
             }
           }
         }
+      },
+      "x-key": [
+        "right"
+      ],
+      "x-stricter": {
+        "order": "user_rights"
       }
     },
     "audit": {
@@ -392,6 +450,12 @@
             }
           }
         }
+      },
+      "x-key": [
+        "subcategory"
+      ],
+      "x-stricter": {
+        "order": "audit"
       }
     },
     "security_options": {
@@ -444,7 +508,15 @@
             "title": "Data"
           }
         }
+      },
+      "x-key": [
+        "key",
+        "name"
+      ],
+      "x-stricter": {
+        "order": "checks"
       }
     }
-  }
+  },
+  "x-merge": []
 }

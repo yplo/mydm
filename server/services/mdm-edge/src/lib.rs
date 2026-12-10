@@ -505,7 +505,12 @@ pub fn router(edge: Arc<Edge>) -> Router {
 }
 
 async fn local_status(State(e): State<Arc<Edge>>) -> Json<Value> {
-    Json(e.status().await)
+    // Anyone on the site's LAN can read this: the version goes only to the server.
+    let mut s = e.status().await;
+    if let Some(o) = s.as_object_mut() {
+        o.remove("version");
+    }
+    Json(s)
 }
 
 async fn apk(State(e): State<Arc<Edge>>, Path(file): Path<String>, headers: HeaderMap) -> Response {

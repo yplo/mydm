@@ -33,7 +33,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `Abis.java` | Whether an app's APK runs on this device's processor (PLAN.md, "App catalog": packages for another CPU). |
 | `AppControl.java` | `android.app_control@1` (PLAN.md, "Application allow and block lists (app control)"): the merge of every held app control setting and the decision for one app. |
 | `B64.java` | base64url without padding, as every binary value in the contract (docs/contracts/v1.md §1). |
-| `Backoff.java` | Shared backoff (ARCHITECTURE.md §9.4): from 1 minute, doubling, ±20% jitter, capped at 3 days. |
+| `Backoff.java` | Shared backoff (ARCHITECTURE.md §9.4; docs/contracts/v1.md §37): from 1 minute, doubling, ±20% jitter, capped at 3 days. |
+| `Discovery.java` | The signed discovery document (docs/contracts/v1.md §8). |
 | `DiskEncryption.java` | `mdm.disk_encryption@1` on Android (docs/contracts/v1.md §22): phones from Android 10 on use file-based encryption whose credential-encrypted storage is unlocked by the screen lock, so there is no separate pre-boot PIN. |
 | `Envelope.java` | Signed envelope `envelope@1` (docs/contracts/v1.md §3). |
 | `Helpdesk.java` | Helpdesk details from `mdm.helpdesk@1` (schema/settings/mdm.helpdesk@1.schema.json), the twin of what the Windows and Linux tray show: name, phone, email, website and hours, each shown only when set. |
@@ -41,10 +42,12 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `InstallPlan.java` | Install plans and short-lived approvals (docs/contracts/v1.md §38), the Java twin of `mdm_core::install_plan`: `#namedItems` says which installable items a merged policy names (the same rule as the server's check), `#verify` checks a … |
 | `Jcs.java` | RFC 8785 JSON canonicalization (docs/contracts/v1.md §2). |
 | `KeyRole.java` | Signing-key roles and which payload types each may sign (mirrors mdm_core::keys). |
+| `ManagedBookmarks.java` | A person's synced bookmarks as Chrome's managed bookmarks on Android (docs/design/user-settings-sync.md, "Bookmarks on Android"): a read-only folder, filled from the opened `browser.bookmarks@1` items, in Chrome's `ManagedBookmarks` format … |
 | `ManagementMode.java` | Android management modes and where a setting lands (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31): fully managed, work profile on a personal device (BYOD) and work profile on a company-owned device … |
 | `OfflineTimer.java` | Countdowns for offline codes that never read the date and time (docs/contracts/v1.md §27.1): the challenge's life, the lockout after wrong codes and the kiosk pause are counted on the time since boot (`SystemClock.elapsedRealtime()`), with … |
 | `PolicyMerge.java` | Deterministic merge of group policies (docs/contracts/v1.md §5.3). |
 | `PostQuantum.java` | ML-DSA-65 (FIPS 204), the post-quantum half of dual signatures (docs/contracts/v1.md §29): pure ML-DSA with an empty context string, as `mdm_core::pq` signs. |
+| `Provenance.java` | Where the apps on this device came from (inventory section `app_provenance`, contract §24, docs/design/app-provenance-tracing.md; the Rust agent's twin is provenance.rs). |
 | `SecurityTools.java` | Security tools inventory for Android (PLAN.md, Device inventory and change history: security tools), the twin of `mdm_core::security_tools`: matches installed packages against the shared catalog `schema/inventory/security-tools.json` … |
 | `SignedTime.java` | Signed server time and wrong device clocks (docs/contracts/v1.md §33), the Java twin of `mdm_core::signed_time`: the `timestamp` envelope is checked at the payload's own time, for this device and nonce, never before the last-known-good … |
 | `StoreIcons.java` | The App Store's category kinds (owner, 5 Dec 2026), mirroring `mdm_core::store_icons`: a store category (free text) maps to one of twenty kinds by its words, anything else to `apps`. |
@@ -57,4 +60,5 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `UserSyncView.java` | What the Android agent's My settings screen lists from a person's synced items (docs/design/user-settings-sync.md, "Android"): git logins, `gh` and `glab` tokens and environment variables, each with the secret the person may copy. |
 | `VaultSeal.java` | Credential vault sealing, `vault_seal@1` (docs/contracts/v1.md §13; PLAN.md, "Credential vault"). |
 | `VerifyException.java` | Why a signed item was refused (docs/contracts/v1.md §3). |
+| `WebApps.java` | One web app as `android.web_app@1` carries it (contract §28): the fields the agent uses, which icon to take, and which addresses belong to the app. |
 <!-- modules:end -->

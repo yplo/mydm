@@ -1329,6 +1329,9 @@
     },
     {
       "id": "ms-baseline",
+      "platforms": [
+        "windows"
+      ],
       "type": "desktop.compliance_profile@1",
       "value": {
         "mode": "audit",

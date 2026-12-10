@@ -242,5 +242,27 @@ async fn cleanup_revokes_retires_and_lists_then_deletes(
     let (s, runs) = call(&admin, Method::GET, "/api/v1/cleanup", None).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(runs["items"].as_array().unwrap().len(), 2);
+
+    // No longer tracked, and no policy has it: the versions left go too, the pinned one included.
+    let (s, v) = call(
+        &admin,
+        Method::DELETE,
+        &format!("/api/v1/app-updates/sources/{source}"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let r = mdm_api::cleanup::run(&st, "system", Utc::now() + Duration::days(33))
+        .await
+        .unwrap();
+    assert_eq!(r["summary"]["retired"], 2, "{r}");
+    let reason: String = sqlx::query_scalar(
+        "SELECT status_reason FROM app_upstream_versions WHERE source_id = $1 AND version = '4.0' AND status = 'retired'",
+    )
+    .bind(source)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(reason, mdm_db::app_updates::UNTRACKED);
     let _ = std::fs::remove_dir_all(dir);
 }

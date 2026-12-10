@@ -864,3 +864,908 @@ async fn quiet_reporting_groups_summaries_and_budget(
     let changed = ch.to_string().matches("\"changed\"").count();
     assert_eq!(changed, 1, "{ch}");
 }
+
+/// Block and unblock from the Apps page (docs/design/app-lifecycle-and-internal-app-store.md,
+/// "Console flow"): the app goes onto the platform's block list, the list is published and the
+/// policies that use it move to a new version, with the groups that had their newest version.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn apps_are_blocked_and_unblocked_from_the_catalog(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let raw = PgPoolOptions::new()
+        .connect_with(connect.clone())
+        .await
+        .unwrap();
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let kek = Kek::parse(&Kek::generate_spec("kek-1")).unwrap();
+    let admin = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]).with_kek(kek),
+    );
+    keys(&admin).await;
+    let (_, group) = adm(
+        &admin,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Office"})),
+    )
+    .await;
+    let gid = group["id"].as_str().unwrap().to_string();
+    // A block list in a policy assigned to the group.
+    let (_, list) = adm(
+        &admin,
+        Method::POST,
+        "/api/v1/app-lists",
+        Some(json!({"name": "Linux blocks", "platform": "linux", "kind": "block"})),
+    )
+    .await;
+    let lid = list["id"].as_str().unwrap().to_string();
+    let (s, v) = adm(
+        &admin,
+        Method::POST,
+        &format!("/api/v1/app-lists/{lid}/publish"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (_, p) = adm(
+        &admin,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "App rules"})),
+    )
+    .await;
+    let pid = p["id"].as_str().unwrap().to_string();
+    let (s, v) = adm(
+        &admin,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({"settings": [{"type": "desktop.app_control@1",
+            "value": {"mode": "enforce", "lists": [{"id": lid}]}}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (s, v) = adm(
+        &admin,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    let mut conn = raw.acquire().await.unwrap();
+    let mut ids = vec![];
+    for (platform, ident, name) in [
+        ("linux", "htop", "htop"),
+        ("linux", "bash", "Bash"),
+        ("windows", "Notes.Notes", "Notes"),
+        ("android", "com.game", "Game"),
+    ] {
+        let a =
+            mdm_db::apps::upsert_app(&mut conn, DEFAULT_TENANT_ID, platform, ident, name, "test")
+                .await
+                .unwrap();
+        ids.push(a.id.to_string());
+    }
+    drop(conn);
+    let [htop, bash, notes, game] = <[String; 4]>::try_from(ids).unwrap();
+
+    // Block: onto the existing list, published, the policy and its group moved on.
+    let (s, v) = adm(
+        &admin,
+        Method::POST,
+        &format!("/api/v1/apps/{htop}/block"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["list_id"], lid);
+    assert_eq!(v["published"], true);
+    assert_eq!(v["policies"][0]["id"], pid);
+    assert_eq!(v["policies"][0]["version"], 2);
+    assert_eq!(v["policies"][0]["groups"], 1);
+    let (_, a) = adm(
+        &admin,
+        Method::GET,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        None,
+    )
+    .await;
+    assert_eq!(a["assignments"][0]["version"], 2, "{a}");
+    let (_, apps) = adm(&admin, Method::GET, "/api/v1/apps", None).await;
+    let find = |id: &str| {
+        apps.as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(find(&htop)["blocked"][0]["list_id"], lid);
+    assert_eq!(find(&bash)["blocked"], json!([]));
+    let (s, v) = adm(
+        &admin,
+        Method::POST,
+        &format!("/api/v1/apps/{htop}/block"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    // Never the system's own packages; a Windows app needs a PC that reports its publisher.
+    let (s, v) = adm(
+        &admin,
+        Method::POST,
+        &format!("/api/v1/apps/{bash}/block"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let (s, v) = adm(
+        &admin,
+        Method::POST,
+        &format!("/api/v1/apps/{notes}/block"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    // Android has no block list yet: one is made.
+    let (s, v) = adm(
+        &admin,
+        Method::POST,
+        &format!("/api/v1/apps/{game}/block"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["list_name"], "Blocked apps (Android)");
+    assert_eq!(v["policies"], json!([]));
+
+    // Unblock: off the list, the policy and group moved on again.
+    let (s, v) = adm(
+        &admin,
+        Method::DELETE,
+        &format!("/api/v1/apps/{htop}/block"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["lists"][0]["policies"][0]["version"], 3);
+    let (_, a) = adm(
+        &admin,
+        Method::GET,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        None,
+    )
+    .await;
+    assert_eq!(a["assignments"][0]["version"], 3, "{a}");
+    let (_, apps) = adm(&admin, Method::GET, "/api/v1/apps", None).await;
+    assert_eq!(
+        apps.as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == htop.as_str())
+            .unwrap()["blocked"],
+        json!([])
+    );
+    let (s, _) = adm(
+        &admin,
+        Method::DELETE,
+        &format!("/api/v1/apps/{htop}/block"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+/// Catalog apps are approved by install origin when they are added (docs/design/
+/// app-provenance-tracing.md, "Step 1"): published at once where nothing else waits, in the draft
+/// otherwise, removable for good, never over a block list.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn added_apps_are_approved_by_where_they_come_from(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let raw = PgPoolOptions::new()
+        .connect_with(connect.clone())
+        .await
+        .unwrap();
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let kek = Kek::parse(&Kek::generate_spec("kek-1")).unwrap();
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(kek.clone());
+    let admin = mdm_api::router(state.clone());
+    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    keys(&admin).await;
+    let get = |uri: String| {
+        let admin = admin.clone();
+        async move {
+            let (s, v) = adm(&admin, Method::GET, &uri, None).await;
+            assert_eq!(s, StatusCode::OK, "{uri}: {v}");
+            v
+        }
+    };
+    let post = |uri: String, body: Value| {
+        let admin = admin.clone();
+        async move {
+            let (s, v) = adm(&admin, Method::POST, &uri, Some(body)).await;
+            assert!(s.is_success(), "{uri}: {s} {v}");
+            v
+        }
+    };
+    let feed = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO app_feeds (id, tenant_id, name, kind, url, created_by) VALUES ($1, $2, 'Debian', 'apt', 'https://feed.example', 't')")
+        .bind(feed)
+        .bind(DEFAULT_TENANT_ID)
+        .execute(&raw)
+        .await
+        .unwrap();
+    let track = |pkg: &str| {
+        post(
+            "/api/v1/app-updates/sources".into(),
+            json!({"feed_id": feed, "package_id": pkg, "name": pkg, "approval": "manual"}),
+        )
+    };
+
+    let gid = post("/api/v1/device-groups".into(), json!({"name": "Office"})).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (d1, c1) = enroll(&admin, &device, "S1", &gid).await;
+    let (d2, c2) = enroll(&admin, &device, "S2", &gid).await;
+    let lid = post(
+        "/api/v1/app-lists".into(),
+        json!({"name": "Office Linux", "platform": "linux", "kind": "allow"}),
+    )
+    .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    post(format!("/api/v1/app-lists/{lid}/publish"), json!({})).await;
+    let pid = post("/api/v1/policies".into(), json!({"name": "App rules"})).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    post(
+        format!("/api/v1/policies/{pid}/versions"),
+        json!({"settings": [{"type": "desktop.app_control@1",
+            "value": {"mode": "enforce", "lists": [{"id": lid}]}}]}),
+    )
+    .await;
+    let (s, v) = adm(
+        &admin,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let assigned = || async {
+        get(format!("/api/v1/device-groups/{gid}/policies")).await["assignments"][0]["version"]
+            .as_i64()
+            .unwrap()
+    };
+
+    // Adding the app approves it by origin, publishes the list and moves the policy and group.
+    let htop = track("htop").await["app_id"].as_str().unwrap().to_string();
+    let app = get(format!("/api/v1/apps/{htop}")).await;
+    assert_eq!(app["approved"].as_array().unwrap().len(), 1, "{app}");
+    let a = &app["approved"][0];
+    assert_eq!(a["match"], json!({"kind": "origin", "app_id": htop}));
+    assert_eq!(a["automatic"], true);
+    assert_eq!(a["published"], true);
+    assert_eq!(assigned().await, 2);
+    let version = get(format!("/api/v1/policies/{pid}/versions/2"))
+        .await
+        .to_string();
+    assert!(version.contains(&htop), "devices get the entry: {version}");
+
+    // The chain on the device's app list: feed, catalog app, installed by MyDM. An older agent
+    // reports no origin, and one this server can't read counts as none.
+    for (c, origin) in [
+        (&c1, json!({"channel": "mdm", "app_id": htop})),
+        (&c2, json!("?")),
+    ] {
+        let (s, v) = call(
+            &device,
+            Method::POST,
+            "/device/v1/inventory",
+            Some(c),
+            Some(json!({"sections": {"apps": [
+                {"app_key": "deb:htop", "name": "htop", "version": "3.3.0-4", "origin": origin},
+                {"app_key": "deb:vim", "name": "vim", "version": "9"}]}})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+    let list = get(format!("/api/v1/devices/{d1}/apps")).await;
+    let row = |l: &Value, k: &str| {
+        l.as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["app_key"] == k)
+            .unwrap()
+            .clone()
+    };
+    let h = row(&list, "deb:htop");
+    assert_eq!(
+        (&h["origin"], &h["catalog_app_id"], &h["feed_name"]),
+        (&json!("mdm"), &json!(htop), &json!("Debian"))
+    );
+    assert_eq!(row(&list, "deb:vim")["origin"], Value::Null);
+    let list = get(format!("/api/v1/devices/{d2}/apps")).await;
+    assert_eq!(row(&list, "deb:htop")["origin"], Value::Null);
+    assert_eq!(
+        get(format!("/api/v1/apps/{htop}")).await["installs"],
+        json!([{"version": "3.3.0-4", "devices": 1}])
+    );
+
+    // The same as a chain. An agent without traces: only what the app list says.
+    let chain = get(format!("/api/v1/apps/{htop}/provenance")).await;
+    assert_eq!(chain["items"].as_array().unwrap().len(), 1, "{chain}");
+    assert_eq!(chain["items"][0]["traced"], false);
+    assert_eq!(chain["items"][0]["app"]["name"], "htop");
+    // With a trace: the policy version, the programs, and nothing the server doesn't know itself.
+    let program = "b".repeat(64);
+    let trace = json!({"app_key": "deb:htop", "name": "htop", "version": "3.3.0-4",
+        "app_id": htop, "channel": "mdm", "by": "lab",
+        "installer": {"sha256": "a".repeat(64)},
+        "policy": {"policy_id": pid, "version": 2, "setting": "desktop.applications@1"},
+        "programs": [{"path": "/usr/bin/htop", "sha256": program}]});
+    let mut foreign = trace.clone();
+    foreign["app_key"] = json!("deb:other");
+    foreign["name"] = json!("other");
+    foreign["app_id"] = json!(uuid::Uuid::from_u128(1));
+    foreign["policy"]["version"] = json!(99);
+    let (s, v) = call(
+        &device,
+        Method::POST,
+        "/device/v1/inventory",
+        Some(&c1),
+        Some(json!({"sections": {"app_provenance": {"apps": [trace, foreign]}}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let chain = get(format!("/api/v1/devices/{d1}/app-provenance")).await;
+    let items = chain["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{chain}");
+    let h = &items[0];
+    assert_eq!(h["traced"], true);
+    assert_eq!(h["policy"]["name"], "App rules");
+    assert_eq!(h["policy"]["version"], 2);
+    assert_eq!(h["trace"]["programs"][0]["path"], "/usr/bin/htop");
+    assert_eq!(h["trace"]["by"], "lab");
+    assert_eq!(h["package"], Value::Null);
+    assert_eq!(items[1]["app"], Value::Null);
+    assert_eq!(items[1]["policy"], Value::Null);
+    let chain = get(format!("/api/v1/apps/{htop}/provenance")).await;
+    assert_eq!(chain["items"][0]["traced"], true, "{chain}");
+    let chain = get(format!("/api/v1/devices/{d2}/app-provenance")).await;
+    assert_eq!(chain["items"], json!([]), "an older agent reports nothing");
+    // Account names stay out of the general inventory and its history.
+    let inv = get(format!("/api/v1/devices/{d1}/inventory")).await;
+    assert_eq!(inv["sections"]["app_provenance"], Value::Null);
+
+    // Removed: off the list and the device's policy, and it stays off in later rounds.
+    let (s, v) = adm(
+        &admin,
+        Method::DELETE,
+        &format!("/api/v1/apps/{htop}/approve?list_id={lid}"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["lists"][0]["published"], true);
+    assert_eq!(assigned().await, 3);
+    mdm_api::app_approve::reconcile(&state, "system")
+        .await
+        .unwrap();
+    let app = get(format!("/api/v1/apps/{htop}")).await;
+    assert_eq!(app["approved"], json!([]));
+    assert_eq!(app["approval_removed"][0]["list_id"], lid.as_str());
+    let v = post(format!("/api/v1/apps/{htop}/approve"), json!({})).await;
+    assert_eq!(v["lists"][0]["published"], true);
+    assert_eq!(assigned().await, 4);
+    assert_eq!(
+        get(format!("/api/v1/apps/{htop}")).await["approval_removed"],
+        json!([])
+    );
+    // Removing the entry in the list editor is remembered as well.
+    let entry = get(format!("/api/v1/apps/{htop}")).await["approved"][0]["entry_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (s, _) = adm(
+        &admin,
+        Method::DELETE,
+        &format!("/api/v1/app-lists/{lid}/entries/{entry}"),
+        None,
+    )
+    .await;
+    assert!(s.is_success());
+    mdm_api::app_approve::reconcile(&state, "system")
+        .await
+        .unwrap();
+    assert_eq!(
+        get(format!("/api/v1/apps/{htop}")).await["approved"],
+        json!([])
+    );
+
+    // Someone's unpublished change is never published along: the approval waits in the draft.
+    post(
+        format!("/api/v1/app-lists/{lid}/entries"),
+        json!({"program": self::htop(), "name": "by hand"}),
+    )
+    .await;
+    let before = assigned().await;
+    let curl = track("curl").await["app_id"].as_str().unwrap().to_string();
+    let app = get(format!("/api/v1/apps/{curl}")).await;
+    assert_eq!(app["approved"][0]["published"], false, "{app}");
+    assert_eq!(assigned().await, before);
+
+    post(format!("/api/v1/app-lists/{lid}/publish"), json!({})).await;
+    let jq = track("jq").await["app_id"].as_str().unwrap().to_string();
+
+    // A blocked app is never approved by itself. The block names the package of the tracked app,
+    // not its catalog identifier.
+    let v = post(format!("/api/v1/apps/{jq}/block"), json!({})).await;
+    let blocks = v["list_id"].as_str().unwrap().to_string();
+    let list = get(format!("/api/v1/app-lists/{blocks}")).await;
+    assert_eq!(list["entries"][0]["rule"]["package"], "jq", "{list}");
+    post(
+        "/api/v1/app-lists".into(),
+        json!({"name": "Second", "platform": "linux", "kind": "allow"}),
+    )
+    .await;
+    let names = |v: &Value| -> Vec<String> {
+        v["approved"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["list_name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert!(names(&get(format!("/api/v1/apps/{curl}")).await).contains(&"Second".to_string()));
+    assert!(!names(&get(format!("/api/v1/apps/{jq}")).await).contains(&"Second".to_string()));
+
+    // Android: a Play app by package and installer. An app manager may add it, but not move what
+    // devices may run: the approval waits in the draft.
+    let phones = post(
+        "/api/v1/app-lists".into(),
+        json!({"name": "Phones", "platform": "android", "kind": "allow"}),
+    )
+    .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    post(format!("/api/v1/app-lists/{phones}/publish"), json!({})).await;
+    let t = post(
+        "/api/v1/api-tokens".into(),
+        json!({"name": "apps", "role": "app_manager"}),
+    )
+    .await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (s, v) = call(
+        &admin,
+        Method::POST,
+        "/api/v1/apps/play",
+        Some(&t),
+        Some(json!({"packages": [{"package": "com.example.mail", "name": "Mail"}]})),
+    )
+    .await;
+    assert!(s.is_success(), "{s} {v}");
+    let apps = get("/api/v1/apps".into()).await;
+    let mail = apps
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["identifier"] == "play:com.example.mail")
+        .unwrap();
+    assert_eq!(
+        mail["approved"][0]["match"],
+        json!({"kind": "origin", "app_id": mail["id"], "channel": "store",
+               "package": "com.example.mail"})
+    );
+    assert_eq!(mail["approved"][0]["published"], false);
+    let uri = format!("/api/v1/apps/{}/approve", mail["id"].as_str().unwrap());
+    let (s, _) = call(&admin, Method::POST, &uri, Some(&t), None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+
+    // No longer tracked: the approval it has stays, a new list gets none.
+    let tree = track("tree").await;
+    let id = tree["app_id"].as_str().unwrap().to_string();
+    let before = get(format!("/api/v1/apps/{id}")).await["approved"].clone();
+    assert!(!before.as_array().unwrap().is_empty());
+    let (s, v) = adm(
+        &admin,
+        Method::DELETE,
+        &format!(
+            "/api/v1/app-updates/sources/{}",
+            tree["id"].as_str().unwrap()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    post(
+        "/api/v1/app-lists".into(),
+        json!({"name": "After untracking", "platform": "linux", "kind": "allow"}),
+    )
+    .await;
+    assert_eq!(get(format!("/api/v1/apps/{id}")).await["approved"], before);
+}
+
+/// New versions of an approved app are learnt from the traces of enough devices and reach the
+/// policy by themselves (docs/design/app-provenance-tracing.md, "Learnt traces in policy"): never
+/// with a changed signer, never along with somebody else's change, and a removed one stays removed.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn new_versions_are_learnt_from_traces(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let raw = PgPoolOptions::new()
+        .connect_with(connect.clone())
+        .await
+        .unwrap();
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let kek = Kek::parse(&Kek::generate_spec("kek-1")).unwrap();
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(kek.clone());
+    let admin = mdm_api::router(state.clone());
+    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    keys(&admin).await;
+    let get = |uri: String| {
+        let admin = admin.clone();
+        async move {
+            let (s, v) = adm(&admin, Method::GET, &uri, None).await;
+            assert_eq!(s, StatusCode::OK, "{uri}: {v}");
+            v
+        }
+    };
+    let post = |uri: String, body: Value| {
+        let admin = admin.clone();
+        async move {
+            let (s, v) = adm(&admin, Method::POST, &uri, Some(body)).await;
+            assert!(s.is_success(), "{uri}: {s} {v}");
+            v
+        }
+    };
+    let text = |v: &Value| v.as_str().unwrap().to_string();
+    let feed = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO app_feeds (id, tenant_id, name, kind, url, created_by) VALUES ($1, $2, 'Debian', 'apt', 'https://feed.example', 't')")
+        .bind(feed)
+        .bind(DEFAULT_TENANT_ID)
+        .execute(&raw)
+        .await
+        .unwrap();
+    let gid = text(&post("/api/v1/device-groups".into(), json!({"name": "Office"})).await["id"]);
+    let mut creds = vec![];
+    for s in ["S1", "S2", "S3"] {
+        creds.push(enroll(&admin, &device, s, &gid).await.1);
+    }
+    let lid = text(
+        &post(
+            "/api/v1/app-lists".into(),
+            json!({"name": "Office", "platform": "linux", "kind": "allow"}),
+        )
+        .await["id"],
+    );
+    let source = post(
+        "/api/v1/app-updates/sources".into(),
+        json!({"feed_id": feed, "package_id": "tool", "name": "Tool", "approval": "manual"}),
+    )
+    .await;
+    let app = text(&source["app_id"]);
+    // The package MyDM delivers.
+    sqlx::query("INSERT INTO content_blobs (tenant_id, sha256, size, media_type, created_by) VALUES ($1, $2, 1, 'application/octet-stream', 't')")
+        .bind(DEFAULT_TENANT_ID)
+        .bind("a".repeat(64))
+        .execute(&raw)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO app_upstream_versions (tenant_id, source_id, version, status, sha256, approved_by, approved_at)
+         VALUES ($1, $2::uuid, '1.0', 'approved', $3, 't', now())",
+    )
+    .bind(DEFAULT_TENANT_ID)
+    .bind(source["id"].as_str().unwrap())
+    .bind("a".repeat(64))
+    .execute(&raw)
+    .await
+    .unwrap();
+    post(format!("/api/v1/app-lists/{lid}/publish"), json!({})).await;
+    let pid = text(&post("/api/v1/policies".into(), json!({"name": "App rules"})).await["id"]);
+    post(
+        format!("/api/v1/policies/{pid}/versions"),
+        json!({"settings": [{"type": "desktop.app_control@1",
+            "value": {"mode": "enforce", "lists": [{"id": lid}]}}]}),
+    )
+    .await;
+    let (s, v) = adm(
+        &admin,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let assigned = || async {
+        get(format!("/api/v1/device-groups/{gid}/policies")).await["assignments"][0]["version"]
+            .as_i64()
+            .unwrap()
+    };
+
+    // Who may not publish policies may not have the server do it either. The rule exists once per
+    // list, and not for Android.
+    let rules = format!("/api/v1/app-lists/{lid}/rules");
+    let author = text(
+        &post(
+            "/api/v1/api-tokens".into(),
+            json!({"name": "author", "role": "policy_author"}),
+        )
+        .await["token"],
+    );
+    let rule = json!({"kind": "trace", "min_devices": 2, "update_policies": true});
+    let (s, v) = call(
+        &admin,
+        Method::POST,
+        &rules,
+        Some(&author),
+        Some(rule.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    for bad in [
+        json!({"kind": "trace", "min_devices": 1}),
+        json!({"kind": "trace", "min_percent": 50}),
+        json!({"kind": "trace", "min_days": 0}),
+        json!({"kind": "trace", "platform_percent": 0}),
+        json!({"kind": "trace", "platform_percent": 101}),
+    ] {
+        let (s, v) = adm(&admin, Method::POST, &rules, Some(bad)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    }
+    post(rules.clone(), rule.clone()).await;
+    let (s, _) = adm(&admin, Method::POST, &rules, Some(rule.clone())).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _) = adm(
+        &admin,
+        Method::POST,
+        "/api/v1/app-lists",
+        Some(json!({"name": "P", "platform": "android", "kind": "allow", "rules": [rule]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let report = |version: &str, channel: &str, signer: &str, hash: char, of: usize| {
+        let mut trace = json!({"app_key": "deb:tool", "name": "Tool", "version": version,
+            "channel": channel, "app_signer": {"by": signer},
+            "programs": [{"path": "/usr/bin/tool", "sha256": hash.to_string().repeat(64)},
+                         {"path": "/usr/bin/helper", "sha256": "9".repeat(64)}]});
+        let mut row = json!({"app_key": "deb:tool", "name": "Tool", "version": version});
+        if channel == "mdm" {
+            trace["app_id"] = json!(app);
+            trace["installer"] = json!({"sha256": "a".repeat(64)});
+            row["origin"] = json!({"channel": "mdm", "app_id": app});
+        }
+        let body = json!({"sections": {"apps": [row], "app_provenance": {"apps": [trace]}}});
+        let (creds, device) = (creds[..of].to_vec(), device.clone());
+        async move {
+            for c in &creds {
+                let (s, v) = call(
+                    &device,
+                    Method::POST,
+                    "/device/v1/inventory",
+                    Some(c),
+                    Some(body.clone()),
+                )
+                .await;
+                assert_eq!(s, StatusCode::OK, "{v}");
+            }
+        }
+    };
+    let round = || async { mdm_api::app_control::tick(&state).await.unwrap() };
+    let age = || async {
+        sqlx::query(
+            "UPDATE app_list_learnt SET programs = (SELECT jsonb_agg(p || jsonb_build_object(
+                'first_seen', now() - interval '4 days')) FROM jsonb_array_elements(programs) p)
+              WHERE jsonb_array_length(programs) > 0",
+        )
+        .execute(&raw)
+        .await
+        .unwrap();
+    };
+    let learnt = |version: &str| {
+        let (uri, version) = (
+            format!("/api/v1/app-lists/{lid}/learnt"),
+            version.to_string(),
+        );
+        async move {
+            let v = get(uri).await;
+            v["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|i| i["version"] == version)
+                .unwrap_or_else(|| panic!("{version}: {v}"))
+                .clone()
+        }
+    };
+
+    // One device isn't enough; three are, but only after some days.
+    report("1.0", "mdm", "Tool Ltd", 'b', 1).await;
+    round().await;
+    age().await;
+    round().await;
+    assert_eq!(learnt("1.0").await["state"], "training");
+    report("1.0", "mdm", "Tool Ltd", 'b', 3).await;
+    sqlx::query("DELETE FROM app_list_learnt")
+        .execute(&raw)
+        .await
+        .unwrap();
+    round().await;
+    assert_eq!(learnt("1.0").await["state"], "training");
+    assert_eq!(assigned().await, 1);
+    age().await;
+    round().await;
+    let v = learnt("1.0").await;
+    assert_eq!(
+        (&v["state"], &v["app_name"]),
+        (&json!("in_policy"), &json!("Tool")),
+        "{v}"
+    );
+    assert_eq!(assigned().await, 2);
+    let policy = get(format!("/api/v1/policies/{pid}/versions/2"))
+        .await
+        .to_string();
+    assert!(
+        policy.contains(&"b".repeat(64)) && policy.contains(&"9".repeat(64)),
+        "{policy}"
+    );
+    round().await;
+    assert_eq!(assigned().await, 2, "nothing new, nothing signed");
+
+    // The app's own updater, the same publisher. Every device moved on, so no trace names the
+    // catalog app any more: its key does.
+    report("1.1", "user_installer", "Tool Ltd", 'c', 3).await;
+    round().await;
+    age().await;
+    round().await;
+    assert_eq!(learnt("1.1").await["state"], "in_policy");
+    assert_eq!(assigned().await, 3);
+
+    // Another publisher: an admin decides.
+    report("1.2", "user_installer", "Somebody", 'd', 3).await;
+    round().await;
+    age().await;
+    round().await;
+    let v = learnt("1.2").await;
+    assert_eq!(v["state"], "held", "{v}");
+    assert_eq!(v["reasons"], json!(["signer_changed"]));
+    assert_eq!(assigned().await, 3);
+    let decide = format!("/api/v1/app-lists/{lid}/learnt/{}", text(&v["id"]));
+    let (s, _) = call(
+        &admin,
+        Method::POST,
+        &decide,
+        Some(&author),
+        Some(json!({"state": "approved"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "it would reach policies");
+    post(decide, json!({"state": "approved"})).await;
+    round().await;
+    assert_eq!(learnt("1.2").await["state"], "in_policy");
+    assert_eq!(assigned().await, 4);
+
+    // Three versions: the oldest, which no device has any more, left the list and the policy.
+    assert_eq!(learnt("1.0").await["state"], "replaced");
+    report("1.3", "user_installer", "Tool Ltd", 'e', 3).await;
+    round().await;
+    age().await;
+    // A draft of the policy: somebody is working on it, so it isn't touched.
+    let (s, v) = adm(
+        &admin,
+        Method::PUT,
+        &format!("/api/v1/policies/{pid}/draft"),
+        Some(json!({"settings": [{"type": "desktop.app_control@1",
+            "value": {"mode": "audit", "lists": [{"id": lid}]}}]})),
+    )
+    .await;
+    assert!(s.is_success(), "{v}");
+    round().await;
+    assert_eq!(learnt("1.3").await["state"], "learnt");
+    assert_eq!(assigned().await, 4);
+    let v = get(format!("/api/v1/app-lists/{lid}/learnt")).await;
+    assert_eq!(v["policies_waiting"], json!(["App rules"]), "{v}");
+    let (s, v) = adm(
+        &admin,
+        Method::DELETE,
+        &format!("/api/v1/policies/{pid}/draft"),
+        None,
+    )
+    .await;
+    assert!(s.is_success(), "{v}");
+    round().await;
+    assert_eq!(learnt("1.3").await["state"], "in_policy");
+    assert_eq!(assigned().await, 5);
+    let policy = get(format!("/api/v1/policies/{pid}/versions/5"))
+        .await
+        .to_string();
+    assert!(!policy.contains(&"b".repeat(64)), "{policy}");
+
+    // Somebody's own change on the list is never published along.
+    post(
+        format!("/api/v1/app-lists/{lid}/entries"),
+        json!({"program": htop(), "name": "by hand"}),
+    )
+    .await;
+    report("1.4", "user_installer", "Tool Ltd", 'f', 3).await;
+    round().await;
+    age().await;
+    round().await;
+    assert_eq!(learnt("1.4").await["state"], "learnt");
+    assert_eq!(assigned().await, 5);
+    assert_eq!(
+        get(format!("/api/v1/app-lists/{lid}/learnt")).await["list_waits"],
+        true
+    );
+    // Published by hand: still not put into the policy by the server, which would carry the
+    // hand-made entry.
+    post(format!("/api/v1/app-lists/{lid}/publish"), json!({})).await;
+    round().await;
+    assert_eq!(assigned().await, 5);
+
+    // Removed on the list: refused, the app's approval stays, and it isn't learnt again.
+    let entry = text(&learnt("1.4").await["entry_id"]);
+    let (s, _) = adm(
+        &admin,
+        Method::DELETE,
+        &format!("/api/v1/app-lists/{lid}/entries/{entry}"),
+        None,
+    )
+    .await;
+    assert!(s.is_success());
+    round().await;
+    round().await;
+    assert_eq!(learnt("1.4").await["state"], "refused");
+    let a = get(format!("/api/v1/apps/{app}")).await;
+    assert_eq!(a["approval_removed"], json!([]), "{a}");
+
+    // A share of all devices of the platform instead of a number: two of three aren't 70 %.
+    sqlx::query("DELETE FROM app_list_rules WHERE list_id = $1")
+        .bind(lid.parse::<uuid::Uuid>().unwrap())
+        .execute(&raw)
+        .await
+        .unwrap();
+    post(
+        rules.clone(),
+        json!({"kind": "trace", "platform_percent": 70}),
+    )
+    .await;
+    let v = get(format!("/api/v1/app-lists/{lid}/learnt")).await;
+    assert_eq!(
+        (&v["rule"]["platform_percent"], &v["rule"]["min_devices"]),
+        (&json!(70), &json!(3)),
+        "{v}"
+    );
+    for (of, state) in [(2, "training"), (3, "learnt")] {
+        report("1.5", "user_installer", "Tool Ltd", '7', of).await;
+        round().await;
+        age().await;
+        round().await;
+        assert_eq!(learnt("1.5").await["state"], state, "{of} devices");
+    }
+
+    let audit = get("/api/v1/audit?limit=200".into()).await.to_string();
+    assert!(audit.contains("app_list.trace_learn") && audit.contains("app_list.trace_publish"));
+    assert!(audit.contains("app_list.trace_decide"));
+}

@@ -66,13 +66,11 @@ def api(path, body=None, method=None, raw=None, ctype="application/json"):
 
 
 def sql(q):
-    for cmd in (["podman", "exec", "mdm-db", "psql", "-U", "mdm", "-d", DB, "-tAc", q],
-                ["wsl", "-d", "podman-machine-default", "-u", "root", "--", "podman", "exec", "mdm-db", "psql", "-U", "mdm",
-                 "-d", DB, "-tAc", q]):
-        r = subprocess.run(cmd, capture_output=True, text=True)
-        if r.returncode == 0:
-            return r.stdout.strip()
-    raise RuntimeError(f"psql failed: {r.stderr}")
+    r = subprocess.run(["wsl", "-d", os.environ.get("MYDM_WSL", "podman-machine-default"), "-u", "root", "--exec", "podman", "exec", "mdm-db", "psql",
+                        "-U", "mdm", "-d", DB, "-tAc", q], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"psql failed: {r.stderr}")
+    return r.stdout.strip()
 
 
 A = f"sudo {BIN} --dir {DIR}"

@@ -24,7 +24,11 @@
       "maximum": 7200,
       "description": "Idle seconds before the screen locks.",
       "title": "Lock after idle",
-      "x-unit": "seconds"
+      "x-unit": "seconds",
+      "x-stricter": {
+        "order": "lower"
+      }
     }
-  }
+  },
+  "x-merge": []
 }

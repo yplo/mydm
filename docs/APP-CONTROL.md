@@ -17,6 +17,8 @@ You don't type file hashes or signer names. You pick apps that your devices have
 - [Training one device for a set time](#training-one-device-for-a-set-time)
 - [Approving apps](#approving-apps)
   - [Automatic approval](#automatic-approval)
+  - [Apps from the catalog](#apps-from-the-catalog)
+  - [App updates learned from devices](#app-updates-learned-from-devices)
   - [Adding or linking an app by hand](#adding-or-linking-an-app-by-hand)
 - [Keeping listed apps up to date](#keeping-listed-apps-up-to-date)
 - [Putting a list into a policy](#putting-a-list-into-a-policy)
@@ -72,11 +74,11 @@ Some lines are flagged for a closer look:
 
 Tick what to keep and save it as a new allow list, or pick apps from the same view to start a block list.
 
-![A list with its entries and the suggestions from training](images/app-control-list.png)
+![A list with its entries and the suggestions from training](images/console-app-control-list.png)
 
-The **Training** tab lists every training run, for groups and single devices:
+The **Training** page lists every training run, for groups and single devices:
 
-![Training runs](images/app-control-training.png)
+![Training runs](images/console-app-control-training.png)
 
 ## Training one device for a set time
 
@@ -90,7 +92,7 @@ Training on one device runs on top of whatever its policy says. If the policy al
 
 You need the permission `app_control.train` (Owner, Admin, Policy author and Helpdesk have it).
 
-![The App control section of a device page: training, suspension and the device's recent events](images/app-control-device.png)
+![The App control section of a device page: training, suspension and the device's recent events](images/console-app-control-device.png)
 
 ## Approving apps
 
@@ -118,13 +120,70 @@ Each list can have **auto-approve rules**, so you only decide the apps nobody ha
 
 | Rule | Approves |
 | --- | --- |
-| **Catalog** (on by default) | Anything installed from MyDM's own app catalog or a tracked feed package |
+| **Catalog** (on by default) | Every app in MyDM's catalog, as MyDM installs it ([Apps from the catalog](#apps-from-the-catalog)), and programs devices report under a catalog app's name unless they came from somewhere else |
 | **Publisher** | Anything signed by the publishers you name (your own code-signing certificate, Microsoft, Adobe…), optionally only some products |
 | **Linux repositories** | Packages signed by the repository keys you name |
 | **Android signer** | Apps signed by the certificates you name, or installed by the agent |
 | **Spread** (off by default) | Apps seen on at least N devices for at least D days, signed or packaged, with no warning flags |
+| **Learned from install traces** (off by default; Windows and Linux) | New versions of catalog apps already approved on the list, once enough devices report the same programs ([App updates](#app-updates-learned-from-devices)) |
 
 Automatic approval never approves an unsigned program, a remote-access tool or anything on a block list; you can still approve those by hand. Each automatic approval is recorded with the rule that made it and shows under the filter **Approved automatically**, so you can review and undo it. By default, approvals are collected into a new list version that you publish when you are ready; you can choose to publish them at once instead.
+
+### Apps from the catalog
+
+When you add an app to the catalog (from a feed, a template, Google Play or an uploaded APK), every allow list with the **App catalog** rule approves it. You don't add an entry yourself. The approval follows the app from its feed to the device:
+
+- **Windows and Linux:** only the copy MyDM installed is approved. Another program with the same name, or the same app installed by hand, is not.
+- **Android:** the app with the signer of its approved versions. A Google Play app is approved as long as Google Play installed it.
+
+The app's page (**Apps → Catalog**, open the app) shows the chain under **App control**: its feed, the devices MyDM installed it on, and the lists that approve it. The device's **Software** list says **Installed by** MyDM, with a link to the app.
+
+![The App control part of an app's page: its feed, the devices MyDM installed it on and the lists that approve it](images/console-app-control-app.png)
+
+**From policy to program.** Below it, the app's page shows its way onto each device: the feed version and who approved it, the policy version that installed it, the installer with its SHA-256, the install and the programs it wrote. A device's page has the same for all its apps under **Where apps came from**, with a search by app, program or hash. A device with an older agent shows only the app and its version.
+
+![Notepad++ from the winget feed through its policy and installer to its programs](images/console-app-origins.png)
+
+**When devices get it.** If you may publish app lists and policies, adding the app publishes the list and the policies that use it. If you may not, or the list has other unpublished changes, the app's page says *Approved, not published yet*: publish the list, then the policies. Apps from F-Droid are approved within 15 minutes after their first version is approved, and those wait to be published too.
+
+**Remove an approval** on the app's page or in the list. It stays removed until you choose **Approve again**. To approve apps only by hand, remove the **App catalog** rule from the list. On the command line: `mydmctl apps allow <app>` and `mydmctl apps unallow <app>`.
+
+**Name in catalog, installed elsewhere** on a suggestion means a program has a catalog app's name but MyDM didn't install it. It waits for your decision. Agents from before this release don't report how an app was installed, so their programs are still approved by name.
+
+### App updates learned from devices
+
+The **App catalog** rule approves the copy MyDM installed. Many apps then update themselves, and the new programs are no longer that copy. Add the rule **Learned from install traces** to an allow list, and MyDM learns these updates from your devices.
+
+1. Open the list under **Apps → App control** and, under automatic approval, choose **Learned from install traces**.
+2. Under **Approve when reached**, choose how many devices must have the same programs: **A number of devices** (5), or **A percentage of all devices on the platform** (10). Then set what percentage of the devices with that version must agree (80), and how many days must pass since the first report (3).
+3. Tick **Update policies by itself** if learned versions should reach devices without you. You need the right to publish and assign policies for this. Leave it off to publish the list and its policies yourself.
+
+**Versions learned from install traces** on the list's page shows each version, how many devices have it and which programs it has:
+
+![Versions learned from install traces: one in policies, one that needs a decision because the signer changed, and one still learning](images/console-app-control-learned.png)
+
+| State | What it means |
+| --- | --- |
+| learning | Too few devices, too little agreement or too few days so far |
+| needs your decision | Enough devices have it, but something is unusual; the reason is below the state. **Approve** or **Refuse** it |
+| on the list | Approved on the list; not in every policy yet |
+| in policies | Every assigned policy that uses the list has it |
+| replaced by newer versions | Two newer versions were learned and no device has this one any more, so its entry was removed |
+| refused | You refused it or removed its entry. MyDM doesn't add it again unless you choose **Approve** |
+
+**What is never learned by itself:** a version signed by someone else than before, or from another source; an unsigned program MyDM didn't install; a remote-access tool; anything on a block list; and any app that isn't an approved catalog app on this list.
+
+**When a version waits.** MyDM publishes only its own additions. If the list has other unpublished changes, or a policy has a draft, the page says so. Publish them and the learned versions go along. Groups on an older version of a policy stay on it.
+
+**Number or percentage.** The percentage counts every enrolled Windows (or Linux) device that isn't retired, also those without the app and those with an older agent. It is rounded up, is never fewer than 2 devices, and follows your fleet as it grows. An app that fewer devices have than the percentage asks for is never learned, so use a number for apps only some people have. To change the rule, remove it and add it again; what was learned stays.
+
+**Choosing the numbers.** MyDM trusts what devices report once enough of them agree. With few devices, use a higher number of devices or keep **Update policies by itself** off. Devices with an older agent report no install traces and don't count. An agent reports which programs an app has at its inventory round, every 6 hours.
+
+**To undo,** choose **Refuse** (or remove the entry) and publish the list and its policies, or assign the earlier policy version. Removing the rule stops the learning and leaves the entries. On the command line: `mydmctl app-lists learn`, `learnt` and `learnt-decide`.
+
+A Windows or Linux package you upload straight into a policy is not in the catalog, so it is not approved by itself: give it an entry.
+
+On Windows, approval covers the app's own folder below Program Files. For programs installed anywhere else, the agent records what the installer wrote and allows exactly those files. An app installed elsewhere that updates itself needs a publisher or path entry, because its new files are not the ones MyDM installed. Some installers run unsigned helper programs from a temporary folder, which an enforced list can stop: try a new app on a device in audit mode first.
 
 ### Adding or linking an app by hand
 
@@ -205,7 +264,7 @@ Approving exceptions needs `app_control.exception` (Owner, Admin, Helpdesk).
 
 **App control → Events** lists what was blocked or would have been blocked, on which device, by which method (`wdac`, `applocker`, `fanotify`, `dpc` for Android, `watch` for the agent's own process watch) and for which user:
 
-![Blocked and would-be-blocked programs from a Windows PC and an Android phone](images/app-control-events.png)
+![Blocked and would-be-blocked programs from a Windows PC and an Android phone](images/console-app-control-events.png)
 
 ## What each platform does
 
@@ -242,7 +301,7 @@ Everything else only counts in a daily summary per group kind, and at most **Gro
 
 Quiet reporting never changes what is blocked, with one exception you choose: **Developer builds under an allow list** can be **Allowed** or **Allowed, reported once per project and day**, but only for builds in the user's own project folders, never elevated, never as another account, never at boot, as a service or a scheduled task, and never from Downloads, removable media or network shares.
 
-The **Quiet reporting** tab on the App control page shows, per group kind, how many devices grouped programs, the groups reported and what was only counted, and the reported groups with why each was reported. Suggestions never offer a grouped program (one build's hash would be no use on a list). As a backstop for older agents, the server stores at most `app_control.max_rows_per_device_day` new programs per device and day (Settings page, default 2000) and only counts the rest (shown as **Over the server's daily limit**).
+**Apps → App control → Quiet reporting** shows, per group kind, how many devices grouped programs, the groups reported and what was only counted, and the reported groups with why each was reported. Suggestions never offer a grouped program (one build's hash would be no use on a list). As a backstop for older agents, the server stores at most `app_control.max_rows_per_device_day` new programs per device and day (Settings page, default 2000) and only counts the rest (shown as **Over the server's daily limit**).
 
 ## Older agents
 

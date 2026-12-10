@@ -26,6 +26,7 @@ mdm-apk.workspace = true
 mdm-pkginfo.workspace = true
 mdm-pki.workspace = true
 mdm-admx.workspace = true
+mdm-saml.workspace = true
 qrcode.workspace = true
 resvg.workspace = true
 tower-http.workspace = true

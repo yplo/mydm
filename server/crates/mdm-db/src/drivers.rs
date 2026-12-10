@@ -17,6 +17,9 @@ use sqlx::{FromRow, PgConnection, PgPool};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+/// `found_for` of a driver an admin added by hand (others: the hardware ID that found it).
+pub const MANUAL: &str = "manual";
+
 /// A driver in the catalog list.
 #[derive(Debug, Clone, Serialize, FromRow, PartialEq)]
 pub struct DriverUpdate {
@@ -299,6 +302,27 @@ pub async fn upsert(
     Ok(())
 }
 
+/// Remove a driver added by hand. False when it isn't one, or has an active approval.
+pub async fn remove_manual(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    update_id: &str,
+) -> sqlx::Result<bool> {
+    let r = sqlx::query(
+        "DELETE FROM driver_updates u
+          WHERE u.tenant_id = $1 AND u.update_id = $2 AND u.found_for = $3
+            AND NOT EXISTS (SELECT 1 FROM update_approvals a WHERE a.tenant_id = u.tenant_id
+                             AND a.item_kind = 'driver' AND a.item_id = u.update_id
+                             AND a.revoked_at IS NULL)",
+    )
+    .bind(tenant_id)
+    .bind(update_id)
+    .bind(MANUAL)
+    .execute(conn)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
 pub async fn list(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<DriverUpdate>> {
     sqlx::query_as(&format!(
         "SELECT {COLS} FROM driver_updates WHERE tenant_id = $1 ORDER BY driver_class, provider, title"
@@ -379,7 +403,8 @@ pub async fn set_file(
 }
 
 /// A kept driver file no group needs any more: no active `install` or `optional` approval, and
-/// fetched before `before` (the cleanup's grace period).
+/// fetched before `before` (the cleanup's grace period). Drivers added by hand keep their file until
+/// an admin removes them: it can't be downloaded again.
 #[derive(Debug, Clone, Serialize, FromRow, PartialEq)]
 pub struct Unneeded {
     pub update_id: String,
@@ -396,6 +421,7 @@ pub async fn unneeded_files(
     sqlx::query_as(
         "SELECT update_id, title, file_sha256, file_size FROM driver_updates u
           WHERE u.tenant_id = $1 AND u.file_sha256 IS NOT NULL AND u.fetched_at < $2
+            AND u.found_for <> 'manual'
             AND NOT EXISTS (SELECT 1 FROM update_approvals a WHERE a.tenant_id = u.tenant_id
                              AND a.item_kind = 'driver' AND a.item_id = u.update_id
                              AND a.action IN ('install', 'optional') AND a.revoked_at IS NULL)

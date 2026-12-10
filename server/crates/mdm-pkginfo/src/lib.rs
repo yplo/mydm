@@ -13,6 +13,7 @@
 //! whose silent switches are known; other EXEs need their switches from the admin.
 
 pub mod build;
+pub mod inf;
 use serde::Serialize;
 use std::io::{Cursor, Read};
 

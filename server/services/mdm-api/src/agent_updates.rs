@@ -30,12 +30,24 @@ use mdm_core::updates::{self, AgentIndex, IndexSignature, RolloutMode, ServerIma
 use mdm_db::agent_updates as db;
 use mdm_db::audit;
 use mdm_http::{ApiError, ApiResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-/// This server's version (the image is built from this workspace).
-pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub use mdm_http::SERVER_VERSION;
+
+/// How long after its last report a started host update still counts as running.
+const HOST_UPDATE_HOURS: i64 = 2;
+
+/// Whether the host updater is replacing this server right now (reported `started`, not finished).
+pub async fn host_update_running(st: &AppState) -> sqlx::Result<bool> {
+    Ok(db::open_server_update(&st.pool, st.tenant_id)
+        .await?
+        .is_some_and(|u| {
+            u.status == "started"
+                && Utc::now() - u.updated_at < chrono::Duration::hours(HOST_UPDATE_HOURS)
+        }))
+}
 
 /// Callers limited to some device groups may act only on those groups and their devices.
 fn in_scope(group: Option<Uuid>) -> ApiResult<()> {
@@ -58,7 +70,99 @@ async fn group_exists(st: &AppState, id: Uuid) -> ApiResult<()> {
     }
 }
 
-pub async fn overview(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+/// The settings that decide which devices get a release, and when.
+#[derive(Serialize)]
+pub struct UpdateSettings {
+    mode: String,
+    delay_hours: i64,
+    spread_days: i64,
+    /// Address of the publisher's signed agent index.
+    source_url: String,
+    source_keys_set: bool,
+    prefetch: bool,
+    trial_group: String,
+    /// The trial group named above exists.
+    trial_group_found: bool,
+    trial_hours: i64,
+    trial_min_devices: u32,
+    ab_percent: u8,
+    ab_hours: i64,
+    require_promotion: bool,
+    /// Shares in percent of a gradual rollout.
+    stages: Vec<u8>,
+    max_failure_percent: u8,
+}
+
+#[derive(Serialize)]
+pub struct ReleaseRollout {
+    phase: String,
+    since: chrono::DateTime<Utc>,
+    stats: Value,
+    promoted_at: Option<chrono::DateTime<Utc>>,
+    promoted_by: Option<String>,
+    /// Share of the fleet the release is offered to in this phase.
+    percent: u8,
+}
+
+#[derive(Serialize)]
+pub struct ReleaseView {
+    version: String,
+    kid: String,
+    created_at: chrono::DateTime<Utc>,
+    created_by: String,
+    expires_at: chrono::DateTime<Utc>,
+    expired: bool,
+    halted_at: Option<chrono::DateTime<Utc>>,
+    rollout_starts_at: chrono::DateTime<Utc>,
+    rollout_percent: u8,
+    /// Null until the rollout engine has seen the release.
+    rollout: Option<ReleaseRollout>,
+    packages: Vec<mdm_core::release::ReleasePackage>,
+}
+
+#[derive(Serialize)]
+pub struct VersionCount {
+    platform: String,
+    agent_version: Option<String>,
+    devices: i64,
+}
+
+#[derive(Serialize)]
+pub struct IndexSummary {
+    serial: Option<i64>,
+    published_at: Option<String>,
+    expires_at: Option<String>,
+    agent_versions: Option<Vec<String>>,
+}
+
+#[derive(Serialize)]
+pub struct SourceView {
+    url: String,
+    serial: Option<i64>,
+    kid: Option<String>,
+    checked_at: Option<chrono::DateTime<Utc>>,
+    fetched_at: Option<chrono::DateTime<Utc>>,
+    /// Why the last check failed.
+    error: Option<String>,
+    refresh_requested_at: Option<chrono::DateTime<Utc>>,
+    index: Option<IndexSummary>,
+}
+
+#[derive(Serialize)]
+pub struct AgentUpdates {
+    settings: UpdateSettings,
+    releases: Vec<ReleaseView>,
+    groups: Vec<db::GroupRule>,
+    /// Devices per platform and agent version.
+    versions: Vec<VersionCount>,
+    /// The latest Update now requests.
+    targets: Vec<db::Target>,
+    /// Null before the index was first checked.
+    source: Option<SourceView>,
+    packages: Vec<db::SourcePackage>,
+}
+
+pub async fn overview(State(st): State<AppState>) -> ApiResult<Json<AgentUpdates>> {
     let v = crate::settings::values(&st).await?;
     let releases = mdm_db::releases::list(&st.pool, st.tenant_id).await?;
     let halted: std::collections::HashMap<String, chrono::DateTime<Utc>> =
@@ -76,83 +180,109 @@ pub async fn overview(State(st): State<AppState>) -> ApiResult<Json<Value>> {
     let delay = v.int("agent_updates.delay_hours");
     let spread = v.int("agent_updates.spread_days");
     let now = Utc::now();
-    let releases: Vec<Value> = releases
+    let releases = releases
         .into_iter()
         .map(|r| {
             let start = r.created_at + chrono::Duration::hours(delay);
             let share = updates::share(now - start, spread);
-            json!({
-                "version": r.version, "kid": r.kid, "created_at": r.created_at,
-                "created_by": r.created_by, "expires_at": r.expires_at,
-                "expired": r.expires_at <= now,
-                "halted_at": halted.get(&r.version),
-                "rollout_starts_at": start,
-                "rollout_percent": share,
-                "rollout": rollouts.get(&r.version).map(|ro| json!({
-                    "phase": ro.phase, "since": ro.phase_started_at, "stats": ro.stats,
-                    "promoted_at": ro.promoted_at, "promoted_by": ro.promoted_by,
-                    "percent": match mdm_core::updates::Phase::parse(&ro.phase) {
+            ReleaseView {
+                packages: release_packages(&r.envelope),
+                halted_at: halted.get(&r.version).copied(),
+                rollout: rollouts.get(&r.version).map(|ro| ReleaseRollout {
+                    phase: ro.phase.clone(),
+                    since: ro.phase_started_at,
+                    stats: ro.stats.clone(),
+                    promoted_at: ro.promoted_at,
+                    promoted_by: ro.promoted_by.clone(),
+                    percent: match mdm_core::updates::Phase::parse(&ro.phase) {
                         mdm_core::updates::Phase::Gradual => mdm_core::updates::staged_share(
-                            now - ro.phase_started_at, strategy.spread_days, &strategy.stages),
+                            now - ro.phase_started_at,
+                            strategy.spread_days,
+                            &strategy.stages,
+                        ),
                         mdm_core::updates::Phase::Complete => 100,
                         _ => 0,
                     },
-                })),
-                "packages": release_packages(&r.envelope),
-            })
+                }),
+                version: r.version,
+                kid: r.kid,
+                created_at: r.created_at,
+                created_by: r.created_by,
+                expires_at: r.expires_at,
+                expired: r.expires_at <= now,
+                rollout_starts_at: start,
+                rollout_percent: share,
+            }
         })
         .collect();
-    let counts: Vec<Value> = db::version_counts(&st.pool, st.tenant_id)
+    let counts = db::version_counts(&st.pool, st.tenant_id)
         .await?
         .into_iter()
-        .map(|(p, v, n)| json!({"platform": p, "agent_version": v, "devices": n}))
+        .map(|(platform, agent_version, devices)| VersionCount {
+            platform,
+            agent_version,
+            devices,
+        })
         .collect();
     let source = db::source_state(&st.pool, st.tenant_id).await?;
-    let index_summary = source.as_ref().and_then(|s| s.index_json.as_ref()).map(|i| {
-        json!({
-            "serial": i["serial"], "published_at": i["published_at"], "expires_at": i["expires_at"],
-            "agent_versions": i["agents"].as_array().map(|a| a.iter().map(|r| r["version"].clone()).collect::<Vec<_>>()),
-        })
-    });
-    Ok(Json(json!({
-        "settings": {
-            "mode": v.str("agent_updates.mode"),
-            "delay_hours": delay,
-            "spread_days": spread,
-            "source_url": db::source_url(&v),
-            "source_keys_set": !db::source_keys(&v).trim().is_empty(),
-            "prefetch": v.bool("agent_source.prefetch"),
-            "trial_group": v.str("agent_updates.trial_group"),
-            "trial_group_found": trial_group.is_some(),
-            "trial_hours": strategy.trial_hours,
-            "trial_min_devices": strategy.trial_min_devices,
-            "ab_percent": strategy.ab_percent,
-            "ab_hours": strategy.ab_hours,
-            "require_promotion": strategy.require_promotion,
-            "stages": strategy.stages,
-            "max_failure_percent": strategy.max_failure_percent,
+    let index_summary = source
+        .as_ref()
+        .and_then(|s| s.index_json.as_ref())
+        .map(|i| {
+            let text = |v: &Value| v.as_str().map(str::to_string);
+            IndexSummary {
+                serial: i["serial"].as_i64(),
+                published_at: text(&i["published_at"]),
+                expires_at: text(&i["expires_at"]),
+                agent_versions: i["agents"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|r| text(&r["version"])).collect()),
+            }
+        });
+    Ok(Json(AgentUpdates {
+        settings: UpdateSettings {
+            mode: v.str("agent_updates.mode"),
+            delay_hours: delay,
+            spread_days: spread,
+            source_url: db::source_url(&v),
+            source_keys_set: !db::source_keys(&v).trim().is_empty(),
+            prefetch: v.bool("agent_source.prefetch"),
+            trial_group: v.str("agent_updates.trial_group"),
+            trial_group_found: trial_group.is_some(),
+            trial_hours: strategy.trial_hours,
+            trial_min_devices: strategy.trial_min_devices,
+            ab_percent: strategy.ab_percent,
+            ab_hours: strategy.ab_hours,
+            require_promotion: strategy.require_promotion,
+            stages: strategy.stages,
+            max_failure_percent: strategy.max_failure_percent,
         },
-        "releases": releases,
-        "groups": db::group_rules(&st.pool, st.tenant_id).await?,
-        "versions": counts,
-        "targets": db::recent_targets(&st.pool, st.tenant_id).await?,
-        "source": source.map(|s| json!({
-            "url": s.url, "serial": s.serial, "kid": s.kid, "checked_at": s.checked_at,
-            "fetched_at": s.fetched_at, "error": s.error,
-            "refresh_requested_at": s.refresh_requested_at, "index": index_summary,
-        })),
-        "packages": db::packages(&st.pool, st.tenant_id).await?,
-    })))
+        releases,
+        groups: db::group_rules(&st.pool, st.tenant_id).await?,
+        versions: counts,
+        targets: db::recent_targets(&st.pool, st.tenant_id).await?,
+        source: source.map(|s| SourceView {
+            url: s.url,
+            serial: s.serial,
+            kid: s.kid,
+            checked_at: s.checked_at,
+            fetched_at: s.fetched_at,
+            error: s.error,
+            refresh_requested_at: s.refresh_requested_at,
+            index: index_summary,
+        }),
+        packages: db::packages(&st.pool, st.tenant_id).await?,
+    }))
 }
 
 /// The packages a stored release envelope lists (flavour, hash, size), for the console.
-fn release_packages(envelope: &Value) -> Value {
+fn release_packages(envelope: &Value) -> Vec<mdm_core::release::ReleasePackage> {
     serde_json::from_value::<mdm_core::envelope::Envelope>(envelope.clone())
         .ok()
         .and_then(|e| e.payload_bytes().ok())
         .and_then(|b| mdm_core::envelope::parse_payload::<mdm_core::release::AgentRelease>(&b).ok())
-        .map(|r| json!(r.packages))
-        .unwrap_or(json!([]))
+        .map(|r| r.packages)
+        .unwrap_or_default()
 }
 
 #[derive(Deserialize)]
@@ -225,6 +355,14 @@ pub struct UpdateNowIn {
     group_ids: Vec<Uuid>,
 }
 
+#[derive(Serialize)]
+pub struct UpdateNowOut {
+    version: String,
+    commands_sent: u32,
+    /// Devices that can't take it or already run it.
+    skipped: u32,
+}
+
 /// Update now: record the target (so the device is offered the version whatever the rollout
 /// says, unless its group is paused or the release halted) and send each device `update_agent`
 /// (or `sync` to an agent that doesn't know that command; it then finds the update within the
@@ -232,7 +370,7 @@ pub struct UpdateNowIn {
 pub async fn update_now(
     State(st): State<AppState>,
     Json(b): Json<UpdateNowIn>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<UpdateNowOut>> {
     if b.device_ids.is_empty() && b.group_ids.is_empty() {
         return Err(ApiError::BadRequest(
             "name `device_ids` or `group_ids`".into(),
@@ -342,9 +480,11 @@ pub async fn update_now(
         sent += 1;
     }
     tx.commit().await?;
-    Ok(Json(
-        json!({"version": b.version, "commands_sent": sent, "skipped": skipped}),
-    ))
+    Ok(Json(UpdateNowOut {
+        version: b.version,
+        commands_sent: sent,
+        skipped,
+    }))
 }
 
 pub async fn halt(
@@ -414,10 +554,15 @@ pub async fn refresh_source(State(st): State<AppState>) -> ApiResult<StatusCode>
     Ok(StatusCode::ACCEPTED)
 }
 
+#[derive(Serialize)]
+pub struct FetchState {
+    state: String,
+}
+
 pub async fn fetch_package(
     State(st): State<AppState>,
     Path(sha256): Path<String>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<FetchState>)> {
     if !mdm_content::is_sha256(&sha256) {
         return Err(ApiError::NotFound);
     }
@@ -436,7 +581,7 @@ pub async fn fetch_package(
     )
     .await?;
     tx.commit().await?;
-    Ok((StatusCode::ACCEPTED, Json(json!({"state": state}))))
+    Ok((StatusCode::ACCEPTED, Json(FetchState { state })))
 }
 
 /// When a signed release names a package the server hasn't stored but the index lists, ask for
@@ -492,19 +637,46 @@ async fn available_server(st: &AppState) -> ApiResult<Option<(ServerImage, bool)
     }))
 }
 
-pub async fn server_update(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+#[derive(Serialize)]
+pub struct AvailableServer {
+    version: String,
+    image: String,
+    digest: String,
+    notes: Option<String>,
+    published_at: Option<chrono::DateTime<Utc>>,
+    /// Oldest version that may update to it directly.
+    min_from: Option<String>,
+    /// The running version may update to it directly.
+    direct: bool,
+}
+
+#[derive(Serialize)]
+pub struct ServerUpdates {
+    running: &'static str,
+    mode: String,
+    hour_utc: i64,
+    available: Option<AvailableServer>,
+    requests: Vec<db::ServerUpdate>,
+}
+
+pub async fn server_update(State(st): State<AppState>) -> ApiResult<Json<ServerUpdates>> {
     let v = crate::settings::values(&st).await?;
     let avail = available_server(&st).await?;
-    Ok(Json(json!({
-        "running": SERVER_VERSION,
-        "mode": v.str("server_updates.mode"),
-        "hour_utc": v.int("server_updates.hour_utc"),
-        "available": avail.as_ref().map(|(i, direct)| json!({
-            "version": i.version, "image": i.image, "digest": i.digest, "notes": i.notes,
-            "published_at": i.published_at, "min_from": i.min_from, "direct": direct,
-        })),
-        "requests": db::server_updates(&st.pool, st.tenant_id).await?,
-    })))
+    Ok(Json(ServerUpdates {
+        running: SERVER_VERSION,
+        mode: v.str("server_updates.mode"),
+        hour_utc: v.int("server_updates.hour_utc"),
+        available: avail.map(|(i, direct)| AvailableServer {
+            version: i.version,
+            image: i.image,
+            digest: i.digest,
+            notes: i.notes,
+            published_at: i.published_at,
+            min_from: i.min_from,
+            direct,
+        }),
+        requests: db::server_updates(&st.pool, st.tenant_id).await?,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -594,9 +766,25 @@ pub async fn cancel_server_update(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Serialize)]
+pub struct PlannedUpdate {
+    id: Uuid,
+    version: String,
+    image: String,
+    digest: String,
+    status: String,
+}
+
+#[derive(Serialize)]
+pub struct HostPlan {
+    running: &'static str,
+    /// The approved update to carry out, or null.
+    update: Option<PlannedUpdate>,
+}
+
 /// `GET /api/v1/server-update/plan`: what the host updater should do now. In automatic mode an
 /// update listed in the index is approved here during the configured hour.
-pub async fn plan(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+pub async fn plan(State(st): State<AppState>) -> ApiResult<Json<HostPlan>> {
     let v = crate::settings::values(&st).await?;
     if db::open_server_update(&st.pool, st.tenant_id)
         .await?
@@ -618,13 +806,16 @@ pub async fn plan(State(st): State<AppState>) -> ApiResult<Json<Value>> {
         }
     }
     let open = db::open_server_update(&st.pool, st.tenant_id).await?;
-    Ok(Json(json!({
-        "running": SERVER_VERSION,
-        "update": open.map(|u| json!({
-            "id": u.id, "version": u.version, "image": u.image, "digest": u.digest,
-            "status": u.status,
-        })),
-    })))
+    Ok(Json(HostPlan {
+        running: SERVER_VERSION,
+        update: open.map(|u| PlannedUpdate {
+            id: u.id,
+            version: u.version,
+            image: u.image,
+            digest: u.digest,
+            status: u.status,
+        }),
+    }))
 }
 
 #[derive(Deserialize)]
@@ -666,6 +857,9 @@ pub async fn report(
     )
     .await?;
     tx.commit().await?;
+    if b.status != "started" {
+        mdm_db::report_host_update(false);
+    }
     Ok(Json(row))
 }
 
@@ -869,6 +1063,20 @@ fn read_bundle(path: &std::path::Path, max: u64) -> anyhow::Result<BundleFiles> 
     })
 }
 
+#[derive(Serialize)]
+pub struct StoredPackage {
+    version: String,
+    flavour: String,
+}
+
+#[derive(Serialize)]
+pub struct BundleStored {
+    serial: u64,
+    stored: Vec<StoredPackage>,
+    /// Flavours the index lists that the bundle doesn't hold.
+    not_in_bundle: Vec<String>,
+}
+
 /// `POST /api/v1/agent-source/bundle`: an offline bundle (`.tar` or `.tar.gz` with
 /// `agent-index.json`, its `.sig` and the packages it lists). The index must verify with the
 /// pinned publisher keys and not be older than the one held; every package whose SHA-256 and size
@@ -877,7 +1085,7 @@ pub async fn upload_bundle(
     State(st): State<AppState>,
     headers: axum::http::HeaderMap,
     body: axum::body::Body,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<BundleStored>)> {
     let _ = headers;
     let store = crate::apps::store(&st)?.clone();
     let v = crate::settings::values(&st).await?;
@@ -948,7 +1156,10 @@ pub async fn upload_bundle(
                 db::mark_cached(&mut tx, st.tenant_id, &row, &actor).await?;
             }
             tx.commit().await?;
-            stored.push(json!({"version": r.version, "flavour": p.flavour}));
+            stored.push(StoredPackage {
+                version: r.version.clone(),
+                flavour: p.flavour.clone(),
+            });
         }
     }
     let mut tx = st.pool.begin().await?;
@@ -964,7 +1175,11 @@ pub async fn upload_bundle(
     tx.commit().await?;
     Ok((
         StatusCode::CREATED,
-        Json(json!({"serial": idx.serial, "stored": stored, "not_in_bundle": missing})),
+        Json(BundleStored {
+            serial: idx.serial,
+            stored,
+            not_in_bundle: missing,
+        }),
     ))
 }
 
@@ -1081,13 +1296,19 @@ pub fn spawn_rollouts(st: AppState, every: std::time::Duration) {
     });
 }
 
+#[derive(Serialize)]
+pub struct Promoted {
+    version: String,
+    rollout: Option<db::RolloutRow>,
+}
+
 /// `POST /api/v1/agent-updates/releases/{version}/promote`: let a release past its trial / A/B
 /// gate (with `agent_updates.require_promotion`). Promoting during the trial or A/B test lets it
 /// go on to the gradual rollout as soon as those pass.
 pub async fn promote(
     State(st): State<AppState>,
     Path(version): Path<String>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Promoted>> {
     let actor = crate::rbac::actor();
     // Make sure the release has a rollout row (the engine may not have run yet).
     rollout_round(&st).await.map_err(ApiError::Internal)?;
@@ -1112,7 +1333,17 @@ pub async fn promote(
         .await?
         .into_iter()
         .find(|r| r.version == version);
-    Ok(Json(json!({"version": version, "rollout": row})))
+    Ok(Json(Promoted {
+        version,
+        rollout: row,
+    }))
+}
+
+#[derive(Serialize)]
+pub struct RolledOut {
+    version: String,
+    phase: &'static str,
+    commands_sent: u32,
 }
 
 /// `POST /api/v1/agent-updates/releases/{version}/rollout-now`: skip the remaining phases (trial,
@@ -1122,7 +1353,7 @@ pub async fn promote(
 pub async fn rollout_now(
     State(st): State<AppState>,
     Path(version): Path<String>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<RolledOut>> {
     let actor = crate::rbac::actor();
     rollout_round(&st).await.map_err(ApiError::Internal)?;
     let mut tx = st.pool.begin().await?;
@@ -1177,7 +1408,9 @@ pub async fn rollout_now(
         }
     }
     tx.commit().await?;
-    Ok(Json(
-        json!({"version": version, "phase": "complete", "commands_sent": sent}),
-    ))
+    Ok(Json(RolledOut {
+        version,
+        phase: "complete",
+        commands_sent: sent,
+    }))
 }

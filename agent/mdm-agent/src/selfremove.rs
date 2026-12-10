@@ -61,10 +61,19 @@ fn linux(sys: &dyn Sys) -> Result<String, String> {
             .into_iter()
             .find(|p| ok(sys, "rpm", &["-q", p]))
     };
+    // The desktop add-on depends on the agent: both go in one step, or neither can.
+    let addon = |prog: &str, args: &[&str]| {
+        crate::names::DESKTOP_PACKAGES
+            .into_iter()
+            .filter(|p| ok(sys, prog, &[args, &[*p]].concat()))
+            .map(|p| format!("{p} "))
+            .collect::<String>()
+    };
     let script = if let Some(p) = deb {
-        format!("dpkg --purge {p}")
+        let a = addon("dpkg-query", &["-W", "-f=${Status}"]);
+        format!("dpkg --purge {a}{p}")
     } else if let Some(p) = rpm() {
-        format!("rpm -e {p}")
+        format!("rpm -e {}{p}", addon("rpm", &["-q"]))
     } else {
         // Static install from /mdm/install.sh.
         let bin = crate::names::STATIC_BIN;
@@ -176,6 +185,11 @@ mod tests {
     fn linux_picks_the_package_manager() {
         let sys = FakeSys::new(Platform::Linux);
         sys.answer("dpkg-query", 0, "install ok installed");
+        sys.answer(
+            "dpkg-query -W -f=${Status} mydm-agent-desktop",
+            1,
+            "no packages found",
+        );
         assert!(start(&sys).unwrap().contains("dpkg --purge mydm-agent"));
         let last = sys.ran().last().unwrap().clone();
         assert!(
@@ -184,9 +198,17 @@ mod tests {
             ) && last.contains("dpkg --purge mydm-agent && exit 0")
         );
 
+        // With the desktop add-on, which depends on the agent, both are removed in one step.
+        let desk = FakeSys::new(Platform::Linux);
+        desk.answer("dpkg-query", 0, "install ok installed");
+        assert!(start(&desk)
+            .unwrap()
+            .ends_with("dpkg --purge mydm-agent-desktop mydm-agent"));
+
         let rpm = FakeSys::new(Platform::Linux);
         rpm.answer("dpkg-query", 1, "");
-        assert!(start(&rpm).unwrap().contains("rpm -e mydm-agent"));
+        rpm.answer("rpm -q mydm-agent-desktop", 1, "not installed");
+        assert!(start(&rpm).unwrap().ends_with("rpm -e mydm-agent"));
 
         let stat = FakeSys::new(Platform::Linux);
         stat.answer("dpkg-query", 127, "");

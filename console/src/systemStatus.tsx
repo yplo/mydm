@@ -12,7 +12,6 @@ import { t } from "./i18n";
 export interface SystemStatus {
   v: number;
   state: string;
-  version: string;
   since: number;
   step?: { name: string; service?: string; done: number; of: number; percent?: number };
   services: { name: string; running: boolean; restarts: number; failing: boolean }[];
@@ -113,7 +112,6 @@ export function ServerStatusOverlay() {
               ))}
           </ul>
         )}
-        {status && <small className="hint">{t("Version {version}", { version: status.version })}</small>}
       </div>
     </div>
   );

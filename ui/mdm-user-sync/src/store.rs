@@ -136,6 +136,22 @@ pub fn write_private(path: &Path, data: &[u8]) -> Result<()> {
     std::fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))
 }
 
+/// Holds the state folder for one change: a round, or an edit of the vault-backed values, so
+/// the tray's watcher and a `mydm-sync` command never write over each other's state. Released
+/// when the returned file is dropped.
+pub fn lock(dir: &Path) -> Result<std::fs::File> {
+    // A new device has no state folder yet: its first round makes it.
+    std::fs::create_dir_all(dir).context("making the state folder")?;
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("state.lock"))
+        .context("opening the state lock")?;
+    f.lock().context("waiting for the state lock")?;
+    Ok(f)
+}
+
 impl State {
     pub fn load(dir: &Path) -> State {
         std::fs::read(dir.join("state.json"))
@@ -196,4 +212,17 @@ impl State {
 /// The ID the local values are sealed under (never sent to the server).
 fn local_id(u: &Unlocked) -> String {
     u.item_id("mydm.local@1", "values")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_lock_makes_a_new_device_state_folder() {
+        let t = std::env::temp_dir().join(format!("mydm-lock-{}", uuid::Uuid::new_v4()));
+        let dir = t.join("tenant").join("user");
+        let f = super::lock(&dir).unwrap();
+        drop(f);
+        assert!(dir.join("state.lock").is_file());
+        std::fs::remove_dir_all(&t).unwrap();
+    }
 }

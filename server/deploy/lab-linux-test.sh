@@ -8,7 +8,7 @@
 # policy (sysctl, password, firewall, credential vault), then checks drift correction, the firewall
 # and its drift, the escrowed root password, enforcement with the server unreachable, and unenroll
 # (settings undone). Shuts the VM down at the end: run the lab one at a time (AGENTS.md).
-# Needs the lab server (server/deploy/lab-run.sh) reachable from the VM, with MDM_PUBLIC_URL and
+# Needs the lab server (server/deploy/lab-container.sh) reachable from the VM, with MDM_PUBLIC_URL and
 # MDM_BOOTSTRAP_URL set to this PC's VMnet8 address, and the Linux packages uploaded.
 set -u
 name=${1:?usage: lab-linux-test.sh <vm name> <vm ip>}
@@ -17,8 +17,11 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 API=${API:-http://127.0.0.1:8080/api/v1}
 ADMIN=$(cat "$ROOT/.lab/admin.txt")
 VMRUN=${VMRUN:-"/c/Program Files (x86)/VMware/VMware Workstation/vmrun.exe"}
-VMX="C:\\VirtualMachines\\mydm-lab\\$name\\$name.vmx"
+VMX=$(cygpath -w "${LAB_VMS:-/e/VirtualMachines/mydm-lab}/$name/$name.vmx")
 HOST_IP=${HOST_IP:-192.168.243.1}
+# A branch test server reached another way (an SSH reverse tunnel): its address and ports on the VM.
+SERVER_IP=${SERVER_IP:-$HOST_IP}
+SERVER_PORTS=${SERVER_PORTS:-8081,8443,8883}
 pass=0 fail=0
 ok() { pass=$((pass + 1)); echo "PASS: $*"; }
 bad() { fail=$((fail + 1)); echo "FAIL: $*"; }
@@ -32,7 +35,7 @@ vm true || { echo "FAIL: $name not reachable over SSH"; exit 1; }
 echo "== $name ($ip): $(vm '. /etc/os-release; echo $PRETTY_NAME')"
 
 # A clean start: no agent, no state.
-vm 'sudo mdm-agent uninstall-service >/dev/null 2>&1; (command -v apt-get >/dev/null && sudo apt-get -y -qq purge mdm-agent) >/dev/null 2>&1; (command -v dnf >/dev/null && sudo dnf -y -q remove mdm-agent) >/dev/null 2>&1; sudo nft delete table inet mydm_default 2>/dev/null; sudo rm -f /usr/local/share/ca-certificates/mydm-* /etc/pki/ca-trust/source/anchors/mydm-*; sudo timedatectl set-timezone Etc/UTC; sudo rm -rf /etc/systemd/timesyncd.conf.d/90-mydm.conf; sudo rm -f /etc/NetworkManager/system-connections/mydm-*.nmconnection; sudo rm -rf /var/lib/mdm /etc/mydm /etc/sysctl.d/90-mydm-*.conf; true'
+vm 'sudo mydm-agent uninstall-service >/dev/null 2>&1; (command -v apt-get >/dev/null && sudo apt-get -y -qq purge mydm-agent) >/dev/null 2>&1; (command -v dnf >/dev/null && sudo dnf -y -q remove mydm-agent) >/dev/null 2>&1; sudo nft delete table inet mydm_default 2>/dev/null; sudo rm -f /usr/local/share/ca-certificates/mydm-* /etc/pki/ca-trust/source/anchors/mydm-*; sudo timedatectl set-timezone Etc/UTC; sudo rm -rf /etc/systemd/timesyncd.conf.d/90-mydm.conf; sudo rm -f /etc/NetworkManager/system-connections/mydm-*.nmconnection; sudo rm -rf /var/lib/mdm /etc/mydm /etc/sysctl.d/90-mydm-*.conf; true'
 
 # A throwaway CA for the trust-store check (key discarded at once).
 tmp=$(mktemp -d)
@@ -66,23 +69,23 @@ if printf '%s\n' "$cmd" | vm 'bash -s' > /tmp/mdm-lab-enroll.log 2>&1 && grep -q
 else
   bad "one-line install"; cat /tmp/mdm-lab-enroll.log
 fi
-[ "$(vm systemctl is-active mdm-agent)" = active ] && ok "service running" || bad "service not running"
-vm 'sudo mdm-agent status' | grep -q "login:        certificate" && ok "certificate login" || bad "no device certificate"
-dev=$(vm 'sudo mdm-agent status' | sed -n 's/^device: *//p' | tr -d '\r')
+[ "$(vm systemctl is-active mydm-agent)" = active ] && ok "service running" || bad "service not running"
+vm 'sudo mydm-agent status' | grep -q "login:        certificate" && ok "certificate login" || bad "no device certificate"
+dev=$(vm 'sudo mydm-agent status' | sed -n 's/^device: *//p' | tr -d '\r')
 
 # Policy applied.
-vm 'sudo mdm-agent sync' >/dev/null 2>&1
+vm 'sudo mydm-agent sync' >/dev/null 2>&1
 [ "$(vm sysctl -n kernel.kptr_restrict)" = 2 ] && ok "sysctl applied" || bad "sysctl not applied"
 api "$API/devices/$dev/reports" | grep -q "linux.sysctl@1" && ok "compliance report received" || { bad "no compliance report"; echo "device=$dev"; api "$API/devices/$dev/reports" | head -c 300; echo; }
 
 # Firewall: our own nftables table, put back when deleted by hand; SSH still reaches the VM.
 vm 'sudo nft list table inet mydm_default' 2>/dev/null | grep -q 'tcp dport 22 accept' && ok "firewall table loaded" || bad "firewall table missing"
-vm 'sudo nft delete table inet mydm_default; sudo mdm-agent sync' >/dev/null 2>&1
+vm 'sudo nft delete table inet mydm_default; sudo mydm-agent sync' >/dev/null 2>&1
 vm 'sudo nft list table inet mydm_default' 2>/dev/null | grep -q 'policy drop' && ok "firewall drift corrected (SSH still allowed)" || bad "firewall not put back"
 
 # Application: installed from the content store; removed by hand, put back at the next sync.
 has_app && ok "test application installed from the content store" || bad "test application not installed"
-vm 'sudo dpkg -r mydm-lab-app >/dev/null 2>&1 || sudo rpm -e mydm-lab-app >/dev/null 2>&1; sudo mdm-agent sync' >/dev/null 2>&1
+vm 'sudo dpkg -r mydm-lab-app >/dev/null 2>&1 || sudo rpm -e mydm-lab-app >/dev/null 2>&1; sudo mydm-agent sync' >/dev/null 2>&1
 has_app && ok "test application reinstalled after removal by hand" || bad "test application not reinstalled"
 
 # Trusted CA: in the system store that OpenSSL clients use.
@@ -90,10 +93,11 @@ has_app && ok "test application reinstalled after removal by hand" || bad "test 
 
 # Credential vault: root's password was escrowed before it changed; the copy an admin sees (TOTP
 # step-up) matches /etc/shadow on the VM.
-vm 'sudo mdm-agent sync' >/dev/null 2>&1
+vm 'sudo mydm-agent sync' >/dev/null 2>&1
 pw=$(python3 "$ROOT/server/deploy/lab-vault-view.py" "$dev" builtin 2>/tmp/mdm-lab-vault.log)
-# The password goes over stdin, never on a command line; crypt() handles yescrypt and SHA-512.
-if [ -n "$pw" ] && printf '%s\n' "$pw" | vm "sudo python3 -W ignore -c 'import crypt,sys; p=sys.stdin.readline().rstrip(chr(10)); h=[l.split(chr(58))[1] for l in open(chr(47)+\"etc/shadow\") if l.startswith(\"root\"+chr(58))][0]; sys.exit(0 if crypt.crypt(p,h)==h else 1)'"; then
+# The password goes over stdin, never on a command line; libcrypt's crypt() handles yescrypt and
+# SHA-512 (Python dropped its crypt module in 3.13).
+if [ -n "$pw" ] && printf '%s\n' "$pw" | vm "sudo python3 -W ignore -c 'import ctypes,ctypes.util,sys; c=ctypes.CDLL(ctypes.util.find_library(\"crypt\")).crypt; c.restype=ctypes.c_char_p; p=sys.stdin.readline().rstrip(chr(10)); h=[l.split(chr(58))[1] for l in open(chr(47)+\"etc/shadow\") if l.startswith(\"root\"+chr(58))][0]; sys.exit(0 if c(p.encode(),h.encode())==h.encode() else 1)'"; then
   ok "escrowed root password matches the VM"
 else
   bad "escrowed root password"; cat /tmp/mdm-lab-vault.log
@@ -103,8 +107,15 @@ unset pw
 # Time: the lab host as time server, Singapore time; undone at unenroll.
 tz_before=$(vm 'timedatectl show -p Timezone --value' | tr -d '\r')
 [ "$(vm 'timedatectl show -p Timezone --value' | tr -d '\r')" = Asia/Singapore ] &&
-  vm "grep -qs 'server $HOST_IP iburst' /etc/chrony.conf || grep -qs 'NTP=$HOST_IP' /etc/systemd/timesyncd.conf.d/90-mydm.conf" &&
+  vm "grep -qs 'server $HOST_IP iburst' /etc/chrony.conf /etc/chrony/chrony.conf || grep -qs 'NTP=$HOST_IP' /etc/systemd/timesyncd.conf.d/90-mydm.conf" &&
   ok "time server and time zone applied" || bad "time settings not applied"
+# Where chrony runs (Rocky; Ubuntu since 25.10) it must use that server and nothing else, and drop
+# it again at unenroll.
+chrony=$(vm 'systemctl is-active chronyd chrony 2>/dev/null | grep -cx active' | tr -d '\r')
+ntp_sources() { vm 'sudo chronyc -n -c sources' | tr -d '\r' | cut -d, -f3 | sort -u | tr '\n' ' '; }
+if [ "${chrony:-0}" != 0 ]; then
+  [ "$(ntp_sources)" = "$HOST_IP " ] && ok "chrony uses only the policy's time server" || bad "chrony sources: $(ntp_sources)"
+fi
 
 # Wi-Fi profile: a NetworkManager connection where NetworkManager runs (Rocky), "unsupported"
 # where it doesn't (Ubuntu server). A Wi-Fi profile never touches the VM's wired link.
@@ -120,31 +131,34 @@ api "$API/devices/$dev/inventory" | python3 -c "import sys,json; e=json.load(sys
   ok "disk encryption status reported (root not encrypted)" || bad "disk encryption status missing"
 
 # Drift: a hand change is put back at the next round.
-vm 'sudo sysctl -q -w kernel.kptr_restrict=0; sudo mdm-agent sync' > /tmp/mdm-lab-drift.log 2>&1
+vm 'sudo sysctl -q -w kernel.kptr_restrict=0; sudo mydm-agent sync' > /tmp/mdm-lab-drift.log 2>&1
 [ "$(vm sysctl -n kernel.kptr_restrict)" = 2 ] && ok "drift corrected" || { bad "drift not corrected"; cat /tmp/mdm-lab-drift.log; }
 
 # Offline: the server is unreachable, the held policy is still enforced.
 vm 'command -v nft >/dev/null || sudo dnf -y -q install nftables >/dev/null 2>&1 || sudo apt-get -y -qq install nftables >/dev/null 2>&1'
-vm "sudo nft add table inet mdmtest && sudo nft add chain inet mdmtest out '{ type filter hook output priority 0; }' && sudo nft add rule inet mdmtest out ip daddr $HOST_IP tcp dport '{ 8081, 8443, 8883 }' reject" 2>/dev/null ||
-  vm "sudo iptables -I OUTPUT -d $HOST_IP -p tcp -m multiport --dports 8081,8443,8883 -j REJECT"
-vm 'sudo sysctl -q -w kernel.kptr_restrict=0; sudo mdm-agent sync' > /tmp/mdm-lab-offline.log 2>&1
+vm "sudo nft add table inet mdmtest && sudo nft add chain inet mdmtest out '{ type filter hook output priority 0; }' && sudo nft add rule inet mdmtest out ip daddr $SERVER_IP tcp dport '{ $SERVER_PORTS }' reject" 2>/dev/null ||
+  vm "sudo iptables -I OUTPUT -d $SERVER_IP -p tcp -m multiport --dports $SERVER_PORTS -j REJECT"
+vm 'sudo sysctl -q -w kernel.kptr_restrict=0; sudo mydm-agent sync' > /tmp/mdm-lab-offline.log 2>&1
 grep -q "enforcing the held policy offline" /tmp/mdm-lab-offline.log && [ "$(vm sysctl -n kernel.kptr_restrict)" = 2 ] &&
   ok "enforced with the server unreachable" || { bad "offline enforcement"; cat /tmp/mdm-lab-offline.log; }
-vm "sudo nft delete table inet mdmtest 2>/dev/null || sudo iptables -D OUTPUT -d $HOST_IP -p tcp -m multiport --dports 8081,8443,8883 -j REJECT"
+vm "sudo nft delete table inet mdmtest 2>/dev/null || sudo iptables -D OUTPUT -d $SERVER_IP -p tcp -m multiport --dports $SERVER_PORTS -j REJECT"
 
 # Unlock a locked-out account (pam_faillock): the command runs and is acknowledged.
 api -d '{"type":"unlock_account","params":{"account":"lab"}}' "$API/devices/$dev/commands" >/dev/null
-vm 'sudo mdm-agent sync' >/dev/null 2>&1
+vm 'sudo mydm-agent sync' >/dev/null 2>&1
 api "$API/devices/$dev/commands" | python3 -c "import sys,json; d=json.load(sys.stdin); d=d.get('items',d) if isinstance(d,dict) else d; c=[x for x in d if x['type']=='unlock_account'][0]; sys.exit(0 if c['status']=='done' else 1)" &&
   ok "account unlock command done" || bad "account unlock command"
 
 # Unenroll: every setting undone, state removed.
 api -d '{"type":"unenroll"}' "$API/devices/$dev/commands" >/dev/null
-vm 'sudo mdm-agent sync' >/dev/null 2>&1
-vm 'test ! -e /var/lib/mdm/state.json && test ! -e /etc/sysctl.d/90-mydm-hardening.conf && ! sudo nft list table inet mydm_default >/dev/null 2>&1 && ! grep -q "BEGIN MyDM" /etc/security/faillock.conf' &&
+vm 'sudo mydm-agent sync' >/dev/null 2>&1
+vm 'test ! -e /var/lib/mydm/state.json && test ! -e /etc/sysctl.d/90-mydm-hardening.conf && ! sudo nft list table inet mydm_default >/dev/null 2>&1 && ! grep -q "BEGIN MyDM" /etc/security/faillock.conf' &&
   ok "unenrolled; settings undone" || bad "unenroll left state or settings behind"
 [ "$(has_ca | tr -d '\r')" = False ] && ok "CA certificate removed on unenroll" || bad "CA certificate left behind"
 [ "$(vm 'timedatectl show -p Timezone --value' | tr -d '\r')" != Asia/Singapore ] && ok "time zone restored on unenroll" || bad "time zone not restored"
+if [ "${chrony:-0}" != 0 ]; then
+  vm 'sudo grep -rqsE "BEGIN MyDM|^#mydm# " /etc/chrony.conf /etc/chrony' && bad "chrony files not restored" || ok "chrony files restored on unenroll"
+fi
 if vm 'command -v nmcli' >/dev/null 2>&1; then
   vm 'nmcli -g NAME connection show' 2>/dev/null | grep -q "MyDM lab Wi-Fi" && bad "Wi-Fi profile left after unenroll" || ok "Wi-Fi profile removed on unenroll"
 fi

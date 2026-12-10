@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Compare and merge (PLAN.md, "Compare and merge policies"): two policies, policy versions or policy
-// templates side by side; per setting the admin takes the left one, the right one or leaves it out,
-// and saves the result as a new policy or as the next version of an existing one. Uses only the
+// templates side by side; per setting the admin takes the left one, the right one, the stricter of both
+// value by value (policyStrict.ts) or leaves it out, and saves the result as a new policy or as the next version of an existing one. Uses only the
 // existing /api/v1 policy endpoints, so nothing changes for the server or devices.
 
 import { useEffect, useMemo, useState } from "react";
@@ -13,7 +13,9 @@ import { ExportButtons } from "./exportButtons";
 import { t, tn } from "./i18n";
 import { CategoryIcon, Err, fail, Msg, publishWithConfirm, useLoad, type Flash } from "./pages";
 import { type Choice, defaultChoices, diffSettings, type DiffRow, effectiveChoice, formatRef, mergeSettings, parseRef, type Preset, type SourceRef, summarize } from "./policyMerge";
+import { checksOf, pickKey, type Picks, type Side, strictMerge, type StrictField, strictRows, type StrictRow, uniqueIds } from "./policyStrict";
 import { choiceLabel, diffSheet, fieldSchema, settingsSheet, statusLabel } from "./settingsExport";
+import { platformsOf } from "./settingPlatforms";
 import { saveSheets } from "./sheet";
 import { Empty, Note, Platforms, Section, Stat } from "./ui";
 
@@ -118,11 +120,12 @@ function SourcePicker({ which, side, value, detail, policies, templates, onChang
 
 const STATUS_ICON = { same: Equal, different: ArrowLeftRight, left_only: SquareMinus, right_only: SquarePlus };
 
-/** Left / right / leave out, as a segmented control. */
-function ChoiceSwitch({ row, value, onChange }: { row: DiffRow; value: Choice; onChange: (c: Choice) => void }) {
+/** Left / right / stricter / leave out, as a segmented control. */
+function ChoiceSwitch({ row, value, strict, onChange }: { row: DiffRow; value: Choice; strict: boolean; onChange: (c: Choice) => void }) {
   const opts: { c: Choice; ok: boolean }[] = [
     { c: "left", ok: !!row.left },
     { c: "right", ok: !!row.right },
+    ...(strict && row.status === "different" ? [{ c: "strict" as const, ok: true }] : []),
     { c: "omit", ok: true },
   ];
   return (
@@ -137,14 +140,95 @@ function ChoiceSwitch({ row, value, onChange }: { row: DiffRow; value: Choice; o
   );
 }
 
-/** One setting: its status, the choice and its fields side by side. */
-function MergeRow({ row, choice, onChoice, schema }: { row: DiffRow; choice: Choice; onChoice: (c: Choice) => void; schema?: SettingType["schema"] }) {
-  const [open, setOpen] = useState(row.status === "different");
+const NOT_SET = () => <span className="muted">{t("(not set)")}</span>;
+
+/** Where a merged value came from; a choice where neither side is clearly stricter. */
+function StrictResult({ field, picked, onPick }: { field: StrictField; picked?: Side; onPick: (s: Side) => void }) {
+  if (field.from !== "ask")
+    return (
+      <>
+        {field.result ?? NOT_SET()}
+        {field.from !== "same" && <small className="merge-field-title">{{ left: t("from the left"), right: t("from the right"), both: t("both together") }[field.from]}</small>}
+      </>
+    );
+  return (
+    <div className="merge-ask">
+      <span className="segmented" role="radiogroup" aria-label={t("Choose a value")}>
+        {(["left", "right"] as const).map((s) => (
+          <button key={s} role="radio" aria-checked={picked === s} className={picked === s ? "sel" : ""} onClick={() => onPick(s)}>
+            {choiceLabel(s)}
+          </button>
+        ))}
+      </span>
+      {!picked && <small className="merge-field-title">{t("Neither is clearly stricter. The left value is used until you choose.")}</small>}
+    </div>
+  );
+}
+
+/** A row's fields in a stricter-wins merge: both values and what the result holds. Values both sides set
+ * differently come first; the rest on request. */
+function StrictFields({ row, fields, picks, onPick, schema }: { row: StrictRow; fields: StrictField[]; picks: Picks; onPick: (path: string, s: Side) => void; schema?: SettingType["schema"] }) {
   const [all, setAll] = useState(false);
+  const whole = fields.find((f) => f.path === "");
+  const rank = (f: StrictField) => (f.from === "ask" ? 0 : f.from !== "same" && f.left !== undefined && f.right !== undefined ? 1 : 2);
+  const contested = fields.filter((f) => rank(f) < 2);
+  const shown = (all ? [...fields] : contested).sort((a, b) => rank(a) - rank(b));
+  if (whole) {
+    const picked = picks[pickKey(row.key, "")];
+    return (
+      <>
+        <div className="merge-whole">
+          <span>{t("These can't be mixed value by value, so one side is used as a whole.")}</span>
+          <StrictResult field={whole} picked={picked} onPick={(s) => onPick("", s)} />
+        </div>
+        <FieldTable row={row} choice={picked ?? "left"} schema={schema} />
+      </>
+    );
+  }
+  return (
+    <div className="merge-fields">
+      {shown.length > 0 && (
+        <table className="merge-strict">
+          <thead>
+            <tr>
+              <th>{t("Field")}</th>
+              <th>{t("Left")}</th>
+              <th>{t("Right")}</th>
+              <th>{t("Result")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((f) => (
+              <tr key={f.path} className={rank(f) < 2 ? "merge-changed" : ""}>
+                <td>
+                  <span className="mono">{f.path.replace(/^value\.?/, "")}</span>
+                  {fieldSchema(schema, f.path)?.title && <small className="merge-field-title">{fieldSchema(schema, f.path)?.title}</small>}
+                </td>
+                <td className="merge-cell">{f.left ?? NOT_SET()}</td>
+                <td className="merge-cell">{f.right ?? NOT_SET()}</td>
+                <td className={`merge-cell${f.from === "ask" && !picks[pickKey(row.key, f.path)] ? "" : " merge-picked"}`}>
+                  <StrictResult field={f} picked={picks[pickKey(row.key, f.path)]} onPick={(s) => onPick(f.path, s)} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {contested.length < fields.length && (
+        <button className="link small-text" onClick={() => setAll(!all)}>
+          {all ? t("Show only the fields that differ") : tn(fields.length - contested.length, "Also show the one field that is the same or set on one side only", "Also show the {n} fields that are the same or set on one side only")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** One setting: its status, the choice and its fields side by side. */
+function MergeRow({ row, choice, onChoice, schema, strict, picks, onPick }: { row: StrictRow; choice: Choice; onChoice: (c: Choice) => void; schema?: SettingType["schema"]; strict?: StrictField[]; picks: Picks; onPick: (path: string, s: Side) => void }) {
+  const asks = choice === "strict" ? (strict ?? []).filter((f) => f.from === "ask" && !picks[pickKey(row.key, f.path)]).length : 0;
+  const [open, setOpen] = useState(row.status === "different");
   const I = STATUS_ICON[row.status];
   const changed = row.fields.filter((f) => !f.same);
-  const fields = all || row.status !== "different" ? row.fields : changed;
-  const LIMIT = 200;
   return (
     <div className={`merge-row merge-${row.status}${choice === "omit" ? " merge-omitted" : ""}`}>
       <div className="merge-row-head">
@@ -157,50 +241,61 @@ function MergeRow({ row, choice, onChoice, schema }: { row: DiffRow; choice: Cho
           <span className="mono muted small-text">
             {row.type}
             {row.id !== "default" && ` · ${row.id}`}
+            {row.rightId && ` + ${row.rightId}`}
           </span>
         </div>
         <span className={`merge-status merge-status-${row.status}`}>
           <I size={14} aria-hidden="true" /> {statusLabel(row.status)}
-          {row.status === "different" && <> · {tn(changed.length, "{n} field", "{n} fields")}</>}
+          {row.status === "different" && (asks ? <> · {tn(asks, "one value to choose", "{n} values to choose")}</> : choice !== "strict" && <> · {tn(changed.length, "{n} field", "{n} fields")}</>)}
         </span>
-        <ChoiceSwitch row={row} value={choice} onChange={onChoice} />
+        <ChoiceSwitch row={row} value={choice} strict={!!strict} onChange={onChoice} />
       </div>
-      {open && (
-        <div className="merge-fields">
-          <table>
-            <thead>
-              <tr>
-                <th>{t("Field")}</th>
-                <th>{t("Left")}</th>
-                <th>{t("Right")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {fields.slice(0, LIMIT).map((f) => (
-                <tr key={f.path} className={f.same ? "" : "merge-changed"}>
-                  <td>
-                    <span className="mono">{f.path.replace(/^value\.?/, "") || t("(value)")}</span>
-                    {fieldSchema(schema, f.path)?.title && <small className="merge-field-title">{fieldSchema(schema, f.path)?.title}</small>}
-                  </td>
-                  <td className={`merge-cell${choice === "left" ? " merge-picked" : ""}`}>{f.left ?? <span className="muted">{t("(not set)")}</span>}</td>
-                  <td className={`merge-cell${choice === "right" ? " merge-picked" : ""}`}>{f.right ?? <span className="muted">{t("(not set)")}</span>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {fields.length > LIMIT && <p className="muted small-text">{t("Showing {shown} of {total} fields. Export the comparison to see them all.", { shown: LIMIT, total: fields.length })}</p>}
-          {row.status === "different" && changed.length < row.fields.length && (
-            <button className="link small-text" onClick={() => setAll(!all)}>
-              {all ? t("Show only the fields that differ") : tn(row.fields.length - changed.length, "Also show the one field that is the same", "Also show the {n} fields that are the same")}
-            </button>
-          )}
-        </div>
+      {open && (choice === "strict" && strict ? <StrictFields row={row} fields={strict} picks={picks} onPick={onPick} schema={schema} /> : <FieldTable row={row} choice={choice} schema={schema} />)}
+    </div>
+  );
+}
+
+/** Both sides' fields, the chosen side marked. */
+function FieldTable({ row, choice, schema }: { row: DiffRow; choice: Choice; schema?: SettingType["schema"] }) {
+  const [all, setAll] = useState(false);
+  const changed = row.fields.filter((f) => !f.same);
+  const fields = all || row.status !== "different" ? row.fields : changed;
+  const LIMIT = 200;
+  return (
+    <div className="merge-fields">
+      <table>
+        <thead>
+          <tr>
+            <th>{t("Field")}</th>
+            <th>{t("Left")}</th>
+            <th>{t("Right")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {fields.slice(0, LIMIT).map((f) => (
+            <tr key={f.path} className={f.same ? "" : "merge-changed"}>
+              <td>
+                <span className="mono">{f.path.replace(/^value\.?/, "") || t("(value)")}</span>
+                {fieldSchema(schema, f.path)?.title && <small className="merge-field-title">{fieldSchema(schema, f.path)?.title}</small>}
+              </td>
+              <td className={`merge-cell${choice === "left" ? " merge-picked" : ""}`}>{f.left ?? <span className="muted">{t("(not set)")}</span>}</td>
+              <td className={`merge-cell${choice === "right" ? " merge-picked" : ""}`}>{f.right ?? <span className="muted">{t("(not set)")}</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {fields.length > LIMIT && <p className="muted small-text">{t("Showing {shown} of {total} fields. Export the comparison to see them all.", { shown: LIMIT, total: fields.length })}</p>}
+      {row.status === "different" && changed.length < row.fields.length && (
+        <button className="link small-text" onClick={() => setAll(!all)}>
+          {all ? t("Show only the fields that differ") : tn(row.fields.length - changed.length, "Also show the one field that is the same", "Also show the {n} fields that are the same")}
+        </button>
       )}
     </div>
   );
 }
 
 const PRESETS: { p: Preset; label: () => string; hint: () => string }[] = [
+  { p: "strict", label: () => t("Everything, stricter wins"), hint: () => t("Every setting from both sides; where both have it, the stricter of each value, also when the setting IDs differ.") },
   { p: "union_left", label: () => t("Everything, left wins"), hint: () => t("Every setting from both sides; where both have it, the left one.") },
   { p: "union_right", label: () => t("Everything, right wins"), hint: () => t("Every setting from both sides; where both have it, the right one.") },
   { p: "left", label: () => t("Only the left's settings"), hint: () => t("The left side's settings; where the right differs, still the left value.") },
@@ -219,14 +314,29 @@ export function PolicyCompare({ args, go }: { args: string[]; go: Go }) {
   const [r, rDetail, rErr] = useSide(right, templates);
   const schemaFor = (x: string) => types?.items.find((i) => i.type === x)?.schema;
 
-  const rows = useMemo(() => (l && r ? diffSettings(l.settings, r.settings) : []), [l, r]);
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   const [preset, setPreset] = useState<Preset>("union_left");
+  const [picks, setPicks] = useState<Picks>({});
+  const isStrict = preset === "strict" && !!types;
+  const rows = useMemo<StrictRow[]>(
+    () => (!l || !r ? [] : isStrict ? strictRows(l.settings, r.settings, (x) => types?.items.find((i) => i.type === x)?.schema) : diffSettings(l.settings, r.settings)),
+    [l, r, isStrict, types],
+  );
+  const checks = useMemo(() => checksOf(l?.settings ?? [], r?.settings ?? []), [l, r]);
   const [showSame, setShowSame] = useState(false);
-  useEffect(() => setChoices(defaultChoices(rows, preset)), [rows]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setChoices(defaultChoices(rows, preset));
+    setPicks({});
+  }, [rows]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setRoute = (a: SourceRef | null, b: SourceRef | null) => go(`policy-merge/${formatRef(a)}/${formatRef(b)}`);
-  const merged = mergeSettings(rows, choices);
+  const strict = useMemo(
+    () => new Map(isStrict ? rows.filter((x) => x.status === "different").map((x) => [x.key, strictMerge(x, schemaFor(x.type), checks, picks)]) : []),
+    [rows, isStrict, checks, picks], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const plain = mergeSettings(rows, choices, (x) => strict.get(x.key)?.setting ?? x.left!);
+  const merged = isStrict ? uniqueIds(plain) : plain;
+  const open = rows.filter((x) => choices[x.key] === "strict").flatMap((x) => (strict.get(x.key)?.fields ?? []).filter((f) => f.from === "ask" && !picks[pickKey(x.key, f.path)])).length;
   const counts = summarize(rows);
   const shown = rows.filter((x) => showSame || x.status !== "same");
   const leftName = l?.name ?? t("Left");
@@ -248,7 +358,7 @@ export function PolicyCompare({ args, go }: { args: string[]; go: Go }) {
       </div>
       <Section title={t("Compare and merge")} icon={GitMerge}>
         <p className="muted">
-          {t("Pick two policies, policy versions or templates. Settings are matched by type and setting ID. For each one that differs, take the left value, the right value or leave it out, then save the result as a new policy or as the next version of an existing one.")}
+          {t("Pick two policies, policy versions or templates. Settings are matched by type and setting ID. For each one that differs, take the left value, the right value or leave it out, then save the result as a new policy or as the next version of an existing one.")} {t("Everything, stricter wins compares value by value and also matches settings whose IDs differ.")}
         </p>
         <div className="merge-sources">
           <SourcePicker which="left" side={t("Left")} value={left} detail={lDetail} policies={policies ?? []} templates={templates ?? []} onChange={(x) => setRoute(x, right)} />
@@ -291,10 +401,11 @@ export function PolicyCompare({ args, go }: { args: string[]; go: Go }) {
               </label>
               )}
             </div>
+            {open > 0 && <Note>{tn(open, "For one value neither side is clearly stricter. The left one is used until you choose.", "For {n} values neither side is clearly stricter. The left ones are used until you choose.")}</Note>}
             {rows.length === 0 && <Empty icon={SquareDashed}>{t("Neither side has any settings.")}</Empty>}
             {rows.length > 0 && shown.length === 0 && <Note tone="ok">{t("Both sides have the same settings.")}</Note>}
             {shown.map((row) => (
-              <MergeRow key={row.key} row={row} schema={schemaFor(row.type)} choice={effectiveChoice(row, choices[row.key])} onChoice={(c) => setChoices({ ...choices, [row.key]: c })} />
+              <MergeRow key={row.key} row={row} schema={schemaFor(row.type)} choice={effectiveChoice(row, choices[row.key])} onChoice={(c) => setChoices({ ...choices, [row.key]: c })} strict={strict.get(row.key)?.fields} picks={picks} onPick={(path, s) => setPicks({ ...picks, [pickKey(row.key, path)]: s })} />
             ))}
           </Section>
           <SaveMerged key={`${l.name}|${r.name}`} merged={merged} policies={policies ?? []} left={left} leftName={l.name} rightName={r.name} schemaFor={schemaFor} go={go} />
@@ -314,7 +425,7 @@ function SaveMerged({ merged, policies, left, leftName, rightName, schemaFor, go
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Flash>(null);
   const targetPolicy = editable.find((p) => p.id === target);
-  const platforms = Array.from(new Set(merged.flatMap((s) => (s.platforms?.length ? s.platforms : schemaFor(s.type)?.["x-platforms"] ?? [])))).sort();
+  const platforms = platformsOf(merged, schemaFor);
 
   const save = async () => {
     setBusy(true);

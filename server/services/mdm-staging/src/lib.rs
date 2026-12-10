@@ -23,9 +23,11 @@
 //! carries are the same.
 
 pub mod agent_source;
+pub mod boot_images;
 pub mod drivers;
 pub mod pass_through;
 pub mod scan;
+pub mod web_app_icons;
 
 use anyhow::Context;
 use chrono::{DateTime, Utc};
@@ -455,7 +457,13 @@ impl Staging {
                 .map(|s| (s.feed_id, s))
                 .collect();
         let mut changed = 0;
-        for feed in db::feeds(&self.pool, self.tenant_id).await? {
+        let feeds = db::feeds(&self.pool, self.tenant_id).await?;
+        let indexed = feeds
+            .iter()
+            .filter(|f| f.enabled && FeedKind::parse(&f.kind).has_index())
+            .count() as u64;
+        let (mut read, mut failed, mut first_error) = (0u64, 0u64, None::<String>);
+        for feed in feeds {
             let kind = FeedKind::parse(&feed.kind);
             if !feed.enabled || !kind.has_index() {
                 continue;
@@ -471,32 +479,45 @@ impl Staging {
             if !due {
                 continue;
             }
-            let res = async {
-                let c = self.client(&feed).await?;
-                // Always ask the repository: a held index is reused only if its signed Release
-                // (apt) or entry (F-Droid) is unchanged.
-                let i = match kind {
-                    FeedKind::Fdroid => {
-                        let i = c.fdroid_index(chrono::Duration::zero()).await?;
-                        IndexRows::from_fdroid(&i)
-                    }
-                    FeedKind::Rpm => {
-                        let i = c.rpm_index(chrono::Duration::zero()).await?;
-                        IndexRows::from_rpm(&i)
-                    }
-                    FeedKind::Alpine => {
-                        let i = c.alpine_index(chrono::Duration::zero()).await?;
-                        IndexRows::from_alpine(&i)
-                    }
-                    _ => {
-                        let i = c.apt_index(chrono::Duration::zero()).await?;
-                        IndexRows::from_apt(&i)
-                    }
-                };
-                self.keep_apt_index(&feed, &c).await;
-                Ok::<_, anyhow::Error>(i)
+            let progress = RefreshProgress::start(&self.pool, self.tenant_id, feed.id).await;
+            let res = progress
+                .scope(async {
+                    let c = self.client(&feed).await?;
+                    // Always ask the repository: a held index is reused only if its signed Release
+                    // (apt) or entry (F-Droid) is unchanged.
+                    let i = match kind {
+                        FeedKind::Fdroid => {
+                            let i = c.fdroid_index(chrono::Duration::zero()).await?;
+                            IndexRows::from_fdroid(&i)
+                        }
+                        FeedKind::Rpm => {
+                            let i = c.rpm_index(chrono::Duration::zero()).await?;
+                            IndexRows::from_rpm(&i)
+                        }
+                        FeedKind::Alpine => {
+                            let i = c.alpine_index(chrono::Duration::zero()).await?;
+                            IndexRows::from_alpine(&i)
+                        }
+                        _ => {
+                            let i = c.apt_index(chrono::Duration::zero()).await?;
+                            IndexRows::from_apt(&i)
+                        }
+                    };
+                    self.keep_apt_index(&feed, &c).await;
+                    Ok::<_, anyhow::Error>(i)
+                })
+                .await;
+            match &res {
+                Ok(_) => read += 1,
+                Err(e) => {
+                    failed += 1;
+                    first_error.get_or_insert_with(|| format!("{}: {e:#}", feed.name));
+                }
             }
-            .await;
+            // A new installation's first read of every feed shows on the status page.
+            if states.is_empty() {
+                mdm_db::report_progress("Reading the app feeds", read + failed, indexed);
+            }
             let mut tx = self.pool.begin().await?;
             match res {
                 Ok(i)
@@ -521,7 +542,8 @@ impl Staging {
                             keywords: None,
                         })
                         .collect();
-                    mdm_db::feed_packages::replace(
+                    progress.storing(rows.len());
+                    mdm_db::feed_packages::replace_counted(
                         &mut tx,
                         self.tenant_id,
                         feed.id,
@@ -529,6 +551,7 @@ impl Staging {
                         i.date,
                         i.signed,
                         &rows,
+                        Some(&progress.stored),
                     )
                     .await?;
                     mdm_db::audit::append(
@@ -558,7 +581,37 @@ impl Staging {
             }
             tx.commit().await?;
         }
+        if read + failed > 0 {
+            self.internet_check(read, failed, first_error).await;
+        }
         Ok(changed)
+    }
+
+    /// The first start's internet check (first-run design, "Internet access check"): once staging
+    /// has tried the feeds, record whether it reached them, so the status page and the wizard
+    /// can say so plainly. Only while the step waits; a failure is kept with the first error.
+    async fn internet_check(&self, read: u64, failed: u64, first_error: Option<String>) {
+        let outcome = if read > 0 {
+            format!("reached: {read} feeds read, {failed} failed")
+        } else {
+            format!(
+                "failed: no feed answered ({}); check the proxy (Settings, Network) or use the air-gapped route",
+                first_error.unwrap_or_default().chars().take(300).collect::<String>()
+            )
+        };
+        let r = sqlx::query(
+            "UPDATE setup_steps SET outcome = $3 WHERE tenant_id = $1 AND step = $2 AND outcome = 'pending'",
+        )
+        .bind(self.tenant_id)
+        .bind("internet_check")
+        .bind(&outcome)
+        .execute(&self.pool)
+        .await;
+        match r {
+            Ok(r) if r.rows_affected() > 0 => tracing::info!(%outcome, "internet check"),
+            Ok(_) => {}
+            Err(e) => tracing::debug!(error = %e, "internet check not recorded"),
+        }
     }
 
     /// Copy the whole catalog of Chocolatey (NuGet v2) and winget community feeds into
@@ -601,11 +654,13 @@ impl Staging {
             if !due {
                 continue;
             }
-            let res = async {
-                let c = self.client(&feed).await?;
-                Ok::<_, anyhow::Error>(mdm_feeds::catalog::fetch(&c, limits).await?)
-            }
-            .await;
+            let progress = RefreshProgress::start(&self.pool, self.tenant_id, feed.id).await;
+            let res = progress
+                .scope(async {
+                    let c = self.client(&feed).await?;
+                    Ok::<_, anyhow::Error>(mdm_feeds::catalog::fetch(&c, limits).await?)
+                })
+                .await;
             let mut tx = self.pool.begin().await?;
             match res {
                 Ok(cat)
@@ -632,7 +687,8 @@ impl Staging {
                         .collect();
                     // Not signed: a catalog only finds packages; versions and installers are
                     // still read from the feed and checked when an app is tracked.
-                    mdm_db::feed_packages::replace(
+                    progress.storing(rows.len());
+                    mdm_db::feed_packages::replace_counted(
                         &mut tx,
                         self.tenant_id,
                         feed.id,
@@ -640,6 +696,7 @@ impl Staging {
                         None,
                         false,
                         &rows,
+                        Some(&progress.stored),
                     )
                     .await?;
                     mdm_db::audit::append(
@@ -739,7 +796,8 @@ impl Staging {
         // Older versions than the baseline are history, not updates.
         let floor = known
             .iter()
-            .filter(|k| k.baseline)
+            // An app tracked again starts above the version it was approved with.
+            .filter(|k| k.baseline || (baseline && k.status == "approved"))
             .map(|k| k.version.as_str())
             .max_by(|a, b| mdm_feeds::version::compare(a, b));
         let fresh: Vec<_> = wanted
@@ -1230,7 +1288,7 @@ impl Staging {
             if src.name.eq_ignore_ascii_case(&src.package_id)
                 && !title.eq_ignore_ascii_case(&src.package_id)
             {
-                sqlx::query("UPDATE apps SET name = $3 WHERE tenant_id = $1 AND id = $2")
+                sqlx::query("UPDATE apps SET name = $3 WHERE tenant_id = $1 AND id = $2 AND details_edited_at IS NULL")
                     .bind(self.tenant_id)
                     .bind(src.app_id)
                     .bind(title.chars().take(200).collect::<String>())
@@ -1809,6 +1867,12 @@ pub fn build_setting(
                 .or_else(|| plan.display_name.clone())
                 .unwrap_or_else(|| name.clone());
             v["display_name"] = json!(display.chars().take(200).collect::<String>());
+            // The package's title, where the source doesn't say what Windows lists: installers add
+            // the version or architecture to it ("WinMerge x64"), and an app that isn't found would
+            // be installed again at every check.
+            if fixed_name.is_none() && display == r.name.as_deref().unwrap_or(&r.id) {
+                v["display_name_match"] = json!("prefix");
+            }
             let from_display = plan.display_version.clone().filter(|x| valid_version(x));
             let from_file = info
                 .and_then(|i| i.version.clone())
@@ -1982,4 +2046,109 @@ fn package_json(feed: &db::Feed, p: mdm_feeds::FeedPackage, score: Option<u32>) 
 /// Whether an error means "try again later" rather than a broken version.
 pub fn is_transient(e: &FeedError) -> bool {
     matches!(e, FeedError::Http(_) | FeedError::Status { .. })
+}
+
+/// Writes a running feed refresh's progress to `feed_indexes` about once a second, for the
+/// console (docs/design/app-lifecycle-and-internal-app-store.md, "Feed refresh"). Downloads are
+/// counted by [`mdm_feeds::progress`] inside [`RefreshProgress::scope`]; packages stored through
+/// [`RefreshProgress::stored`]. Stops when dropped.
+struct RefreshProgress {
+    download: Arc<mdm_feeds::progress::Progress>,
+    stored: Arc<std::sync::atomic::AtomicU64>,
+    total: Arc<std::sync::atomic::AtomicU64>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl RefreshProgress {
+    async fn start(pool: &PgPool, tenant_id: Uuid, feed_id: Uuid) -> RefreshProgress {
+        if let Err(e) = mdm_db::feed_packages::start(pool, tenant_id, feed_id).await {
+            tracing::warn!(error = %e, "refresh progress not recorded");
+        }
+        let download = Arc::new(mdm_feeds::progress::Progress::default());
+        let stored = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let total = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let (d, s, t, pool) = (
+            download.clone(),
+            stored.clone(),
+            total.clone(),
+            pool.clone(),
+        );
+        let task = tokio::spawn(async move {
+            let mut last = Value::Null;
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                let v = progress_json(&d, &s, &t);
+                if v != last {
+                    let _ =
+                        mdm_db::feed_packages::set_progress(&pool, tenant_id, feed_id, &v).await;
+                    last = v;
+                }
+            }
+        });
+        RefreshProgress {
+            download,
+            stored,
+            total,
+            task,
+        }
+    }
+
+    async fn scope<F: std::future::Future>(&self, f: F) -> F::Output {
+        mdm_feeds::progress::scope(self.download.clone(), f).await
+    }
+
+    /// The download is done: `n` packages will be stored.
+    fn storing(&self, n: usize) {
+        self.total
+            .store(n as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Drop for RefreshProgress {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// The progress as the console reads it: `phase` is `download` until the packages are counted,
+/// then `store`.
+fn progress_json(
+    d: &mdm_feeds::progress::Progress,
+    stored: &std::sync::atomic::AtomicU64,
+    total: &std::sync::atomic::AtomicU64,
+) -> Value {
+    let (bytes, expected, files) = d.snapshot();
+    let total = total.load(std::sync::atomic::Ordering::Relaxed);
+    let stored = stored.load(std::sync::atomic::Ordering::Relaxed);
+    json!({
+        "phase": if total > 0 { "store" } else { "download" },
+        "bytes": bytes, "expected": expected, "files": files,
+        "stored": stored, "total": total,
+    })
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+
+    #[test]
+    fn progress_moves_from_download_to_store() {
+        let d = mdm_feeds::progress::Progress::default();
+        let (s, t) = (
+            std::sync::atomic::AtomicU64::new(0),
+            std::sync::atomic::AtomicU64::new(0),
+        );
+        assert_eq!(progress_json(&d, &s, &t)["phase"], "download");
+        t.store(12000, std::sync::atomic::Ordering::Relaxed);
+        s.store(5000, std::sync::atomic::Ordering::Relaxed);
+        let v = progress_json(&d, &s, &t);
+        assert_eq!(
+            (
+                v["phase"].as_str(),
+                v["stored"].as_u64(),
+                v["total"].as_u64()
+            ),
+            (Some("store"), Some(5000), Some(12000))
+        );
+    }
 }

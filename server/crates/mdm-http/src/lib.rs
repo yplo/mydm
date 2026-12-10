@@ -5,6 +5,7 @@
 
 pub mod guard;
 pub mod serve;
+pub mod tls;
 
 use axum::{
     http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode},
@@ -12,6 +13,13 @@ use axum::{
     Json,
 };
 use serde_json::json;
+
+/// This server's version: the release's date version in images built from a tag
+/// (`MDM_AGENT_VERSION` at build time), else the workspace version. Only for signed-in callers.
+pub const SERVER_VERSION: &str = match option_env!("MDM_AGENT_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 /// Error returned by every handler. Internal errors are logged and reported
 /// to the client only as a generic `internal` error.
@@ -38,6 +46,9 @@ pub enum ApiError {
     /// 429: too many requests of this kind are waiting; try again shortly.
     #[error("{0}")]
     TooManyRequests(String),
+    /// `503 busy`: come back after this many seconds (contract §37).
+    #[error("the server is busy; come back later")]
+    Busy(u64),
     #[error(transparent)]
     Db(#[from] sqlx::Error),
     #[error(transparent)]
@@ -60,6 +71,7 @@ impl IntoResponse for ApiError {
                 m.clone(),
             ),
             ApiError::Unavailable(m) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable", m.clone()),
+            ApiError::Busy(_) => (StatusCode::SERVICE_UNAVAILABLE, "busy", self.to_string()),
             ApiError::TooManyRequests(m) => {
                 (StatusCode::TOO_MANY_REQUESTS, "rate_limited", m.clone())
             }
@@ -85,6 +97,10 @@ impl IntoResponse for ApiError {
             Json(json!({ "error": { "code": code, "message": message } })),
         )
             .into_response();
+        if let ApiError::Busy(secs) = &self {
+            resp.headers_mut()
+                .insert(header::RETRY_AFTER, (*secs).max(1).into());
+        }
         if status == StatusCode::UNAUTHORIZED {
             resp.headers_mut().insert(
                 header::WWW_AUTHENTICATE,
@@ -133,9 +149,9 @@ pub fn mark_deprecated(resp: &mut Response, sunset_http_date: &'static str) {
     );
 }
 
-/// Clamp a `limit` query parameter to 1..=200, default 50.
+/// Clamp a `limit` query parameter to 1..=1000, default 50 (the console offers up to 1000 rows).
 pub fn page_limit(limit: Option<i64>) -> i64 {
-    limit.unwrap_or(50).clamp(1, 200)
+    limit.unwrap_or(50).clamp(1, 1000)
 }
 
 /// Reject strings over `max` characters with a 400.

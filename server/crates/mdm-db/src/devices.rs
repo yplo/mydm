@@ -254,6 +254,28 @@ pub async fn touch(conn: &mut PgConnection, id: Uuid) -> sqlx::Result<()> {
     Ok(())
 }
 
+/// [`touch`] unless someone else is working on the device's row (a report being applied already
+/// shows it is alive).
+pub async fn touch_if_free(conn: &mut PgConnection, id: Uuid) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE devices SET last_seen = now()
+          WHERE id = (SELECT id FROM devices WHERE id = $1 FOR UPDATE SKIP LOCKED)",
+    )
+    .bind(id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Lock the device's row until the transaction ends, so its reports apply one after the other.
+pub async fn lock(conn: &mut PgConnection, id: Uuid) -> sqlx::Result<()> {
+    sqlx::query("SELECT 1 FROM devices WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Update facts the agent reports in inventory; `None` leaves a field as is.
 pub async fn update_facts(
     conn: &mut PgConnection,
@@ -441,6 +463,21 @@ pub async fn set_primary_user(
     id: Uuid,
     user_id: Option<Uuid>,
 ) -> sqlx::Result<Option<Device>> {
+    // Silent sign-on (contract §41): the person it is taken from loses it there, the person it
+    // goes to gets it back.
+    sqlx::query(
+        "UPDATE device_user_accounts a SET sso_revoked_at = CASE
+                WHEN a.end_user_id IS NOT DISTINCT FROM $3 THEN NULL ELSE now() END
+           FROM devices d
+          WHERE d.tenant_id = $1 AND d.id = $2 AND a.device_id = d.id
+            AND d.primary_user_id IS DISTINCT FROM $3
+            AND (a.end_user_id IS NOT DISTINCT FROM $3 OR a.end_user_id = d.primary_user_id)",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .bind(user_id)
+    .execute(&mut *conn)
+    .await?;
     sqlx::query_as(&format!(
         "UPDATE devices SET primary_user_id = $3 WHERE tenant_id = $1 AND id = $2 RETURNING {COLS}"
     ))

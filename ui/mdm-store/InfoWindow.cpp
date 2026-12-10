@@ -27,6 +27,31 @@ namespace MyDMStore
             return v.ValueType() == JsonValueType::String ? std::wstring(v.GetString()) : std::wstring();
         }
 
+        JsonObject Obj(JsonObject const& o, wchar_t const* key)
+        {
+            if (!o || !o.HasKey(key) || o.GetNamedValue(key).ValueType() != JsonValueType::Object)
+                return nullptr;
+            return o.GetNamedObject(key);
+        }
+
+        bool Flag(JsonObject const& o, wchar_t const* key)
+        {
+            return o && o.HasKey(key) && o.GetNamedValue(key).ValueType() == JsonValueType::Boolean &&
+                   o.GetNamedBoolean(key);
+        }
+
+        // A part id as the tray writes it: letters, digits and . _ - : only (it goes on a
+        // command line).
+        bool SafePart(std::wstring const& p)
+        {
+            if (p.empty() || p.size() > 80)
+                return false;
+            for (wchar_t c : p)
+                if (!(iswalnum(c) || c == L'.' || c == L'_' || c == L'-' || c == L':'))
+                    return false;
+            return true;
+        }
+
         JsonArray Arr(JsonObject const& o, wchar_t const* key)
         {
             if (!o || !o.HasKey(key) || o.GetNamedValue(key).ValueType() != JsonValueType::Array)
@@ -198,6 +223,18 @@ namespace MyDMStore
             page.Children().Append(line);
         }
 
+        // The box that makes the next switch apply only to this PC (settings sync).
+        auto scope = Str(tab, L"choice_scope");
+        if (!scope.empty())
+        {
+            CheckBox box;
+            box.Content(box_value(scope));
+            box.IsChecked(here);
+            box.Checked([this](auto&&, auto&&) { here = true; });
+            box.Unchecked([this](auto&&, auto&&) { here = false; });
+            page.Children().Append(box);
+        }
+
         for (auto const& sv : Arr(tab, L"sections"))
         {
             if (sv.ValueType() != JsonValueType::Object)
@@ -218,11 +255,13 @@ namespace MyDMStore
             Grid rows;
             rows.ColumnSpacing(16);
             rows.RowSpacing(8);
-            ColumnDefinition c0, c1;
+            ColumnDefinition c0, c1, c2;
             c0.Width(GridLengthHelper::FromValueAndType(2, GridUnitType::Star));
             c1.Width(GridLengthHelper::FromValueAndType(3, GridUnitType::Star));
+            c2.Width(GridLengthHelper::Auto());
             rows.ColumnDefinitions().Append(c0);
             rows.ColumnDefinitions().Append(c1);
+            rows.ColumnDefinitions().Append(c2);
             int r = 0;
             for (auto const& rv : Arr(sec, L"rows"))
             {
@@ -257,6 +296,27 @@ namespace MyDMStore
                 Grid::SetRow(value, r);
                 Grid::SetColumn(value, 1);
                 rows.Children().Append(value);
+                // A part of settings sync the person can switch on or off.
+                auto sw = Obj(row, L"switch");
+                auto part = Str(sw, L"part");
+                if (sw && SafePart(part))
+                {
+                    ToggleSwitch toggle;
+                    toggle.OnContent(box_value(L""));
+                    toggle.OffContent(box_value(L""));
+                    toggle.MinWidth(0);
+                    toggle.IsOn(Flag(sw, L"on"));
+                    toggle.VerticalAlignment(VerticalAlignment::Center);
+                    toggle.Toggled([this, part, toggle](auto&&, auto&&) {
+                        toggle.IsEnabled(false);
+                        std::wstring action = L"choose:" + part + (toggle.IsOn() ? L":on" : L":off") +
+                                              (here ? L":here" : L"");
+                        Act(action, L"");
+                    });
+                    Grid::SetRow(toggle, r);
+                    Grid::SetColumn(toggle, 2);
+                    rows.Children().Append(toggle);
+                }
                 r++;
             }
             card.Child(rows);
@@ -304,7 +364,8 @@ namespace MyDMStore
             ShowTab();
             co_return;
         }
-        if (action != L"sync_now" && action != L"apply_now")
+        bool choose = action.rfind(L"choose:", 0) == 0 && SafePart(action);
+        if (action != L"sync_now" && action != L"apply_now" && !choose)
             co_return;
         apartment_context ui;
         co_await resume_background();

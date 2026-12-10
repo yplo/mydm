@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/mdm-core",
+    "crates/mdm-saml",
     "crates/mdm-http",
     "crates/mdm-db",
     "crates/mdm-signer",
@@ -54,6 +55,7 @@ mdm-netboot = { path = "crates/mdm-netboot" }
 mdm-pkginfo = { path = "crates/mdm-pkginfo" }
 mdm-wsus = { path = "crates/mdm-wsus" }
 mdm-admx = { path = "crates/mdm-admx" }
+mdm-saml = { path = "crates/mdm-saml" }
 mdm-pki = { path = "crates/mdm-pki" }
 mdm-ui-core = { path = "../ui/mdm-ui-core" }
 mdm-user-sync = { path = "../ui/mdm-user-sync" }
@@ -143,8 +145,15 @@ windows-service = "0.8"
 # uses its WinRT toasts with a progress bar.
 windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_Storage_EnhancedStorage", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_UI_WindowsAndMessaging", "Win32_System_StationsAndDesktops", "Win32_UI_Input_KeyboardAndMouse", "Data_Xml_Dom", "Foundation_Collections", "Storage", "Storage_Streams", "System_UserProfile", "UI_Notifications", "Win32_System_Registry", "Win32_Security_Authentication_Identity", "Win32_System_SystemInformation", "Win32_Security"] }
 windows-core = "0.61"
-windows-sys = { version = "0.61", features = ["Wdk_Foundation", "Wdk_System_Threading", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_HumanInterfaceDevice", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authentication_Identity", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_Environment", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_Services", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Wdk_Foundation", "Wdk_System_Threading", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_HumanInterfaceDevice", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_NetworkManagement_NetManagement", "Win32_Security", "Win32_Security_Authentication_Identity", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_Etw", "Win32_System_Environment", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_Services", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 ksni = "0.3"
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 clap = { version = "4", features = ["derive"] }
 rpassword = "7"
+
+# RSA key generation (SAML service provider keys) is very slow unoptimised; tests make keys.
+[profile.dev.package.num-bigint-dig]
+opt-level = 3
+
+[profile.dev.package.rsa]
+opt-level = 3

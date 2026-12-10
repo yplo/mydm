@@ -11,6 +11,7 @@
 //! Device users are not in device groups, so changing a person's sync data needs a caller that
 //! isn't scoped to some groups; device links follow the device's group scope.
 
+use crate::answers::Items;
 use crate::rbac;
 use crate::AppState;
 use axum::{
@@ -23,8 +24,8 @@ use mdm_core::secrets;
 use mdm_core::user_sync::wire::{new_link_code, normalize_link_code, valid_os_account};
 use mdm_db::{audit, devices, end_users, user_sync as db};
 use mdm_http::{ApiError, ApiResult};
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use uuid::Uuid;
 
 /// How long a link code works.
@@ -58,22 +59,40 @@ async fn device_in_scope(st: &AppState, id: Uuid) -> ApiResult<devices::Device> 
     Ok(d)
 }
 
+#[derive(Serialize)]
+pub struct Totals {
+    total_bytes: i64,
+    /// 0 = no limit.
+    total_limit_bytes: i64,
+    per_user_limit_bytes: i64,
+    /// At least 80 % of the total limit is used.
+    total_warning: bool,
+}
+
 /// Server-wide figures shown beside the list.
-async fn totals(st: &AppState) -> ApiResult<Value> {
+async fn totals(st: &AppState) -> ApiResult<Totals> {
     let v = st.settings.get(&st.pool, st.tenant_id).await?;
     let mut c = st.pool.acquire().await?;
     let total = db::total_bytes(&mut c, st.tenant_id).await?;
     let limit_gb = v.int("user_sync.max_total_gb");
-    Ok(json!({
-        "total_bytes": total,
-        "total_limit_bytes": limit_gb * 1024 * 1024 * 1024,
-        "per_user_limit_bytes": v.int("user_sync.max_mb_per_user") * 1024 * 1024,
-        "total_warning": limit_gb > 0 && total * 10 >= limit_gb * 1024 * 1024 * 1024 * 8,
-    }))
+    Ok(Totals {
+        total_bytes: total,
+        total_limit_bytes: limit_gb * 1024 * 1024 * 1024,
+        per_user_limit_bytes: v.int("user_sync.max_mb_per_user") * 1024 * 1024,
+        total_warning: limit_gb > 0 && total * 10 >= limit_gb * 1024 * 1024 * 1024 * 8,
+    })
+}
+
+#[derive(Serialize)]
+pub struct LimitView {
+    limit_bytes: i64,
+    /// Where the limit comes from: `person`, `group` or `server`.
+    source: &'static str,
+    own_mb: Option<i32>,
 }
 
 /// The resolved limit of a person, in bytes, and where it comes from.
-async fn limit_of(st: &AppState, user: &end_users::EndUser) -> ApiResult<Value> {
+async fn limit_of(st: &AppState, user: &end_users::EndUser) -> ApiResult<LimitView> {
     let v = st.settings.get(&st.pool, st.tenant_id).await?;
     let server = v.int("user_sync.max_mb_per_user");
     let mut c = st.pool.acquire().await?;
@@ -90,21 +109,54 @@ async fn limit_of(st: &AppState, user: &end_users::EndUser) -> ApiResult<Value> 
     } else {
         "server"
     };
-    Ok(json!({"limit_bytes": mb * 1024 * 1024, "source": source, "own_mb": own}))
+    Ok(LimitView {
+        limit_bytes: mb * 1024 * 1024,
+        source,
+        own_mb: own,
+    })
+}
+
+#[derive(Serialize)]
+pub struct UserSyncList {
+    items: Vec<db::Summary>,
+    totals: Totals,
+    group_limits: Vec<db::GroupLimit>,
 }
 
 /// `GET /api/v1/user-sync`: everyone who syncs or has a linked account.
-pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+pub async fn list(State(st): State<AppState>) -> ApiResult<Json<UserSyncList>> {
     let items = db::summaries(&st.pool, st.tenant_id, None).await?;
-    Ok(Json(json!({
-        "items": items,
-        "totals": totals(&st).await?,
-        "group_limits": db::group_limits(&st.pool, st.tenant_id).await?,
-    })))
+    Ok(Json(UserSyncList {
+        items,
+        totals: totals(&st).await?,
+        group_limits: db::group_limits(&st.pool, st.tenant_id).await?,
+    }))
+}
+
+#[derive(Serialize)]
+pub struct SyncDay {
+    day: chrono::NaiveDate,
+    pushed: i32,
+    pulled: i32,
+    conflicts: i32,
+    refused: i32,
+}
+
+#[derive(Serialize)]
+pub struct UserSyncDetail {
+    /// Null while the person has nothing synced.
+    summary: Option<db::Summary>,
+    limit: LimitView,
+    links: Vec<db::Link>,
+    /// The last 30 days with activity, newest first.
+    daily: Vec<SyncDay>,
 }
 
 /// `GET /api/v1/end-users/{id}/user-sync`.
-pub async fn get_user(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+pub async fn get_user(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<UserSyncDetail>> {
     let user = user_exists(&st, id).await?;
     let summary = db::summaries(&st.pool, st.tenant_id, Some(id))
         .await?
@@ -118,14 +170,21 @@ pub async fn get_user(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiRe
     .bind(id)
     .fetch_all(&st.pool)
     .await?;
-    Ok(Json(json!({
-        "summary": summary,
-        "limit": limit_of(&st, &user).await?,
-        "links": db::links_for_user(&st.pool, st.tenant_id, id).await?,
-        "daily": daily.into_iter().map(|(day, pushed, pulled, conflicts, refused)| json!({
-            "day": day, "pushed": pushed, "pulled": pulled, "conflicts": conflicts, "refused": refused,
-        })).collect::<Vec<_>>(),
-    })))
+    Ok(Json(UserSyncDetail {
+        summary,
+        limit: limit_of(&st, &user).await?,
+        links: db::links_for_user(&st.pool, st.tenant_id, id).await?,
+        daily: daily
+            .into_iter()
+            .map(|(day, pushed, pulled, conflicts, refused)| SyncDay {
+                day,
+                pushed,
+                pulled,
+                conflicts,
+                refused,
+            })
+            .collect(),
+    }))
 }
 
 /// `DELETE /api/v1/end-users/{id}/user-sync`: reset (the person's encrypted data is deleted; their
@@ -176,7 +235,7 @@ pub async fn set_user_limit(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(b): Json<LimitBody>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<LimitView>> {
     unscoped()?;
     check_mb(b.max_mb)?;
     let user = user_exists(&st, id).await?;
@@ -229,12 +288,19 @@ pub async fn set_group_limit(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Serialize)]
+pub struct LinkCodeOut {
+    /// The code itself, in this answer only.
+    code: String,
+    expires_at: chrono::DateTime<chrono::Utc>,
+}
+
 /// `POST /api/v1/end-users/{id}/user-sync/link-codes`: a one-time code the person types on a
 /// device to link their account there. Shown once; stored only as a hash.
 pub async fn link_code(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<LinkCodeOut>)> {
     unscoped()?;
     let user = user_exists(&st, id).await?;
     if user.disabled_at.is_some() {
@@ -257,7 +323,10 @@ pub async fn link_code(
     tx.commit().await?;
     Ok((
         StatusCode::CREATED,
-        Json(json!({"code": code, "expires_at": expires})),
+        Json(LinkCodeOut {
+            code,
+            expires_at: expires,
+        }),
     ))
 }
 
@@ -265,11 +334,11 @@ pub async fn link_code(
 pub async fn device_links(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Items<db::Link>>> {
     device_in_scope(&st, id).await?;
-    Ok(Json(json!({
-        "items": db::links_for_device(&st.pool, st.tenant_id, id).await?,
-    })))
+    Ok(Json(Items {
+        items: db::links_for_device(&st.pool, st.tenant_id, id).await?,
+    }))
 }
 
 #[derive(Deserialize)]

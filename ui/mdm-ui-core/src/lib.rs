@@ -35,6 +35,9 @@ type Stream = std::fs::File;
 /// stuck service).
 pub const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// The agent's answer about work apps, or its refusal.
+pub type SsoAnswer = std::result::Result<mdm_core::device_sso::TrayStatus, LocalError>;
+
 pub struct Client {
     reader: BufReader<Stream>,
     writer: Stream,
@@ -412,6 +415,45 @@ impl Client {
             (None, Some(f)) => Ok(f),
             (None, None) => bail!("the agent sent no answer"),
         })
+    }
+
+    /// Work apps (contract §41): whether the caller is signed in to them. Inner errors are the
+    /// agent's refusals (`unsupported` from an older agent).
+    pub fn sso_status(&mut self) -> Result<SsoAnswer> {
+        self.sso(Op::SsoStatus)
+    }
+
+    /// **Sign in to work apps** again after signing out of them.
+    pub fn sso_signin(&mut self) -> Result<SsoAnswer> {
+        self.sso(Op::SsoSignin)
+    }
+
+    /// **Sign out of work apps**.
+    pub fn sso_signout(&mut self) -> Result<SsoAnswer> {
+        self.sso(Op::SsoSignout)
+    }
+
+    fn sso(&mut self, op: Op) -> Result<SsoAnswer> {
+        let r = self.send(op)?;
+        Ok(match (r.error, r.sso) {
+            (Some(e), _) => Err(e),
+            (None, Some(s)) => Ok(s),
+            (None, None) => bail!("the agent sent no answer"),
+        })
+    }
+
+    /// A certificate for a key in the caller's own key store (only the request leaves it).
+    pub fn sso_certificate(
+        &mut self,
+        csr: &str,
+        key_protection: mdm_core::device_sso::KeyProtection,
+    ) -> Result<mdm_core::device_sso::CertificateResponse> {
+        let mut req = Request::new(self.v, Op::SsoCertificate);
+        req.csr = Some(csr.to_string());
+        req.key_protection = Some(key_protection);
+        self.call_req(req)?
+            .sso_certificate
+            .context("the agent sent no answer")
     }
 
     pub fn install_app(&mut self, id: &str) -> Result<InstallAccepted> {

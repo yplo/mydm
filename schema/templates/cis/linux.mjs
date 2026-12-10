@@ -1,17 +1,21 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-// CIS controls for Linux: Ubuntu (CIS Ubuntu Linux 24.04 LTS Benchmark v1.0.0) and the Red Hat
-// family (CIS Red Hat Enterprise Linux 9 Benchmark v2.0.0; also Rocky Linux 9 and AlmaLinux 9).
+// CIS controls for Linux: Ubuntu 24.04 LTS (CIS benchmark v2.0.0) and 26.04 LTS, the Red Hat family
+// (CIS Red Hat Enterprise Linux 9 Benchmark v3.0.0; also AlmaLinux 9), Rocky Linux 9 and 10.
 //
-// Targets: `us`/`uw` Ubuntu server/workstation, `rs`/`rw` RHEL server/workstation, each
-// `[number, level]`. Enforcement goes through linux.sysctl@1 (kernel parameters),
+// Targets: `us`/`uw` Ubuntu 24.04 server/workstation, `rs`/`rw` RHEL 9, `ubuntu2604s`/`w`, `rocky9s`/`w`
+// and `rocky10s`/`w`, each `[number, level]`. The numbers and levels come from linux-numbers.mjs. The
+// numbers given with the controls here are those of the first versions (Ubuntu 24.04 v1.0.0, RHEL 9
+// v2.0.0) and now only say which family (`u`, `r`) a check is written for; controls that came later
+// name their families with `newer`. Enforcement goes through linux.sysctl@1 (kernel parameters),
 // desktop.password@1 (pam_pwquality, pam_pwhistory, pam_faillock, login.defs) and, for
 // workstations, desktop.screen_lock@1. Everything else (kernel modules, mounts, services, SSH,
 // sudo, file permissions, auditd) is tested and reported only: MyDM has no setting type that
 // edits those files yet.
 
 import { assemble, control } from "./lib.mjs";
+import { NUMBERS } from "./linux-numbers.mjs";
 
 const SYSCTL = "linux.sysctl@1";
 const PASSWORD = "desktop.password@1";
@@ -30,6 +34,12 @@ function lx(u, r, server, workstation = server) {
   }
   return out;
 }
+
+/**
+ * A control that Ubuntu 24.04 v1.0.0 and RHEL 9 v2.0.0 didn't have (or tested differently): it gets
+ * its numbers only from linux-numbers.mjs, for the families named (`"u"`, `"r"` or `"ur"`).
+ */
+const newer = (families, c) => ({ ...c, families });
 
 const kmod = (name, u, r, s, w, severity = "medium") =>
   control(`kmod-${name}`, lx(u, r, s, w), `The ${name} kernel module can't be loaded`, { type: "kernel_module", name, expect: { loadable: false } }, null, severity);
@@ -99,7 +109,6 @@ const system = [
     ["issue", "/etc/issue", "1.6.5"],
     ["issue-net", "/etc/issue.net", "1.6.6"],
   ].map(([id, path, n]) => file(`banner-${id}-permissions`, lx(n, n, 1), `${path} is owned by root and not writable by others`, path, { exists: true, mode_max: "0644", owner: "root" }, null, "low")),
-  pkg("gdm-absent", "gdm3", false, "1.7.1", null, 2, null, "The GNOME display manager is not installed on servers"),
   // Workstations: the screen locks after 15 minutes (GNOME, through a locked dconf database).
   control("gdm-idle-lock", lx("1.7.4", "1.8.4", null, 1), "The desktop locks after at most 15 minutes idle", null, { type: SCREEN, value: { idle_lock_secs: 900 } }),
 ];
@@ -136,7 +145,6 @@ const services = [
   pkg("pkg-x-server", "xserver-common", false, "2.1.20", null, 2, null, "No X Window System server is installed on servers"),
   pkg("pkg-x-server", "xorg-x11-server-common", false, null, "2.1.20", 2, null, "No X Window System server is installed on servers"),
   pkg("pkg-nis-client", "nis", false, "2.2.1", null, 1, 1, "The NIS client is not installed"),
-  pkg("pkg-nis-client", "ypbind", false, null, "2.2.3", 1, 1, "The NIS client is not installed"),
   pkg("pkg-rsh-client", "rsh-client", false, "2.2.2", null, 1, 1, "The rsh client is not installed", "high"),
   pkg("pkg-talk-client", "talk", false, "2.2.3", null, 1, 1, "The talk client is not installed"),
   pkg("pkg-telnet-client", "telnet", false, "2.2.4", "2.2.4", 1, 1, "The telnet client is not installed", "high"),
@@ -191,7 +199,6 @@ const network = [
   sysctl("net.ipv6.conf.default.accept_ra", 0, "3.3.11", "3.3.11", "IPv6 router advertisements are not accepted by new interfaces"),
   pkg("pkg-ufw", "ufw", true, "4.1.1", null, 1, 1, "ufw is installed", "high"),
   running("svc-ufw", "ufw", "4.1.3", null, 1, 1, "The ufw firewall is on", "high"),
-  pkg("pkg-nftables", "nftables", true, null, "4.1.1", 1, 1, "nftables is installed", "high"),
   running("svc-firewalld", "firewalld", null, "4.2.1", 1, 1, "firewalld is on", "high"),
 ];
 
@@ -329,15 +336,93 @@ const userChecks = [
   file("no-empty-passwords", lx("7.2.2", "7.2.2", 1), "No account has an empty password", "/etc/shadow", { exists: true, no_pattern: "^[^:]+::" }, null, "high"),
 ];
 
-const ALL = [...filesystems, ...partitions, ...system, ...services, ...network, ...sshServer, ...accounts, ...logging, ...files, ...userChecks];
+// --- Added with the later benchmarks -------------------------------------------------------------
+
+const PWQUALITY = "/etc/security/pwquality.conf";
+const AUDIT_RULES = "/etc/audit/audit.rules"; // what augenrules makes of /etc/audit/rules.d
+/** An audit rule watching `path`, in the old (`-w`) or the new (`-F path=`) syntax. */
+const auditWatch = (id, path) =>
+  file(`audit-rule-${id}`, {}, `Changes to ${path} are audited`, AUDIT_RULES, { exists: true, pattern: `^\\s*-(w\\s+${path}\\s|a\\s+(always,exit|exit,always)\\s.*-F\\s+path=${path}(\\s|$))` });
+
+const newerControls = [
+  ...["overlay", "firewire-core", "atm", "can"].map((m) => newer("ur", kmod(m))),
+  newer("u", sysctl("kernel.apparmor_restrict_unprivileged_unconfined", 1, null, null, "Unprivileged programs can't switch to the unconfined AppArmor profile")),
+  newer("r", file("selinux-policy", {}, "SELinux uses the targeted or a stricter policy", "/etc/selinux/config", { exists: true, pattern: "^\\s*SELINUXTYPE\\s*=\\s*(targeted|mls)\\s*$" })),
+  newer("r", pkg("pkg-mcstrans", "mcstrans", false, null, null, null, null, "The SELinux label translation service is not installed", "low")),
+  newer("r", pkg("pkg-setroubleshoot", "setroubleshoot", false, null, null, null, null, "SETroubleshoot is not installed on servers", "low")),
+  newer("r", file("pkg-gpgcheck", {}, "dnf checks package signatures", "/etc/dnf/dnf.conf", { exists: true, pattern: "(?i)^\\s*gpgcheck\\s*=\\s*(1|true|yes)\\s*$" }, null, "high")),
+  newer("r", file("crypto-policy-not-legacy", {}, "The system-wide crypto policy is not LEGACY", "/etc/crypto-policies/config", { exists: true, no_pattern: "^\\s*LEGACY" }, null, "high")),
+  newer("r", file("grub-config-permissions", {}, "Only root can read the boot loader configuration", "/boot/grub2/grub.cfg", { exists: true, mode_max: "0700", owner: "root" })),
+  newer("ur", sysctl("fs.protected_hardlinks", 1, null, null, "Hard links to other users' files are refused")),
+  newer("ur", sysctl("fs.protected_symlinks", 1, null, null, "Symbolic links in shared folders are followed only when safe")),
+  newer("ur", sysctl("kernel.dmesg_restrict", 1, null, null, "Only administrators can read the kernel log")),
+  newer("ur", control("sysctl-kernel.kptr_restrict", {}, "Kernel addresses are hidden from users", { type: "sysctl", key: "kernel.kptr_restrict", expect: { op: "one_of", values: [1, 2] } }, { type: SYSCTL, value: { values: { "kernel.kptr_restrict": 1 } } })),
+  newer("u", pkg("pkg-prelink", "prelink", false, null, null, null, null, "prelink is not installed", "low")),
+  newer("r", pkg("gdm-absent", "gdm", false, null, null, null, null, "The GNOME display manager is not installed on servers")),
+  newer("r", notRunning("svc-cockpit", "cockpit.socket", null, null, null, null, "The Cockpit web console is not in use")),
+  newer("u", notRunning("svc-kea", "kea-dhcp4-server", null, null, null, null, "No Kea DHCP server is running")),
+  newer("r", notRunning("svc-kea", "kea-dhcp4", null, null, null, null, "No Kea DHCP server is running")),
+  newer("u", pkg("pkg-telnet-server", "inetutils-telnetd", false, null, null, null, null, "No telnet server is installed", "high")),
+  // Not on the Red Hat family: it has no /etc/cron.yearly, and a file check fails when the path is missing.
+  newer("u", file("cron-yearly-permissions", {}, "/etc/cron.yearly is only accessible to root", "/etc/cron.yearly", { exists: true, mode_max: "0700", owner: "root" })),
+  newer("ur", sysctl("net.ipv4.conf.all.forwarding", 0, null, null, "IPv4 forwarding is off on every interface")),
+  newer("ur", sysctl("net.ipv4.conf.default.forwarding", 0, null, null, "IPv4 forwarding is off on new interfaces")),
+  newer("ur", sysctl("net.ipv4.conf.all.route_localnet", 0, null, null, "Loopback addresses are never routed")),
+  newer("ur", sysctl("net.ipv4.conf.default.route_localnet", 0, null, null, "Loopback addresses are never routed on new interfaces")),
+  newer("ur", sysctl("net.ipv6.conf.default.forwarding", 0, null, null, "IPv6 forwarding is off on new interfaces")),
+  newer("r", pkg("pkg-firewalld", "firewalld", true, null, null, null, null, "firewalld is installed", "high")),
+  newer("ur", file("pam-pwquality-difok", {}, "A new password differs from the old one in at least 2 characters", PWQUALITY, { exists: true, pattern: "^\\s*difok\\s*=\\s*([2-9]|[1-9][0-9]+)\\s*$" }, null, "low")),
+  newer("ur", file("pam-pwquality-maxrepeat", {}, "Passwords repeat a character at most 3 times in a row", PWQUALITY, { exists: true, pattern: "^\\s*maxrepeat\\s*=\\s*[1-3]\\s*$" }, null, "low")),
+  newer("ur", file("pam-pwquality-maxsequence", {}, "Passwords hold sequences of at most 3 characters", PWQUALITY, { exists: true, pattern: "^\\s*maxsequence\\s*=\\s*[1-3]\\s*$" }, null, "low")),
+  newer("ur", file("login-defs-hash", {}, "New passwords are hashed with yescrypt or SHA-512", "/etc/login.defs", { exists: true, pattern: "(?i)^\\s*ENCRYPT_METHOD\\s+(SHA512|YESCRYPT)\\s*$" }, null, "high")),
+  // Regular expressions here have no look-ahead, so "any name but root" is spelled out.
+  newer("ur", file("uid0-root-only", {}, "root is the only account with UID 0", "/etc/passwd", { exists: true, no_pattern: "^(r|ro|roo|root[^:]+|[^r:][^:]*|r[^o:][^:]*|ro[^o:][^:]*|roo[^t:][^:]*):[^:]*:0+:" }, null, "high")),
+  newer("ur", file("shells-no-nologin", {}, "nologin is not listed as a login shell", "/etc/shells", { exists: true, no_pattern: "/nologin\\s*$" }, null, "low")),
+  newer("ur", file("audit-backlog", {}, "The audit queue holds at least 8192 events at boot", "/proc/cmdline", { exists: true, pattern: "(^|\\s)audit_backlog_limit=(819[2-9]|8[2-9][0-9]{2}|9[0-9]{3}|[1-9][0-9]{4,})(\\s|$)" }, null, "low")),
+  newer("ur", file("auditd-keep-logs", {}, "Audit logs are never deleted automatically", "/etc/audit/auditd.conf", { exists: true, pattern: "(?i)^\\s*max_log_file_action\\s*=\\s*keep_logs\\s*$" })),
+  ...[
+    ["sudoers", "/etc/sudoers"],
+    ["group", "/etc/group"],
+    ["passwd", "/etc/passwd"],
+    ["shadow", "/etc/shadow"],
+    ["opasswd", "/etc/security/opasswd"],
+  ].map(([id, path]) => newer("ur", auditWatch(id, path))),
+  newer("ur", file("audit-rule-immutable", {}, "Audit rules can't be changed until the next restart", AUDIT_RULES, { exists: true, pattern: "^\\s*-e\\s+2\\s*$" })),
+];
+
+/** Sets the targets of every benchmark: its number table decides what is in and at which level. */
+function withNumbers(controls) {
+  const used = new Set();
+  const out = controls.map((c) => {
+    const families = c.families ?? ["u", "r"].filter((f) => c.refs[`${f}s`] || c.refs[`${f}w`]).join("");
+    const refs = {};
+    for (const [target, table] of Object.entries(NUMBERS)) {
+      const n = table[c.id];
+      if (!n || !families.includes(target.startsWith("u") ? "u" : "r")) continue;
+      const [cis, server, workstation] = n;
+      if (server) refs[`${target}s`] = [cis, server];
+      if (workstation) refs[`${target}w`] = [cis, workstation];
+      used.add(`${target}/${c.id}`);
+    }
+    return { ...c, refs };
+  });
+  const stray = Object.entries(NUMBERS).flatMap(([t, table]) => Object.keys(table).map((id) => `${t}/${id}`)).filter((k) => !used.has(k));
+  if (stray.length) throw new Error(`linux-numbers.mjs names controls that don't exist: ${stray.join(", ")}`);
+  return out;
+}
+
+const ALL = withNumbers([...filesystems, ...partitions, ...system, ...services, ...network, ...sshServer, ...accounts, ...logging, ...files, ...userChecks, ...newerControls]);
 
 const SETTING_IDS = { [SYSCTL]: "cis-sysctl", [PASSWORD]: "cis-password", [SCREEN]: "cis-screen-lock" };
 
 export function linuxTemplates() {
   const out = [];
   for (const [d, distro, title, version, slug, intro] of [
-    ["u", "Ubuntu 24.04", "CIS Ubuntu Linux 24.04 LTS Benchmark", "v1.0.0", "ubuntu", "Ubuntu 24.04 LTS"],
-    ["r", "RHEL 9 family", "CIS Red Hat Enterprise Linux 9 Benchmark", "v2.0.0", "rhel9", "Red Hat Enterprise Linux 9, Rocky Linux 9 and AlmaLinux 9"],
+    ["u", "Ubuntu 24.04", "CIS Ubuntu Linux 24.04 LTS Benchmark", "v2.0.0", "ubuntu", "Ubuntu 24.04 LTS"],
+    ["r", "RHEL 9 family", "CIS Red Hat Enterprise Linux 9 Benchmark", "v3.0.0", "rhel9", "Red Hat Enterprise Linux 9 and AlmaLinux 9"],
+    ["ubuntu2604", "Ubuntu 26.04", "CIS Ubuntu Linux 26.04 LTS Benchmark", "v1.0.0", "ubuntu2604", "Ubuntu 26.04 LTS"],
+    ["rocky9", "Rocky Linux 9", "CIS Rocky Linux 9 Benchmark", "v3.0.0", "rocky9", "Rocky Linux 9"],
+    ["rocky10", "Rocky Linux 10", "CIS Rocky Linux 10 Benchmark", "v1.0.0", "rocky10", "Rocky Linux 10"],
   ]) {
     for (const [p, profile] of [
       ["s", "Server"],
@@ -351,7 +436,7 @@ export function linuxTemplates() {
             intro:
               `Hardening for ${intro} ${profile === "Server" ? "servers" : "desktops"} following CIS Level ${level} ${profile}` +
               (level === 2 ? " (all of Level 1 plus it, including auditd, separate partitions and more kernel modules off)" : "") +
-              ": kernel network parameters and password, history and lockout rules are enforced; kernel modules, partitions, services, SSH, sudo, file permissions and logging are tested. IPv4 forwarding is turned off, which breaks container hosts and routers: there, remove net.ipv4.ip_forward from the kernel parameters setting and turn its rule off by tailoring.",
+              `: kernel network parameters and password, history and lockout rules are enforced; kernel modules, partitions, services, SSH, sudo, file permissions and logging are tested. IPv4 forwarding is turned off, which breaks container hosts and routers: there, remove net.ipv4.ip_forward and the net.ipv4.conf forwarding values from the kernel parameters setting and turn their rules off by tailoring.`,
             platform: "linux",
             benchmark: { title, version, profile: `Level ${level} - ${profile}` },
             target: `${d}${p}`,
@@ -365,3 +450,6 @@ export function linuxTemplates() {
   }
   return out;
 }
+
+/** Every Linux control, for the framework templates (schema/templates/frameworks). */
+export { ALL as linuxControls };

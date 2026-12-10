@@ -155,36 +155,46 @@ pub struct Report {
     pub events: Value,
 }
 
+/// Store a compliance report that arrived at `received_at`. `current`: it is the device's newest,
+/// so the device's state follows it; otherwise only the history gets it (a queued report tried
+/// again after a newer one was applied).
 #[allow(clippy::too_many_arguments)]
 pub async fn insert_report(
     conn: &mut PgConnection,
     tenant_id: Uuid,
     device_id: Uuid,
     observed_at: DateTime<Utc>,
+    received_at: DateTime<Utc>,
+    current: bool,
     merged_policy_sha256: Option<&str>,
     settings: &Value,
     events: &Value,
     compliance: &str,
 ) -> sqlx::Result<i64> {
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO device_reports (tenant_id, device_id, observed_at, merged_policy_sha256, settings, events)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+        "INSERT INTO device_reports (tenant_id, device_id, observed_at, received_at, merged_policy_sha256, settings, events)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
     )
     .bind(tenant_id)
     .bind(device_id)
     .bind(observed_at)
+    .bind(received_at)
     .bind(merged_policy_sha256)
     .bind(settings)
     .bind(events)
     .fetch_one(&mut *conn)
     .await?;
+    if !current {
+        return Ok(id);
+    }
     sqlx::query(
-        "UPDATE devices SET merged_policy_sha256 = COALESCE($2, merged_policy_sha256), compliance = $3, last_report_at = now()
+        "UPDATE devices SET merged_policy_sha256 = COALESCE($2, merged_policy_sha256), compliance = $3, last_report_at = $4
           WHERE id = $1",
     )
     .bind(device_id)
     .bind(merged_policy_sha256)
     .bind(compliance)
+    .bind(received_at)
     .execute(conn)
     .await?;
     Ok(id)

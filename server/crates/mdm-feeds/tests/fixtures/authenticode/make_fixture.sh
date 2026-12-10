@@ -18,6 +18,7 @@
 # The keys are thrown away; only these files are kept.
 set -eu
 cd "$(dirname "$0")"
+rm -f good.cab sha1.cab foreign.cab nopurpose.cab  # osslsigncode does not overwrite
 OUT=$(pwd)
 case "$OUT" in /[a-zA-Z]/*) OUT="/mnt/$(echo "$OUT" | cut -c2 | tr 'A-Z' 'a-z')/$(echo "$OUT" | cut -c4-)" ;; esac
 # The container script goes in a file: wsl.exe drops quotes inside a long argument.
@@ -50,12 +51,27 @@ ca() { # name subject [issuer]
 }
 ca root "/O=MyDM Test/CN=MyDM Test Root"
 ca inter "/O=MyDM Test/CN=MyDM Test Driver CA" root
-ca leaf "/O=MyDM Test/CN=MyDM Test Hardware Publisher" inter leaf
+ca leaf "/O=MyDM Test/CN=MyDM Hardware Publisher" inter leaf
 ca plain "/O=MyDM Test/CN=MyDM Test Web Server" inter plain
 ca other "/O=Someone Else/CN=Other Root"
 ca oleaf "/O=Someone Else/CN=Other Publisher" other leaf
 openssl x509 -in root.pem -outform DER -out /out/root.cer
-printf "[Version]\nSignature=\"\$Windows NT\$\"\nClass=Net\nDriverVer=02/08/2026,12.19.2.68\n" > e1d.inf
+cat > e1d.inf <<'EOF'
+[Version]
+Signature="$Windows NT$"
+Class=Net
+Provider=%Maker%
+DriverVer=02/08/2026,12.19.2.68
+[Manufacturer]
+%Maker%=Models,NTamd64.10.0
+[Models.NTamd64.10.0]
+%LM%=Install,PCI\VEN_8086&DEV_15BB
+%V%=Install,PCI\VEN_8086&DEV_15BC
+[Strings]
+Maker="Intel"
+LM="Ethernet Connection (7) I219-LM"
+V="Ethernet Connection (7) I219-V"
+EOF
 printf "not really a driver\n" > e1d.sys
 gcab -c -n unsigned.cab e1d.inf e1d.sys
 cp unsigned.cab /out/unsigned.cab

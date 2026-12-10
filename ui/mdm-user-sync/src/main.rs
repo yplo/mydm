@@ -11,6 +11,7 @@
 
 use anyhow::{bail, Context, Result};
 use mdm_core::user_sync::wire::LinkRequest;
+use mdm_user_sync::choices;
 use mdm_user_sync::engine::{Offline, Report, Session};
 use mdm_user_sync::providers::{
     self, env_tokens, firefox_logins, git, keepass, profiles, win_credentials,
@@ -38,6 +39,8 @@ const USAGE: &str = "mydm-sync: sync your settings and developer credentials bet
   git-credential get|store|erase   git credential helper (git config credential.helper)
   env [sh|fish|powershell|cmd]     print the synced tokens for your shell to evaluate
   env list | set NAME | unset NAME
+  choices                     what you can switch on or off for sync (within your organisation's policy)
+  choose PART on|off [--here]   switch a part on or off on all your devices, or only on this one
   credentials [pick TARGET | unpick TARGET]   Windows Credential Manager entries to sync
   keepass [add FILE [--key-file KEYFILE] | remove NAME]   KeePass databases to sync
   keepass merge NAME                     merge the copies of your changes kept beside a database
@@ -174,13 +177,17 @@ fn size(b: i64) -> String {
 }
 
 fn sync_round(s: &mut Session<Agent>) -> Result<Report> {
-    let chosen = chosen(&s.status.setting);
+    let chosen = narrowed(s);
     let ps = providers::enabled(&s.status.setting, &chosen);
     s.sync(&ps)
 }
 
-/// The person's own choice of providers (none yet: all the policy allows).
-fn chosen(_setting: &Value) -> Vec<String> {
+/// Narrows the session's policy setting by the person's own choices (`choices::narrow`), so the
+/// providers run only what both allow. Returns no further choice for `providers::enabled`.
+fn narrowed<T: Transport>(s: &mut Session<T>) -> Vec<String> {
+    if let Ok(local) = s.local() {
+        s.status.setting = choices::narrow(&s.status.setting, &choices::effective(&local));
+    }
     vec![]
 }
 
@@ -189,9 +196,7 @@ fn chosen(_setting: &Value) -> Vec<String> {
 fn edit_local<R>(f: impl FnOnce(&mut BTreeMap<String, BTreeMap<String, Value>>) -> R) -> Result<R> {
     match unlocked_session() {
         Ok(mut s) => {
-            let mut v = s.local()?;
-            let r = f(&mut v);
-            s.set_local(&v)?;
+            let r = s.update_local(f)?;
             if let Ok(rep) = sync_round(&mut s) {
                 if rep.uploaded + rep.downloaded + rep.merged > 0 || !rep.errors.is_empty() {
                     print_report(&rep);
@@ -305,7 +310,7 @@ fn run(o: &Opts) -> Result<i32> {
             let [full] = full.as_slice() else {
                 bail!("no single conflict starts with {id}");
             };
-            let chosen = chosen(&s.status.setting);
+            let chosen = narrowed(&mut s);
             let ps = providers::enabled(&s.status.setting, &chosen);
             s.resolve(&ps, full, *which == "mine")?;
             print_report(&s.sync(&ps)?);
@@ -342,6 +347,35 @@ fn run(o: &Opts) -> Result<i32> {
             if !found {
                 bail!("{name} isn't synced");
             }
+        }
+        ["choices"] => {
+            let s = unlocked_session()?;
+            let local = s.local()?;
+            for p in choices::parts(&s.status.setting, &local, &s.status.platform) {
+                println!(
+                    "{} {}{}",
+                    if p.on { "[on] " } else { "[off]" },
+                    p.id,
+                    if p.here {
+                        "  (only on this device)"
+                    } else {
+                        ""
+                    }
+                );
+            }
+        }
+        ["choose", part, state @ ("on" | "off"), rest @ ..] if matches!(rest, [] | ["--here"]) => {
+            let s = unlocked_session()?;
+            let local = s.local()?;
+            if !choices::parts(&s.status.setting, &local, &s.status.platform)
+                .iter()
+                .any(|p| p.id == *part)
+            {
+                bail!("{part} isn't something your organisation's policy syncs here (see `mydm-sync choices`)");
+            }
+            drop(s);
+            let (p, on, here) = (part.to_string(), *state == "on", !rest.is_empty());
+            edit_local(move |m| choices::set(m, &p, on, here))?;
         }
         ["credentials"] => {
             let (v, setting) = read_local()?;
@@ -591,7 +625,7 @@ fn run(o: &Opts) -> Result<i32> {
 }
 
 fn status() -> Result<()> {
-    let s = session()?;
+    let mut s = session()?;
     println!("account:   {}", s.status.os_account);
     println!(
         "sync:      {}",
@@ -613,7 +647,10 @@ fn status() -> Result<()> {
             size(s.state.limit)
         );
     }
-    let ps = providers::enabled(&s.status.setting, &chosen(&s.status.setting));
+    let ps = {
+        let c = narrowed(&mut s);
+        providers::enabled(&s.status.setting, &c)
+    };
     println!(
         "syncing:   {}",
         ps.iter().map(|p| p.name()).collect::<Vec<_>>().join(", ")

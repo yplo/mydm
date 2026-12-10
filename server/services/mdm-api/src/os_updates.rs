@@ -18,8 +18,8 @@ use axum::{
 use chrono::{DateTime, Utc};
 use mdm_db::{apps, audit, os_updates as db};
 use mdm_http::{check_len, ApiError, ApiResult};
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// One import at a time per process: reading the catalog takes about a minute and a lot of
@@ -31,12 +31,18 @@ pub struct ImportRequest {
     catalog_sha256: String,
 }
 
+#[derive(Serialize)]
+pub struct ImportStarted {
+    status: &'static str,
+    catalog_sha256: String,
+}
+
 /// `POST /api/v1/os-updates/import`: read the catalog in the background (202). The result shows
 /// in `GET /api/v1/os-updates/catalogs` and the audit log (`os_updates.import`).
 pub async fn import(
     State(st): State<AppState>,
     Json(req): Json<ImportRequest>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<ImportStarted>)> {
     let sha = req.catalog_sha256.to_lowercase();
     if !mdm_content::is_sha256(&sha) {
         return Err(ApiError::BadRequest(
@@ -77,7 +83,10 @@ pub async fn import(
     });
     Ok((
         StatusCode::ACCEPTED,
-        Json(json!({"status": "importing", "catalog_sha256": sha})),
+        Json(ImportStarted {
+            status: "importing",
+            catalog_sha256: sha,
+        }),
     ))
 }
 
@@ -201,11 +210,18 @@ pub struct ListQuery {
     limit: Option<i64>,
 }
 
+#[derive(Serialize)]
+pub struct OsUpdateList {
+    items: Vec<db::OsUpdate>,
+    /// Pass as `after` for the next page; null on the last one.
+    next: Option<String>,
+}
+
 /// `GET /api/v1/os-updates`
 pub async fn list(
     State(st): State<AppState>,
     Query(q): Query<ListQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<OsUpdateList>> {
     check_len("q", q.q.as_deref(), 200)?;
     check_len("products", q.products.as_deref(), 4000)?;
     let products: Vec<String> = q
@@ -234,7 +250,7 @@ pub async fn list(
     let next = (items.len() as i64 == limit)
         .then(|| items.last().map(|u| u.update_id.clone()))
         .flatten();
-    Ok(Json(json!({"items": items, "next": next})))
+    Ok(Json(OsUpdateList { items, next }))
 }
 
 /// `GET /api/v1/os-updates/products`: the products of the imported catalog, with their current
@@ -243,16 +259,33 @@ pub async fn products(State(st): State<AppState>) -> ApiResult<Json<Vec<db::Prod
     Ok(Json(db::products(&st.pool, st.tenant_id).await?))
 }
 
+#[derive(Serialize)]
+pub struct CatalogList {
+    items: Vec<db::CatalogRow>,
+    /// An import is running now.
+    importing: bool,
+}
+
 /// `GET /api/v1/os-updates/catalogs`
-pub async fn catalogs(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    Ok(Json(json!({
-        "items": db::catalogs(&st.pool, st.tenant_id).await?,
-        "importing": IMPORTING.load(Ordering::SeqCst),
-    })))
+pub async fn catalogs(State(st): State<AppState>) -> ApiResult<Json<CatalogList>> {
+    Ok(Json(CatalogList {
+        items: db::catalogs(&st.pool, st.tenant_id).await?,
+        importing: IMPORTING.load(Ordering::SeqCst),
+    }))
+}
+
+#[derive(Serialize)]
+pub struct OsUpdateDetail {
+    update: db::OsUpdate,
+    files: Vec<db::FileRow>,
+    approvals: Vec<mdm_db::update_approvals::Approval>,
 }
 
 /// `GET /api/v1/os-updates/{update_id}`: the update, its files and its approvals.
-pub async fn get(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+pub async fn get(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<OsUpdateDetail>> {
     check_len("update_id", Some(&id), 36)?;
     let u = db::get(&st.pool, st.tenant_id, &id)
         .await?
@@ -268,9 +301,11 @@ pub async fn get(State(st): State<AppState>, Path(id): Path<String>) -> ApiResul
         100,
     )
     .await?;
-    Ok(Json(
-        json!({"update": u, "files": files, "approvals": approvals}),
-    ))
+    Ok(Json(OsUpdateDetail {
+        update: u,
+        files,
+        approvals,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -281,12 +316,18 @@ pub struct FileRequest {
     content_sha256: String,
 }
 
+#[derive(Serialize)]
+pub struct UpdatedFiles {
+    /// Catalog files that now have their content.
+    updated: u64,
+}
+
 /// `POST /api/v1/os-updates/files`: say which content-store blob holds an update file (an upload
 /// on an offline site, or what staging fetched). The blob's SHA-1 must match the catalog's.
 pub async fn set_file(
     State(st): State<AppState>,
     Json(req): Json<FileRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<UpdatedFiles>> {
     check_len("digest", Some(&req.digest), 64)?;
     let sha = req.content_sha256.to_lowercase();
     if !mdm_content::is_sha256(&sha) {
@@ -331,7 +372,7 @@ pub async fn set_file(
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({"updated": n})))
+    Ok(Json(UpdatedFiles { updated: n }))
 }
 
 #[cfg(test)]

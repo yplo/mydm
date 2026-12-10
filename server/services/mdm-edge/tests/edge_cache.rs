@@ -224,6 +224,12 @@ async fn the_edge_caches_its_sites_content_and_survives_a_wan_cut(pool: PgPool) 
 
     // Devices download it from the edge, whole or in ranges.
     let lan = mdm_edge::router(edge.clone());
+    // The LAN's status page has the figures but not the version, which only the server gets.
+    assert!(st["version"].is_string());
+    let (code, b) = send(&lan, req(Method::GET, "/edge/status", None)).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(v(&b)["items"], st["items"]);
+    assert!(v(&b).get("version").is_none());
     let get = |uri: String, range: Option<&str>| {
         let mut r = Request::builder().uri(uri);
         if let Some(x) = range {

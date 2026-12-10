@@ -478,6 +478,8 @@ async fn feed_quarantine_approval_and_rollout(pool: PgPool) {
     let setting1 = v1["setting"].clone();
     assert_eq!(setting1["format"], "exe");
     assert_eq!(setting1["display_name"], "Test App");
+    // The package's title only: Windows may list "Test App x64".
+    assert_eq!(setting1["display_name_match"], "prefix");
     assert_eq!(setting1["install_args"], json!(["/S"]));
     assert_eq!(setting1["version"], "1.0.0");
     assert_eq!(setting1["mdm"]["app_id"], app_id.as_str());
@@ -564,7 +566,9 @@ async fn feed_quarantine_approval_and_rollout(pool: PgPool) {
     let (pv, pilot_app) = group_app(&app, &pilot, &pid).await;
     assert_eq!(pv, 2);
     assert_eq!(pilot_app["version"], "1.1.0");
-    assert_eq!(pilot_app["name"], "Test App (company)");
+    // The name belongs to the catalog app (docs/design/app-lifecycle-and-internal-app-store.md,
+    // "App details"): a name typed into the setting gives way to the app's at publish.
+    assert_eq!(pilot_app["name"], "Test App");
     assert_eq!(pilot_app["install_args"], json!(["/S", "/NoDesktopIcon"]));
     assert_ne!(pilot_app["mdm"]["sha256"], Value::Null);
     let (ov, office_app) = group_app(&app, &office, &pid).await;
@@ -1591,6 +1595,55 @@ async fn installed_app_linked_to_a_feed_package(pool: PgPool) {
         (Some(3), Value::Null),
         "{links}"
     );
+    // Add to policy before any approval: refused, or queued with `when_approved` (the Feeds tab's
+    // Add to policy) and added by the engine once a version is approved.
+    let (_, early) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Early"})),
+    )
+    .await;
+    let early_id = early["id"].as_str().unwrap().to_string();
+    let (_, src0) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/app-updates/sources/{sid}"),
+        None,
+    )
+    .await;
+    let app0 = src0["source"]["app_id"].as_str().unwrap().to_string();
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/apps/{app0}/add-to-policy"),
+        Some(json!({"policy_id": early_id, "mode": "store"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/apps/{app0}/add-to-policy"),
+        Some(json!({"policy_id": early_id, "mode": "store", "when_approved": true})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{v}");
+    assert_eq!(v["waiting"], true);
+    let (_, list) = admin(&app, Method::GET, "/api/v1/apps", None).await;
+    let row = |list: &Value| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == app0.as_str())
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        row(&list)["waiting_policies"][0]["policy_name"],
+        "Early",
+        "{list}"
+    );
     // Staging records 1.2.0 as the baseline; the next version is approved automatically.
     staging.poll_due(t0).await.unwrap();
     feed.add("1.3.0", t0 - Duration::hours(2));
@@ -1598,6 +1651,20 @@ async fn installed_app_linked_to_a_feed_package(pool: PgPool) {
     mdm_api::app_updates::run_engine(&state, t0 + Duration::hours(7))
         .await
         .unwrap();
+    let (_, list) = admin(&app, Method::GET, "/api/v1/apps", None).await;
+    assert_eq!(row(&list)["waiting_policies"], json!([]), "{list}");
+    let (s, pv) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/policies/{early_id}/versions/1"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{pv}");
+    assert_eq!(
+        pv["policy"]["settings"][0]["type"], "desktop.store_app@1",
+        "{pv}"
+    );
     let (_, links) = admin(&app, Method::GET, "/api/v1/installed-apps/links", None).await;
     assert_eq!(links[0]["newest_approved"], "1.3.0", "{links}");
     // Upgrade only where installed: added to a policy as desktop.app_upgrade@1, found on
@@ -1683,6 +1750,71 @@ async fn installed_app_linked_to_a_feed_package(pool: PgPool) {
     .await;
     assert_eq!(src["source"]["description"], "A test app", "{src}");
     let app_id = src["source"]["app_id"].as_str().unwrap().to_string();
+    // The catalog names the policies that use the app (docs/design/app-lifecycle-and-internal-
+    // app-store.md, "Console flow"), and Add to policy works from the catalog app too.
+    let names = |v: &Value| -> Vec<String> {
+        let mut n: Vec<String> = v["policies"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{v}"))
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_string())
+            .collect();
+        n.sort();
+        n
+    };
+    let (s, a) = admin(&app, Method::GET, &format!("/api/v1/apps/{app_id}"), None).await;
+    assert_eq!(s, StatusCode::OK, "{a}");
+    assert_eq!(names(&a), ["Early", "Keep apps current", "Store"]);
+    assert_eq!(a["sources"][0]["id"], sid.as_str(), "{a}");
+    let (_, list) = admin(&app, Method::GET, "/api/v1/apps", None).await;
+    let row = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == app_id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(names(&row), ["Early", "Keep apps current", "Store"]);
+    let (_, pol3) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Everyone"})),
+    )
+    .await;
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/apps/{app_id}/add-to-policy"),
+        Some(json!({"policy_id": pol3["id"], "mode": "install"})),
+    )
+    .await;
+    assert_eq!(
+        (s, v["type"].as_str()),
+        (StatusCode::CREATED, Some("desktop.applications@1")),
+        "{v}"
+    );
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/apps/{app_id}/add-to-policy"),
+        Some(json!({"policy_id": pol3["id"], "mode": "install"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/apps/{}/add-to-policy", uuid::Uuid::now_v7()),
+        Some(json!({"policy_id": pol3["id"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (_, a) = admin(&app, Method::GET, &format!("/api/v1/apps/{app_id}"), None).await;
+    assert_eq!(
+        names(&a),
+        ["Early", "Everyone", "Keep apps current", "Store"]
+    );
     let req = Request::builder()
         .uri(format!("/api/v1/apps/{app_id}/icon"))
         .header(header::AUTHORIZATION, format!("Bearer {ADMIN}"))
@@ -2071,6 +2203,232 @@ async fn pause_and_roll_back_a_rollout(pool: PgPool) {
     let n: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action IN ('app_update.pause', 'app_update.resume', 'app_update.rollback')").fetch_one(&pool).await.unwrap();
     assert_eq!(n, 4);
     let _ = std::fs::remove_dir_all(content);
+}
+
+/// Untracking (docs/design/app-lifecycle-and-internal-app-store.md, "Untracking"): versions stop,
+/// the policy keeps what it holds, and tracking again brings the same app back with its history.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn untrack_and_track_again(pool: PgPool) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let content = std::env::temp_dir().join(format!("mdm-staging-test-{}", uuid::Uuid::now_v7()));
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(Kek::parse(&Kek::generate_spec("kek-1")).unwrap())
+        .with_content(mdm_content::ContentStore::new(&content));
+    let app = mdm_api::router(state.clone());
+    signing_ready(&app).await;
+    let staging = mdm_staging::Staging {
+        pool: pool.clone(),
+        tenant_id: DEFAULT_TENANT_ID,
+        store: mdm_content::ContentStore::new(&content),
+        feed_keys: vec![],
+        max_bytes: 10 << 20,
+        egress: Default::default(),
+    };
+    let feed = start_feed().await;
+    let t0 = Utc::now();
+    feed.add("1.0.0", t0 - Duration::days(30));
+    let (_, f) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-feeds",
+        Some(json!({"name": "lab", "kind": "nuget_v2", "url": format!("{}/api/v2/", feed.base)})),
+    )
+    .await;
+    let track = json!({"feed_id": f["id"], "package_id": "testapp", "approval": "automatic", "quarantine_days": 0, "min_watch_hours": 0});
+    let sources = "/api/v1/app-updates/sources";
+    let (_, src) = admin(&app, Method::POST, sources, Some(track.clone())).await;
+    let sid = src["id"].as_str().unwrap().to_string();
+    let app_id = src["app_id"].as_str().unwrap().to_string();
+    staging.poll_due(t0).await.unwrap();
+    mdm_api::app_updates::run_engine(&state, t0).await.unwrap();
+    let setting = version_status(&app, &sid, "1.0.0").await["setting"].clone();
+    let (_, g) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Pilot"})),
+    )
+    .await;
+    let gid = g["id"].as_str().unwrap().to_string();
+    let (_, p) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Apps"})),
+    )
+    .await;
+    let pid = p["id"].as_str().unwrap().to_string();
+    admin(&app, Method::POST, &format!("/api/v1/policies/{pid}/versions"), Some(json!({"settings": [{"type": "desktop.applications@1", "id": "testapp", "value": setting}]}))).await;
+    admin(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 1}]})),
+    )
+    .await;
+
+    // Untrack: the answer names the policy that still has the app; a second time there is nothing.
+    let one = format!("{sources}/{sid}");
+    let (s, v) = admin(&app, Method::DELETE, &one, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["policies"][0]["name"], "Apps", "{v}");
+    let (s, _) = admin(&app, Method::DELETE, &one, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (_, l) = admin(&app, Method::GET, sources, None).await;
+    assert_eq!(l.as_array().unwrap().len(), 0, "{l}");
+    // The catalog still shows it, because a policy uses it.
+    let (_, l) = admin(&app, Method::GET, "/api/v1/apps", None).await;
+    assert!(l[0]["untracked_at"].is_string(), "{l}");
+
+    // The nightly cleanup keeps the version the policy installs.
+    mdm_api::cleanup::run(&state, "system", t0 + Duration::hours(1))
+        .await
+        .unwrap();
+    let kept: String = sqlx::query_scalar("SELECT status FROM app_upstream_versions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, "approved");
+
+    // A new release is neither fetched nor rolled out; the group keeps 1.0.0.
+    let t1 = t0 + Duration::hours(7);
+    feed.add("1.1.0", t1 - Duration::hours(1));
+    staging.poll_due(t1).await.unwrap();
+    let e = mdm_api::app_updates::run_engine(&state, t1).await.unwrap();
+    assert_eq!((e.approved, e.rolled_out), (0, 0), "{e:?}");
+    assert_eq!(group_app(&app, &gid, &pid).await.1["version"], "1.0.0");
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM app_upstream_versions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+
+    // Tracked again: the same app and source, and the newest version goes out.
+    let (s, again) = admin(&app, Method::POST, sources, Some(track)).await;
+    assert!(s.is_success(), "{again}");
+    assert_eq!(
+        (again["id"].as_str(), again["app_id"].as_str()),
+        (Some(sid.as_str()), Some(app_id.as_str()))
+    );
+    let t2 = t1 + Duration::hours(7);
+    staging.poll_due(t2).await.unwrap();
+    mdm_api::app_updates::run_engine(&state, t2).await.unwrap();
+    assert_eq!(group_app(&app, &gid, &pid).await.1["version"], "1.1.0");
+    let n: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'app_source.untrack'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(n, 1);
+    let _ = std::fs::remove_dir_all(content);
+}
+
+/// One app, several platforms (docs/design/app-lifecycle-and-internal-app-store.md): matches in
+/// the other feeds' lists, grouping by itself, and an admin's own choice.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn same_app_on_several_platforms(pool: PgPool) {
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]);
+    let app = mdm_api::router(state);
+    let mut feeds = vec![];
+    for (name, kind, url) in [
+        (
+            "winget",
+            "winget_github",
+            "https://github.com/microsoft/winget-pkgs",
+        ),
+        (
+            "Chocolatey",
+            "nuget_v2",
+            "https://community.chocolatey.org/api/v2/",
+        ),
+    ] {
+        let (s, f) = admin(
+            &app,
+            Method::POST,
+            "/api/v1/app-feeds",
+            Some(json!({"name": name, "kind": kind, "url": url})),
+        )
+        .await;
+        assert!(s.is_success(), "{f}");
+        feeds.push(f["id"].as_str().unwrap().to_string());
+    }
+    for (feed, id, name) in [
+        (&feeds[0], "Mozilla.Firefox", "Mozilla Firefox"),
+        (&feeds[1], "firefox", "Mozilla Firefox"),
+        (&feeds[1], "htop", "htop"),
+    ] {
+        sqlx::query("INSERT INTO feed_packages (tenant_id, feed_id, package_id, name, version) VALUES ($1, $2::uuid, $3, $4, '1.0')")
+            .bind(DEFAULT_TENANT_ID)
+            .bind(feed)
+            .bind(id)
+            .bind(name)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let (s, m) = admin(
+        &app,
+        Method::GET,
+        &format!(
+            "/api/v1/app-updates/matches?feed_id={}&package_id=Mozilla.Firefox",
+            feeds[0]
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{m}");
+    let got: Vec<_> = m["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["package_id"].as_str().unwrap(),
+                p["match"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [("Mozilla.Firefox", "asked"), ("firefox", "known")],
+        "{m}"
+    );
+
+    let mut ids = vec![];
+    for (feed, id) in [(&feeds[0], "Mozilla.Firefox"), (&feeds[1], "firefox")] {
+        let (s, v) = admin(
+            &app,
+            Method::POST,
+            "/api/v1/app-updates/sources",
+            Some(json!({"feed_id": feed, "package_id": id})),
+        )
+        .await;
+        assert!(s.is_success(), "{v}");
+        ids.push(v["app_id"].as_str().unwrap().to_string());
+    }
+    let keys = || async {
+        let (_, l) = admin(&app, Method::GET, "/api/v1/apps", None).await;
+        ids.iter()
+            .map(|id| {
+                let a = l.as_array().unwrap().iter().find(|a| a["id"] == **id);
+                a.unwrap()["family"]["key"].as_str().unwrap().to_string()
+            })
+            .collect::<Vec<_>>()
+    };
+    let k = keys().await;
+    assert_eq!(k[0], k[1]);
+    let family = format!("/api/v1/apps/{}/family", ids[1]);
+    for (body, same) in [
+        (json!({"separate": true}), false),
+        (json!({"with_app": ids[0]}), true),
+        (json!({"separate": true}), false),
+        (json!({}), true),
+    ] {
+        let (s, v) = admin(&app, Method::PUT, &family, Some(body.clone())).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let k = keys().await;
+        assert_eq!(k[0] == k[1], same, "{body}");
+    }
 }
 
 /// Quarantine is per version (PLAN.md, "Upstream updates: quarantine, then automatic or manual

@@ -47,19 +47,24 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `admin_access.rs` | Device side of temporary admin rights: `POST /device/v1/admin-access/report` (PLAN.md, "Temporary admin rights"; docs/contracts/v1.md §18). |
 | `app_control.rs` | Device side of app control (PLAN.md, "Application allow and block lists (app control)"): |
 | `boot.rs` | `/boot/v1`: the network boot API that PXE clients reach through netboot.xyz (PLAN.md, Network boot installs and recovery (PXE)). |
+| `busy.rs` | Back-pressure for the device API (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Everything is queued"; docs/contracts/v1.md §37). |
 | `byod.rs` | Personal phone enrollment page (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31): `GET /mdm/byod` explains what the organisation can and can't see and hands the enrollment details from the link's fragment … |
 | `certs.rs` | Device identity certificates (PLAN.md, "Built-in certificate authority"; ARCHITECTURE.md §7.3): issued at enrollment from the device's own CSR, renewed over the existing identity, and checked when a device connects with a client … |
 | `compliance.rs` | Device side of compliance profiles: `POST /device/v1/compliance/results` (PLAN.md, Compliance configuration; docs/contracts/v1.md §20). |
 | `content.rs` | Downloads from the content store (PLAN.md "Offline content"). |
+| `discovery.rs` | `GET /device/discovery` (unversioned; docs/contracts/v1.md §8, docs/design/versioned-apis-and-backward-compatibility.md "Discovery"). |
 | `edge.rs` | `/edge/v1`: the server side of branch-site edges (docs/design/network-edge-and-staging-sites.md, phase 1). |
 | `factors.rs` | Device side of sign-in factors (contract §35; docs/design/identity-sso-and-sign-in-security.md, "Registering and removing factors"). |
+| `ingest.rs` | Ingest queue (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: ingest queue"): while the process is more than three quarters busy ([`crate::busy`]), inventory, reports and compliance results are … |
 | `install_plans.rs` | Install plans and short-lived approvals (`plan_approval@1`, docs/contracts/v1.md §38; docs/design/policy-drafts-and-install-plans.md, part B). |
 | `lib.rs` | Device API, `/device/v1` (PLAN.md, REST API: "Devices use a separate path"). |
 | `main.rs` | Binary entry point: reads the environment and starts the program. |
 | `pass_through.rs` | Pass-through downloads on the device API (PLAN.md, "Pass-through downloads (proxy instead of storing)"): a blob that lives upstream (`content_blobs.location = 'upstream'`) is fetched through staging's fetch endpoint … |
+| `password_resets.rs` | Device side of the remote password reset (docs/contracts/v1.md §40): the answer to `reset_password` moves the reset to `set` or `failed`, and `POST /device/v1/password-resets/report` says what became of the temporary password. |
 | `recover.rs` | The recovery path for expired device certificates and the CRLs (PLAN.md, "Expired certificates and reconnecting" and "Built-in certificate authority"). |
 | `scripts.rs` | Script run results from devices (docs/design/remote-commands-and-scripts.md, "Results and history"): `POST /device/v1/script-runs`, and what a `run_script` ack means for its run. |
 | `signin.rs` | Device side of the sign-in broker (contract §34; docs/design/identity-sso-and-sign-in-security.md, "One web sign-in for every device flow (the sign-in broker)" and "Device enrollment"). |
+| `sso.rs` | Device side of silent single sign-on (contract §41; docs/design/identity-sso-and-sign-in-security.md, "Silent SSO on managed devices (device-bound)" and "The OS sign-in starts the SSO session"). |
 | `store.rs` | Unapproved apps in the device's app store (PLAN.md, "App lifecycle and internal app store": full-screen store; `mdm_core::store`): |
 | `sync.rs` | HTTPS sync, command acknowledgements, compliance reports and key manifests (docs/contracts/v1.md §7; PLAN.md "HTTPS fallback polling"). |
 | `time.rs` | Signed server time for devices with a wrong clock (`timestamp@1`, docs/contracts/v1.md §33; docs/design/expired-certificates-and-reconnecting.md, "Wrong device clocks"). |
@@ -104,7 +109,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/status` | POST | `edge` |
 | `/credential/rotate` | POST | `edge` |
 | `/certificate/renew` | POST | `edge` |
-| `/device/discovery` | GET | `lib` |
+| `/device/discovery` | GET | `discovery` |
 | `/healthz` | GET | `lib` |
 | `/mdm/install.sh` | GET | `lib` |
 | `/mdm/v1/install.sh` | GET | `lib` |
@@ -143,13 +148,20 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/device/v1/credentials/applied` | POST | `vault` |
 | `/device/v1/credentials/status` | POST | `vault` |
 | `/device/v1/admin-access/report` | POST | `admin_access` |
+| `/device/v1/password-resets/report` | POST | `password_resets` |
 | `/device/v1/script-runs` | POST | `scripts` |
 | `/device/v1/app-control/observations` | POST | `app_control` |
 | `/device/v1/app-control/events` | POST | `app_control` |
 | `/device/v1/store/catalog` | GET | `store` |
 | `/device/v1/store/requests` | POST | `store` |
 | `/device/v1/user-signin` | POST | `user_signin` |
+| `/device/v1/user-signin/ticket` | POST | `user_signin` |
 | `/device/v1/user-password` | POST | `user_signin` |
+| `/device/v1/sso/session` | POST | `sso` |
+| `/device/v1/sso/session/end` | POST | `sso` |
+| `/device/v1/sso/certificate` | POST | `sso` |
+| `/device/v1/sso/challenge` | POST | `sso` |
+| `/device/v1/sso/factor` | POST | `sso` |
 | `/device/v1/user-sync/link` | POST/DELETE | `user_sync` |
 | `/device/v1/user-sync/vault` | GET/PUT/DELETE | `user_sync` |
 | `/device/v1/user-sync/items` | GET/POST | `user_sync` |

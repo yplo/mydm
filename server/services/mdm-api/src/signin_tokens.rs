@@ -16,6 +16,7 @@
 //!   `{reason}` (`end_user.factors.manage`). A token in use is neither unassigned nor retired:
 //!   reset its factor first, so a person never loses a factor without the audited reset.
 
+use crate::answers::Items;
 use crate::rbac::actor;
 use crate::token_import::{self, Keys, Skipped};
 use crate::AppState;
@@ -26,7 +27,7 @@ use axum::{
 use mdm_db::{audit, end_users, signin_factors as db};
 use mdm_http::{check_len, ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 use uuid::Uuid;
 
 /// The largest seed file accepted (a few thousand tokens).
@@ -69,7 +70,7 @@ pub struct ListQuery {
 pub async fn list(
     State(st): State<AppState>,
     Query(q): Query<ListQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Items<TokenView>>> {
     check_len("q", q.q.as_deref(), 100)?;
     let rows = db::tokens(
         &st.pool,
@@ -79,8 +80,9 @@ pub async fn list(
         q.limit.unwrap_or(500).clamp(1, 5000),
     )
     .await?;
-    let items: Vec<TokenView> = rows.into_iter().map(view).collect();
-    Ok(Json(json!({ "items": items })))
+    Ok(Json(Items {
+        items: rows.into_iter().map(view).collect(),
+    }))
 }
 
 #[derive(Deserialize)]

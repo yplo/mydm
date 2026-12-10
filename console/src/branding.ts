@@ -18,6 +18,8 @@ export interface Branding {
   "helpdesk.url"?: string;
   "helpdesk.hours"?: string;
   "locale.default"?: string;
+  /** Added 6 Dec 2026 (empty: not set yet, see region.ts); missing from older servers. */
+  "locale.region"?: string;
 }
 
 let current: Branding = {};

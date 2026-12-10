@@ -95,6 +95,7 @@
     <string name="unlock_use_breakglass">Guna kod kecemasan</string>
     <string name="unlock_breakglass_hint">Kod kecemasan 20 aksara</string>
     <string name="unlock_reason_wrong_breakglass">kod kecemasan salah</string>
+    <string name="passcode_reset_title">IT telah menetapkan semula kod laluan anda</string>
     <string name="unlock_passcode_removed">Kod laluan telah dialih keluar. Tetapkan yang baharu dalam Tetapan.</string>
     <string name="unlock_passcode_no_token">Kod laluan belum boleh ditetapkan semula pada peranti ini (tiada token tetapan semula yang aktif).</string>
     <string name="unlock_not_available">%s belum tersedia dalam versi ejen ini.</string>
@@ -118,6 +119,13 @@
     <string name="play_required_title">Aplikasi diperlukan</string>
     <string name="play_required_text">Organisasi anda memerlukan %s. Ketik untuk memasangnya daripada Google Play.</string>
     <string name="play_update_text">Organisasi anda memerlukan versi %s yang lebih baharu. Ketik untuk mengemas kininya dalam Google Play.</string>
+    <string name="web_app_add_title">Aplikasi web diperlukan</string>
+    <string name="web_app_add_text">Organisasi anda mahu %s pada skrin utama anda. Ketik untuk menambahnya.</string>
+    <string name="web_app_add">Tambah pada skrin utama</string>
+    <string name="web_app_not_added">Skrin utama tidak menerima pintasan itu.</string>
+    <string name="web_app_removed">Organisasi anda tidak lagi menyediakan aplikasi web ini.</string>
+    <string name="web_app_no_browser">Tiada aplikasi pada peranti ini yang boleh membuka alamat ini.</string>
+    <string name="web_app_reload">Muat semula</string>
     <string name="signin_title">Log masuk ke peranti ini</string>
     <string name="signin_intro">Gunakan nama pengguna dan kata laluan kerja anda. Peranti menyediakan dirinya untuk anda sebelum anda bermula.</string>
     <string name="signin_username">Nama pengguna</string>
@@ -253,5 +261,12 @@
     <string name="usersync_env">Pemboleh ubah persekitaran</string>
     <string name="usersync_copy">Salin</string>
     <string name="usersync_copy_of">Salin rahsia %1$s</string>
+    <string name="usersync_bookmarks_folder">Penanda halaman saya</string>
+    <string name="usersync_bookmarks_other">Penanda halaman lain</string>
+    <string name="usersync_bookmarks_mobile">Penanda halaman mudah alih</string>
+    <string name="usersync_bookmarks_menu">Menu penanda halaman</string>
+    <plurals name="usersync_bookmarks_done">
+        <item quantity="other">%1$d penanda halaman daripada komputer anda ada dalam Chrome, dalam folder baca sahaja %2$s. Ia dikemas kini setiap kali anda membuka Tetapan saya.</item>
+    </plurals>
     <string name="usersync_copied">Disalin. Ia dikosongkan daripada papan keratan dalam 60 saat.</string>
 </resources>

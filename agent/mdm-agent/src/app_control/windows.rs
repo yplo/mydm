@@ -455,7 +455,7 @@ fn work_dir() -> PathBuf {
     PathBuf::from(base).join("MyDM").join("app-control")
 }
 
-fn ps_infos(paths: &[String]) -> Vec<PsInfoPub> {
+pub(crate) fn ps_infos(paths: &[String]) -> Vec<PsInfoPub> {
     if paths.is_empty() {
         return vec![];
     }
@@ -669,7 +669,7 @@ fn watch(rt: Arc<Runtime>, stop: Arc<AtomicBool>) {
                     rt.record_os_block(&p, None, None, true, tag, now);
                 } else if cfg.record {
                     // Training: a run App Control saw that the watch may have missed.
-                    rt.observe(&p, false, now);
+                    rt.observe(&cfg.with_origin(&p), false, now);
                 }
             }
         }
@@ -922,7 +922,7 @@ fn xml_unescape(s: &str) -> String {
 }
 
 /// `\Device\HarddiskVolume3\Tools\x.exe` → `C:\Tools\x.exe` where the volume is known.
-fn dos_path(p: &str) -> String {
+pub(crate) fn dos_path(p: &str) -> String {
     if !p.starts_with(r"\Device\") {
         return p.to_string();
     }
@@ -978,6 +978,9 @@ pub struct Plan {
     pub wide_files: Vec<String>,
     /// The agent's own folder, always allowed.
     pub own_dir: Option<String>,
+    /// Programs that installs of allowed catalog apps wrote outside those folders, by
+    /// Authenticode hash (crate::install_trace).
+    pub allow_hashes: Vec<super::applocker::Hashed>,
 }
 
 impl Plan {
@@ -1031,6 +1034,22 @@ pub fn plan_from(
                         }
                     }
                 }
+                // Apps MyDM installed: their own folders and packages (crate::app_origin).
+                RuleKind::Origin if allow => {
+                    if let Some(app) = e.rule.app_id {
+                        let (folders, packages) = cfg.origins.places(app);
+                        p.allow_paths
+                            .extend(folders.iter().map(|f| format!(r"{f}\*")));
+                        p.allow_files.extend(packages);
+                        p.allow_hashes.extend(cfg.origins.traced(app).map(|t| {
+                            super::applocker::Hashed {
+                                path: t.path.clone(),
+                                authenticode: t.authenticode.clone(),
+                                sha1: t.authenticode_sha1.clone(),
+                            }
+                        }));
+                    }
+                }
                 RuleKind::Publisher | RuleKind::Hash => {
                     let files = files_for(&e.rule);
                     if e.rule.kind == RuleKind::Publisher && e.rule.product.is_none() {
@@ -1076,6 +1095,9 @@ pub fn plan_from(
         v.sort();
         v.dedup();
     }
+    p.allow_hashes.sort();
+    p.allow_hashes
+        .dedup_by(|a, b| a.authenticode == b.authenticode);
     p
 }
 
@@ -1152,7 +1174,7 @@ if (Get-Command CiTool.exe -ErrorAction SilentlyContinue) {{
 
 /// Step 2 (here, not in PowerShell): our own policy id, and kernel drivers kept allowed so a
 /// mistake can never stop Windows from starting.
-pub fn edit_policy_xml(xml: &str) -> Result<String, String> {
+pub fn edit_policy_xml(xml: &str, hashes: &[super::applocker::Hashed]) -> Result<String, String> {
     let mut x = xml.to_string();
     for tag in ["PolicyID", "BasePolicyID"] {
         let open = format!("<{tag}>");
@@ -1163,42 +1185,71 @@ pub fn edit_policy_xml(xml: &str) -> Result<String, String> {
             .ok_or(format!("the template's {tag} isn't closed"))?;
         x.replace_range(a..b, POLICY_ID);
     }
-    const RULE: &str = r#"<Allow ID="ID_ALLOW_MYDM_KERNEL" FriendlyName="Kernel drivers (MyDM keeps them allowed)" FileName="*" />"#;
+    const KERNEL: &str = r#"<Allow ID="ID_ALLOW_MYDM_KERNEL" FriendlyName="Kernel drivers (MyDM keeps them allowed)" FileName="*" />"#;
     if !x.contains("ID_ALLOW_MYDM_KERNEL") {
-        if let Some(p) = x.find("</FileRules>") {
-            x.insert_str(p, RULE);
-        } else if let Some(p) = x.find("<FileRules />") {
-            x.replace_range(
-                p..p + "<FileRules />".len(),
-                &format!("<FileRules>{RULE}</FileRules>"),
-            );
-        } else {
-            return Err("the template has no FileRules".into());
+        add_file_rules(
+            &mut x,
+            KERNEL,
+            131,
+            r#"<FileRuleRef RuleID="ID_ALLOW_MYDM_KERNEL" />"#,
+        )?;
+    }
+    if !hashes.is_empty() && !x.contains("ID_ALLOW_MYDM_TRACE_") {
+        let (mut rules, mut refs) = (String::new(), String::new());
+        for (i, h) in hashes.iter().enumerate() {
+            // Both, as New-CIPolicyRule writes them: Windows 11 refuses an unsigned program whose
+            // SHA-256 alone is allowed.
+            for (kind, hash) in [("SHA1", &h.sha1), ("SHA256", &h.authenticode)] {
+                rules.push_str(&format!(
+                    r#"<Allow ID="ID_ALLOW_MYDM_TRACE_{kind}_{i}" FriendlyName="MyDM installed {} {kind}" Hash="{}" />"#,
+                    super::applocker::esc(&h.path),
+                    hash.to_ascii_uppercase()
+                ));
+                refs.push_str(&format!(
+                    r#"<FileRuleRef RuleID="ID_ALLOW_MYDM_TRACE_{kind}_{i}" />"#
+                ));
+            }
         }
-        // The kernel signing scenario (131): its ProductSigners get a reference to the rule.
-        let sc = x
-            .find("Value=\"131\"")
-            .ok_or("the template has no kernel signing scenario")?;
-        let ps = sc
-            + x[sc..]
-                .find("<ProductSigners")
-                .ok_or("the kernel scenario has no ProductSigners")?;
-        let r = r#"<FileRuleRef RuleID="ID_ALLOW_MYDM_KERNEL" />"#;
-        let end_ps = ps + x[ps..].find("</ProductSigners>").unwrap_or(0);
-        if let Some(fr) = x[ps..end_ps].find("</FileRulesRef>") {
-            x.insert_str(ps + fr, r);
-        } else if x[ps..].starts_with("<ProductSigners />") {
-            x.replace_range(
-                ps..ps + "<ProductSigners />".len(),
-                &format!("<ProductSigners><FileRulesRef>{r}</FileRulesRef></ProductSigners>"),
-            );
-        } else if end_ps > ps {
-            x.insert_str(end_ps, &format!("<FileRulesRef>{r}</FileRulesRef>"));
-        } else {
-            return Err("the kernel scenario's ProductSigners isn't closed".into());
-        }
+        add_file_rules(&mut x, &rules, 12, &refs)?;
     }
     Ok(x)
+}
+
+/// Adds file rules and their references in a signing scenario (131 kernel, 12 programs).
+fn add_file_rules(x: &mut String, rules: &str, scenario: u32, refs: &str) -> Result<(), String> {
+    if let Some(p) = x.find("</FileRules>") {
+        x.insert_str(p, rules);
+    } else if let Some(p) = x.find("<FileRules />") {
+        x.replace_range(
+            p..p + "<FileRules />".len(),
+            &format!("<FileRules>{rules}</FileRules>"),
+        );
+    } else {
+        return Err("the template has no FileRules".into());
+    }
+    let sc = x
+        .find(&format!("Value=\"{scenario}\""))
+        .ok_or(format!("the template has no signing scenario {scenario}"))?;
+    let ps = sc
+        + x[sc..]
+            .find("<ProductSigners")
+            .ok_or(format!("scenario {scenario} has no ProductSigners"))?;
+    if x[ps..].starts_with("<ProductSigners />") {
+        x.replace_range(
+            ps..ps + "<ProductSigners />".len(),
+            &format!("<ProductSigners><FileRulesRef>{refs}</FileRulesRef></ProductSigners>"),
+        );
+        return Ok(());
+    }
+    let end = ps
+        + x[ps..]
+            .find("</ProductSigners>")
+            .ok_or(format!("scenario {scenario}'s ProductSigners isn't closed"))?;
+    match x[ps..end].find("</FileRulesRef>") {
+        Some(fr) => x.insert_str(ps + fr, refs),
+        None => x.insert_str(end, &format!("<FileRulesRef>{refs}</FileRulesRef>")),
+    }
+    Ok(())
 }
 
 /// A version that only grows (hours since 2026).
@@ -1255,7 +1306,7 @@ fn deploy(sys: &dyn Sys, plan: &Plan) -> Result<(), String> {
     let xml_path = work.join("mydm-app-control.xml");
     let raw = std::fs::read(&xml_path).map_err(|e| e.to_string())?;
     let text = decode_xml(&raw);
-    let edited = edit_policy_xml(&text)?;
+    let edited = edit_policy_xml(&text, &plan.allow_hashes)?;
     std::fs::write(&xml_path, edited.as_bytes()).map_err(|e| e.to_string())?;
     ps(&policy_activate_script(plan, &policy_version()))?;
     tracing::info!(
@@ -1435,6 +1486,7 @@ fn deploy_applocker(sys: &dyn Sys, plan: &Plan) -> Result<(), String> {
         own_dir: plan.own_dir.clone(),
         allow_paths: plan.allow_paths.clone(),
         deny_paths: plan.deny_paths.clone(),
+        allow_hashes: plan.allow_hashes.clone(),
         families,
         generated,
     };
@@ -1682,6 +1734,74 @@ mod tests {
     }
 
     #[test]
+    fn plan_allows_the_folders_and_packages_of_catalog_apps_only() {
+        let (app, other) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let installed = |app_id, folder: &str| crate::app_origin::Installed {
+            app_id,
+            folders: vec![folder.into()],
+            ..Default::default()
+        };
+        let rule = Rule::origin(app);
+        let s = DesktopSetting {
+            mode: Mode::Enforce,
+            list_kind: ListKind::Allow,
+            entries: vec![Entry {
+                id: "app".into(),
+                name: "app".into(),
+                action: Action::Allow,
+                rule,
+                app_key: None,
+                notify_on_use: false,
+                notify_on_block: true,
+            }],
+            ..Default::default()
+        };
+        let cfg = Config {
+            eff: Effective::merge(&[s], &[], Utc::now()),
+            mode: Mode::Enforce,
+            origins: std::sync::Arc::new(crate::app_origin::Origins {
+                platform: Some(mdm_core::Platform::Windows),
+                apps: vec![
+                    installed(app, r"C:\Program Files\WinMerge"),
+                    installed(other, r"C:\Program Files\Other"),
+                ],
+                packages: vec![
+                    (r"C:\cache\a.msi".into(), app),
+                    (r"C:\cache\b.msi".into(), other),
+                ],
+                traces: [(app, "a"), (other, "b")]
+                    .into_iter()
+                    .map(|(id, c)| {
+                        let t = |path: &str| crate::install_trace::Traced {
+                            path: path.into(),
+                            sha256: c.repeat(64),
+                            authenticode: c.repeat(64),
+                            authenticode_sha1: c.repeat(40),
+                        };
+                        (
+                            id,
+                            vec![t(r"C:\Tools\x.exe"), t(r"C:\Program Files\WinMerge\y.exe")],
+                        )
+                    })
+                    .collect(),
+            }),
+            ..Default::default()
+        };
+        let p = plan_from(&cfg, &BTreeMap::new(), None);
+        assert_eq!(
+            p.allow_paths,
+            vec![r"C:\Program Files\WinMerge\*".to_string()]
+        );
+        assert_eq!(p.allow_files, vec![r"C:\cache\a.msi".to_string()]);
+        let hashes: Vec<&str> = p
+            .allow_hashes
+            .iter()
+            .map(|h| &h.authenticode[..1])
+            .collect();
+        assert_eq!(hashes, ["a"]);
+    }
+
+    #[test]
     fn code_integrity_events_from_wevtutil() {
         let xml = r#"<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Microsoft-Windows-CodeIntegrity'/><EventID>3077</EventID></System><EventData><Data Name='FileNameLength'>59</Data><Data Name='File Name'>\Device\HarddiskVolume1\Users\lab\Downloads\a&amp;b.exe</Data></EventData></Event><Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID Qualifiers=''>3076</EventID></System><EventData><Data Name='File Name'>\Device\HarddiskVolume1\Tools\x.exe</Data></EventData></Event><Event><System><EventID>3089</EventID></System></Event>"#;
         assert_eq!(
@@ -1700,7 +1820,7 @@ mod tests {
     #[test]
     fn policy_xml_gets_our_id_and_keeps_kernel_drivers() {
         let t = r#"<?xml version="1.0"?><SiPolicy xmlns="urn:schemas-microsoft-com:sipolicy" PolicyType="Base Policy"><FileRules><Allow ID="ID_A" FileName="x" /></FileRules><SigningScenarios><SigningScenario Value="131" ID="ID_SIGNINGSCENARIO_DRIVERS_1"><ProductSigners><AllowedSigners /></ProductSigners></SigningScenario><SigningScenario Value="12" ID="U"><ProductSigners /></SigningScenario></SigningScenarios><PolicyID>{A244370E-44C9-4C06-B551-F6016E563076}</PolicyID><BasePolicyID>{A244370E-44C9-4C06-B551-F6016E563076}</BasePolicyID></SiPolicy>"#;
-        let x = edit_policy_xml(t).unwrap();
+        let x = edit_policy_xml(t, &[]).unwrap();
         assert!(x.contains(&format!("<PolicyID>{POLICY_ID}</PolicyID>")));
         assert!(x.contains(&format!("<BasePolicyID>{POLICY_ID}</BasePolicyID>")));
         assert!(x.contains(r#"FileName="*" /></FileRules>"#));
@@ -1708,13 +1828,28 @@ mod tests {
         assert!(km.contains(r#"<FileRulesRef><FileRuleRef RuleID="ID_ALLOW_MYDM_KERNEL" /></FileRulesRef></ProductSigners>"#), "{km}");
         // Applied again: nothing doubles.
         assert_eq!(
-            edit_policy_xml(&x)
+            edit_policy_xml(&x, &[])
                 .unwrap()
                 .matches("ID_ALLOW_MYDM_KERNEL")
                 .count(),
             2
         );
-        assert!(edit_policy_xml("<SiPolicy/>").is_err());
+        assert!(edit_policy_xml("<SiPolicy/>", &[]).is_err());
+        // Traced programs go to the programs' scenario, not the drivers'.
+        let h = super::super::applocker::Hashed {
+            authenticode: "ab".repeat(32),
+            sha1: "cd".repeat(20),
+            path: r"C:\Tools\a&b.exe".into(),
+        };
+        let x = edit_policy_xml(t, &[h]).unwrap();
+        assert!(x.contains(&format!(
+            r#"FriendlyName="MyDM installed C:\Tools\a&amp;b.exe SHA256" Hash="{}" />"#,
+            "AB".repeat(32)
+        )));
+        assert!(x.contains(&format!(r#"SHA1" Hash="{}" />"#, "CD".repeat(20))));
+        let um = &x[x.find(r#"Value="12""#).unwrap()..];
+        assert!(um.contains(r#"<FileRuleRef RuleID="ID_ALLOW_MYDM_TRACE_SHA256_0" />"#));
+        assert_eq!(x.matches("ID_ALLOW_MYDM_TRACE_SHA1_0").count(), 2);
     }
 
     #[test]

@@ -310,8 +310,9 @@ public final class HttpClient implements SyncEngine.Http {
             body = buf.toString("UTF-8");
         }
         String etag = c.getHeaderField("ETag");
+        long retryAfter = net.yplo.mydm.core.Backoff.parseRetryAfter(c.getHeaderField("Retry-After"));
         c.disconnect();
-        return new SyncEngine.Response(status, body, etag);
+        return new SyncEngine.Response(status, body, etag, retryAfter);
     }
 
     /** Accepts a chain only if one of its certificates hashes to the pin. */

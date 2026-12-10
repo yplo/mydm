@@ -8,6 +8,35 @@
     "windows"
   ],
   "x-impact": "The kiosk account (or every standard user, if chosen) sees only the listed apps: no desktop, Explorer, Start menu apps, Task Manager, command prompt or Settings. With automatic sign-in the PC goes straight to the kiosk after every start. Administrators keep the normal desktop. Dropping the setting removes the kiosk account and its restrictions.",
+  "x-requires": [
+    {
+      "id": "windows-1809",
+      "title": "Windows 10 1809 or later",
+      "where": "device",
+      "check": {
+        "kind": "os_min",
+        "min": {
+          "windows": "17763"
+        }
+      },
+      "fix": "Update Windows to version 1809 or later"
+    },
+    {
+      "id": "windows-edition",
+      "title": "Windows Pro, Enterprise or Education",
+      "where": "device",
+      "platforms": [
+        "windows"
+      ],
+      "check": {
+        "kind": "edition",
+        "refuse": [
+          "Home"
+        ]
+      },
+      "fix": "Upgrade the PC to Windows Pro, Enterprise or Education: Home has no Assigned Access"
+    }
+  ],
   "x-amapi": {
     "field": null,
     "amapi_mode": "not for Android; use android.kiosk@1"

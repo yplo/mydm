@@ -169,6 +169,8 @@ impl Local {
                     if s.enrolled && !crate::signin::load_accounts(&self.dir).is_empty() {
                         s.password_change = who()
                             .and_then(|c| crate::signin::created_for(&self.dir, &c.account.name))
+                            // A work account has no MyDM password to change.
+                            .filter(|c| !c.work_account)
                             .map(|c| mdm_core::local::PasswordChange {
                                 username: c.username,
                             });
@@ -392,6 +394,10 @@ impl Local {
             Op::FactorStart | Op::FactorConfirm | Op::FactorRemove => {
                 Response::error(v, "unsupported", "needs the server connection")
             }
+            // Answered by `answer_sso` (they need the server); reached only from tests.
+            Op::SsoStatus | Op::SsoCertificate | Op::SsoSignin | Op::SsoSignout => {
+                Response::error(v, "unsupported", "needs the server connection")
+            }
             Op::Activity => {
                 if let Some(a) = &req.activity {
                     crate::schedule::report(caller, a);
@@ -465,6 +471,7 @@ impl Local {
         let Some(created) = account
             .as_deref()
             .and_then(|a| crate::signin::created_for(&self.dir, a))
+            .filter(|c| !c.work_account)
         else {
             return Response::error(
                 v,
@@ -755,6 +762,58 @@ impl Local {
         }
     }
 
+    /// `sso_*` (contract §41): the caller's own sign-in to work apps. The account and the OS
+    /// session come from the connection and the OS, never from the request. `caller` is
+    /// `uid:<n>` or `session:<n>`.
+    pub async fn answer_sso(&self, req: &Request, caller: &str, who: Option<Caller>) -> Response {
+        let v = req.v;
+        let sys = self.sys.as_ref();
+        let Some(who) =
+            who.and_then(|c| crate::device_sso::who(sys.platform(), &c, caller, &computer_name()))
+        else {
+            return Response::error(v, "refused", "the caller's account can't be named");
+        };
+        let (st, merged) = match Store::new(self.dir.clone()).load() {
+            Ok(Some(st)) => {
+                let m = crate::agent::held_merged(&st, sys.platform());
+                (st, m)
+            }
+            _ => return Response::error(v, "unavailable", "this device is not enrolled"),
+        };
+        let sso = crate::device_sso::Local {
+            dir: &self.dir,
+            sys,
+            st: &st,
+            merged: &merged,
+        };
+        if req.op == Op::SsoCertificate {
+            let csr = req.csr.as_deref().unwrap_or_default();
+            return match sso
+                .certificate(&who, csr, req.key_protection.unwrap_or_default())
+                .await
+            {
+                Ok(c) => Response {
+                    v,
+                    sso_certificate: Some(c),
+                    ..Default::default()
+                },
+                Err(m) => Response::error(v, "refused", m),
+            };
+        }
+        let r = match req.op {
+            Op::SsoSignout => sso.sign_out(&who).await,
+            op => sso.status(&who, op == Op::SsoSignin).await,
+        };
+        match r {
+            Ok(s) => Response {
+                v,
+                sso: Some(s),
+                ..Default::default()
+            },
+            Err(m) => Response::error(v, "refused", m),
+        }
+    }
+
     /// `store_list`: one page of what the policy offers (crate::appstore, mdm_core::store).
     fn store_list(&self, req: &Request) -> Result<mdm_core::store::StorePage, &'static str> {
         let (st, merged) = self.held()?;
@@ -962,7 +1021,7 @@ fn caller_view(caller: &str, who: Identify) -> (bool, Option<String>) {
 }
 
 /// This computer's name, to tell local Windows accounts (`PC\ana`) from domain ones.
-fn computer_name() -> String {
+pub(crate) fn computer_name() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_default()
 }
 
@@ -1129,6 +1188,24 @@ async fn conversation<S: AsyncRead + AsyncWrite + Unpin>(
             {
                 let who = account.get_or_insert_with(&mut identify).clone();
                 let resp = local.answer_factor(&req, who).await;
+                let mut out = match serde_json::to_vec(&resp) {
+                    Ok(o) => o,
+                    Err(_) => return,
+                };
+                out.push(b'\n');
+                if w.write_all(&out).await.is_err() || w.flush().await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            if VERSIONS.contains(&req.v)
+                && matches!(
+                    req.op,
+                    Op::SsoStatus | Op::SsoCertificate | Op::SsoSignin | Op::SsoSignout
+                )
+            {
+                let who = account.get_or_insert_with(&mut identify).clone();
+                let resp = local.answer_sso(&req, caller, who).await;
                 let mut out = match serde_json::to_vec(&resp) {
                     Ok(o) => o,
                     Err(_) => return,

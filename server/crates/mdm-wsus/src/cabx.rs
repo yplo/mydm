@@ -4,8 +4,8 @@
 //! A sequential cabinet (MS-CAB) reader. The `cab` crate decompresses a solid folder from its start
 //! for every file it opens, which makes reading many files of `wsusscn2.cab` (one LZX folder of
 //! ~700 MB) quadratic. This reads each folder once, front to back, and keeps only the files asked
-//! for, stopping once it has them. Compression: none and LZX here (what the catalog uses); MSZIP
-//! and Quantum fall back to the `cab` crate per file.
+//! for, stopping once it has them. Compression: none and LZX in [`extract`] (what the catalog
+//! uses); [`extract_any`] reads MSZIP cabinets through the `cab` crate, per file.
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -186,36 +186,66 @@ pub fn extract<R: Read + Seek>(
     Ok(out)
 }
 
+/// [`extract`] for any cabinet: with other compression (MSZIP) the `cab` crate reads each file.
+pub fn extract_any<R: Read + Seek>(
+    mut r: R,
+    want: impl Fn(&str) -> bool,
+) -> io::Result<BTreeMap<String, Vec<u8>>> {
+    r.seek(SeekFrom::Start(0))?;
+    if let Ok(files) = extract(&mut r, &want) {
+        return Ok(files);
+    }
+    r.seek(SeekFrom::Start(0))?;
+    let mut cab = cab::Cabinet::new(r)?;
+    let names: Vec<String> = cab
+        .folder_entries()
+        .flat_map(|f| f.file_entries())
+        .map(|f| f.name().to_string())
+        .filter(|n| want(n))
+        .collect();
+    let mut out = BTreeMap::new();
+    for n in names {
+        let mut data = vec![];
+        cab.read_file(&n)?.read_to_end(&mut data)?;
+        out.insert(n, data);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn reads_an_uncompressed_and_an_lzx_cabinet() {
-        // Built with the cab crate (uncompressed) for the round trip; LZX is covered by the real
-        // catalog in the ignored test below.
-        let mut b = cab::CabinetBuilder::new();
-        {
-            let f = b.add_folder(cab::CompressionType::None);
-            f.add_file("a.txt");
-            f.add_file("b.txt");
+    fn reads_an_uncompressed_and_an_mszip_cabinet() {
+        // Built with the cab crate for the round trip; LZX is covered by the real catalog in the
+        // ignored test below.
+        for kind in [cab::CompressionType::None, cab::CompressionType::MsZip] {
+            let mut b = cab::CabinetBuilder::new();
+            {
+                let f = b.add_folder(kind);
+                f.add_file("a.txt");
+                f.add_file("b.txt");
+            }
+            let mut w = b.build(io::Cursor::new(Vec::new())).unwrap();
+            while let Some(mut fw) = w.next_file().unwrap() {
+                let name = fw.file_name().to_string();
+                io::Write::write_all(&mut fw, format!("contents of {name}").as_bytes()).unwrap();
+            }
+            let bytes = w.finish().unwrap().into_inner();
+            let got = extract_any(io::Cursor::new(&bytes), |n| n == "b.txt").unwrap();
+            assert_eq!(got.len(), 1);
+            assert_eq!(got["b.txt"], b"contents of b.txt");
+            let plain = extract(io::Cursor::new(&bytes), |n| n == "b.txt");
+            assert_eq!(plain.is_ok(), kind == cab::CompressionType::None);
         }
-        let mut w = b.build(io::Cursor::new(Vec::new())).unwrap();
-        while let Some(mut fw) = w.next_file().unwrap() {
-            let name = fw.file_name().to_string();
-            io::Write::write_all(&mut fw, format!("contents of {name}").as_bytes()).unwrap();
-        }
-        let bytes = w.finish().unwrap().into_inner();
-        let got = extract(io::Cursor::new(&bytes), |n| n == "b.txt").unwrap();
-        assert_eq!(got.len(), 1);
-        assert_eq!(got["b.txt"], b"contents of b.txt");
     }
 
     /// `cargo test -p mdm-wsus -- --ignored` with the lab catalog in place.
     #[test]
     #[ignore]
     fn lab_catalog_index() {
-        let f = std::fs::File::open("C:/VirtualMachines/mydm-lab/wsus/wsusscn2.cab").unwrap();
+        let f = std::fs::File::open("E:/VirtualMachines/mydm-lab/wsus/wsusscn2.cab").unwrap();
         let got = extract(io::BufReader::new(f), |n| n == "index.xml").unwrap();
         assert!(String::from_utf8_lossy(&got["index.xml"]).contains("package2.cab"));
     }

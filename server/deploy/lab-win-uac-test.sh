@@ -28,7 +28,7 @@ KEY=${KEY:-$ROOT/../mydm/.lab/vm_ed25519}
 [ -f "$KEY" ] || KEY=$ROOT/.lab/vm_ed25519
 API=${API:-http://127.0.0.1:18680/api/v1}
 DEV_PORT=${DEV_PORT:-18681}
-: "${ADMIN:?set ADMIN to the test server's admin token}"
+: "${ADMIN:?set ADMIN to the admin token of the test server}"
 : "${BIN:?set BIN to the directory with the Windows release build}"
 VNC=${VNC:-127.0.0.1:5914}
 LABDIR=${LABDIR:-$ROOT/.lab-uac}

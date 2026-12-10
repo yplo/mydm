@@ -1224,3 +1224,156 @@ async fn windows7_first_boot_gets_its_prerequisites(
     let (s, _) = send(&lab.device, Method::GET, &ping, ip, None, None).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
+
+/// Machines that booted from the network without a boot profile get one from the hardware list: a
+/// new machine installs at its next boot, a PC that enrolled by itself keeps booting its disk until
+/// a reinstall is armed, also after its device is retired.
+#[sqlx::test(migrations = "../../crates/mdm-db/migrations")]
+async fn profiles_are_assigned_to_machines_that_already_booted(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    // Row-level security on, as in the services (mdm_db::tenant_scope).
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let lab = lab(&pool).await;
+    let new_pc = menu_uri("00-0c-29-aa-bb-50", "SER-NEW-0050");
+    let own_pc = menu_uri("00-0c-29-aa-bb-51", "SER-OWN-0051");
+    let (new_ip, own_ip) = ("192.168.50.50", "192.168.50.51");
+    let host_of = |menu: &str| between(menu, "/boot/v1/pair?host=", &['&']);
+    let new_host = host_of(&get(&lab, &new_pc, new_ip).await);
+    let own_host = host_of(&get(&lab, &own_pc, own_ip).await);
+
+    // The second one runs Linux and enrolled with a one-liner, not through a network install.
+    let (s, tok) = admin_call(
+        &lab,
+        "/api/v1/enrollment-tokens",
+        json!({"description": "by hand", "device_group_id": lab.group_id, "max_uses": 9}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{tok}");
+    let enroll = |serial: &str, platform: &str| {
+        json!({"token": tok["token"], "platform": platform, "serial": serial, "hostname": format!("pc-{}", serial.to_lowercase())}).to_string()
+    };
+    let mut ids = vec![];
+    for (serial, platform) in [
+        ("SER-OWN-0051", "linux"),
+        ("SER-FAR-0052", "linux"),
+        ("SER-WIN-0053", "windows"),
+    ] {
+        let (s, t) = send(
+            &lab.device,
+            Method::POST,
+            "/device/v1/enroll",
+            own_ip,
+            None,
+            Some(("application/json", enroll(serial, platform))),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{t}");
+        let v: Value = serde_json::from_str(&t).unwrap();
+        ids.push(v["device_id"].as_str().unwrap().to_string());
+    }
+
+    // The list recognises it by its serial number.
+    let list = || admin(&lab, Method::GET, "/api/v1/boot/hosts", None);
+    let find = |hosts: &Value, id: &str| {
+        let all = hosts.as_array().unwrap();
+        all.iter().find(|h| h["id"] == id).unwrap().clone()
+    };
+    let (_, hosts) = list().await;
+    assert!(find(&hosts, &new_host)["device"].is_null(), "{hosts}");
+    let own = find(&hosts, &own_host);
+    assert_eq!(own["device"]["id"], ids[0].as_str(), "{own}");
+    assert_eq!(own["device"]["hostname"], "pc-ser-own-0051");
+    assert!(own["device_id"].is_null() && own["last_profile_id"].is_null());
+
+    // Both machines, a device that never booted from the network, a Windows device (the profile
+    // installs Ubuntu) and an unknown ID, in one go.
+    let nobody = uuid::Uuid::now_v7().to_string();
+    let (s, r) = admin_call(
+        &lab,
+        "/api/v1/boot/hosts/assign",
+        json!({"profile_id": lab.profile_id, "host_ids": [new_host, own_host, nobody],
+               "device_ids": [ids[1], ids[2]]}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["assigned"].as_array().unwrap().len(), 3, "{r}");
+    let refused = r["refused"].as_array().unwrap();
+    assert_eq!(refused.len(), 2, "{r}");
+    assert_eq!(refused[0]["id"], nobody.as_str());
+    assert!(
+        refused[1]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("windows device"),
+        "{r}"
+    );
+    let (_, hosts) = list().await;
+    assert_eq!(find(&hosts, &new_host)["registered"], true);
+    let own = find(&hosts, &own_host);
+    assert_eq!(own["registered"], false);
+    assert_eq!(own["profile_id"], lab.profile_id.as_str());
+    assert_eq!(own["device_id"], ids[0].as_str());
+    // The refused Windows device left no entry behind.
+    assert_eq!(hosts.as_array().unwrap().len(), 3, "{hosts}");
+
+    // The new machine installs; the enrolled one boots its disk and is known by name.
+    let script = get(&lab, &new_pc, new_ip).await;
+    assert!(script.contains("kernel "), "{script}");
+    let menu = get(&lab, &own_pc, own_ip).await;
+    assert!(
+        menu.contains("choose --default disk") && menu.contains("pc-ser-own-0051"),
+        "{menu}"
+    );
+    // Arming a reinstall takes the assigned profile without naming it.
+    let uri = format!("/api/v1/devices/{}/reinstall", ids[0]);
+    let (s, h) = admin_call(&lab, &uri, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{h}");
+    assert_eq!(h["id"], own_host.as_str());
+    assert_eq!(h["reinstall_profile_id"], lab.profile_id.as_str());
+    let (s, _) = admin(&lab, Method::DELETE, &uri, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    // Retiring the device doesn't turn the assignment into an install nobody asked for.
+    sqlx::query("UPDATE devices SET status = 'retired' WHERE id = $1::uuid")
+        .bind(&ids[0])
+        .execute(&pool)
+        .await
+        .unwrap();
+    let menu = get(&lab, &own_pc, own_ip).await;
+    assert!(
+        menu.contains("choose --default disk") && !menu.contains("kernel "),
+        "{menu}"
+    );
+
+    // Taking the profile away again; nothing to assign is refused.
+    let (s, r) = admin_call(
+        &lab,
+        "/api/v1/boot/hosts/assign",
+        json!({"profile_id": null, "host_ids": [new_host]}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["assigned"][0]["registered"], false);
+    assert!(r["assigned"][0]["profile_id"].is_null());
+    // What it was installed with stays known.
+    let (_, hosts) = list().await;
+    assert_eq!(
+        find(&hosts, &new_host)["last_profile_id"],
+        lab.profile_id.as_str()
+    );
+    let (s, _) = admin_call(
+        &lab,
+        "/api/v1/boot/hosts/assign",
+        json!({"profile_id": lab.profile_id}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        mdm_api::rbac::required(&Method::POST, "/api/v1/boot/hosts/assign"),
+        Some("boot.manage")
+    );
+}

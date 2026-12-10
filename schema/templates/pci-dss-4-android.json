@@ -1,0 +1,49 @@
+{
+  "template_format": 1,
+  "id": "pci-dss-4-android",
+  "name": "Android (PCI DSS 4.0 aligned)",
+  "description": "For fully managed Android devices: a passcode of at least 12 characters with letters and digits (8.3.6), the last 4 not reused (8.3.7), changed every 90 days (8.3.9), and a wipe after 10 failed unlocks, since Android has no 30-minute lockout (8.3.4); a lock after 15 minutes without Smart Lock (8.2.8); developer options, safe boot and USB file transfer off (2.2.4, 2.2.6); automatic system updates (6.3.3). The Android agent enforces and reports each setting; Android devices have no compliance checks, so they don't appear in Compliance by framework. Passing doesn't make you compliant: most of the standard is about processes, people and networks. Not produced, certified or endorsed by the PCI Security Standards Council. Try it on a test group first.",
+  "category": "Security",
+  "platforms": [
+    "android"
+  ],
+  "settings": [
+    {
+      "type": "android.password@1",
+      "id": "pci-passcode",
+      "value": {
+        "passwordQuality": "ALPHANUMERIC",
+        "passwordMinimumLength": 12,
+        "passwordHistoryLength": 4,
+        "passwordExpirationTimeout": "7776000s",
+        "maximumFailedPasswordsForWipe": 10
+      }
+    },
+    {
+      "type": "android.screen_lock@1",
+      "id": "pci-screen-lock",
+      "value": {
+        "maximumTimeToLock": "900000",
+        "keyguardDisabledFeatures": [
+          "TRUST_AGENTS"
+        ]
+      }
+    },
+    {
+      "type": "android.restrictions@1",
+      "id": "pci-restrictions",
+      "value": {
+        "debuggingFeaturesAllowed": false,
+        "safeBootDisabled": true,
+        "usbFileTransferDisabled": true
+      }
+    },
+    {
+      "type": "android.system_update@1",
+      "id": "pci-updates",
+      "value": {
+        "type": "AUTOMATIC"
+      }
+    }
+  ]
+}

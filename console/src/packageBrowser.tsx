@@ -6,14 +6,17 @@
 // pick packages, from several feeds, and track them as apps (PLAN.md, "Upstream updates", package
 // browser; "App catalog import from Google Play and F-Droid").
 import { useEffect, useRef, useState } from "react";
-import { Ban, Boxes, ClipboardList, ExternalLink, ListChecks, MonitorDown, Package, Plus, RefreshCw, Search, Smartphone, X } from "lucide-react";
+import { Ban, Boxes, ClipboardList, FileSliders, ExternalLink, ListChecks, MonitorDown, Package, Plus, RefreshCw, Rss, Search, Smartphone, X } from "lucide-react";
 import { api, ApiError } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { Empty, Note, Section, Status } from "./ui";
 import { t, tn } from "./i18n";
-import { ImportList, ImportResults, kindLabel, type Feed, type ImportResult } from "./appUpdates";
-import { JsonToggle } from "./readable";
+import { ImportList, ImportResults, TrackById, type Feed, type ImportResult } from "./appUpdates";
+import { JsonToggle, PAGE_SIZES, usePageSize } from "./readable";
 import { pickKey, togglePick, type Pick } from "./packagePicks";
+import { open, type PackageMatch } from "./appFamilies";
+import { TrackDialog } from "./trackedApps";
+import { AddToPolicyDialog, type CatalogApp } from "./apps";
 
 /** A package as the browser lists it (from staging's search or an apt index). */
 interface Pkg {
@@ -27,6 +30,8 @@ interface Pkg {
   description?: string | null;
   homepage?: string | null;
   tracked?: string;
+  /** The catalog app, when tracked. */
+  app_id?: string;
   blocked?: string;
 }
 
@@ -283,13 +288,17 @@ function AllowListBox({ picks, setPicks, onSearch }: { picks: Pick[]; setPicks: 
 
 /** One feed's packages: an index or catalog staging copied (apt, F-Droid, Chocolatey, winget
  * community), listed and searched on the server; other feeds searched by staging. */
-function FeedPackages({ feed, picks, setPicks, query }: { feed: Feed; picks: Pick[]; setPicks: (p: Pick[]) => void; query: string }) {
+function FeedPackages({ feed, picks, setPicks, query, onAdd, onAddToPolicy, adding, onTrackPicks, go }: { feed: Feed; picks: Pick[]; setPicks: (p: Pick[]) => void; query: string; onAdd: (p: Pick) => void; onAddToPolicy: (p: Pick, appId?: string) => void; adding: string | null; onTrackPicks: () => void; go: (r: string) => void }) {
+  // `all`: the packages of every feed's stored list at once.
+  const all = feed.id === ALL;
   // Feeds whose whole index staging reads (apt, F-Droid): listed from the server.
-  const hasIndex = feed.kind === "apt" || feed.kind === "rpm" || feed.kind === "alpine" || feed.kind === "fdroid";
+  const hasIndex = all || feed.kind === "apt" || feed.kind === "rpm" || feed.kind === "alpine" || feed.kind === "fdroid";
   // Feeds whose catalog staging copies for offline search (Chocolatey, winget community): listed
   // from the server once copied, searched live until then.
   const hasCatalog = feed.kind === "nuget_v2" || feed.kind === "winget_github";
   const [skip, setSkip] = useState(0);
+  // Rows per page of the stored lists (search-only feeds page as staging's lookups do).
+  const [size, setSize] = usePageSize("feedPackages", 50);
   const [category, setCategory] = useState("");
   const [input, setInput] = useState(query);
   const [submitted, setSubmitted] = useState(query);
@@ -302,14 +311,14 @@ function FeedPackages({ feed, picks, setPicks, query }: { feed: Feed; picks: Pic
     categories?: { category: string; count: number }[];
   }>(
     hasIndex || hasCatalog
-      ? `/app-feeds/${feed.id}/packages?q=${encodeURIComponent(submitted)}${category ? `&category=${category}` : ""}&skip=${skip}&limit=${PAGE}`
+      ? `${all ? "/feed-packages" : `/app-feeds/${feed.id}/packages`}?q=${encodeURIComponent(submitted)}${category ? `&category=${category}` : ""}&skip=${skip}&limit=${size}`
       : null,
   );
   const catalogReady = hasCatalog && (aptPage?.index?.packages ?? 0) > 0;
   const isApt = hasIndex || catalogReady;
   // Whether to search live is known once the server said if it holds the catalog.
   const decided = hasIndex || !hasCatalog || aptPage !== null || aptErr !== null;
-  const [sources] = useLoad<{ id: string; feed_id: string; package_id: string }[]>("/app-updates/sources");
+  const [sources] = useLoad<{ id: string; feed_id: string; package_id: string; app_id: string }[]>("/app-updates/sources", [adding]);
   const [blocks] = useLoad<{ pattern: string; feed_id?: string | null }[]>("/app-updates/blocklist");
   // A search asked for from outside (an installed app picked in the allow-list box).
   useEffect(() => {
@@ -358,32 +367,28 @@ function FeedPackages({ feed, picks, setPicks, query }: { feed: Feed; picks: Pic
       setMsg(fail(e));
     }
   };
-  const tracked = (p: Pkg) => p.tracked || sources?.find((s) => s.feed_id === feed.id && s.package_id.toLowerCase() === p.id.toLowerCase())?.id;
+  const fid = (p: Pkg) => (all ? p.feed_id : feed.id);
+  const fname = (p: Pkg) => (all ? p.feed_name : feed.name);
+  const source = (p: Pkg) => sources?.find((s) => s.feed_id === fid(p) && s.package_id.toLowerCase() === p.id.toLowerCase());
+  const tracked = (p: Pkg) => p.tracked || source(p)?.id;
+  const appOf = (p: Pkg) => p.app_id || source(p)?.app_id;
+  const pick = (p: Pkg): Pick => ({ feed_id: fid(p), feed_name: fname(p), package_id: p.id, name: p.name });
   const blockedBy = (p: Pkg) => {
     if (p.blocked) return p.blocked;
     const re = (pat: string) => new RegExp("^" + pat.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$", "i");
-    return blocks?.find((b) => (!b.feed_id || b.feed_id === feed.id) && re(b.pattern).test(p.id))?.pattern;
+    return blocks?.find((b) => (!b.feed_id || b.feed_id === fid(p)) && re(b.pattern).test(p.id))?.pattern;
   };
   const pkgs: Pkg[] = isApt ? (aptPage?.packages ?? []) : (lookup?.results?.packages ?? []);
   const total = isApt ? aptPage?.total : undefined;
   const pending = isApt ? !aptPage && !aptErr : lookup?.status === "pending";
   const canPage = isApt || feed.kind.startsWith("nuget");
-  const more = isApt ? (total ?? 0) > skip + PAGE : pkgs.length >= PAGE;
+  const step = isApt ? size : PAGE;
+  const more = isApt ? (total ?? 0) > skip + step : pkgs.length >= step;
   const selectable = pkgs.filter((p) => !tracked(p) && !blockedBy(p));
-  const allPicked = selectable.length > 0 && selectable.every((p) => picks.some((x) => pickKey(x) === pickKey({ feed_id: feed.id, package_id: p.id })));
+  const allPicked = selectable.length > 0 && selectable.every((p) => picks.some((x) => pickKey(x) === pickKey(pick(p))));
   const pickAll = () => {
     let next = picks;
-    for (const p of selectable)
-      next = togglePick(
-        next,
-        {
-          feed_id: feed.id,
-          feed_name: feed.name,
-          package_id: p.id,
-          name: p.name,
-        },
-        !allPicked,
-      );
+    for (const p of selectable) next = togglePick(next, pick(p), !allPicked);
     setPicks(next);
   };
   const idx = aptPage?.index;
@@ -434,13 +439,18 @@ function FeedPackages({ feed, picks, setPicks, query }: { feed: Feed; picks: Pic
             ))}
           </select>
         )}
-        {(hasIndex || (hasCatalog && aptPage?.index !== undefined)) && (
+        {!all && (hasIndex || (hasCatalog && aptPage?.index !== undefined)) && (
           <button type="button" onClick={refresh}>
             <RefreshCw size={16} aria-hidden="true" /> {t("Read the index now")}
           </button>
         )}
       </form>
-      {isApt && idx && (
+      {all && aptPage && (
+        <p className="muted small-text">
+          {t("Every feed's package list at once. Feeds that can only be searched (NuGet v3, winget REST) have their own tab; lists are refreshed under Settings, App feeds.")}
+        </p>
+      )}
+      {!all && isApt && idx && (
         <p className="muted small-text">
           {idx.refreshed_at
             ? t("{n} packages, index read {when}, {signature}.", {
@@ -458,7 +468,7 @@ function FeedPackages({ feed, picks, setPicks, query }: { feed: Feed; picks: Pic
         </p>
       )}
       {(isApt || hasCatalog) && idx?.error && <Note tone="bad">{idx.error}</Note>}
-      {isApt && !idx && aptPage && <Note>{t("Staging hasn't read this repository's index yet. It does so at its next round, or now with Read the index now.")}</Note>}
+      {!all && isApt && !idx && aptPage && <Note>{t("Staging hasn't read this repository's index yet. It does so at its next round, or now with Read the index now.")}</Note>}
       {feed.kind === "fdroid" && (
         <p className="hint">{t("Tracked F-Droid apps are downloaded by staging, checked against the signed index (SHA-256 and signing certificate) and offered as android.applications@1 settings. Devices install them from the MDM, without Google Play.")}</p>
       )}
@@ -471,6 +481,15 @@ function FeedPackages({ feed, picks, setPicks, query }: { feed: Feed; picks: Pic
       ))}
       {pending && <Note>{isApt ? t("Loading…") : t("Staging is asking the feed…")}</Note>}
       {!pending && pkgs.length === 0 && (lookup || aptPage) && <Empty icon={Package}>{t("No packages match.")}</Empty>}
+      {picks.length > 0 && (
+        <div className="selection-bar" role="region" aria-label={t("Selected packages")}>
+          <span>{tn(picks.length, "{n} package selected", "{n} packages selected")}</span>
+          <button className="primary" disabled={picks.length > 200 || adding !== null} onClick={onTrackPicks}>
+            <Plus size={16} aria-hidden="true" /> {tn(picks.length, "Track {n} app", "Track {n} apps")}
+          </button>
+          <button onClick={() => setPicks([])}>{t("Clear")}</button>
+        </div>
+      )}
       {pkgs.length > 0 && (
         <div className="table-scroll">
           <table>
@@ -481,6 +500,7 @@ function FeedPackages({ feed, picks, setPicks, query }: { feed: Feed; picks: Pic
                 </th>
                 <th>{t("Package")}</th>
                 <th>{t("Latest")}</th>
+                {all && <th>{t("Feed")}</th>}
                 <th>{feed.kind === "fdroid" ? t("Author") : t("Publisher")}</th>
                 <th>{t("State")}</th>
               </tr>
@@ -489,50 +509,13 @@ function FeedPackages({ feed, picks, setPicks, query }: { feed: Feed; picks: Pic
               {pkgs.map((p) => {
                 const tr = tracked(p);
                 const bl = blockedBy(p);
-                const key = pickKey({ feed_id: feed.id, package_id: p.id });
+                const pk = pick(p);
+                const key = pickKey(pk);
                 const on = picks.some((x) => pickKey(x) === key);
                 return (
-                  <tr
-                    key={key}
-                    className={tr || bl ? "" : "click"}
-                    onClick={() =>
-                      !tr &&
-                      !bl &&
-                      setPicks(
-                        togglePick(
-                          picks,
-                          {
-                            feed_id: feed.id,
-                            feed_name: feed.name,
-                            package_id: p.id,
-                            name: p.name,
-                          },
-                          !on,
-                        ),
-                      )
-                    }
-                  >
+                  <tr key={key} className={tr || bl ? "" : "click"} onClick={() => !tr && !bl && setPicks(togglePick(picks, pk, !on))}>
                     <td onClick={(e) => e.stopPropagation()}>
-                      <input
-                        type="checkbox"
-                        aria-label={t("Select {name}", { name: p.name })}
-                        checked={on}
-                        disabled={!!tr || !!bl}
-                        onChange={() =>
-                          setPicks(
-                            togglePick(
-                              picks,
-                              {
-                                feed_id: feed.id,
-                                feed_name: feed.name,
-                                package_id: p.id,
-                                name: p.name,
-                              },
-                              !on,
-                            ),
-                          )
-                        }
-                      />
+                      <input type="checkbox" aria-label={t("Select {name}", { name: p.name })} checked={on} disabled={!!tr || !!bl} onChange={() => setPicks(togglePick(picks, pk, !on))} />
                     </td>
                     <td>
                       <strong>{p.name}</strong>
@@ -540,8 +523,35 @@ function FeedPackages({ feed, picks, setPicks, query }: { feed: Feed; picks: Pic
                       {p.description && <div className="muted small-text clamp-2">{p.description}</div>}
                     </td>
                     <td className="mono small-text">{p.latest_version ?? "—"}</td>
+                    {all && <td className="small-text">{p.feed_name}</td>}
                     <td className="small-text">{p.publisher?.replace(/\s*<[^>]*>/g, "") || "—"}</td>
-                    <td>{tr ? <Status value="active" label={t("Tracked")} /> : bl ? <Status value="failed" label={t("Blocked: {pattern}", { pattern: bl })} /> : null}</td>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      {tr ? (
+                        <div className="row">
+                          {appOf(p) ? (
+                            <a href={`#/app/${appOf(p)}`} onClick={(e) => (e.preventDefault(), go(`app/${appOf(p)}`))}>
+                              <Status value="active" label={t("In the catalog")} />
+                            </a>
+                          ) : (
+                            <Status value="active" label={t("In the catalog")} />
+                          )}
+                          <button disabled={adding !== null} onClick={() => onAddToPolicy(pk, appOf(p))} title={t("Put this app in a policy")}>
+                            <FileSliders size={16} aria-hidden="true" /> {t("Add to policy")}
+                          </button>
+                        </div>
+                      ) : bl ? (
+                        <Status value="failed" label={t("Blocked: {pattern}", { pattern: bl })} />
+                      ) : (
+                        <div className="row">
+                          <button disabled={adding !== null} onClick={() => onAdd(pk)} title={t("Track this app: it joins the catalog and its new versions are checked and approved")}>
+                            <Plus size={16} aria-hidden="true" /> {adding === key ? t("Adding…") : t("Track app")}
+                          </button>
+                          <button disabled={adding !== null} onClick={() => onAddToPolicy(pk)} title={t("Track this app and put it in a policy")}>
+                            <FileSliders size={16} aria-hidden="true" /> {t("Add to policy")}
+                          </button>
+                        </div>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
@@ -549,23 +559,39 @@ function FeedPackages({ feed, picks, setPicks, query }: { feed: Feed; picks: Pic
           </table>
         </div>
       )}
-      {canPage && (skip > 0 || more) && (
+      {canPage && (skip > 0 || more || (isApt && (total ?? 0) > PAGE_SIZES[0])) && (
         <div className="row pager">
-          <button disabled={skip === 0} onClick={() => setSkip(Math.max(0, skip - PAGE))}>
+          <button disabled={skip === 0} onClick={() => setSkip(Math.max(0, skip - step))}>
             {t("Previous")}
           </button>
           <span className="muted small-text">
             {total !== undefined
               ? t("{from}–{to} of {total}", {
                   from: skip + 1,
-                  to: Math.min(skip + PAGE, total),
+                  to: Math.min(skip + step, total),
                   total,
                 })
               : t("From {from}", { from: skip + 1 })}
           </span>
-          <button disabled={!more} onClick={() => setSkip(skip + PAGE)}>
+          <button disabled={!more} onClick={() => setSkip(skip + step)}>
             {t("Next")}
           </button>
+          {isApt && (
+            <label className="field">
+              <span className="label">{t("Rows")}</span>
+              <select
+                value={size}
+                onChange={(e) => {
+                  setSize(Number(e.target.value));
+                  setSkip(0);
+                }}
+              >
+                {PAGE_SIZES.map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
       )}
       <Msg msg={msg} />
@@ -787,6 +813,96 @@ function PlayApps() {
   );
 }
 
+/** Import Microsoft's offline update catalog (wsusscn2.cab): upload it into the content store, then
+ * the server reads it in the background (about a minute and a half for a full catalog). */
+function WsusImport({ onDone }: { onDone: () => void }) {
+  const [phase, setPhase] = useState<"idle" | "upload" | "import">("idle");
+  const [msg, setMsg] = useState<Flash>(null);
+  const [catalogs, , reloadCatalogs] = useLoad<{ items: { sha256: string; imported_at: string; updates: number }[]; importing: boolean }>("/os-updates/catalogs");
+  useEffect(() => {
+    if (catalogs?.importing && phase === "idle") setPhase("import");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalogs?.importing]);
+  useEffect(() => {
+    if (phase !== "import") return;
+    const timer = setInterval(async () => {
+      try {
+        const r = await api.get<{ importing: boolean }>("/os-updates/catalogs");
+        if (!r.importing) {
+          setPhase("idle");
+          setMsg(t("Catalog imported."));
+          reloadCatalogs();
+          onDone();
+        }
+      } catch (e) {
+        setPhase("idle");
+        setMsg(fail(e));
+      }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [phase, onDone, reloadCatalogs]);
+  const upload = async (file?: File) => {
+    if (!file) return;
+    setMsg(null);
+    setPhase("upload");
+    try {
+      const b = await api.upload<{ sha256: string }>("/content", file);
+      await api.post("/os-updates/import", { catalog_sha256: b.sha256 });
+      setPhase("import");
+    } catch (e) {
+      setPhase("idle");
+      setMsg(fail(e));
+    }
+  };
+  const last = catalogs?.items[0];
+  return (
+    <div className="wsus-import">
+      <h3>{t("Windows update catalog")}</h3>
+      <p className="hint">
+        {t("Microsoft's offline catalog of Windows updates (wsusscn2.cab, about 700 MB). MyDM doesn't download it itself: get it on a PC with internet access from Microsoft (go.microsoft.com/fwlink/?LinkId=76054), then upload it here. Import it again every month for the new updates.")}
+      </p>
+      {last && <p className="muted small-text">{t("Last import: {when}, {n} updates.", { when: when(last.imported_at), n: last.updates })}</p>}
+      <label className="field">
+        <span className="label">{last ? t("Import a newer catalog") : t("Import the catalog")}</span>
+        <input type="file" accept=".cab" disabled={phase !== "idle"} onChange={(e) => upload(e.target.files?.[0])} />
+      </label>
+      {phase !== "idle" && (
+        <div className="refresh-progress">
+          <progress aria-label={t("Import progress")} />
+          <span className="muted">{phase === "upload" ? t("Uploading the catalog…") : t("Reading the catalog in the background…")}</span>
+        </div>
+      )}
+      <Msg msg={msg} />
+    </div>
+  );
+}
+
+/** Feeds grouped by type for the feed picker, groups in a fixed order, feeds by name. */
+export function feedGroups<F extends { kind: string; name: string }>(feeds: F[]): [string, F[]][] {
+  const order: [string, string[]][] = [
+    [t("Windows (winget, Chocolatey, NuGet)"), ["winget_github", "winget_rest", "nuget_v2", "nuget_v3"]],
+    [t("Debian and Ubuntu (apt)"), ["apt"]],
+    [t("RHEL, Rocky, Alma and Fedora (yum/dnf)"), ["rpm"]],
+    [t("Alpine (apk)"), ["alpine"]],
+    [t("Android (F-Droid)"), ["fdroid"]],
+  ];
+  const out: [string, F[]][] = [];
+  const known = new Set(order.flatMap(([, k]) => k));
+  for (const [label, kinds] of order) {
+    const list = feeds.filter((f) => kinds.includes(f.kind)).sort((a, b) => a.name.localeCompare(b.name));
+    if (list.length) out.push([label, list]);
+  }
+  const rest = feeds.filter((f) => !known.has(f.kind));
+  if (rest.length) out.push([t("Other feeds"), rest]);
+  return out;
+}
+
+/** The id of the "All feeds" choice. */
+const ALL = "all";
+
+/** Apps > Add apps: what the feeds offer (every feed's list at once, then each feed, Google Play
+ * and the Windows Update products). Add one app with its row's Add button (its page opens), or
+ * tick several and add them together from the bar above the list. */
 export function PackageBrowser({ go }: { go: (r: string) => void }) {
   const [feeds, ferr, reloadFeeds] = useLoad<Feed[]>("/app-feeds");
   const [tab, setTab] = useState("");
@@ -795,6 +911,9 @@ export function PackageBrowser({ go }: { go: (r: string) => void }) {
   const [approval, setApproval] = useState("");
   const [results, setResults] = useState<ImportResult[] | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
+  const [adding, setAdding] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<CatalogApp | null>(null);
+  const [choose, setChoose] = useState<{ name: string; packages: PackageMatch[] } | null>(null);
   const [products, setProducts] = useState<Product[] | null | "none">(null);
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -805,31 +924,134 @@ export function PackageBrowser({ go }: { go: (r: string) => void }) {
       .catch((e) => setProducts(e instanceof ApiError && (e.status === 404 || e.status === 403) ? "none" : null));
   }, []);
   const enabled = feeds?.filter((f) => f.enabled) ?? [];
-  const current = tab || enabled[0]?.id || (products && products !== "none" ? "wsus" : "");
-  const feed = enabled.find((f) => f.id === current);
-  const track = async () => {
-    try {
-      const r = await api.post<{ added: number; results: ImportResult[] }>("/app-updates/sources/import", {
-        packages: picks.map((p) => ({
-          feed_id: p.feed_id,
-          package_id: p.package_id,
-          name: p.name !== p.package_id ? p.name : undefined,
-        })),
-        track: approval ? { approval } : undefined,
-      });
+  const listed = enabled.some((f) => f.refreshable);
+  const current = tab || (listed ? ALL : enabled[0]?.id) || (products && products !== "none" ? "wsus" : "");
+  const allFeed: Feed = { id: ALL, name: t("All feeds"), kind: "all", url: "", has_credential: false, poll_minutes: 0, trust_dates: true, enabled: true };
+  const feed = current === ALL ? allFeed : enabled.find((f) => f.id === current);
+  const importPicks = async (list: Pick[]) => {
+    const r = await api.post<{ added: number; results: (ImportResult & { source_id?: string })[] }>("/app-updates/sources/import", {
+      packages: list.map((p) => ({
+        feed_id: p.feed_id,
+        package_id: p.package_id,
+        name: p.name !== p.package_id ? p.name : undefined,
+      })),
+      track: approval ? { approval } : undefined,
+    });
+    return r;
+  };
+  /** Track one package; returns its catalog app, or null when it wasn't added. */
+  const trackOne = async (p: Pick): Promise<string | null> => {
+    const r = await importPicks([p]);
+    const res = r.results[0];
+    if (!res?.source_id) {
       setResults(r.results);
-      setMsg(t("{added} of {total} tracked. Staging checks the new ones now; their versions wait out the quarantine and follow their approval setting.", { added: r.added, total: r.results.length }));
-      setPicks(picks.filter((p) => !r.results.some((x) => x.result === "added" && x.feed_id === p.feed_id && x.package_id === p.package_id)));
+      return null;
+    }
+    const s = await api.get<{ source: { app_id: string } }>(`/app-updates/sources/${res.source_id}`);
+    return s.source.app_id;
+  };
+  const addOne = async (p: Pick) => {
+    setAdding(pickKey(p));
+    setMsg(null);
+    try {
+      // The same app in other feeds: ask on which platforms. An older server has no such list.
+      const same = await api.get<{ name: string; packages: PackageMatch[] }>(`/app-updates/matches?${new URLSearchParams({ feed_id: p.feed_id, package_id: p.package_id })}`).catch(() => null);
+      if (same && same.packages.some((m) => m.match !== "asked" && open(m))) {
+        setChoose(same);
+        return;
+      }
+      if (await trackOne(p)) setMsg(t("{name} is in the catalog now. Its versions wait out the quarantine and follow their approval setting.", { name: p.name }));
     } catch (e) {
       setMsg(fail(e));
+    } finally {
+      setAdding(null);
+    }
+  };
+  const addToPolicy = async (p: Pick, appId?: string) => {
+    setAdding(pickKey(p));
+    setMsg(null);
+    try {
+      const id = appId ?? (await trackOne(p));
+      if (!id) return;
+      const a = await api.get<{ app: CatalogApp; sources: CatalogApp["sources"]; policies: CatalogApp["policies"] }>(`/apps/${id}`);
+      setDialog({ ...a.app, sources: a.sources, policies: a.policies });
+    } catch (e) {
+      setMsg(fail(e));
+    } finally {
+      setAdding(null);
+    }
+  };
+  const track = async (list: Pick[] = picks) => {
+    setAdding("picks");
+    try {
+      const r = await importPicks(list);
+      setResults(r.results);
+      setMsg(t("{added} of {total} added to the catalog. Staging checks the new ones now; their versions wait out the quarantine and follow their approval setting.", { added: r.added, total: r.results.length }));
+      setPicks(picks.filter((p) => !r.results.some((x) => x.result === "added" && x.feed_id === p.feed_id && x.package_id === p.package_id)));
+      top.current?.scrollIntoView({ behavior: "smooth" });
+    } catch (e) {
+      setMsg(fail(e));
+    } finally {
+      setAdding(null);
     }
   };
   return (
     <div ref={top}>
-      <Section title={t("Allow list")} icon={ListChecks}>
+      <Section
+        title={t("Feeds")}
+        icon={Boxes}
+        actions={
+          <a className="button" href="#/settings/app-feeds" onClick={(e) => (e.preventDefault(), go("settings/app-feeds"))}>
+            <Rss size={16} aria-hidden="true" /> {t("Manage feeds")}
+          </a>
+        }
+      >
+        {ferr && <Note tone="bad">{ferr}</Note>}
+        {feeds && enabled.length === 0 && (!products || products === "none") && current !== "play" && (
+          <Empty icon={Ban}>{t("No feeds yet. Add Chocolatey, winget, an apt, yum/dnf or Alpine repository or an F-Droid repository under Settings, App feeds, or add Google Play apps on the Google Play tab.")}</Empty>
+        )}
+        <label className="field">
+          <span className="label">{t("Feed")}</span>
+          <select value={current} onChange={(e) => setTab(e.target.value)} aria-label={t("Feed")}>
+            {listed && <option value={ALL}>{t("All feeds")}</option>}
+            {feedGroups(enabled).map(([label, list]) => (
+              <optgroup key={label} label={label}>
+                {list.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                    {f.index?.refreshed_at ? ` (${tn(f.index.packages, "{n} app", "{n} apps")})` : ""}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+            <optgroup label={t("Other sources")}>
+              <option value="play">{t("Google Play")}</option>
+              {products && products !== "none" && <option value="wsus">{t("Windows Update products")}</option>}
+            </optgroup>
+          </select>
+        </label>
+        {feed && <FeedPackages key={feed.id} feed={feed} picks={picks} setPicks={setPicks} query={query} onAdd={addOne} onAddToPolicy={addToPolicy} adding={adding} onTrackPicks={() => void track()} go={go} />}
+        <Msg msg={msg} />
+        {current === "play" && <PlayApps />}
+        {current === "wsus" &&
+          products &&
+          products !== "none" &&
+          (products.length ? (
+            <>
+              <WsusProducts products={products} />
+              <WsusImport onDone={() => api.get<Product[]>("/os-updates/products").then(setProducts).catch(() => undefined)} />
+            </>
+          ) : (
+            <>
+              <Empty icon={MonitorDown}>{t("No Windows update catalog imported yet.")}</Empty>
+              <WsusImport onDone={() => api.get<Product[]>("/os-updates/products").then(setProducts).catch(() => undefined)} />
+            </>
+          ))}
+      </Section>
+      <Section title={t("Find apps")} icon={ListChecks}>
         <p className="hint">
           {t(
-            "Pick the apps you allow: type a name to get suggestions from tracked apps, repository indexes, recent searches and what devices report, or tick packages in the lists below. Tracked apps get the quarantine, approval and blocklist rules of App updates.",
+            "Type a name to get suggestions from repository lists, tracked apps, recent searches and what devices report, or browse the lists below. Tracking puts an app in the catalog with the quarantine, approval and blocklist rules of Updates; then add it to a policy.",
           )}
         </p>
         <AllowListBox
@@ -840,75 +1062,39 @@ export function PackageBrowser({ go }: { go: (r: string) => void }) {
             if (!feed && enabled[0]) setTab(enabled[0].id);
           }}
         />
-        {picks.length > 0 ? (
-          <>
-            <div className="chips" aria-label={t("Selected packages")}>
-              {picks.map((p) => (
-                <span key={pickKey(p)} className="chip">
-                  {p.name}
-                  <span className="muted small-text"> {p.feed_name}</span>
-                  <button aria-label={t("Remove {name}", { name: p.name })} onClick={() => setPicks(togglePick(picks, p, false))}>
-                    <X size={12} aria-hidden="true" />
-                  </button>
-                </span>
-              ))}
-            </div>
-            <div className="row">
-              <label className="field">
-                <span className="label">{t("Approval of new versions")}</span>
-                <select value={approval} onChange={(e) => setApproval(e.target.value)}>
-                  <option value="">{t("Default (Settings)")}</option>
-                  <option value="manual">{t("Manual")}</option>
-                  <option value="automatic">{t("Automatic after the quarantine")}</option>
-                  <option value="after_history">{t("Automatic once enough earlier versions were approved by a person")}</option>
-                </select>
-              </label>
-              <button className="primary" disabled={picks.length > 200} onClick={track}>
-                <Plus size={16} aria-hidden="true" /> {tn(picks.length, "Track {n} package", "Track {n} packages")}
-              </button>
-              <button onClick={() => setPicks([])}>{t("Clear")}</button>
-            </div>
-            {picks.length > 200 && <Note tone="bad">{t("At most 200 at a time.")}</Note>}
-          </>
-        ) : (
-          <p className="muted small-text">{t("Nothing selected yet.")}</p>
-        )}
-        <Msg msg={msg} />
+        <div className="row">
+          <label className="field">
+            <span className="label">{t("Approval of new versions")}</span>
+            <select value={approval} onChange={(e) => setApproval(e.target.value)}>
+              <option value="">{t("Default (Settings)")}</option>
+              <option value="manual">{t("Manual")}</option>
+              <option value="automatic">{t("Automatic after the quarantine")}</option>
+              <option value="after_history">{t("Automatic once enough earlier versions were approved by a person")}</option>
+            </select>
+          </label>
+        </div>
+        {picks.length > 200 && <Note tone="bad">{t("At most 200 at a time.")}</Note>}
         {results && <ImportResults results={results} feeds={feeds} />}
         {results?.some((r) => r.result === "added") && (
-          <button onClick={() => go("app-updates")}>
-            <ClipboardList size={16} aria-hidden="true" /> {t("Open App updates")}
+          <button onClick={() => go("apps")}>
+            <ClipboardList size={16} aria-hidden="true" /> {t("Open the catalog")}
           </button>
         )}
       </Section>
-      <Section title={t("Packages")} icon={Boxes}>
-        {ferr && <Note tone="bad">{ferr}</Note>}
-        {feeds && enabled.length === 0 && (!products || products === "none") && current !== "play" && (
-          <Empty icon={Ban}>{t("No feeds yet. Add Chocolatey, NuGet, winget, an apt repository or an F-Droid repository under App updates, or add Google Play apps on the Google Play tab.")}</Empty>
-        )}
-        <div className="tabs" role="tablist">
-          {enabled.map((f) => (
-            <button key={f.id} role="tab" aria-selected={current === f.id} className={current === f.id ? "tab active" : "tab"} onClick={() => setTab(f.id)}>
-              {f.name} <span className="muted small-text">{kindLabel(f.kind)}</span>
-            </button>
-          ))}
-          <button role="tab" aria-selected={current === "play"} className={current === "play" ? "tab active" : "tab"} onClick={() => setTab("play")}>
-            <Smartphone size={16} aria-hidden="true" /> {t("Google Play")}
-          </button>
-          {products && products !== "none" && (
-            <button role="tab" aria-selected={current === "wsus"} className={current === "wsus" ? "tab active" : "tab"} onClick={() => setTab("wsus")}>
-              <MonitorDown size={16} aria-hidden="true" /> {t("Windows Update products")}
-            </button>
-          )}
-        </div>
-        {feed && <FeedPackages key={feed.id} feed={feed} picks={picks} setPicks={setPicks} query={query} />}
-        {current === "play" && <PlayApps />}
-        {current === "wsus" &&
-          products &&
-          products !== "none" &&
-          (products.length ? <WsusProducts products={products} /> : <Empty icon={MonitorDown}>{t("No Windows update catalog imported yet.")}</Empty>)}
-      </Section>
+      <TrackById feeds={feeds} go={go} />
       <ImportList feeds={feeds} onDone={reloadFeeds} />
+      {dialog && <AddToPolicyDialog app={dialog} go={go} onClose={() => setDialog(null)} onDone={() => undefined} />}
+      {choose && (
+        <TrackDialog
+          name={choose.name}
+          matches={choose.packages}
+          onClose={() => setChoose(null)}
+          onTrack={async (list) => {
+            await track(list);
+            setChoose(null);
+          }}
+        />
+      )}
     </div>
   );
 }

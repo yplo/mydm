@@ -121,6 +121,13 @@ pub fn collect(sys: &dyn Sys) -> BTreeMap<String, Value> {
     if let Some(j) = jails(sys) {
         out.insert(JAILS_SECTION.into(), j);
     }
+    // People's accounts and the directory provider that made them (contract §39.4).
+    if let Some(d) = crate::plugins::directory_signin::inventory(sys) {
+        out.insert(
+            mdm_core::directory_signin::SECTION.into(),
+            serde_json::to_value(d).unwrap_or_default(),
+        );
+    }
     if let Some(image) = crate::image::collect(sys) {
         out.insert(crate::image::SECTION.into(), image);
     }
@@ -155,6 +162,9 @@ pub const NEWER_SECTIONS: &[&str] = &[
     JAILS_SECTION,
     mdm_core::services::SECTION,
     mdm_core::services::PROTECTION_SECTION,
+    mdm_core::directory_signin::SECTION,
+    mdm_core::password_reset::SECTION,
+    mdm_core::provenance::SECTION,
 ];
 
 /// Windows Update hasn't made one yet.

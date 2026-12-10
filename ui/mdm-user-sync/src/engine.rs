@@ -288,8 +288,34 @@ impl<T: Transport> Session<T> {
 
     pub fn set_local(&mut self, values: &BTreeMap<String, BTreeMap<String, Value>>) -> Result<()> {
         let u = self.unlocked()?.clone();
+        let _held = store::lock(&self.dir)?;
+        self.reload();
         self.state.set_local(&u, self.owner, values)?;
         self.save()
+    }
+
+    /// Reads, changes and saves the vault-backed values in one step under the state lock.
+    pub fn update_local<R>(
+        &mut self,
+        f: impl FnOnce(&mut BTreeMap<String, BTreeMap<String, Value>>) -> R,
+    ) -> Result<R> {
+        let u = self.unlocked()?.clone();
+        let _held = store::lock(&self.dir)?;
+        self.reload();
+        let mut v = self.state.local(&u, self.owner)?;
+        let r = f(&mut v);
+        self.state.set_local(&u, self.owner, &v)?;
+        self.save()?;
+        Ok(r)
+    }
+
+    /// Takes the state as another process (the tray's watcher, a command) last saved it, when
+    /// it is for the same vault.
+    fn reload(&mut self) {
+        let disk = State::load(&self.dir);
+        if disk.vault_id.is_some() && disk.vault_id == self.state.vault_id {
+            self.state = disk;
+        }
     }
 
     fn device(&self) -> String {
@@ -401,6 +427,8 @@ impl<T: Transport> Session<T> {
 
     /// One sync round over `providers`.
     pub fn sync(&mut self, providers: &[Box<dyn Provider>]) -> Result<Report> {
+        let _held = store::lock(&self.dir)?;
+        self.reload();
         let mut report = Report::default();
         let u = self.unlocked()?.clone();
         let mut local_values = self.state.local(&u, self.owner)?;
@@ -483,7 +511,19 @@ impl<T: Transport> Session<T> {
                     .or(theirs.map(|t| t.2.provider.as_str()))
                     .or(base.map(|b| b.provider.as_str()));
                 let Some(p) = provider_name.and_then(|n| by_name.get(n)).copied() else {
-                    continue; // a provider this device doesn't run: leave the item alone
+                    // A provider this device doesn't run (left out by the policy or switched off
+                    // by the person): leave the item alone, but keep the newest server version,
+                    // since the cursor moves past it, so it is merged once the provider runs.
+                    if let Some((v, s, _)) = theirs {
+                        self.state.waiting.insert(
+                            id.clone(),
+                            Base {
+                                version: *v,
+                                sealed: s.clone(),
+                            },
+                        );
+                    }
+                    continue;
                 };
                 if failed.contains(p.name()) {
                     continue;
@@ -744,7 +784,8 @@ impl<T: Transport> Session<T> {
         let mut n: BTreeMap<String, usize> = BTreeMap::new();
         for (id, b) in &self.state.bases {
             if let Ok(p) = self.open_sealed(id, b.version, &b.sealed) {
-                if !p.deleted {
+                // The person's choices are bookkeeping, not something they sync.
+                if !p.deleted && p.provider != crate::choices::PROVIDER {
                     *n.entry(p.provider).or_default() += 1;
                 }
             }

@@ -28,7 +28,7 @@ DEVICE_URL=${DEVICE_URL:-http://10.0.2.2:18801}
 DB=${DB:-mdm_plans_lab}
 TENANT=00000000-0000-0000-0000-000000000001
 APK=${APK:-android/app/build/outputs/apk/offline/debug/mydm-agent-offline-debug.apk}
-: "${ADMIN:?set ADMIN to the test server's admin token}"
+: "${ADMIN:?set ADMIN to the admin token of the test server}"
 : "${TESTAPPS:?set TESTAPPS to the folder with testapp-1.apk and testapp-2.apk}"
 PKG=net.yplo.mydm.agent
 APP=net.yplo.mydm.testapp
@@ -38,7 +38,7 @@ bad() { fail=$((fail + 1)); echo "FAIL: $*"; }
 adb_() { "$ADB" -s "$SERIAL" "$@"; }
 api() { curl -fsS -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' "$@"; }
 py() { python -c "import sys,json; d=json.load(sys.stdin); $1"; }
-sql() { podman exec mdm-db psql -U mdm -d "$DB" -tAc "$1" 2>/dev/null || wsl -d podman-machine-default -u root -- podman exec mdm-db psql -U mdm -d "$DB" -tAc "$1"; }
+sql() { MSYS_NO_PATHCONV=1 wsl.exe -d "${MYDM_WSL:-podman-machine-default}" -u root --exec podman exec mdm-db psql -U mdm -d "$DB" -tAc "$1"; }
 sync_now() { adb_ shell am broadcast -n "$PKG/.sync.SyncNowReceiver" >/dev/null 2>&1; }
 vc() { adb_ shell dumpsys package "$APP" 2>/dev/null | tr -d '\r' | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1; }
 # The app setting's state and detail in the device's latest report.

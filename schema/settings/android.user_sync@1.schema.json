@@ -31,14 +31,16 @@
           "cli.tokens@1",
           "env.tokens@1",
           "keepass.databases@1",
-          "personal.pictures@1"
+          "personal.pictures@1",
+          "browser.bookmarks@1"
         ],
         "x-enum-descriptions": {
           "git.credentials@1": "git logins (HTTPS host, user name, token or password)",
           "cli.tokens@1": "gh and glab tokens",
           "env.tokens@1": "Environment variables on the allowed list (GITLAB_TOKEN, GITHUB_TOKEN…)",
           "keepass.databases@1": "KeePass databases the person picks",
-          "personal.pictures@1": "Wallpaper, lock screen and account picture"
+          "personal.pictures@1": "Wallpaper, lock screen and account picture",
+          "browser.bookmarks@1": "Bookmarks from the person's computers, as a read-only folder in Chrome (refreshed when they open My settings; nothing goes back)"
         }
       },
       "default": []

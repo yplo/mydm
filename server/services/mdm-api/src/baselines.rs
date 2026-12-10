@@ -13,6 +13,7 @@
 //!   passing, failing and not reporting, the controls failing most, and per device each control
 //!   with expected and found values (`mdm_db::compliance_refs`). Group scopes apply.
 
+use crate::answers::Items;
 use crate::AppState;
 use axum::{
     body::Bytes,
@@ -22,7 +23,7 @@ use axum::{
 use mdm_admx::gpo;
 use mdm_db::{audit, compliance_refs as refs};
 use mdm_http::{check_len, ApiError, ApiResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -59,12 +60,38 @@ fn slug(s: &str) -> String {
         .collect()
 }
 
+#[derive(Serialize)]
+pub struct InvalidSetting {
+    setting_id: Value,
+    error: String,
+}
+
+#[derive(Serialize)]
+pub struct ImportedBaseline {
+    /// Every GPO in the file.
+    available: Vec<String>,
+    /// The ones converted.
+    gpos: Vec<String>,
+    release: String,
+    /// A policy template (`template_format` 1) with the settings and an audit profile.
+    template: Value,
+    rules: usize,
+    enforced: usize,
+    report_only: usize,
+    enforced_unchecked: usize,
+    /// What MyDM has no setting for, with the reason.
+    skipped: Vec<mdm_admx::gpo::Skipped>,
+    /// Settings that a publish would refuse.
+    invalid: Vec<InvalidSetting>,
+    sha256: String,
+}
+
 /// `POST /api/v1/compliance/baselines/import`: preview of the template an SCT zip turns into.
 pub async fn import(
     State(st): State<AppState>,
     Query(q): Query<ImportQuery>,
     body: Bytes,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ImportedBaseline>> {
     for (n, v, max) in [
         ("gpos", &q.gpos, 4000),
         ("id", &q.id, 100),
@@ -129,10 +156,16 @@ pub async fn import(
         match serde_json::from_value::<mdm_core::policy::Setting>(s.clone()) {
             Ok(setting) => {
                 if let Err(e) = crate::policy::validate_setting(&setting) {
-                    invalid.push(json!({"setting_id": s["id"], "error": e}));
+                    invalid.push(InvalidSetting {
+                        setting_id: s["id"].clone(),
+                        error: e,
+                    });
                 }
             }
-            Err(e) => invalid.push(json!({"setting_id": s["id"], "error": e.to_string()})),
+            Err(e) => invalid.push(InvalidSetting {
+                setting_id: s["id"].clone(),
+                error: e.to_string(),
+            }),
         }
     }
     let sha = hex::encode(Sha256::digest(&body));
@@ -149,27 +182,29 @@ pub async fn import(
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({
-        "available": available,
-        "gpos": b.gpos,
-        "release": release,
-        "template": b.template,
-        "rules": b.rules,
-        "enforced": b.enforced,
-        "report_only": b.report_only,
-        "enforced_unchecked": b.enforced_unchecked,
-        "skipped": b.skipped,
-        "invalid": invalid,
-        "sha256": sha,
-    })))
+    Ok(Json(ImportedBaseline {
+        available,
+        gpos: b.gpos,
+        release,
+        template: b.template,
+        rules: b.rules,
+        enforced: b.enforced,
+        report_only: b.report_only,
+        enforced_unchecked: b.enforced_unchecked,
+        skipped: b.skipped,
+        invalid,
+        sha256: sha,
+    }))
 }
 
 /// `GET /api/v1/compliance/frameworks`: every framework release with devices passing, failing
 /// and not reporting.
-pub async fn frameworks(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+pub async fn frameworks(
+    State(st): State<AppState>,
+) -> ApiResult<Json<Items<refs::FrameworkSummary>>> {
     let groups = crate::rbac::scope();
     let items = refs::frameworks(&st.pool, st.tenant_id, groups.as_deref()).await?;
-    Ok(Json(json!({"items": items})))
+    Ok(Json(Items { items }))
 }
 
 #[derive(Deserialize)]

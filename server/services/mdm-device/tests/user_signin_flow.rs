@@ -112,7 +112,11 @@ async fn setup(pool: &PgPool) -> Lab {
         mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
             .with_kek(kek.clone()),
     );
-    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let device = mdm_device::router(
+        mdm_device::AppState::new(pool.clone())
+            .with_kek(kek)
+            .with_signin_url("https://mdm.lan/"),
+    );
     let root = SigningKey::from_bytes(&[9; 32]);
     let mut l = Lab {
         admin: admin_app,
@@ -572,4 +576,135 @@ async fn shared_device_lets_any_user_in(opts: PgPoolOptions, connect: PgConnectO
     )
     .await;
     assert_eq!(r["result"], "not_allowed");
+}
+
+/// A `bind_user` request of the device, approved as if `upn` had signed in at the identity
+/// provider; returns the ticket (the broker's own flow is tested in signin_broker_flow.rs).
+async fn approved_ticket(l: &Lab, pool: &PgPool, cred: &str, upn: &str) -> String {
+    let (s, _, made) = call(
+        &l.device,
+        Method::POST,
+        "/device/v1/signin-requests",
+        Some(cred),
+        Some(json!({"purpose": "bind_user"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{made}");
+    let id: uuid::Uuid = made["id"].as_str().unwrap().parse().unwrap();
+    let ticket = mdm_core::secrets::generate_secret("mdmtkt");
+    sqlx::query(
+        "UPDATE signin_requests SET status = 'approved', idp_subject = $2, display_name = $3,
+                upn = $3, email = $3, groups = ARRAY['staff'], decided_at = now(),
+                ticket_hash = $4, ticket_expires_at = now() + interval '2 minutes'
+          WHERE id = $1",
+    )
+    .bind(id)
+    .bind(format!("sub-{upn}"))
+    .bind(upn)
+    .bind(mdm_core::secrets::hash_secret(&ticket))
+    .execute(pool)
+    .await
+    .unwrap();
+    ticket
+}
+
+async fn with_ticket(l: &Lab, cred: &str, ticket: &str) -> (StatusCode, Value) {
+    let (s, _, v) = call(
+        &l.device,
+        Method::POST,
+        "/device/v1/user-signin/ticket",
+        Some(cred),
+        Some(json!({"ticket": ticket})),
+    )
+    .await;
+    (s, v)
+}
+
+/// Work account (contract §23.8): a ticket of the device's own approved request names the local
+/// account; the same rules as a password sign-in apply; the password is never sent.
+#[sqlx::test(migrations = "../../crates/mdm-db/migrations")]
+async fn work_account_signs_in_with_a_ticket(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let l = setup(&pool).await;
+
+    // Off by default: the setting without `work_account` refuses tickets.
+    let (plain, _) = device_with_signin(&l, "linux", json!({})).await;
+    let t = approved_ticket(&l, &pool, &plain, "zoe@example.test").await;
+    let (s, v) = with_ticket(&l, &plain, &t).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["result"], "not_allowed");
+
+    let (cred, device_id) = device_with_signin(
+        &l,
+        "windows",
+        json!({"work_account": true, "mydm_password": false, "name_prefix": "u-",
+               "account_type": "administrator"}),
+    )
+    .await;
+    // The MyDM password is off on this device.
+    let user = new_user(&l, "pat", Some("correct horse 1")).await;
+    let v = signin(
+        &l,
+        &cred,
+        json!({"username": "pat", "password": "correct horse 1"}),
+    )
+    .await;
+    assert_eq!(v["result"], "not_allowed", "{v}");
+    let _ = user;
+
+    // A made-up ticket and another device's ticket are refused.
+    let (s, _) = with_ticket(&l, &cred, "mdmtkt_nope").await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let other = approved_ticket(&l, &pool, &plain, "ana@example.test").await;
+    let (s, _) = with_ticket(&l, &cred, &other).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "another device's ticket");
+
+    let t = approved_ticket(&l, &pool, &cred, "ana@example.test").await;
+    let (s, v) = with_ticket(&l, &cred, &t).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["result"], "ok", "{v}");
+    assert_eq!(v["account"]["name"], "u-ana");
+    assert_eq!(v["account"]["account_type"], "administrator");
+    assert_eq!(v["user"]["username"], "ana@example.test");
+    assert!(v["password_min_length"].as_u64().unwrap() >= 8);
+    let (s, _) = with_ticket(&l, &cred, &t).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "a ticket is used once");
+
+    // Ana is the device's user now; with `assigned_only` someone else is turned away.
+    let primary: Option<uuid::Uuid> =
+        sqlx::query_scalar("SELECT primary_user_id FROM devices WHERE id = $1")
+            .bind(device_id.parse::<uuid::Uuid>().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        primary.map(|p| p.to_string()),
+        v["user"]["id"].as_str().map(String::from)
+    );
+    let t = approved_ticket(&l, &pool, &cred, "bo@example.test").await;
+    let (_, v) = with_ticket(&l, &cred, &t).await;
+    assert_eq!(v["result"], "not_allowed", "{v}");
+    assert!(v["message"].as_str().unwrap().contains("someone else"));
+
+    // Ana again: the same account, no second device user.
+    let t = approved_ticket(&l, &pool, &cred, "ana@example.test").await;
+    let (_, v) = with_ticket(&l, &cred, &t).await;
+    assert_eq!(v["account"]["name"], "u-ana", "{v}");
+    let people: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM end_users WHERE upn = 'ana@example.test'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(people, 1);
+    let methods: Vec<Value> = sqlx::query_scalar(
+        "SELECT detail FROM audit_log WHERE action = 'device.user_signin' ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(methods.len(), 2);
+    assert!(methods.iter().all(|d| d["method"] == "work_account"));
 }

@@ -1,0 +1,134 @@
+# The first start of a server
+
+What happens the first time a MyDM server starts, how to follow it, what you set up yourself afterwards, and how to try MyDM in demo mode. Starting the container is in the README's [Running it](../README.md#running-it). On a new installation the console opens the **first-run wizard** instead of the sign-in page: it creates the first administrator and sets up your organization. Its later steps (addresses, signing keys in the browser, backups and the recovery kit) are designed in [first-run setup, recovery and system status](design/first-run-setup-recovery-and-system-status-in-the-web-admin.md) and not built yet; until they are, you set those up as [What you set up yourself](#what-you-set-up-yourself) says.
+
+**Contents**
+
+- [While the server starts](#while-the-server-starts)
+- [The first-run wizard](#the-first-run-wizard)
+- [What a new installation sets up by itself](#what-a-new-installation-sets-up-by-itself)
+- [What you set up yourself](#what-you-set-up-yourself)
+  - [Signing keys and certificates](#signing-keys-and-certificates)
+  - [The rest](#the-rest)
+- [Demo mode](#demo-mode)
+  - [Stage 1: what any new server needs](#stage-1-what-any-new-server-needs)
+  - [Stage 2: the demo add-ons](#stage-2-the-demo-add-ons)
+  - [Following and resuming the setup](#following-and-resuming-the-setup)
+  - [Leaving demo mode](#leaving-demo-mode)
+<!-- toc:begin -->
+**Contents**
+
+- [While the server starts](#while-the-server-starts)
+- [The first-run wizard](#the-first-run-wizard)
+- [What a new installation sets up by itself](#what-a-new-installation-sets-up-by-itself)
+- [What you set up yourself](#what-you-set-up-yourself)
+  - [Signing keys and certificates](#signing-keys-and-certificates)
+  - [The rest](#the-rest)
+- [Demo mode](#demo-mode)
+  - [Stage 1: what any new server needs](#stage-1-what-any-new-server-needs)
+  - [Stage 2: the demo add-ons](#stage-2-the-demo-add-ons)
+  - [Following and resuming the setup](#following-and-resuming-the-setup)
+  - [Leaving demo mode](#leaving-demo-mode)
+<!-- toc:end -->
+
+## While the server starts
+
+The console's port (8080) is answered by the supervisor while the services start or upgrade the database: it shows a **status page** with the current step and its progress, the services' health and the recent log, and switches to the console sign-in once the API answers. The same is available as JSON at `GET /system/v1/status` and as a stream at `/system/v1/events`. Neither the page nor the sign-in page shows the server's version: signed-in admins see it on **About** and **Updates**, and `/system/v1/status` adds `version` when the request carries a valid API token.
+
+## The first-run wizard
+
+Open `http://<host>:8080` (or your console address) once the status page says the server runs. A new installation (no console account, device, group or policy) shows the wizard; everything else shows the sign-in page.
+
+1. **Setup code.** The server writes a one-time code to its log at every start until setup is done, in a line like `first-run setup: open the console and enter the setup code ABCD-EFGH-JKLM`. In Podman Desktop or Docker Desktop open the container and its **Logs** tab; on the command line `docker logs mdm` (or `podman logs mdm`). A restart makes a new code. The code never appears on the status page or in an address. For appliances and labs you can preset it with `MDM_SETUP_CODE` (12 to 64 letters or digits) instead. Wrong codes count as failed sign-ins: a few in a row block your address for a while.
+
+   ![Step 1, the setup code](images/first-run-1-code.png)
+
+2. **Administrator.** The first administrator's username and password (at least 10 characters, or what `auth.password_min_length` says). This account is an **Owner**. Tick **Add a second administrator** to create a second Owner at the same time: someone who can get in when the first is away, and the second person for two-admin approvals.
+
+   ![Step 2, the first administrator and a second one](images/first-run-2-administrator.png)
+
+3. **Organization.** The name shown on the sign-in page and in the console header (Settings, **Branding**), the **region** (`locale.region`, suggested from your browser's language and region settings; fixed when `MDM_REGION` is set), the **time zone** (`locale.time_zone`, from your browser) and the console's **default language** (`locale.default`). All of them can be changed later under **Settings → Language** and **Branding**.
+
+   ![Step 3, the organization](images/first-run-3-organization.png)
+
+4. **Sign-in security.** Whether administrators need two-step sign-in (`auth.require_second_factor`, on by default). Turn it off only on a test server.
+
+   ![Step 4, two-step sign-in](images/first-run-4-sign-in.png)
+
+5. **App feeds.** The public app repositories the server added as feeds at its first start (see below). Untick the ones you don't need: they are switched off, not deleted, and **Settings → App feeds** switches them on again. Give the outbound **proxy** here if the server reaches the internet only through one (`network.proxy_url` and **Bypass the proxy for**, `network.no_proxy`; fixed when `MDM_PROXY` / `MDM_NO_PROXY` are set). Nothing is downloaded until staging is connected (`MDM_STAGING=connected`).
+
+   ![Step 5, app feeds and the proxy](images/first-run-5-feeds.png)
+
+6. **Device groups.** An empty group for each platform you tick (**Windows devices**, **Linux devices**, **Android devices**), ready for enrollment. Rename them or add more on the **Groups** page.
+
+   ![Step 6, the first device groups](images/first-run-6-groups.png)
+
+7. **Review.** What will be saved. Nothing is written before you press **Set up this server**; then everything is saved at once and recorded in the audit log as `system:setup-wizard`.
+
+   ![Step 7, the review](images/first-run-7-review.png)
+
+
+The last page lists the groups it made: after signing in, the **Enrollment** page makes the install command and QR code for each. Then **Sign in** with the new account.
+
+![The wizard's last page](images/first-run-8-done.png)
+ With two-step sign-in on, the first sign-in asks you to set up an authenticator app or a security key and shows your recovery codes once: keep them somewhere safe. After that, set up the signing keys and certificates below, then enroll devices.
+
+If the page says the code is wrong after a restart, copy the newest code from the log. If someone set the server up another way meanwhile (for example with the bootstrap token), the wizard closes and the sign-in page appears. The wizard never appears again once it has finished, and never on a server that existed before it (see [UPGRADING.md](UPGRADING.md)).
+
+## What a new installation sets up by itself
+
+Only on a **new** installation (no console account, device, group or policy yet), and each step only once (recorded in the database, so an upgrade or restart never repeats a step and nothing you deleted comes back):
+
+- **App feeds**: every public feed preset (Chocolatey, winget, Debian, Ubuntu, Rocky, Alma, EPEL, Fedora, Alpine, F-Droid and the vendors' repositories) is added as a feed. Staging reads them once it is connected (`MDM_STAGING=connected`). `MDM_DEFAULT_FEEDS=none` adds none. Details: README [First start](../README.md#first-start).
+
+## What you set up yourself
+
+### Signing keys and certificates
+
+A real server never makes or holds its offline keys. Make them on an offline machine with `mydmctl keytool` ([ADMIN-CLI.md](ADMIN-CLI.md#offline-keys-mydmctl-keytool)):
+
+![The Signing keys page](images/console-keys.png)
+
+1. The **trust root** (`keytool root-new`), then on the console's **Signing keys** page create the policy, command and vault keys, **Download draft manifest**, sign it offline (`keytool manifest-sign`) and **Upload signed manifest**, then activate the keys ([WEB-ADMIN.md, Keys](WEB-ADMIN.md#keys)).
+2. The **root CA** (`keytool ca-root-new`), uploaded with `POST /api/v1/pki/roots`; then the device identity, server TLS and edge intermediates: create each with `POST /api/v1/pki/intermediates` (it returns a certificate request), sign the request offline (`keytool ca-sign-intermediate`) and upload the certificate to `/api/v1/pki/intermediates/{id}/certificate` (`mydmctl api` sends these). The console has no page for this yet.
+3. A **release key** (`keytool release-key-new`), registered as an offline key, to sign agent releases ([UPDATES.md](UPDATES.md)).
+
+Until the policy key is active, policies stay unpublished and no command can be signed. `server/deploy/lab-setup.sh` runs all of this against a lab server in one go (it keeps the offline halves in `.lab/`, which is fine for a lab only).
+
+### The rest
+
+- **Device address**: `MDM_PUBLIC_URL` and `MDM_CA_SHA256` (the root CA's hash) for the one-liners and QR codes; `MDM_TLS_NAMES` for the device API's certificate.
+- **Agent packages**: the publisher's agent index under **Settings → Agent packages**, or the `-agents` image ([UPDATES.md](UPDATES.md)).
+- **Groups and enrollment tokens** on **Groups** and **Enrollment** ([WEB-ADMIN.md](WEB-ADMIN.md#enrollment)).
+- **More administrators**: the wizard made the first one or two; add others or single sign-on under **Settings → Console accounts** ([WEB-ADMIN.md](WEB-ADMIN.md#signing-in)). The bootstrap token (`MDM_ADMIN_TOKENS`) still works for automation and recovery.
+
+## Demo mode
+
+`MDM_DEMO=1` on a new installation sets up a complete demo server by itself, asking nothing, in two stages: stage 1 does what any new server needs, with the wizard's suggested answers; stage 2 adds the demo's own content. The full list is in the README's [Trying it out: demo mode](../README.md#trying-it-out-demo-mode).
+
+```sh
+MDM_DEMO=1 docker compose --env-file mdm.env up -d   # then sign in at http://<host>:8080 as demo / demo
+```
+
+### Stage 1: what any new server needs
+
+| Step | What it does |
+| --- | --- |
+| Signing keys | The supervisor makes the trust root, key manifest v1, the policy, command and vault keys, the root CA and its intermediates with `mydmctl keytool`, keeping the offline halves in `demo-offline-keys/` on the data volume (never in the API service), then restarts the services with the CA pin. The log and the **About** page warn that the server runs on demo keys |
+| Internet check | Staging checks it can reach the internet, directly or through `MDM_PROXY`, then reads every feed preset |
+| Administrator | `demo` / `demo`, an Owner; two-step sign-in and the second administrator are off |
+| Device addresses and agents | `https://localhost:8443` by default (`MDM_DEMO_TLS_NAMES` for other names), staging connected, the publisher's agent index, and an enrollment command per demo group in `demo-offline-keys/enrollment-*.txt` |
+
+### Stage 2: the demo add-ons
+
+Device users, groups per platform, sample apps from the real feeds, kiosk groups, the Windows clean-up and service hardening templates, a theme, the **Workstation security** and **Phone security** policies with compliance baselines, a script library, web apps, the branch site **Branch office**, app control lists, Linux boot images for network installs (about 13 GB; `MDM_DEMO_BOOT_IMAGES` adds or, with `none`, skips them) network boot install profiles, and three sample devices that show where apps came from (names starting with **SAMPLE**, with Notepad++, WinMerge and 7-Zip on Windows, added once these are in the App Store; they never sync). To try anything else on a device, enroll a test VM or emulator with the enrollment commands.
+
+### Following and resuming the setup
+
+Each step shows on the status page while it runs. Signed in, `GET /api/v1/setup` (`mydmctl api GET setup`) lists every step with what it did or why it waits: a step that needs something not there yet (signing keys, staging's first download, a boot image) waits and is tried again every minute. If the container restarts, setup resumes at the first unfinished step.
+
+### Leaving demo mode
+
+A demo server is for a test machine only: never expose it or enroll real devices. Its keys and root CA can't become real ones, so for real use start a new installation without `MDM_DEMO`. On an existing installation the variable adds nothing.
+
+![The About page on a demo server](images/console-about.png)

@@ -23,6 +23,7 @@ import net.yplo.mydm.agent.BuildConfig;
 import net.yplo.mydm.core.B64;
 import net.yplo.mydm.core.Jcs;
 import net.yplo.mydm.core.ManagementMode;
+import net.yplo.mydm.core.Provenance;
 import net.yplo.mydm.core.SecurityTools;
 import net.yplo.mydm.core.SyncEngine;
 
@@ -55,6 +56,8 @@ public final class Inventory {
         JSONArray apps = apps(ctx);
         s.put("apps", apps);
         s.put(SecurityTools.SECTION, securityTools(apps));
+        JSONObject origins = net.yplo.mydm.agent.backend.AppProvenance.look(ctx);
+        if (origins != null) s.put(Provenance.SECTION, origins);
         s.put("security", security(ctx));
         s.put("network", network());
         JSONObject mdm = new JSONObject();
@@ -125,6 +128,7 @@ public final class Inventory {
         List<PackageInfo> list = pm.getInstalledPackages(0);
         Collections.sort(list, (a, b) -> a.packageName.compareTo(b.packageName));
         JSONArray out = new JSONArray();
+        net.yplo.mydm.agent.backend.InstallSource source = new net.yplo.mydm.agent.backend.InstallSource(ctx);
         for (PackageInfo p : list) {
             ApplicationInfo ai = p.applicationInfo;
             boolean system = ai != null && (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
@@ -136,6 +140,9 @@ public final class Inventory {
             if (p.versionName != null) a.put("version", p.versionName);
             a.put("version_code", Build.VERSION.SDK_INT >= 28 ? p.getLongVersionCode() : p.versionCode);
             a.put("source", system ? "os" : "user");
+            // How it got here (docs/design/app-provenance-tracing.md, "Step 1"); older servers ignore it.
+            net.yplo.mydm.core.AppControl.Origin origin = system ? null : source.of(p.packageName);
+            if (origin != null) a.put("origin", origin.json());
             out.put(a);
         }
         return out;
@@ -214,11 +221,12 @@ public final class Inventory {
         body.put("observed_at", now.toString());
         body.put("sections", changed);
         SyncEngine.Response r = http.post("/device/v1/inventory", body);
-        if (r.status == 400 && changed.has(SecurityTools.SECTION) && changed.length() > 1) {
-            // A server older than the security tools inventory refuses the unknown section:
-            // send the rest without it (newer servers ignore unknown sections).
-            changed.remove(SecurityTools.SECTION);
-            hashes.remove(SecurityTools.SECTION);
+        for (String newer : new String[]{Provenance.SECTION, SecurityTools.SECTION}) {
+            // A server older than these sections refuses them: send the rest without, the newest
+            // left out first (newer servers ignore unknown sections).
+            if (r.status != 400 || !changed.has(newer) || changed.length() < 2) continue;
+            changed.remove(newer);
+            hashes.remove(newer);
             r = http.post("/device/v1/inventory", body);
         }
         if (r.status != 200) throw new java.io.IOException("inventory: HTTP " + r.status + " " + r.body);

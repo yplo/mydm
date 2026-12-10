@@ -373,4 +373,52 @@ async fn installed_apps_across_devices(opts: PgPoolOptions, connect: PgConnectOp
     )
     .await;
     assert_eq!(d.as_array().unwrap().len(), 2);
+
+    // The catalog's "Seen on devices" filter: apps no catalog app stands for. Adding one files it
+    // under its package (Android, Linux) with the publisher devices report; it then leaves the list.
+    let seen = |q: &'static str| {
+        let admin = admin.clone();
+        async move {
+            let (s, l) = call(&admin, Method::GET, q, Some(ADMIN), None).await;
+            assert_eq!(s, StatusCode::OK, "{l}");
+            l.as_array().unwrap().len()
+        }
+    };
+    assert_eq!(seen("/api/v1/installed-apps?not_in_catalog=true").await, 2);
+    let (s, a) = call(
+        &admin,
+        Method::POST,
+        "/api/v1/installed-apps/catalog",
+        Some(ADMIN),
+        Some(json!({"platform": "android", "app_key": "com.example.chat"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{a}");
+    assert_eq!(a["app"]["identifier"], "com.example.chat");
+    assert_eq!(a["app"]["name"], "Chat");
+    assert_eq!(a["app"]["publisher"], "Example");
+    let (s, again) = call(
+        &admin,
+        Method::POST,
+        "/api/v1/installed-apps/catalog",
+        Some(ADMIN),
+        Some(json!({"platform": "android", "app_key": "com.example.chat"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(again["app"]["id"], a["app"]["id"]);
+    assert_eq!(seen("/api/v1/installed-apps?not_in_catalog=true").await, 1);
+    assert_eq!(
+        seen("/api/v1/installed-apps?not_in_catalog=true&platform=android").await,
+        0
+    );
+    let (s, _) = call(
+        &admin,
+        Method::POST,
+        "/api/v1/installed-apps/catalog",
+        Some(ADMIN),
+        Some(json!({"platform": "linux", "app_key": "deb:nothing"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
 }

@@ -12,7 +12,9 @@
 # person's account, creates the vault and uploads a git login and an environment variable. Then the
 # phone: My settings on the status screen, link with the MyDM account, a wrong sync password
 # refused, the right one opens the list, Copy. Finally the server's whole database is searched for
-# the secrets. The screen is FLAG_SECURE, so it is checked through the accessibility tree, not
+# the secrets. Shared bookmarks from the computer become Chrome's read-only folder My bookmarks
+# (docs/design/user-settings-sync.md, "Bookmarks on Android"): checked in Chrome's managed
+# configuration and on chrome://policy. The screen is FLAG_SECURE, so it is checked through the accessibility tree, not
 # screenshots. Wipes the emulator first (-wipe-data) and kills it at the end. SHOTS=docs/images
 # saves the status screen with its My settings entry (the only part that can be captured).
 set -eu
@@ -67,7 +69,7 @@ api -d "{\"password\":\"$pw\",\"must_change\":false}" "$API/api/v1/end-users/$ui
 ltok=$(jget "$(api -d "{\"platform\":\"linux\",\"device_group_id\":\"$gid\"}" "$API/api/v1/enrollment-tokens")" token)
 cred=$(jget "$(curl -fsS -H "$J" -d "{\"token\":\"$ltok\",\"platform\":\"linux\",\"hostname\":\"lab-pc-$run\"}" "$DEV_HTTP/device/v1/enroll")" device_credential)
 printf '%s' "$cred" > "$LAB/run/cred"
-ok '"$SEED" "$DEV_HTTP" "$LAB/run/cred" lab-ana "$user" "$LAB/run/pw" "$LAB/run/syncpw" "$gitpw" "$envv" | grep -q "uploaded 2"' "the computer uploaded a git login and a variable"
+ok 'LAB_SEED_BOOKMARKS=1 "$SEED" "$DEV_HTTP" "$LAB/run/cred" lab-ana "$user" "$LAB/run/pw" "$LAB/run/syncpw" "$gitpw" "$envv" | grep -q "uploaded 7"' "the computer uploaded a git login, a variable and shared bookmarks"
 
 # The phone.
 adb_ emu kill >/dev/null 2>&1 || true
@@ -113,9 +115,37 @@ ok '! has "$gitpw" && ! has "$envv"' "no secret is shown on screen"
 tap_text "Copy"
 ok 'wait_for "Copied" 10' "Copy puts the secret on the clipboard"
 ok 'adb_ shell dumpsys window windows | tr -d "\r" | grep -A30 "SyncActivity" | grep -q "FLAG_SECURE\|SECURE"' "the screen is kept out of screenshots"
+# Bookmarks: three web bookmarks (the javascript: one left out) in Chrome's managed configuration.
+ok 'has "3 bookmarks from your computers are in Chrome"' "the screen says how many bookmarks Chrome got"
+adb_ root >/dev/null 2>&1; sleep 3; adb_ wait-for-device
+res() { MSYS_NO_PATHCONV=1 adb_ shell cat /data/system/users/0/res_com.android.chrome.xml 2>/dev/null | tr -d '
+'; }
+ok 'res | grep -q "ManagedBookmarks" && res | grep -q "Team wiki" && res | grep -q "My bookmarks"' "Chrome's managed configuration holds the folder"
+ok '! res | grep -q "javascript"' "no script address reaches Chrome"
+# Chrome itself takes the value: chrome://policy lists ManagedBookmarks, and the bookmarks manager
+# shows the folder. chrome:// pages open only from the address bar, not from an intent.
+# Chrome's first-run screens are skipped through its debug command line (needs adb root).
+CHROME=com.android.chrome/com.google.android.apps.chrome.Main
+MSYS_NO_PATHCONV=1 adb_ shell 'echo "_ --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line'
+adb_ shell am set-debug-app --persistent com.android.chrome >/dev/null
+adb_ shell am start -n "$CHROME" -a android.intent.action.VIEW -d https://lab.example/ >/dev/null
+sleep 8
+tap_text "No thanks" && sleep 3 || true
+go() { adb_ shell am start -n "$CHROME" >/dev/null; sleep 2; xy=$(ui | tr '>' '
+' | grep 'resource-id="com.android.chrome:id/url_bar"' | sed 's/.*bounds="//' | centre || true); [ -z "$xy" ] || adb_ shell input tap $xy; sleep 2
+  adb_ shell input keyevent KEYCODE_MOVE_END; for _ in $(seq 1 30); do adb_ shell input keyevent KEYCODE_DEL; done
+  adb_ shell input text "$1"; adb_ shell input keyevent KEYCODE_ENTER; sleep 6; }
+go chrome://policy
+ok 'wait_for "text=\"ManagedBookmarks\"" 20 && ! has "text=\"Error\""' "Chrome takes the managed bookmarks policy"
+go chrome://bookmarks
+tap_text "My bookmarks" || true; sleep 3
+ok 'has "text=\"MyDM lab\"" && has "text=\"Work\"" && has "text=\"Other bookmarks\""' "Chrome shows the folder My bookmarks with the synced bookmarks"
+[ -z "${SHOTS:-}" ] || adb_ exec-out screencap -p > "$SHOTS/android-chrome-my-bookmarks.png"
+adb_ shell am clear-debug-app >/dev/null
+adb_ shell am start -n "$PKG/.ui.StatusActivity" >/dev/null
 
 # The server holds only ciphertext.
-dump() { podman exec mdm-db pg_dump -U mdm "$DB" 2>/dev/null || wsl -d podman-machine-default -u root -- podman exec mdm-db pg_dump -U mdm "$DB"; }
+dump() { MSYS_NO_PATHCONV=1 wsl.exe -d "${MYDM_WSL:-podman-machine-default}" -u root --exec podman exec mdm-db pg_dump -U mdm "$DB"; }
 d=$(dump)
 ok '[ -n "$d" ] && ! printf %s "$d" | grep -q -e "$gitpw" -e "$envv" -e "$syncpw"' "the database holds none of the secrets or the sync password"
 

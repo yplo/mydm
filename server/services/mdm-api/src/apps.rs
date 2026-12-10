@@ -5,6 +5,7 @@
 //! (PLAN.md "Offline content", "App lifecycle and internal app store",
 //! "Android kiosk mode and QR provisioning").
 
+use crate::app_updates::PolicyRef;
 use crate::handlers::{issue_token, CreateToken};
 use crate::AppState;
 use axum::{
@@ -368,6 +369,9 @@ pub async fn upload_android_app(
         .await?
         .ok_or(ApiError::NotFound)?;
     let setting = application_setting(&app, &version, "FORCE_INSTALLED");
+    if status == StatusCode::CREATED {
+        crate::app_approve::after_add(&st).await;
+    }
     Ok((
         status,
         Json(UploadedApp {
@@ -391,16 +395,265 @@ pub fn application_setting(app: &apps::App, v: &apps::AppVersion, install_type: 
     json!({"packageName": app.identifier, "installType": install_type, "minimumVersionCode": v.version_code, "mdm": mdm})
 }
 
-pub async fn list_apps(State(st): State<AppState>) -> ApiResult<Json<Vec<apps::App>>> {
-    Ok(Json(apps::list_apps(&st.pool, st.tenant_id).await?))
+/// Which policies use which app, from each policy's newest version: a setting naming the app in
+/// `mdm.app_id` (apps tracked from feeds, any setting type), or an Android app setting naming an
+/// uploaded app's package (`packageName`). Keyed by app ID.
+pub(crate) async fn policies_by_app(
+    st: &AppState,
+    catalog: &[apps::App],
+) -> ApiResult<std::collections::HashMap<Uuid, Vec<PolicyRef>>> {
+    fn walk(
+        v: &Value,
+        ids: &mut std::collections::BTreeSet<String>,
+        pkgs: &mut std::collections::BTreeSet<String>,
+    ) {
+        match v {
+            Value::Object(m) => {
+                if let Some(id) = m
+                    .get("mdm")
+                    .and_then(|x| x.get("app_id"))
+                    .and_then(Value::as_str)
+                {
+                    ids.insert(id.to_ascii_lowercase());
+                }
+                if let Some(p) = m.get("packageName").and_then(Value::as_str) {
+                    pkgs.insert(p.to_string());
+                }
+                m.values().for_each(|x| walk(x, ids, pkgs));
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, ids, pkgs)),
+            _ => {}
+        }
+    }
+    let android: std::collections::HashMap<&str, Uuid> = catalog
+        .iter()
+        .filter(|a| a.platform == "android")
+        .map(|a| (a.identifier.as_str(), a.id))
+        .collect();
+    let mut out: std::collections::HashMap<Uuid, Vec<PolicyRef>> = Default::default();
+    for (policy_id, name, version, envelope) in
+        mdm_db::policies::latest_envelopes(&st.pool, st.tenant_id).await?
+    {
+        let Ok(payload) = crate::app_updates::payload_of(&envelope) else {
+            continue;
+        };
+        let (mut ids, mut pkgs) = (Default::default(), Default::default());
+        for s in &payload.settings {
+            walk(&s.value, &mut ids, &mut pkgs);
+        }
+        let mut apps_here: std::collections::BTreeSet<Uuid> =
+            ids.iter().filter_map(|i| Uuid::parse_str(i).ok()).collect();
+        apps_here.extend(pkgs.iter().filter_map(|p| android.get(p.as_str()).copied()));
+        for a in apps_here {
+            out.entry(a).or_default().push(PolicyRef {
+                id: policy_id,
+                name: name.clone(),
+                version,
+            });
+        }
+    }
+    Ok(out)
 }
 
-pub async fn get_app(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+#[derive(Serialize)]
+pub struct AppView {
+    #[serde(flatten)]
+    app: apps::App,
+    /// Feeds the app is tracked from.
+    sources: Vec<mdm_db::app_updates::Source>,
+    /// Policies whose newest version has the app.
+    policies: Vec<PolicyRef>,
+    /// Block lists that have it.
+    blocked: Vec<crate::app_block::BlockedBy>,
+    /// Allow lists that have it because it is in the catalog.
+    approved: Vec<Value>,
+    /// Allow lists an admin took it off.
+    approval_removed: Vec<Value>,
+    /// Policies it is added to once a version is approved.
+    waiting_policies: Vec<mdm_db::app_updates::PolicyAdd>,
+    /// The same app on other platforms or from other feeds shares this.
+    family: Option<crate::app_family::Family>,
+}
+
+/// `GET /api/v1/apps`: the app catalog (uploaded apps and apps tracked from feeds), each with the
+/// feeds it is kept up to date from (`sources`, the tracked apps of `/app-updates/sources`) and the
+/// policies whose newest version uses it (`policies`), the block lists it is on (`blocked`), the allow
+/// lists that approve it (`approved`) or had that removed (`approval_removed`), and the
+/// policies it waits to go into once a version is approved (`waiting_policies`). `family` is the
+/// group of the same app from other platforms and feeds (`app_family`). An app no longer tracked
+/// (`untracked_at`) is listed only while a policy uses it or a list blocks it.
+pub async fn list_apps(State(st): State<AppState>) -> ApiResult<Json<Vec<AppView>>> {
+    let catalog = apps::list_apps(&st.pool, st.tenant_id).await?;
+    let mut used = policies_by_app(&st, &catalog).await?;
+    let mut by_app: std::collections::HashMap<Uuid, Vec<mdm_db::app_updates::Source>> =
+        Default::default();
+    let mut source_ids: std::collections::HashMap<Uuid, Vec<Uuid>> = Default::default();
+    let all = mdm_db::app_updates::all_sources(&st.pool, st.tenant_id).await?;
+    let mut blocked = crate::app_block::blocked_by_app(&st, &catalog, &all).await?;
+    let (mut approved, mut approval_removed) = crate::app_approve::approvals_by_app(&st).await?;
+    for s in &all {
+        source_ids.entry(s.app_id).or_default().push(s.id);
+        if s.untracked_at.is_some() {
+            continue;
+        }
+        by_app.entry(s.app_id).or_default().push(s.clone());
+    }
+    let families = crate::app_family::of(&catalog, &all);
+    let mut waiting: std::collections::HashMap<Uuid, Vec<mdm_db::app_updates::PolicyAdd>> =
+        Default::default();
+    for w in mdm_db::app_updates::policy_adds(&st.pool, st.tenant_id, None).await? {
+        if let Some((app, _)) = source_ids.iter().find(|(_, s)| s.contains(&w.source_id)) {
+            waiting.entry(*app).or_default().push(w);
+        }
+    }
+    Ok(Json(
+        catalog
+            .into_iter()
+            .map(|a| AppView {
+                sources: by_app.remove(&a.id).unwrap_or_default(),
+                policies: used.remove(&a.id).unwrap_or_default(),
+                blocked: blocked.remove(&a.id).unwrap_or_default(),
+                approved: approved.remove(&a.id).unwrap_or_default(),
+                approval_removed: approval_removed.remove(&a.id).unwrap_or_default(),
+                waiting_policies: waiting.remove(&a.id).unwrap_or_default(),
+                family: families.get(&a.id).cloned(),
+                app: a,
+            })
+            .filter(|v| {
+                v.app.untracked_at.is_none() || !v.policies.is_empty() || !v.blocked.is_empty()
+            })
+            .collect(),
+    ))
+}
+
+#[derive(Serialize)]
+pub struct AppDetail {
+    app: apps::App,
+    versions: Vec<apps::AppVersion>,
+    sources: Vec<mdm_db::app_updates::Source>,
+    policies: Vec<PolicyRef>,
+    approved: Vec<Value>,
+    approval_removed: Vec<Value>,
+    installs: Vec<mdm_db::inventory::Installs>,
+}
+
+/// `GET /api/v1/apps/{id}`: one app with its uploaded versions, the feeds it is tracked from, the
+/// policies that use it, its approval on allow lists and how devices got it (`installs`).
+pub async fn get_app(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<AppDetail>> {
     let app = apps::get_app(&st.pool, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
     let versions = apps::versions(&st.pool, st.tenant_id, id).await?;
-    Ok(Json(json!({"app": app, "versions": versions})))
+    let sources: Vec<_> = mdm_db::app_updates::sources(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .filter(|s| s.app_id == id)
+        .collect();
+    let policies = policies_by_app(&st, std::slice::from_ref(&app))
+        .await?
+        .remove(&id)
+        .unwrap_or_default();
+    let (mut approved, mut removed) = crate::app_approve::approvals_by_app(&st).await?;
+    let installs =
+        mdm_db::inventory::installs_of(&st.pool, st.tenant_id, id, caller_groups().as_deref())
+            .await?;
+    Ok(Json(AppDetail {
+        app,
+        versions,
+        sources,
+        policies,
+        approved: approved.remove(&id).unwrap_or_default(),
+        approval_removed: removed.remove(&id).unwrap_or_default(),
+        installs,
+    }))
+}
+
+/// Body of `PATCH /api/v1/apps/{id}`: the details to change; a missing field stays as it is and
+/// an empty string clears an optional one (the name can't be cleared).
+#[derive(Deserialize)]
+pub struct EditApp {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub publisher: Option<String>,
+}
+
+/// Trim a detail; `Some("")` stays (it clears the field).
+fn trimmed(v: &Option<String>) -> Option<String> {
+    v.as_deref().map(|x| x.trim().to_string())
+}
+
+#[derive(Serialize)]
+pub struct AppOut {
+    app: apps::App,
+}
+
+/// `PATCH /api/v1/apps/{id}`: change the app's details (docs/design/app-lifecycle-and-internal-app-store.md,
+/// "App details"). Policies that name the app take them at their next publish; feed refreshes
+/// no longer change them. Audited as `app.details_changed`.
+pub async fn edit_app(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<EditApp>,
+) -> ApiResult<Json<AppOut>> {
+    let (name, description, category, publisher) = (
+        trimmed(&req.name),
+        trimmed(&req.description),
+        trimmed(&req.category),
+        trimmed(&req.publisher),
+    );
+    if name.as_deref() == Some("") {
+        return Err(ApiError::BadRequest("`name` can't be empty".into()));
+    }
+    check_len("name", name.as_deref(), 100)?;
+    check_len("description", description.as_deref(), 500)?;
+    check_len("category", category.as_deref(), 60)?;
+    check_len("publisher", publisher.as_deref(), 100)?;
+    if [&name, &description, &category, &publisher]
+        .iter()
+        .all(|f| f.is_none())
+    {
+        return Err(ApiError::BadRequest("nothing to change".into()));
+    }
+    let before = apps::get_app(&st.pool, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let me = crate::rbac::actor();
+    let mut tx = st.pool.begin().await?;
+    let edit = apps::DetailsEdit {
+        name: name.as_deref(),
+        description: description.as_deref(),
+        category: category.as_deref(),
+        publisher: publisher.as_deref(),
+    };
+    if !apps::set_details(&mut tx, st.tenant_id, id, &edit, &me).await? {
+        return Err(ApiError::NotFound);
+    }
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &me,
+        "app.details_changed",
+        &format!("app:{id}"),
+        json!({
+            "before": {"name": before.name, "description": before.description,
+                       "category": before.category, "publisher": before.publisher},
+            "name": name, "description": description, "category": category, "publisher": publisher,
+        }),
+    )
+    .await?;
+    tx.commit().await?;
+    let app = apps::get_app(&st.pool, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    Ok(Json(AppOut { app }))
 }
 
 #[derive(Deserialize)]
@@ -726,7 +979,7 @@ pub struct Wifi {
     hidden: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct AndroidQr {
     #[serde(default)]
     device_group_id: Option<Uuid>,
@@ -749,12 +1002,44 @@ pub struct AndroidQr {
     leave_system_apps: Option<bool>,
 }
 
+/// Holds the enrollment token, shown once. Never `Debug`: it must not be logged.
+#[derive(Serialize)]
+pub struct AndroidQrOut {
+    enrollment_token: mdm_db::tokens::EnrollmentToken,
+    token: String,
+    /// What the QR code holds, as Android's provisioning extras.
+    provisioning: Value,
+    qr_svg: String,
+    secret: bool,
+}
+
+impl AndroidQr {
+    /// The QR of a replacement (contract §43.2): one use, the old phone's group and mode.
+    pub(crate) fn for_replacement(
+        device_group_id: Option<Uuid>,
+        description: String,
+        ttl_hours: i64,
+        management_mode: Option<String>,
+        wifi: Option<Wifi>,
+    ) -> AndroidQr {
+        AndroidQr {
+            device_group_id,
+            description: Some(description),
+            ttl_hours: Some(ttl_hours),
+            max_uses: Some(1),
+            management_mode,
+            wifi,
+            ..Default::default()
+        }
+    }
+}
+
 /// `POST /api/v1/enrollment/android-qr`: an enrollment token plus the Android provisioning JSON
 /// and its QR code (SVG). The QR is a secret: it holds the token and the Wi-Fi password.
 pub async fn android_qr(
     State(st): State<AppState>,
     Json(body): Json<AndroidQr>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<AndroidQrOut>)> {
     let install = st
         .install
         .clone()
@@ -856,9 +1141,13 @@ pub async fn android_qr(
         .build();
     Ok((
         StatusCode::CREATED,
-        Json(
-            json!({"enrollment_token": row, "token": token, "provisioning": prov, "qr_svg": svg, "secret": true}),
-        ),
+        Json(AndroidQrOut {
+            enrollment_token: row,
+            token,
+            provisioning: prov,
+            qr_svg: svg,
+            secret: true,
+        }),
     ))
 }
 
@@ -909,13 +1198,24 @@ pub(crate) fn byod_link(
     link
 }
 
+/// Holds the enrollment token, shown once. Never `Debug`: it must not be logged.
+#[derive(Serialize)]
+pub struct AndroidByodOut {
+    enrollment_token: mdm_db::tokens::EnrollmentToken,
+    token: String,
+    link: String,
+    qr_svg: String,
+    apk_url: String,
+    secret: bool,
+}
+
 /// `POST /api/v1/enrollment/android-byod`: an enrollment link for personal phones, which get a
 /// work profile (docs/design/android-management-modes.md, "Build spec: work profiles"). The token
 /// enrolls only `byod_work_profile` devices. The link and its QR are secrets: they hold the token.
 pub async fn android_byod(
     State(st): State<AppState>,
     Json(body): Json<AndroidByod>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<AndroidByodOut>)> {
     let install = st
         .install
         .clone()
@@ -968,9 +1268,14 @@ pub async fn android_byod(
     );
     Ok((
         StatusCode::CREATED,
-        Json(
-            json!({"enrollment_token": row, "token": token, "link": link, "qr_svg": svg, "apk_url": apk_url, "secret": true}),
-        ),
+        Json(AndroidByodOut {
+            enrollment_token: row,
+            token,
+            link,
+            qr_svg: svg,
+            apk_url,
+            secret: true,
+        }),
     ))
 }
 
@@ -983,6 +1288,9 @@ pub struct InstalledQuery {
     /// Also list operating-system packages (dpkg/rpm base system, Android system apps).
     #[serde(default)]
     include_os: bool,
+    /// Only apps the catalog doesn't hold yet (the catalog's "Seen on devices" filter).
+    #[serde(default)]
+    not_in_catalog: bool,
     #[serde(default)]
     limit: Option<i64>,
     #[serde(default)]
@@ -1013,9 +1321,105 @@ pub async fn installed_apps(
             q.platform.map(Platform::as_str),
             q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()),
             q.include_os,
+            q.not_in_catalog,
             q.limit.unwrap_or(2000).clamp(1, 10_000),
         )
         .await?,
+    ))
+}
+
+/// Body of `POST /api/v1/installed-apps/catalog`: one app as devices report it.
+#[derive(Deserialize)]
+pub struct FromDevice {
+    platform: Platform,
+    app_key: String,
+}
+
+/// The catalog identifier of an app devices report: its package on Linux, Android and FreeBSD;
+/// on Windows its name, since the uninstall key changes with each version.
+pub fn device_app_identifier(platform: &str, app_key: &str, name: &str) -> String {
+    if platform == "windows" {
+        name.trim().chars().take(200).collect()
+    } else {
+        app_key.trim().to_string()
+    }
+}
+
+/// `POST /api/v1/installed-apps/catalog`: put an app devices report into the catalog without a
+/// feed (docs/design/app-lifecycle-and-internal-app-store.md, "Console flow"), so it can be
+/// blocked, linked or given details. Answers the catalog app (`201`, or `200` when it was there).
+pub async fn add_installed_to_catalog(
+    State(st): State<AppState>,
+    Json(b): Json<FromDevice>,
+) -> ApiResult<(StatusCode, Json<AppOut>)> {
+    check_len("app_key", Some(&b.app_key), 500)?;
+    let platform = b.platform.as_str();
+    if !["windows", "linux", "android", "freebsd"].contains(&platform) {
+        return Err(ApiError::BadRequest("unknown platform".into()));
+    }
+    let groups = caller_groups();
+    let seen: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT max(a.name), max(a.publisher) FROM device_apps a JOIN devices d ON d.id = a.device_id
+          WHERE d.tenant_id = $1 AND d.platform = $2 AND a.app_key = $3 AND d.status <> 'retired'
+            AND ($4::uuid[] IS NULL OR d.device_group_id = ANY($4))
+         HAVING count(*) > 0",
+    )
+    .bind(st.tenant_id)
+    .bind(platform)
+    .bind(&b.app_key)
+    .bind(groups.as_deref())
+    .fetch_optional(&st.pool)
+    .await?;
+    let (name, publisher) = seen.ok_or(ApiError::NotFound)?;
+    let name: String = name.trim().chars().take(200).collect();
+    let identifier = device_app_identifier(platform, &b.app_key, &name);
+    if identifier.is_empty() {
+        return Err(ApiError::BadRequest(
+            "the app has no name to file it under".into(),
+        ));
+    }
+    let me = crate::rbac::actor();
+    let mut tx = st.pool.begin().await?;
+    let existed = apps::find_app(&mut tx, st.tenant_id, platform, &identifier)
+        .await?
+        .is_some();
+    let app = apps::upsert_app(&mut tx, st.tenant_id, platform, &identifier, &name, &me).await?;
+    if let Some(p) = publisher
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        sqlx::query(
+            "UPDATE apps SET publisher = $3 WHERE tenant_id = $1 AND id = $2 AND publisher IS NULL",
+        )
+        .bind(st.tenant_id)
+        .bind(app.id)
+        .bind(p.chars().take(100).collect::<String>())
+        .execute(&mut *tx)
+        .await?;
+    }
+    if !existed {
+        audit::append(
+            &mut tx,
+            st.tenant_id,
+            &me,
+            "app.added_from_device",
+            &format!("app:{}", app.id),
+            json!({"platform": platform, "app_key": b.app_key, "identifier": identifier, "name": name}),
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    let app = apps::get_app(&st.pool, st.tenant_id, app.id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    Ok((
+        if existed {
+            StatusCode::OK
+        } else {
+            StatusCode::CREATED
+        },
+        Json(AppOut { app }),
     ))
 }
 
@@ -1298,4 +1702,214 @@ mod release_meta_tests {
             "suse-desktop"
         );
     }
+}
+
+/// Whether a tracked app has an approved version that can go into a policy.
+async fn has_approved(st: &AppState, source_id: Uuid) -> ApiResult<bool> {
+    Ok(
+        mdm_db::app_updates::upstream_versions(&st.pool, st.tenant_id, source_id)
+            .await?
+            .iter()
+            .any(|u| u.status == "approved" && u.setting.is_some()),
+    )
+}
+
+/// Run by the app-update engine: add the apps that waited for their first approved version to
+/// their policies. Returns how many were added.
+pub async fn add_waiting(st: &AppState) -> ApiResult<usize> {
+    let mut added = 0;
+    for w in mdm_db::app_updates::policy_adds(&st.pool, st.tenant_id, None).await? {
+        if !has_approved(st, w.source_id).await? {
+            continue;
+        }
+        let res = crate::app_discovery::add_app_setting(
+            st,
+            w.source_id,
+            w.policy_id,
+            &w.mode,
+            None,
+            None,
+            &w.requested_by,
+        )
+        .await;
+        let mut conn = st.pool.acquire().await?;
+        match res {
+            // Already in the policy (added by hand meanwhile): done all the same.
+            Ok(_) | Err(ApiError::Conflict(_)) => {
+                mdm_db::app_updates::mark_policy_add(
+                    &mut conn,
+                    st.tenant_id,
+                    w.source_id,
+                    w.policy_id,
+                    "added",
+                    None,
+                )
+                .await?;
+                added += 1;
+            }
+            Err(e) => {
+                let why = match &e {
+                    ApiError::BadRequest(m) => m.clone(),
+                    _ => "the policy could not be published".to_string(),
+                };
+                tracing::warn!(error = %format!("{e:?}"), source = %w.source_id, policy = %w.policy_id, "waiting app not added to its policy");
+                mdm_db::app_updates::mark_policy_add(
+                    &mut conn,
+                    st.tenant_id,
+                    w.source_id,
+                    w.policy_id,
+                    "failed",
+                    Some(&why),
+                )
+                .await?;
+            }
+        }
+    }
+    Ok(added)
+}
+
+#[derive(Deserialize)]
+pub struct AddToPolicy {
+    policy_id: Uuid,
+    /// Apps tracked from a feed: `install`, `upgrade` or `store` as
+    /// `/app-updates/sources/{id}/add-to-policy` takes them. Uploaded Android apps: `install`
+    /// (`FORCE_INSTALLED`) or `store` (`AVAILABLE`, offered in the app store).
+    #[serde(default)]
+    mode: Option<String>,
+    /// An app tracked from a feed with no approved version yet: wait and add it when its first
+    /// version is approved (`202`), instead of refusing (`409`).
+    #[serde(default)]
+    when_approved: bool,
+}
+
+/// `POST /api/v1/apps/{id}/add-to-policy`: publish the policy's next version with the app in it,
+/// in one step from the catalog. An app tracked from a feed gets its newest approved version (as
+/// `/app-updates/sources/{id}/add-to-policy`); an uploaded Android app its newest upload as an
+/// `android.applications@1` setting. `409` when the policy has the app already.
+pub async fn add_to_policy(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(b): Json<AddToPolicy>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let actor = crate::rbac::actor();
+    let app = apps::get_app(&st.pool, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let mode = b.mode.as_deref().unwrap_or("install");
+    if let Some(src) = mdm_db::app_updates::sources(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .find(|s| s.app_id == id)
+    {
+        if b.when_approved && !has_approved(&st, src.id).await? {
+            if !matches!(mode, "install" | "upgrade" | "store") {
+                return Err(ApiError::BadRequest(
+                    "mode is install, upgrade or store".into(),
+                ));
+            }
+            let policy = mdm_db::policies::get(&st.pool, st.tenant_id, b.policy_id)
+                .await?
+                .ok_or(ApiError::NotFound)?;
+            let mut tx = st.pool.begin().await?;
+            mdm_db::app_updates::queue_policy_add(
+                &mut tx,
+                st.tenant_id,
+                src.id,
+                b.policy_id,
+                mode,
+                &actor,
+            )
+            .await?;
+            let out = json!({"policy_id": b.policy_id, "policy_name": policy.name,
+                             "mode": mode, "waiting": true});
+            audit::append(
+                &mut tx,
+                st.tenant_id,
+                &actor,
+                "app.add_to_policy_queued",
+                &format!("app:{id}"),
+                out.clone(),
+            )
+            .await?;
+            tx.commit().await?;
+            return Ok((StatusCode::ACCEPTED, Json(out)));
+        }
+        let out = crate::app_discovery::add_app_setting(
+            &st,
+            src.id,
+            b.policy_id,
+            mode,
+            None,
+            None,
+            &actor,
+        )
+        .await?;
+        return Ok((StatusCode::CREATED, Json(out)));
+    }
+    if app.platform != "android" {
+        return Err(ApiError::BadRequest(
+            "only uploaded Android apps and apps tracked from a feed can be added this way".into(),
+        ));
+    }
+    let install_type = match mode {
+        "install" => "FORCE_INSTALLED",
+        "store" => "AVAILABLE",
+        _ => return Err(ApiError::BadRequest("mode is install or store".into())),
+    };
+    let newest = apps::versions(&st.pool, st.tenant_id, id)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| ApiError::Conflict("the app has no uploaded version".into()))?;
+    let value = application_setting(&app, &newest, install_type);
+    let mut tx = st.pool.begin().await?;
+    mdm_db::policies::get(&st.pool, st.tenant_id, b.policy_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let latest = mdm_db::policies::versions(&st.pool, st.tenant_id, b.policy_id)
+        .await?
+        .into_iter()
+        .next();
+    let mut settings = match latest {
+        Some(v) => crate::app_updates::payload_of(&v.envelope)?.settings,
+        None => vec![],
+    };
+    if settings.iter().any(|s| {
+        s.setting_type == "android.applications@1"
+            && s.value.get("packageName").and_then(Value::as_str) == Some(app.identifier.as_str())
+    }) {
+        return Err(ApiError::Conflict(
+            "this policy already has this app: change its setting there".into(),
+        ));
+    }
+    let slug: String = app
+        .identifier
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let setting_id: String = format!("app-{slug}").chars().take(100).collect();
+    settings.push(mdm_core::policy::Setting {
+        setting_type: "android.applications@1".into(),
+        id: setting_id.clone(),
+        platforms: vec![Platform::Android],
+        scope: Default::default(),
+        value,
+    });
+    let published =
+        crate::policy::sign_policy_version(&st, &mut tx, b.policy_id, settings, &actor).await?;
+    let out = json!({"policy_id": b.policy_id, "version": published.version,
+                     "type": "android.applications@1", "setting_id": setting_id,
+                     "package_version": newest.version_name.clone().unwrap_or_else(|| newest.version_code.to_string())});
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &actor,
+        "app.add_to_policy",
+        &format!("app:{id}"),
+        out.clone(),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(out)))
 }

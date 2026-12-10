@@ -28,10 +28,10 @@ AMAPI mode comes later (README phase 13).
 2. **Certificate authority set up** – offline root CA, device identity and server TLS intermediates
    (Keys and `/api/v1/pki`, or `lab-setup.sh`). Devices then get their own certificate at enrollment
    and talk to the server over HTTPS with it.
-3. **An agent release** uploaded in **Apps → Agent releases** (the signed `offline` APK). The QR code
+3. **An agent release** uploaded in **Apps → Agent packages** (the signed `offline` APK). The QR code
    points phones at this exact file by its SHA-256.
 
-![Apps and agent releases](images/web-apps.png)
+![Apps and agent releases](images/console-apps.png)
 
 ## Option A: QR code on a factory-reset phone (production path)
 
@@ -41,7 +41,7 @@ AMAPI mode comes later (README phase 13).
    Android 8 to 10 can't have a company-owned work profile and becomes fully managed instead.
 2. Click **Generate QR**. The code is valid for 24 hours and one phone.
 
-   ![Generating an Android QR code](images/web-enroll-qr.png)
+   ![Generating an Android QR code](images/console-enroll-qr.png)
 
 3. On the new or factory-reset phone, tap the welcome screen **six times**. The QR scanner opens.
 4. Scan the code. The phone joins the Wi-Fi from the QR (if any), downloads the agent from your
@@ -114,7 +114,7 @@ Android's settings at any time; the device then stops checking in.
 
 The device appears in **Devices** with its group, mode and compliance:
 
-![Devices list](images/web-devices.png)
+![Devices list](images/console-devices.png)
 
 On the phone, the **MyDM** app shows at a glance whether the device meets your policy (a green
 shield; amber with "N settings need attention" when something failed, blue while it syncs), when it

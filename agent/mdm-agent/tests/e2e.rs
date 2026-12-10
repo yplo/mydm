@@ -221,6 +221,9 @@ async fn linux_agent_end_to_end(opts: PgPoolOptions, connect: PgConnectOptions) 
     let st = store.load().unwrap().unwrap();
     assert!(st.merged_sha256.is_some());
     assert!(!st.inventory_hashes.is_empty(), "inventory sent");
+    // The signed discovery document was read and verified (contract §8).
+    assert!(st.discovery_at.is_some(), "signed discovery read");
+    assert_eq!(st.server_device_api, vec![1]);
 
     // The user's apps see the status over the local socket (agent_local@1), without secrets.
     let nudge = std::sync::Arc::new(tokio::sync::Notify::new());
@@ -343,7 +346,17 @@ async fn linux_agent_end_to_end(opts: PgPoolOptions, connect: PgConnectOptions) 
         r.commands_run,
         vec![(CommandType::Wipe, CommandStatus::Unsupported)]
     );
-    assert_eq!(sys.ran().len(), n, "nothing ran: {:?}", &sys.ran()[n..]);
+    // Only the look at the installed packages that ends every round (mdm_agent::provenance).
+    let ran: Vec<String> = sys.ran()[n..]
+        .iter()
+        .filter(|c| {
+            !["dpkg-query -W ", "rpm -qa ", "opkg list-installed"]
+                .iter()
+                .any(|q| c.starts_with(q))
+        })
+        .cloned()
+        .collect();
+    assert!(ran.is_empty(), "nothing ran: {ran:?}");
 
     // Unlock a locked-out account: the name is checked by the server, then faillock resets it.
     let (s, c) = admin(
@@ -1743,5 +1756,187 @@ async fn user_changes_their_mydm_password_from_the_tray(
         .change_password(&change("bobs-password-2", "bobs-password-3"), Some(account))
         .await;
     assert_eq!(r.password_changed, Some(true), "{:?}", r.error);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Work account (contract §23.8): the sign-in screen asks the agent for a broker request, the
+/// person approves on their phone, the agent hands in the ticket by itself and creates the
+/// account with the password picked on the screen. The password never reaches the server.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn work_account_signs_in_through_the_broker(opts: PgPoolOptions, connect: PgConnectOptions) {
+    use mdm_core::user_signin::LocalResult;
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    mdm_agent::net::install_crypto();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let api = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek.clone()),
+    );
+    let device = mdm_device::router(
+        mdm_device::AppState::new(pool.clone())
+            .with_kek(kek)
+            .with_signin_url("https://mdm.lan/"),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, device).await.unwrap() });
+    signing(&api).await;
+    let (_, g) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Work accounts"})),
+    )
+    .await;
+    let gid = g["id"].as_str().unwrap().to_string();
+    let (_, p) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Work accounts"})),
+    )
+    .await;
+    let pid = p["id"].as_str().unwrap().to_string();
+    let (s, v) = admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({"settings": [{"type": "desktop.user_signin@1",
+            "value": {"work_account": true, "mydm_password": false}}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (s, v) = admin(
+        &api,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{gid}/policies"),
+        Some(json!({"assignments": [{"policy_id": pid, "version": 1}]})),
+    )
+    .await;
+    assert!(s.is_success(), "{v}");
+    let (_, t) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(json!({"platform": "linux", "device_group_id": gid})),
+    )
+    .await;
+    let dir = std::env::temp_dir().join(format!("mdm-agent-test-{}", uuid::Uuid::new_v4()));
+    let store = Store::new(&dir);
+    let sys = FakeSys::new(Platform::Linux);
+    sys.answer("id -u", 1, "");
+    agent::enroll(
+        &store,
+        &sys,
+        agent::EnrollArgs {
+            server,
+            token: t["token"].as_str().unwrap().into(),
+            ca_sha256: None,
+            detected: None,
+            allow_http: true,
+            reenroll: false,
+        },
+    )
+    .await
+    .unwrap();
+    agent::round(&store, &sys, &plugins::all()).await.unwrap();
+    let ask = |line: String| {
+        let (store, sys) = (&store, &sys);
+        async move { mdm_agent::signin::answer(store, sys, &line).await }
+    };
+
+    // The tile shows for the work account only: the MyDM password is off.
+    let r = ask(r#"{"v":1,"op":"status"}"#.into()).await;
+    assert_eq!(r.result, LocalResult::Status, "{r:?}");
+    assert!(r.work_account && !r.enabled);
+    let r = ask(r#"{"v":1,"op":"signin","username":"x","password":"y"}"#.into()).await;
+    assert_eq!(r.result, LocalResult::NotEnabled);
+
+    // A request to show; polling waits until the person decides.
+    let r = ask(r#"{"v":1,"op":"signin_request"}"#.into()).await;
+    assert_eq!(r.result, LocalResult::Waiting, "{r:?}");
+    let shown = r.broker.unwrap();
+    assert_eq!(shown.url, format!("https://mdm.lan/s/{}", shown.code));
+    let poll = format!(
+        r#"{{"v":1,"op":"signin_poll","request_id":"{}"}}"#,
+        shown.request_id
+    );
+    assert_eq!(ask(poll.clone()).await.result, LocalResult::Waiting);
+    let complete = |pw: &str| {
+        format!(
+            r#"{{"v":1,"op":"signin_complete","request_id":"{}","new_password":"{pw}"}}"#,
+            shown.request_id
+        )
+    };
+    assert_eq!(
+        ask(complete("a-long-local-password")).await.result,
+        LocalResult::Expired,
+        "nothing to complete before the approval"
+    );
+    let other = format!(
+        r#"{{"v":1,"op":"signin_poll","request_id":"{}"}}"#,
+        uuid::Uuid::now_v7()
+    );
+    assert_eq!(ask(other).await.result, LocalResult::Expired, "not ours");
+
+    // Ana approves at the identity provider (the broker's page is tested in mdm-device); the
+    // server makes the ticket at the next poll and hands it to the agent once.
+    sqlx::query(
+        "UPDATE signin_requests SET status = 'approved', idp_subject = 'sub-ana',
+                display_name = 'Ana Lee', upn = 'ana@example.test', decided_at = now()
+          WHERE id = $1",
+    )
+    .bind(shown.request_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let r = ask(poll.clone()).await;
+    assert_eq!(r.result, LocalResult::Approved, "{r:?}");
+    assert_eq!(r.account.as_deref(), Some("ana"));
+    assert_eq!(r.display_name.as_deref(), Some("Ana Lee"));
+    let min = r.password_min_length.unwrap();
+    // Asking again keeps the approval (the ticket is used once, by the agent).
+    assert_eq!(ask(poll.clone()).await.result, LocalResult::Approved);
+
+    // Too short a password is refused before anything is made.
+    let r = ask(complete("short")).await;
+    assert_eq!(r.result, LocalResult::PasswordRejected, "{r:?}");
+    assert_eq!(r.password_min_length, Some(min));
+    assert!(sys.inputs.lock().unwrap().is_empty());
+
+    let r = ask(complete("a-long-local-password")).await;
+    assert_eq!(r.result, LocalResult::Ok, "{r:?}");
+    assert_eq!(r.account.as_deref(), Some("ana"));
+    let inputs = sys.inputs.lock().unwrap().clone();
+    let (cmd, input) = inputs.last().unwrap();
+    assert!(cmd.starts_with("chpasswd"), "{cmd}");
+    assert_eq!(input, b"ana:a-long-local-password\n");
+    assert!(!sys.ran().join("\n").contains("a-long-local-password"));
+    let made = mdm_agent::signin::load_accounts(&dir);
+    assert_eq!(made.len(), 1);
+    assert!(made[0].work_account);
+    assert_eq!(made[0].username, "ana@example.test");
+    // The server knows Ana as the device's user and never saw the password.
+    let primary: Option<uuid::Uuid> = sqlx::query_scalar("SELECT primary_user_id FROM devices")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(primary, Some(made[0].end_user_id));
+    let logged: Vec<Value> = sqlx::query_scalar("SELECT detail FROM audit_log")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(!format!("{logged:?}").contains("a-long-local-password"));
+
+    // Done: the approval is used, and with one account the tile steps aside.
+    assert_eq!(
+        ask(complete("a-long-local-password")).await.result,
+        LocalResult::Expired
+    );
+    let r = ask(r#"{"v":1,"op":"status"}"#.into()).await;
+    assert_eq!(r.result, LocalResult::NotEnabled);
     let _ = std::fs::remove_dir_all(&dir);
 }

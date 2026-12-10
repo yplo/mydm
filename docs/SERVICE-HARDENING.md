@@ -38,6 +38,8 @@ hardening".
    access still work where people need them.
 3. Assign it to the real groups.
 
+![The workstation template's policy: one Windows service setting per service](images/console-policy-services.png)
+
 Every template also turns on the protection of the MyDM agent (below).
 
 ## One setting per service
@@ -118,6 +120,29 @@ Agents older than this feature report the settings **unsupported**, which counts
 ## The fleet's services
 
 Every Windows agent reports all its services and drivers (start type, state, account, program).
+**Security → Compliance → Services** lists them with the PCs, device groups and policies of each:
+
+![The Services page with the groups that have each service and Add to policy](images/console-services-fleet.png)
+
+- **PCs**: click the number for the PCs that have the service, each with its start type and state
+  there. A PC's name opens its own list of services, its group opens the group.
+- **Groups**: the device groups whose PCs have the service, with how many PCs; each opens the group.
+- **Add to policy** puts the service into a policy without looking its name up:
+
+  ![Add to policy for Print Spooler](images/console-services-add-to-policy.png)
+
+  1. Choose a policy, or **New policy…**. A policy that has the service already shows what it says
+     now, and you change that setting.
+  2. Set the start type, whether it is kept running or stopped, and who may control it. Anything
+     left as it is stays as it is on each PC. Critical services can't be turned off here either.
+  3. **Add to policy** saves it in the policy's **draft**, beside any changes already waiting there.
+     Add more services the same way.
+  4. **Open** the policy to set the rest (recovery, Windows versions), publish it and assign it to
+     groups. No PC changes before that.
+
+It needs the permission to edit policies. The page covers Windows only: Linux agents don't report
+systemd units, and MyDM has no setting for them yet.
+
 `GET /api/v1/services` (`mydmctl services list`) counts them across the fleet;
 `mydmctl services devices <name>` lists the PCs that have one. Two findings point at classic ways
 to gain administrator rights, on every service whether MyDM manages it or not:

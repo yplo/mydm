@@ -6,6 +6,7 @@
 //! `run_script` commands), free commands, run history and output. Security path: every run is a
 //! command-key signature over the body's SHA-256; approvals and runs are audited.
 
+use crate::answers::Items;
 use crate::rbac::{actor, grants};
 use crate::AppState;
 use axum::extract::{Path, Query, State};
@@ -16,7 +17,7 @@ use mdm_core::scripts::{self as core, Interpreter, RunAs, RunParams, ScriptRef, 
 use mdm_db::scripts::{self as db, NewRun, NewVersion};
 use mdm_db::{apps, audit, devices};
 use mdm_http::{check_len, ApiError, ApiResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -205,6 +206,12 @@ async fn save_version(
     Ok(v)
 }
 
+#[derive(Serialize)]
+pub struct CreatedScript {
+    script: db::Script,
+    version: db::Version,
+}
+
 #[derive(Deserialize)]
 pub struct CreateScript {
     name: String,
@@ -219,7 +226,7 @@ pub struct CreateScript {
 pub async fn create(
     State(st): State<AppState>,
     Json(b): Json<CreateScript>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<CreatedScript>)> {
     let name = b.name.trim();
     if name.is_empty() {
         return Err(ApiError::BadRequest("`name` is required".into()));
@@ -260,8 +267,18 @@ pub async fn create(
     tx.commit().await?;
     Ok((
         StatusCode::CREATED,
-        Json(json!({"script": s, "version": v})),
+        Json(CreatedScript {
+            script: s,
+            version: v,
+        }),
     ))
+}
+
+#[derive(Serialize)]
+pub struct ScriptDetail {
+    script: db::Script,
+    /// Newest first.
+    versions: Vec<db::Version>,
 }
 
 #[derive(Deserialize)]
@@ -278,7 +295,7 @@ pub struct ListQuery {
 pub async fn list(
     State(st): State<AppState>,
     Query(q): Query<ListQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Items<db::Script>>> {
     let items = db::list(
         &st.pool,
         st.tenant_id,
@@ -287,17 +304,28 @@ pub async fn list(
         q.limit.unwrap_or(500).clamp(1, 1000),
     )
     .await?;
-    Ok(Json(json!({"items": items})))
+    Ok(Json(Items { items }))
 }
 
 /// One script with its versions.
-pub async fn get(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+pub async fn get(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<ScriptDetail>> {
     let mut conn = st.pool.acquire().await?;
     let s = db::get(&mut conn, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
     let versions = db::versions(&st.pool, st.tenant_id, id).await?;
-    Ok(Json(json!({"script": s, "versions": versions})))
+    Ok(Json(ScriptDetail {
+        script: s,
+        versions,
+    }))
+}
+
+#[derive(Serialize)]
+pub struct PatchedScript {
+    script: Option<db::Script>,
 }
 
 #[derive(Deserialize)]
@@ -313,7 +341,7 @@ pub async fn patch(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(b): Json<PatchScript>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<PatchedScript>> {
     let name = b.name.as_deref().map(str::trim);
     if name.is_some_and(str::is_empty) {
         return Err(ApiError::BadRequest("`name` can't be empty".into()));
@@ -335,7 +363,7 @@ pub async fn patch(
     .await?;
     let s = db::get(&mut tx, st.tenant_id, id).await?;
     tx.commit().await?;
-    Ok(Json(json!({"script": s})))
+    Ok(Json(PatchedScript { script: s }))
 }
 
 /// Archive a script: no new runs; policies already published keep their signed copy.
@@ -396,17 +424,40 @@ async fn body_text(st: &AppState, sha256: &str) -> ApiResult<String> {
     Ok(String::from_utf8_lossy(bytes).into_owned())
 }
 
+#[derive(Serialize)]
+pub struct VersionDetail {
+    version: db::Version,
+    /// The script's text.
+    body: String,
+}
+
 /// One version, with its body.
 pub async fn get_version(
     State(st): State<AppState>,
     Path((id, version)): Path<(Uuid, i32)>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<VersionDetail>> {
     let mut conn = st.pool.acquire().await?;
     let v = db::version(&mut conn, st.tenant_id, id, version)
         .await?
         .ok_or(ApiError::NotFound)?;
     let body = body_text(&st, &v.sha256).await?;
-    Ok(Json(json!({"version": v, "body": body})))
+    Ok(Json(VersionDetail { version: v, body }))
+}
+
+#[derive(Serialize)]
+pub struct Decided {
+    script_id: Uuid,
+    version: i32,
+    /// `approved` or `rejected`.
+    status: &'static str,
+    /// Runs that waited for this approval and were sent now.
+    runs_sent: usize,
+}
+
+#[derive(Serialize)]
+pub struct PendingVersion {
+    script: db::Script,
+    version: db::Version,
 }
 
 #[derive(Deserialize, Default)]
@@ -421,7 +472,7 @@ pub async fn approve(
     State(st): State<AppState>,
     Path((id, version)): Path<(Uuid, i32)>,
     body: Option<Json<Decision>>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Decided>> {
     decide(st, id, version, true, body.map(|b| b.0).unwrap_or_default()).await
 }
 
@@ -430,7 +481,7 @@ pub async fn reject(
     State(st): State<AppState>,
     Path((id, version)): Path<(Uuid, i32)>,
     body: Option<Json<Decision>>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Decided>> {
     decide(
         st,
         id,
@@ -447,8 +498,11 @@ async fn decide(
     version: i32,
     approve: bool,
     b: Decision,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Decided>> {
     check_len("note", b.note.as_deref(), 2000)?;
+    if approve {
+        crate::break_glass::refuse_as_second_admin(&st).await?;
+    }
     let me = actor();
     let mut tx = st.pool.begin().await?;
     let v = db::version(&mut tx, st.tenant_id, id, version)
@@ -536,18 +590,22 @@ async fn decide(
         }
     }
     tx.commit().await?;
-    Ok(Json(json!({"script_id": id, "version": version,
-                   "status": if approve { "approved" } else { "rejected" }, "runs_sent": sent})))
+    Ok(Json(Decided {
+        script_id: id,
+        version,
+        status: if approve { "approved" } else { "rejected" },
+        runs_sent: sent,
+    }))
 }
 
 /// Versions waiting for a second admin.
-pub async fn pending(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    let items: Vec<Value> = db::pending(&st.pool, st.tenant_id)
+pub async fn pending(State(st): State<AppState>) -> ApiResult<Json<Items<PendingVersion>>> {
+    let items = db::pending(&st.pool, st.tenant_id)
         .await?
         .into_iter()
-        .map(|(s, v)| json!({"script": s, "version": v}))
+        .map(|(script, version)| PendingVersion { script, version })
         .collect();
-    Ok(Json(json!({"items": items})))
+    Ok(Json(Items { items }))
 }
 
 fn script_ref(s: &db::Script, v: &db::Version) -> ScriptRef {
@@ -569,6 +627,50 @@ async fn expiry_secs(st: &AppState) -> ApiResult<i64> {
         * 3600)
 }
 
+/// A device of the group that gets no run.
+#[derive(Serialize)]
+pub struct SkippedDevice {
+    device_id: Uuid,
+    reason: String,
+}
+
+/// What happened for one device: a run (`run_id`, `command_id`, `state`), or `skipped` with the reason.
+#[derive(Serialize)]
+pub struct QueuedRun {
+    device_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run_id: Option<Uuid>,
+    /// The signed command; null while the run waits for approval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command_id: Option<Option<Uuid>>,
+    /// `queued` or `pending_approval`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    skipped: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+pub struct StartedRuns {
+    /// Set for a group: the job its runs belong to.
+    job_id: Option<Uuid>,
+    runs: Vec<QueuedRun>,
+    /// Devices of the group on another platform.
+    skipped: Vec<SkippedDevice>,
+}
+
+#[derive(Serialize)]
+pub struct StartedCommand {
+    /// The one-off script the command is kept as.
+    script_id: Uuid,
+    version: i32,
+    /// `approved`, or `pending_approval` while a second admin must approve.
+    status: String,
+    job_id: Option<Uuid>,
+    runs: Vec<QueuedRun>,
+    skipped: Vec<SkippedDevice>,
+}
+
 /// Devices a run goes to: one device, or the active devices of a group with a matching
 /// platform. Returns (targets, skipped with a reason).
 async fn targets(
@@ -576,7 +678,7 @@ async fn targets(
     device_id: Option<Uuid>,
     group_id: Option<Uuid>,
     platform: &str,
-) -> ApiResult<(Vec<Uuid>, Vec<Value>)> {
+) -> ApiResult<(Vec<Uuid>, Vec<SkippedDevice>)> {
     let scope = crate::rbac::scope();
     match (device_id, group_id) {
         (Some(d), None) => {
@@ -628,12 +730,13 @@ async fn targets(
             }
             let skipped = other
                 .into_iter()
-                .map(|(id, p)| {
-                    json!({"device_id": id, "reason": if p == "android" {
+                .map(|(device_id, p)| SkippedDevice {
+                    device_id,
+                    reason: if p == "android" {
                         "scripts are not available on Android".to_string()
                     } else {
                         format!("the device runs {p}")
-                    }})
+                    },
                 })
                 .collect();
             Ok((ok.into_iter().map(|(id, _)| id).collect(), skipped))
@@ -658,7 +761,7 @@ async fn queue_runs(
     output: u32,
     when: When,
     group: bool,
-) -> ApiResult<(Option<Uuid>, Vec<Value>)> {
+) -> ApiResult<(Option<Uuid>, Vec<QueuedRun>)> {
     let me = actor();
     let waiting = v.status == "pending_approval";
     // A group run is one job, also when one device of the group matches.
@@ -675,7 +778,13 @@ async fn queue_runs(
                     "this device already had {per_hour} on-demand runs in the last hour"
                 )));
             }
-            runs.push(json!({"device_id": device_id, "skipped": "too many runs in the last hour"}));
+            runs.push(QueuedRun {
+                device_id,
+                run_id: None,
+                command_id: None,
+                state: None,
+                skipped: Some("too many runs in the last hour"),
+            });
             continue;
         }
         let run_id = Uuid::now_v7();
@@ -727,10 +836,17 @@ async fn queue_runs(
             },
         )
         .await?;
-        runs.push(
-            json!({"device_id": device_id, "run_id": run_id, "command_id": command_id,
-                         "state": if waiting { "pending_approval" } else { "queued" }}),
-        );
+        runs.push(QueuedRun {
+            device_id,
+            run_id: Some(run_id),
+            command_id: Some(command_id),
+            state: Some(if waiting {
+                "pending_approval"
+            } else {
+                "queued"
+            }),
+            skipped: None,
+        });
     }
     audit::append(
         &mut *tx,
@@ -772,7 +888,7 @@ pub async fn run(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(b): Json<RunBody>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<StartedRuns>)> {
     crate::policy::signer(&st)?;
     let mut tx = st.pool.begin().await?;
     let s = db::get(&mut tx, st.tenant_id, id)
@@ -836,7 +952,11 @@ pub async fn run(
     };
     Ok((
         status,
-        Json(json!({"job_id": job, "runs": runs, "skipped": skipped})),
+        Json(StartedRuns {
+            job_id: job,
+            runs,
+            skipped,
+        }),
     ))
 }
 
@@ -853,7 +973,7 @@ pub async fn device_command(
     State(st): State<AppState>,
     Path(device_id): Path<Uuid>,
     Json(b): Json<CommandBody>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<StartedCommand>)> {
     adhoc(st, Some(device_id), None, b).await
 }
 
@@ -862,7 +982,7 @@ pub async fn group_command(
     State(st): State<AppState>,
     Path(group_id): Path<Uuid>,
     Json(b): Json<CommandBody>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<StartedCommand>)> {
     adhoc(st, None, Some(group_id), b).await
 }
 
@@ -871,7 +991,7 @@ async fn adhoc(
     device_id: Option<Uuid>,
     group_id: Option<Uuid>,
     b: CommandBody,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<StartedCommand>)> {
     crate::policy::signer(&st)?;
     if !crate::settings::values(&st)
         .await?
@@ -965,10 +1085,14 @@ async fn adhoc(
     };
     Ok((
         status,
-        Json(
-            json!({"script_id": id, "version": v.version, "status": v.status, "job_id": job,
-                    "runs": runs, "skipped": skipped}),
-        ),
+        Json(StartedCommand {
+            script_id: id,
+            version: v.version,
+            status: v.status,
+            job_id: job,
+            runs,
+            skipped,
+        }),
     ))
 }
 
@@ -988,11 +1112,33 @@ pub struct RunsQuery {
     limit: Option<i64>,
 }
 
+#[derive(Serialize)]
+pub struct RunList {
+    items: Vec<db::Run>,
+    /// Runs per state, when filtered by script or job.
+    counts: Option<std::collections::BTreeMap<String, i64>>,
+    /// Pass as `before` for the next page; null on the last one.
+    next_before: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Serialize)]
+pub struct RunDetail {
+    run: db::Run,
+    /// Only for callers with `script.view_output`, when output was kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stdout: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stderr: Option<Option<String>>,
+    /// `none kept` when the run has no stored output.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output: Option<&'static str>,
+}
+
 /// Run history, newest first, filtered by device, script, group job or state.
 pub async fn runs(
     State(st): State<AppState>,
     Query(q): Query<RunsQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<RunList>> {
     check_len("state", q.state.as_deref(), 32)?;
     let f = db::RunFilter {
         device_id: q.device_id,
@@ -1018,16 +1164,18 @@ pub async fn runs(
         .last()
         .filter(|_| items.len() as i64 == f.limit.clamp(1, 500))
         .map(|r| r.queued_at);
-    Ok(Json(
-        json!({"items": items, "counts": counts, "next_before": next}),
-    ))
+    Ok(Json(RunList {
+        items,
+        counts,
+        next_before: next,
+    }))
 }
 
 /// One run; its output is included for callers with `script.view_output` (and audited).
 pub async fn get_run(
     State(st): State<AppState>,
     Path(run_id): Path<Uuid>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<RunDetail>> {
     let mut conn = st.pool.acquire().await?;
     let r = db::run(&mut conn, st.tenant_id, run_id)
         .await?
@@ -1041,7 +1189,7 @@ pub async fn get_run(
             return Err(ApiError::NotFound);
         }
     }
-    let mut out = json!({"run": r});
+    let (mut stdout, mut stderr, mut output) = (None, None, None);
     if grants("script.view_output") {
         if let Some((sealed, so, se)) = db::output(&mut conn, st.tenant_id, run_id).await? {
             let open = |v: Option<String>| -> ApiResult<Option<String>> {
@@ -1061,8 +1209,8 @@ pub async fn get_run(
                     }
                 }
             };
-            out["stdout"] = json!(open(so)?);
-            out["stderr"] = json!(open(se)?);
+            stdout = Some(open(so)?);
+            stderr = Some(open(se)?);
             audit::append(
                 &mut conn,
                 st.tenant_id,
@@ -1073,10 +1221,15 @@ pub async fn get_run(
             )
             .await?;
         } else {
-            out["output"] = json!("none kept");
+            output = Some("none kept");
         }
     }
-    Ok(Json(out))
+    Ok(Json(RunDetail {
+        run: r,
+        stdout,
+        stderr,
+        output,
+    }))
 }
 
 /// Cancel a run that still waits for approval.

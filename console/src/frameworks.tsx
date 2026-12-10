@@ -430,7 +430,7 @@ export function BaselineImport({ go }: { go: Go }) {
       {p && (
         <>
           {p.available.length > 1 && (
-            <fieldset className="field">
+            <fieldset className="boxed">
               <legend className="label">{t("GPOs to include")}</legend>
               {p.available.map((g) => (
                 <label key={g} className="check">

@@ -22,7 +22,7 @@ fn test_roots() -> Roots {
 #[test]
 fn a_cabinet_signed_by_a_trusted_root_passes() {
     let v = verify_cab(&read("good.cab"), &test_roots(), Utc::now()).unwrap();
-    assert_eq!(v.signer, "MyDM Test Hardware Publisher");
+    assert_eq!(v.signer, "MyDM Hardware Publisher");
     assert_eq!(v.signed_at, None);
     // The same from the file, read in pieces.
     let f = verify_cab_file(

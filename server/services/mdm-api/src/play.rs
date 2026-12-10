@@ -13,7 +13,7 @@ use crate::AppState;
 use axum::{extract::State, http::StatusCode, Json};
 use mdm_db::{apps, audit};
 use mdm_http::{check_len, ApiError, ApiResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// Catalog identifiers of Play apps: `play:<package name>`.
@@ -67,17 +67,30 @@ pub fn suggested_setting(app: &apps::App) -> Value {
            "mdm": {"name": app.name, "app_id": app.id}})
 }
 
-fn entry(app: &apps::App) -> Value {
-    json!({
-        "app": app,
-        "package": app.identifier.strip_prefix(PREFIX).unwrap_or(&app.identifier),
-        "setting_type": SETTING_TYPE,
-        "setting": suggested_setting(app),
-    })
+#[derive(Serialize)]
+pub struct PlayApp {
+    app: apps::App,
+    package: String,
+    /// The setting to put in a policy to offer the app.
+    setting_type: &'static str,
+    setting: Value,
+}
+
+fn entry(app: &apps::App) -> PlayApp {
+    PlayApp {
+        app: app.clone(),
+        package: app
+            .identifier
+            .strip_prefix(PREFIX)
+            .unwrap_or(&app.identifier)
+            .to_string(),
+        setting_type: SETTING_TYPE,
+        setting: suggested_setting(app),
+    }
 }
 
 /// `GET /api/v1/apps/play`: the Play apps in the catalog, each with its suggested policy value.
-pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<Value>>> {
+pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<PlayApp>>> {
     let all = apps::list_apps(&st.pool, st.tenant_id).await?;
     Ok(Json(
         all.iter()
@@ -175,13 +188,16 @@ pub async fn add(
         )
         .await?;
         added += 1;
-        let mut r = entry(&app);
+        let mut r = json!(entry(&app));
         r["input"] = json!(input);
         r["result"] = json!("added");
         r["app_id"] = json!(app.id);
         results.push(r);
     }
     tx.commit().await?;
+    if added > 0 {
+        crate::app_approve::after_add(&st).await;
+    }
     Ok((
         if added > 0 {
             StatusCode::CREATED

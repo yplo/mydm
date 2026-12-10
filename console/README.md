@@ -5,7 +5,7 @@ other client (AGENTS.md §3).
 
 ```sh
 npm install
-npm run dev        # http://localhost:5173, proxies /api to mdm-api on 127.0.0.1:8080
+npm run dev        # http://localhost:5173, proxies /api to mdm-api on 127.0.0.1:8080 (MDM_DEV_API: another server)
 npm run build      # type-check + build into dist/
 npm test           # vitest: schema-driven forms against ../schema/settings, translation catalogs
 ```
@@ -22,8 +22,12 @@ node scripts/i18n-fix.mjs              # wrap it; then join split sentences with
 node scripts/i18n-extract.mjs --write  # add new keys to every catalog as "", drop unused ones
 ```
 
-In production (and in `server/deploy/lab-run.sh`) `mdm-api` serves `dist/` at `/` when
+In production (and in the lab containers) `mdm-api` serves `dist/` at `/` when
 `MDM_CONSOLE_DIR` points at it.
+
+The navigation is a tree (`src/navTree.ts`: areas, pages, parts, each with its address, icon, permission and
+subtitle; `src/sidebar.tsx` draws it and, on narrow screens, the strip of neighbouring pages). Pages with many
+sections use `TreeLayout` (`src/sideTree.tsx`): Settings, a device, Groups. A new page gets a node in its area.
 
 | Page | What it does |
 | --- | --- |
@@ -38,7 +42,7 @@ In production (and in `server/deploy/lab-run.sh`) `mdm-api` serves `dist/` at `/
 | Settings sync | People who sync settings (storage, items, devices, last sync), totals against `user_sync.max_total_gb`, limits per device group, and the app definitions with upload and remove (`/api/v1/user-sync`, `/user-sync/apps`, `src/userSync.tsx`); a device user's page gets a **Settings sync** section (own limit, linked accounts, one-time link code, 30 days of activity, reset) and a device page the accounts linked on it (`EndUserSync`, `DeviceSyncLinks`). Nothing shows what a person syncs: the server holds only ciphertext |
 | Access | API tokens with a role, optional device-group scope and expiry; revoke |
 | Audit | Newest audit entries and whether the hash chain verifies |
-| Settings | Server-wide settings generated from the registry the server sends (`GET /api/v1/settings`, `src/settings.tsx`): a card per category, saved per card with the version seen, locked values set by an environment variable, write-only secrets, reset to default, recent changes, and the read-only server configuration. Branding (`src/branding.ts`, public `GET /api/v1/auth/branding`) sets the product name, accent colour, sign-in message and helpdesk contact on every page, sign-in included |
+| Settings | Server-wide settings generated from the registry the server sends (`GET /api/v1/settings`, `src/settings.tsx`): a tree of sections, each with one or more parts (`src/settingsTree.ts`; every configuration page lives here as a part, sections and parts are both addresses `#/settings/<id>`, old page addresses redirect through `settingsRedirect`), a card per category, saved per card with the version seen, locked values set by an environment variable, write-only secrets, reset to default, recent changes, and the read-only server configuration. Branding (`src/branding.ts`, public `GET /api/v1/auth/branding`) sets the product name, accent colour, sign-in message and helpdesk contact on every page, sign-in included |
 
 Navigation shows only what the signed-in role may use (`GET /api/v1/me`); the server checks every request anyway.
 
@@ -70,10 +74,19 @@ Navigation shows only what the signed-in role may use (`GET /api/v1/me`); the se
 - **QR codes** always sit on solid white with a quiet zone, dark mode included (owner's rule): show
   them only through `QrCode`, and never give `.qr-code` a theme colour.
 - Navigation is grouped (Fleet, Configuration, Security); each page has an icon and a one-line
-  subtitle in `NAV` in `src/main.tsx`. Below 860 px wide it becomes a top bar.
+  subtitle in `NAV` in `src/main.tsx`. Below 860 px wide it is a drawer behind
+  the top bar's menu button.
+- **Narrow screens** (`src/narrow.tsx`, the last block of `src/style.css`): below 1100 px side lists fold
+  (`NarrowFold`), below 860 px forms are one column, below 700 px table rows are cards. Write tables
+  as usual, with a `<thead>`: `useNarrowLayout` copies the headings onto the cells, the first cell with text
+  names the card, and a table too wide for its place scrolls by itself. Check a new page with
+  `node scripts/narrow-check.mjs <route>` (no route: every page; it lists pages that scroll sideways at
+  390 px, `WIDTH=900` for another width, `SHOTS=<folder>` keeps pictures).
+- An app from a feed shows its package and the feed's name through `PackageName` (`src/feedPackage.tsx`),
+  never its `feed:<id>:<package>` identifier.
 
 Screenshots for `docs/`: `node scripts/screenshots.mjs` (see the file header); `THEME=dark` shoots
-the dark theme.
+the dark theme, `WIDTH=390 HEIGHT=844` a phone. Step-by-step pictures for GIFs: `node scripts/tour.mjs <tour>` and `../scripts/make-gif.py`.
 
 Interim: sign-in is the bootstrap admin token (kept in `sessionStorage`); OIDC sign-in and role-aware
 navigation replace it with RBAC (README phase 2).

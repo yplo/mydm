@@ -4,9 +4,8 @@
 # Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 """Lab only: the three Windows policy templates on the Windows 11 lab VM (schema/templates).
 
-Uses its own server (default API http://127.0.0.1:8180, device API on :8181, e.g. lab-run.sh with
-LAB=<worktree>/.lab, MDM_API_LISTEN=127.0.0.1:8180, MDM_DEVICE_LISTEN=0.0.0.0:8181 and its own
-database) and a second agent instance on the VM with its own state directory
+Uses its own server (default API http://127.0.0.1:8180, device API on :8181:
+LAB=.lab lab.sh up cis) and a second agent instance on the VM with its own state directory
 (C:\\ProgramData\\MDM-templates), run by hand with `sync`, so the VM's real enrollment, service
 and vault state are not touched.
 

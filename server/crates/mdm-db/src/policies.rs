@@ -221,6 +221,24 @@ pub async fn replace_assignments(
     Ok(rev)
 }
 
+/// The groups that have this version of a policy assigned.
+pub async fn groups_on_version(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    policy_id: Uuid,
+    version: i64,
+) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT group_id FROM group_policy_assignments
+          WHERE tenant_id = $1 AND policy_id = $2 AND version = $3",
+    )
+    .bind(tenant_id)
+    .bind(policy_id)
+    .bind(version)
+    .fetch_all(conn)
+    .await
+}
+
 pub async fn assignments(
     conn: &mut PgConnection,
     tenant_id: Uuid,
@@ -540,4 +558,21 @@ pub async fn draft_needs_audit(
     .await?
     .rows_affected()
         > 0)
+}
+
+/// The newest published version of every policy that isn't deleted: id, name, version and its
+/// signed envelope (which apps a policy uses, for the app catalog).
+pub async fn latest_envelopes(
+    pool: &PgPool,
+    tenant_id: Uuid,
+) -> sqlx::Result<Vec<(Uuid, String, i64, serde_json::Value)>> {
+    sqlx::query_as(
+        "SELECT DISTINCT ON (p.id) p.id, p.name, v.version, v.envelope
+           FROM policies p JOIN policy_versions v ON v.tenant_id = p.tenant_id AND v.policy_id = p.id
+          WHERE p.tenant_id = $1 AND p.deleted_at IS NULL
+          ORDER BY p.id, v.version DESC",
+    )
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await
 }

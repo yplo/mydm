@@ -16,9 +16,14 @@ pub mod admin_access;
 pub mod admx;
 pub mod agent_settings;
 pub mod agent_updates;
+pub mod answers;
+pub mod app_approve;
 pub mod app_arch;
+pub mod app_block;
 pub mod app_control;
+pub mod app_details;
 pub mod app_discovery;
+pub mod app_family;
 pub mod app_templates;
 pub mod app_updates;
 pub mod apps;
@@ -27,26 +32,35 @@ mod bans;
 pub mod baselines;
 mod boot;
 pub mod branding;
+mod break_glass;
 pub mod cleanup;
 pub mod compliance;
 pub mod compliance_actions;
+pub mod demo_traces;
 pub mod deployments;
 pub mod drivers;
 pub mod effective;
 pub mod end_users;
 pub mod evidence;
 mod handlers;
+pub mod ingest;
 pub mod oidc;
 pub mod os_updates;
 pub mod otp;
 pub mod pass_through;
+pub mod password_resets;
 mod pdf;
 pub mod pki;
 pub mod play;
 pub mod policy;
 pub mod policy_drafts;
+pub mod provenance;
 pub mod rbac;
+pub mod readiness;
 pub mod releases;
+pub mod replace;
+pub mod roles;
+pub mod saml;
 pub mod scripts;
 pub mod security_tools;
 pub mod services;
@@ -57,18 +71,22 @@ pub mod signin_factors;
 pub mod signin_page;
 pub mod signin_tokens;
 pub mod sites;
+pub mod sso;
 pub mod storage;
 pub mod store_requests;
 pub mod token_import;
 mod tokens;
+pub mod trace_learning;
 pub mod update_approvals;
 pub mod updates;
 pub mod user_sync;
 pub mod user_sync_apps;
 pub mod vault;
+pub mod web_app_detect;
 mod web_app_icons;
 pub mod web_apps;
 pub mod webauthn;
+pub mod wizard;
 
 use axum::{
     extract::{DefaultBodyLimit, MatchedPath, Request, State},
@@ -105,6 +123,8 @@ pub struct AppState {
     pub console_dir: Option<std::path::PathBuf>,
     /// The console's own address (`MDM_CONSOLE_URL`): WebAuthn origin and relying party.
     pub webauthn_rp: Option<webauthn::Rp>,
+    /// Where browsers of managed devices show their certificate (`MDM_SSO_DEVICE_URL`; §41).
+    pub sso_device_origin: Option<String>,
     /// Four-eyes: viewing a vault password needs a second admin's approval
     /// (`MDM_VAULT_APPROVAL=required`).
     pub vault_approval: bool,
@@ -119,6 +139,8 @@ pub struct AppState {
     pub shield: Arc<mdm_http::guard::Shield>,
     /// Application templates instead of the embedded ones (tests).
     pub app_templates: Option<Arc<Vec<app_templates::AppTemplate>>>,
+    /// The first-run wizard: open with this start's setup code on a new installation.
+    pub wizard: Arc<wizard::Wizard>,
 }
 
 #[derive(Clone, Debug)]
@@ -145,12 +167,14 @@ impl AppState {
             content: None,
             console_dir: None,
             webauthn_rp: None,
+            sso_device_origin: None,
             vault_approval: false,
             settings: Default::default(),
             feed_seal_key: None,
             driver_roots: mdm_feeds::authenticode::Roots::microsoft(),
             shield: Arc::new(mdm_http::guard::Shield::new(pool_for_shield, tenant_id)),
             app_templates: None,
+            wizard: Default::default(),
         }
     }
 
@@ -204,6 +228,22 @@ impl AppState {
         Ok(self)
     }
 
+    /// The certificate address of silent sign-on on managed devices, e.g.
+    /// `https://sso-device.mdm.example` (contract §41). After `with_console_url`.
+    pub fn with_sso_device_url(mut self, url: &str) -> Result<Self, String> {
+        let origin = mdm_core::device_sso::origin(url)
+            .ok_or("MDM_SSO_DEVICE_URL must be an https:// address without a path")?;
+        if self
+            .webauthn_rp
+            .as_ref()
+            .is_some_and(|rp| rp.origin == origin)
+        {
+            return Err("MDM_SSO_DEVICE_URL must differ from MDM_CONSOLE_URL".into());
+        }
+        self.sso_device_origin = Some(origin);
+        Ok(self)
+    }
+
     /// Enable signing with this key-encryption key.
     pub fn with_kek(mut self, kek: mdm_signer::Kek) -> Self {
         self.signer = Some(mdm_signer::Signer::new(self.pool.clone(), kek));
@@ -249,14 +289,31 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/auth/oidc/callback",
             get(oidc::callback).layer(login()),
         )
+        // SAML 2.0 (docs/design/identity-sso-and-sign-in-security.md, "SAML 2.0"): the login
+        // redirect, the identity provider's POST and MyDM's SP metadata are public.
+        .route("/api/v1/auth/saml/login", get(saml::login).layer(public()))
+        .route("/api/v1/saml/acs", post(saml::acs).layer(login()))
+        .route("/api/v1/saml/metadata", get(saml::metadata).layer(public()))
         // The sign-in broker's page for devices (/s/<code>); wrong codes count as failed
         // sign-ins (docs/design/identity-sso-and-sign-in-security.md).
         .merge(signin_page::routes().route_layer(login()))
+        // MyDM as an OpenID Connect provider for web apps (/sso/...), answering only while
+        // `sso.mode` is `mydm`; failed sign-ins and client authentications count like console
+        // sign-ins (docs/design/identity-sso-and-sign-in-security.md).
+        .merge(sso::gated(state.clone()).route_layer(login()))
         .route("/api/v1/auth/logout", post(oidc::logout))
         .route("/api/v1/auth/login", post(accounts::login).layer(login()))
         .route(
             "/api/v1/auth/login/verify",
             post(accounts::verify).layer(login()),
+        )
+        // The first-run wizard (wizard.rs): public only while a new installation waits for it,
+        // a bare 404 afterwards. Wrong setup codes count as failed sign-ins.
+        .route("/api/v1/setup/wizard", get(wizard::status).layer(public()))
+        .route("/api/v1/setup/wizard", post(wizard::apply).layer(login()))
+        .route(
+            "/api/v1/setup/wizard/code",
+            post(wizard::check_code).layer(login()),
         )
         .route(
             "/api/v1/auth/branding",
@@ -287,7 +344,7 @@ pub fn router(state: AppState) -> Router {
 
 /// Outermost layer: bans, the supervisor's internal key, diagnostics keys and strikes
 /// (`mdm_http::guard::shield`), with this tenant's `protection.*` settings.
-async fn shield(State(st): State<AppState>, req: Request, next: Next) -> Response {
+pub(crate) async fn shield(State(st): State<AppState>, req: Request, next: Next) -> Response {
     let p = match st.settings.get(&st.pool, st.tenant_id).await {
         Ok(v) => mdm_http::guard::Protection::from_settings(&v),
         Err(e) => {
@@ -345,6 +402,18 @@ fn v1(state: AppState) -> Router<AppState> {
         )
         .route("/signin-tokens/{id}/retire", post(signin_tokens::retire))
         .route(
+            "/devices/{id}/password-resets",
+            get(password_resets::list).post(password_resets::create),
+        )
+        .route(
+            "/devices/{id}/password-resets/{rid}/approve",
+            post(password_resets::approve),
+        )
+        .route(
+            "/devices/{id}/password-resets/{rid}/deny",
+            post(password_resets::deny),
+        )
+        .route(
             "/devices/{id}/signin-factors",
             get(signin_factors::device_list),
         )
@@ -400,6 +469,14 @@ fn v1(state: AppState) -> Router<AppState> {
             get(handlers::list_changes),
         )
         .route("/devices/{id}/apps", get(handlers::list_apps))
+        .route("/devices/{id}/hardware", get(handlers::list_hardware))
+        .route("/devices/{id}/timeline", get(handlers::timeline))
+        .route("/inventory/changes", get(handlers::fleet_changes))
+        // Replace device (docs/contracts/v1.md §43).
+        .route("/devices/{id}/replace", post(replace::create))
+        .route("/devices/{id}/replace/preview", get(replace::preview))
+        .route("/replacements", get(replace::list))
+        .route("/replacements/{id}", axum::routing::delete(replace::cancel))
         .route(
             "/devices/{id}/commands",
             get(policy::list_commands).post(policy::create_command),
@@ -413,6 +490,7 @@ fn v1(state: AppState) -> Router<AppState> {
             "/devices/{id}/install-plan",
             get(effective::device_install_plan),
         )
+        .route("/devices/{id}/readiness", get(readiness::device_readiness))
         .route("/devices/{id}/unlock-codes", post(policy::unlock_code))
         .route("/devices/{id}/credentials", get(vault::list))
         .route("/recovery-keys", get(vault::find_keys))
@@ -502,6 +580,8 @@ fn v1(state: AppState) -> Router<AppState> {
             axum::routing::delete(app_control::remove_rule),
         )
         .route("/app-lists/{id}/decisions", post(app_control::decide))
+        .route("/app-lists/{id}/learnt", get(trace_learning::list))
+        .route("/app-lists/{id}/learnt/{vid}", post(trace_learning::decide))
         .route(
             "/app-lists/{id}/auto-approve",
             post(app_control::auto_approve_now),
@@ -541,6 +621,39 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/credential-requests/{rid}/deny", post(vault::deny))
         .route("/me/step-up", post(accounts::start_step_up))
         .route("/web-apps", get(web_apps::list).post(web_apps::create))
+        // Single sign-on for web apps (MyDM as an identity provider).
+        .route("/sso/status", get(sso::admin::status))
+        .route("/sso/templates", get(sso::admin::list_templates))
+        .route(
+            "/sso/apps",
+            get(sso::admin::list_apps).post(sso::admin::create_app),
+        )
+        .route(
+            "/sso/apps/{id}",
+            get(sso::admin::get_app)
+                .put(sso::admin::update_app)
+                .delete(sso::admin::delete_app),
+        )
+        .route("/sso/apps/{id}/secrets", post(sso::admin::add_secret))
+        .route(
+            "/sso/apps/{id}/secrets/{secret}",
+            delete(sso::admin::revoke_secret),
+        )
+        .route(
+            "/sso/apps/{id}/revoke-tokens",
+            post(sso::admin::revoke_tokens),
+        )
+        .route("/sso/sessions", get(sso::admin::sessions))
+        .route("/sso/sessions/{id}", delete(sso::admin::end_session))
+        .route(
+            "/end-users/{id}/sso/signout",
+            post(sso::admin::signout_person),
+        )
+        .route("/sso/keys", get(sso::admin::list_keys))
+        .route("/sso/keys/{key}/next", post(sso::admin::key_next))
+        .route("/sso/keys/{key}/emergency", post(sso::admin::key_emergency))
+        .route("/sso/keys/{key}/activate", post(sso::admin::key_activate))
+        .route("/sso/keys/{key}/retire", post(sso::admin::key_retire))
         .route(
             "/web-apps/{id}",
             get(web_apps::get)
@@ -548,6 +661,7 @@ fn v1(state: AppState) -> Router<AppState> {
                 .delete(web_apps::delete),
         )
         .route("/web-apps/{id}/icon", post(web_apps::upload_icon))
+        .route("/web-apps/{id}/icon/detect", post(web_app_detect::detect))
         .route("/web-apps/{id}/manifest", get(web_apps::manifest))
         .route(
             "/policies",
@@ -631,6 +745,7 @@ fn v1(state: AppState) -> Router<AppState> {
             get(app_discovery::feed_packages),
         )
         .route("/app-feeds/{id}/refresh", post(app_discovery::refresh_feed))
+        .route("/feed-packages", get(app_discovery::all_feed_packages))
         .route("/app-feeds/presets", get(app_discovery::feed_presets))
         .route("/app-updates/suggest", get(app_discovery::suggest))
         .route(
@@ -639,7 +754,9 @@ fn v1(state: AppState) -> Router<AppState> {
         )
         .route(
             "/app-updates/sources/{id}",
-            get(app_updates::get_source).patch(app_updates::update_source),
+            get(app_updates::get_source)
+                .patch(app_updates::update_source)
+                .delete(app_updates::untrack_source),
         )
         .route(
             "/app-updates/sources/{id}/versions/{version}/approve",
@@ -687,12 +804,18 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/cleanup", get(cleanup::runs))
         .route("/cleanup/preview", get(cleanup::preview))
         .route("/cleanup/run", post(cleanup::run_now))
+        .route("/ingest", get(ingest::get))
+        .route("/ingest/{id}/retry", post(ingest::retry))
         .route("/storage", get(storage::get))
         .route("/storage/check", post(storage::check_now))
         .route("/drivers", get(drivers::list))
         .route("/drivers/lookups", get(drivers::lookups))
         .route("/drivers/manual", post(drivers::manual))
-        .route("/drivers/{update_id}", get(drivers::get))
+        .route("/drivers/inspect", post(drivers::inspect))
+        .route(
+            "/drivers/{update_id}",
+            get(drivers::get).delete(drivers::remove),
+        )
         .route("/drivers/{update_id}/approve", post(drivers::approve))
         .route("/os-updates", get(os_updates::list))
         .route("/os-updates/import", post(os_updates::import))
@@ -721,10 +844,27 @@ fn v1(state: AppState) -> Router<AppState> {
             post(apps::upload_desktop_package).layer(DefaultBodyLimit::disable()),
         )
         .route("/apps/play", get(play::list).post(play::add))
-        .route("/apps/{id}", get(apps::get_app))
+        .route("/apps/{id}", get(apps::get_app).patch(apps::edit_app))
         .route("/apps/{id}/icon", get(apps::app_icon))
+        .route("/apps/{id}/provenance", get(provenance::app))
+        .route("/devices/{id}/app-provenance", get(provenance::device))
+        .route("/apps/{id}/family", put(app_family::set))
+        .route("/app-updates/matches", get(app_family::matches))
+        .route("/apps/{id}/add-to-policy", post(apps::add_to_policy))
+        .route(
+            "/apps/{id}/block",
+            post(app_block::block_app).delete(app_block::unblock_app),
+        )
+        .route(
+            "/apps/{id}/approve",
+            post(app_approve::approve_app).delete(app_approve::unapprove_app),
+        )
         .route("/installed-apps", get(apps::installed_apps))
         .route("/installed-apps/devices", get(apps::installed_app_devices))
+        .route(
+            "/installed-apps/catalog",
+            post(apps::add_installed_to_catalog),
+        )
         .route(
             "/compliance/import",
             post(compliance::import).layer(DefaultBodyLimit::max(compliance::MAX_IMPORT_BODY)),
@@ -857,8 +997,14 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/enrollment/android-byod", post(apps::android_byod))
         .route("/setting-types", get(policy::list_setting_types))
         .route("/setting-types/support", get(setting_support::support))
+        .route("/readiness", post(readiness::readiness))
         .route("/policy-templates", get(policy::list_policy_templates))
         .route("/policy-templates/{id}", get(policy::get_policy_template))
+        .route("/boot/image-presets", get(boot::list_image_presets))
+        .route(
+            "/boot/downloads",
+            get(boot::list_downloads).post(boot::queue_download),
+        )
         .route(
             "/boot/images",
             get(boot::list_images).post(boot::create_image),
@@ -879,6 +1025,7 @@ fn v1(state: AppState) -> Router<AppState> {
             "/boot/hosts",
             get(boot::list_hosts).post(boot::register_host),
         )
+        .route("/boot/hosts/assign", post(boot::assign_profile))
         .route(
             "/boot/hosts/{id}",
             put(boot::update_host).delete(boot::delete_host),
@@ -908,6 +1055,7 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/admx/resolve", post(admx::resolve))
         .route("/settings", get(settings::list).patch(settings::patch))
         .route("/settings/history", get(settings::history))
+        .route("/setup", get(setup::list_steps))
         .route("/settings/export", get(settings::export))
         .route("/settings/import", post(settings::import))
         .route("/settings/requests", get(settings::requests))
@@ -923,7 +1071,20 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/audit", get(tokens::audit))
         .route("/api-tokens", get(tokens::list).post(tokens::create))
         .route("/api-tokens/{id}", delete(tokens::revoke))
+        .route("/roles", get(roles::list).post(roles::create))
+        .route(
+            "/roles/{key}",
+            get(roles::get).patch(roles::update).delete(roles::delete),
+        )
+        .route("/roles/{key}/history", get(roles::history))
+        .route("/permissions", get(roles::permissions))
         .route("/oidc", get(oidc::get_provider).put(oidc::put_provider))
+        .route("/saml", get(saml::get_provider).put(saml::put_provider))
+        .route("/saml/refresh", post(saml::refresh))
+        .route("/saml/sp-keys", get(saml::list_keys))
+        .route("/saml/sp-keys/next", post(saml::next_key))
+        .route("/saml/sp-keys/{kid}/activate", post(saml::activate_key))
+        .route("/saml/sp-keys/{kid}/retire", post(saml::retire_key))
         .route("/users", get(accounts::list).post(accounts::create))
         .route("/users/import", post(accounts::import))
         .route(
@@ -931,6 +1092,14 @@ fn v1(state: AppState) -> Router<AppState> {
             patch(accounts::update).delete(accounts::delete),
         )
         .route("/users/{id}/reset", post(accounts::reset))
+        .route(
+            "/break-glass",
+            get(break_glass::get)
+                .post(break_glass::create)
+                .delete(break_glass::remove),
+        )
+        .route("/break-glass/password", post(break_glass::replace_password))
+        .route("/break-glass/uses/{id}/confirm", post(break_glass::confirm))
         .route(
             "/me/factors",
             get(accounts::my_factors).post(accounts::add_factor),
@@ -993,7 +1162,7 @@ async fn resolve_principal(
     let principal = if bootstrap {
         rbac::Principal {
             actor: BOOTSTRAP_ACTOR.into(),
-            role: rbac::Role::Owner,
+            role: rbac::Role::Owner.into(),
             device_groups: None,
             subject: None,
             session_id: None,
@@ -1003,7 +1172,7 @@ async fn resolve_principal(
             .await?
             .filter(|s| s.tenant_id == state.tenant_id)
             .ok_or(ApiError::Unauthorized)?;
-        let role = rbac::Role::parse(&s.role).ok_or(ApiError::Unauthorized)?;
+        let role = roles::resolve(state, &s.role).await?;
         // Idle timeout from the global settings (0 = off).
         let idle = settings::idle_minutes(state).await?;
         if !mdm_db::oidc::touch_session(&state.pool, s.id, idle).await? {
@@ -1022,7 +1191,7 @@ async fn resolve_principal(
                 .await?
                 .filter(|t| t.tenant_id == state.tenant_id)
                 .ok_or(ApiError::Unauthorized)?;
-        let role = rbac::Role::parse(&t.role).ok_or(ApiError::Unauthorized)?;
+        let role = roles::resolve(state, &t.role).await?;
         rbac::Principal {
             actor: format!("api_token:{}:{}", t.id, t.name),
             role,
@@ -1114,7 +1283,7 @@ async fn require_admin(
 /// the public ones; the public part (sign-in, branding, this document) otherwise.
 async fn openapi(State(st): State<AppState>, headers: axum::http::HeaderMap) -> Response {
     let body = match resolve_principal(&st, &headers).await {
-        Ok(Some(p)) => openapi_for(p.role),
+        Ok(Some(p)) => openapi_for(&p.role),
         _ => OPENAPI_PUBLIC.to_string(),
     };
     (
@@ -1126,12 +1295,12 @@ async fn openapi(State(st): State<AppState>, headers: axum::http::HeaderMap) -> 
 
 /// The full spec cut down to what `role` may call: each operation's permission comes from
 /// `rbac::required` (the table the auth middleware enforces, not the copy in the document), and
-/// public operations stay. Made once per role.
-fn openapi_for(role: rbac::Role) -> String {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<Vec<(rbac::Role, String)>>> =
+/// public operations stay. Made once per built-in role; a custom role's permissions can change.
+fn openapi_for(role: &rbac::CallerRole) -> String {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Vec<(rbac::CallerRole, String)>>> =
         std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    if let Some((_, s)) = cache.lock().unwrap().iter().find(|(r, _)| *r == role) {
+    if let Some((_, s)) = cache.lock().unwrap().iter().find(|(r, _)| r == role) {
         return s.clone();
     }
     let mut doc: serde_json::Value =
@@ -1146,11 +1315,12 @@ fn openapi_for(role: rbac::Role) -> String {
                     let Ok(m) = method.to_ascii_uppercase().parse::<axum::http::Method>() else {
                         return false;
                     };
-                    match rbac::required(&m, path) {
-                        Some("session") => true,
-                        Some(perm) => role.grants(perm),
-                        None => false,
-                    }
+                    let Some(perm) = rbac::required(&m, path) else {
+                        return false;
+                    };
+                    // This method's own permission, not the generated text for the whole path.
+                    op["x-mydm-permission"] = perm.into();
+                    perm == "session" || role.grants(perm)
                 });
                 !ops.is_empty()
             } else {
@@ -1158,9 +1328,46 @@ fn openapi_for(role: rbac::Role) -> String {
             }
         });
     }
+    prune_schemas(&mut doc);
     let s = serde_json::to_string_pretty(&doc).expect("JSON");
-    cache.lock().unwrap().push((role, s.clone()));
+    if matches!(role, rbac::CallerRole::BuiltIn(_)) {
+        cache.lock().unwrap().push((role.clone(), s.clone()));
+    }
     s
+}
+
+/// Drop the component schemas no operation left in `doc` refers to, directly or through another
+/// schema, so a caller doesn't see the types of operations they can't use.
+fn prune_schemas(doc: &mut serde_json::Value) {
+    use serde_json::Value;
+    fn refs(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(name) = m
+                    .get("$ref")
+                    .and_then(Value::as_str)
+                    .and_then(|r| r.strip_prefix("#/components/schemas/"))
+                {
+                    out.push(name.to_string());
+                }
+                m.values().for_each(|v| refs(v, out));
+            }
+            Value::Array(a) => a.iter().for_each(|v| refs(v, out)),
+            _ => {}
+        }
+    }
+    let mut todo = vec![];
+    refs(&doc["paths"], &mut todo);
+    let mut used = std::collections::HashSet::new();
+    while let Some(name) = todo.pop() {
+        if !used.contains(&name) {
+            refs(&doc["components"]["schemas"][&name], &mut todo);
+            used.insert(name);
+        }
+    }
+    if let Some(schemas) = doc["components"]["schemas"].as_object_mut() {
+        schemas.retain(|name, _| used.contains(name));
+    }
 }
 
 const OPENAPI_FULL: &str = include_str!(concat!(
@@ -1218,9 +1425,9 @@ mod openapi_tests {
     #[test]
     fn signed_in_spec_lists_what_the_role_may_use() {
         use crate::rbac::Role;
-        let owner = super::openapi_for(Role::Owner);
-        let read_only = super::openapi_for(Role::ReadOnly);
-        let helpdesk = super::openapi_for(Role::Helpdesk);
+        let owner = super::openapi_for(&Role::Owner.into());
+        let read_only = super::openapi_for(&Role::ReadOnly.into());
+        let helpdesk = super::openapi_for(&Role::Helpdesk.into());
         // The owner sees every operation the permission table maps.
         assert!(op_count(&owner) > 200);
         assert!(op_count(&read_only) < op_count(&helpdesk));
@@ -1243,9 +1450,33 @@ mod openapi_tests {
                     perm == "session" || Role::ReadOnly.grants(perm),
                     "{m} {path}"
                 );
+                assert_eq!(op["x-mydm-permission"], perm, "{m} {path}");
+            }
+        }
+        // Only the types those operations use: not the body of a command, which the role cannot send.
+        let names = |d: &serde_json::Value| -> std::collections::BTreeSet<String> {
+            d["components"]["schemas"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect()
+        };
+        let own: serde_json::Value = serde_json::from_str(&owner).unwrap();
+        let (ro_names, own_names) = (names(&ro), names(&own));
+        assert!(ro_names.contains("db.devices.Device") && ro_names.contains("Error"));
+        assert!(own_names.contains("api.policy.CreateCommand"));
+        assert!(!ro_names.contains("api.policy.CreateCommand"));
+        // Every reference still points at something.
+        for text in [&owner, &read_only, &helpdesk, super::OPENAPI_PUBLIC] {
+            let d: serde_json::Value = serde_json::from_str(text).unwrap();
+            let known = names(&d);
+            for r in text.split("\"#/components/schemas/").skip(1) {
+                let r = r.split('"').next().unwrap();
+                assert!(known.contains(r), "{r}");
             }
         }
         // Cached per role: the same text again.
-        assert_eq!(super::openapi_for(Role::ReadOnly), read_only);
+        assert_eq!(super::openapi_for(&Role::ReadOnly.into()), read_only);
     }
 }

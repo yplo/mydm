@@ -23,6 +23,8 @@ and what users see on each platform while an app installs.
   - [Adding Google Play apps](#adding-google-play-apps)
   - [Pasting a list](#pasting-a-list)
 - [Tracking, approving and offering](#tracking-approving-and-offering)
+  - [One app on several platforms](#one-app-on-several-platforms)
+  - [Untracking an app](#untracking-an-app)
   - [Application templates](#application-templates)
   - [Each version waits on its own](#each-version-waits-on-its-own)
   - [Urgent release](#urgent-release)
@@ -34,15 +36,18 @@ and what users see on each platform while an app installs.
 
 ## How an app reaches the store
 
-1. **Add a feed** under **App updates → Feeds** (once per source).
-2. **Pick the apps you allow** on the **Package browser** page: type a name into the allow list and
-   pick from the suggestions, or search a feed's tab and tick packages. Picks from several feeds
-   collect in one allow list.
+1. **Add a feed** under **Settings → App feeds** (once per source) and **Refresh** it: the list
+   is read in the background, and the feed then shows how many apps it provides.
+2. **Pick the apps you allow** under **Apps → Feeds**: type a name into the allow list and pick
+   from the suggestions, or pick a feed (or **All feeds**) in the list and click **Track app** on a
+   package, or tick several and **Track N apps**. Picks from several feeds collect in one allow list.
 3. **Track** them. Staging fetches each package, checks it and converts it into the content store.
 4. **Approve a version**. New versions wait out a quarantine first; approval is manual or automatic
    per app.
-5. **Offer it in the app store** from the tracked app's page (**Add to a policy**), and assign the
-   policy to a group. Only devices in that group see the app.
+5. **Offer it in the app store** with **Add to policy** (on the catalog row or the app's page),
+   and assign the policy to a group from the policy's **Device groups** section. Only devices in
+   that group see the app. The policy's **Apps in this policy** section pauses, resumes or urgently
+   pushes an app's rollout and removes it again.
 
 ```mermaid
 flowchart LR
@@ -60,9 +65,9 @@ Steps 4 and 5 are shown with screenshots in
 [From a feed to the app store, step by step](WEB-ADMIN.md#from-a-feed-to-the-app-store-step-by-step).
 
 <p>
-<img src="images/web-store-3-feeds.png" alt="Feeds: Chocolatey, Debian, winget" width="32%">
-<img src="images/web-store-6-browse-apt-picks.png" alt="Package browser with three picks" width="32%">
-<img src="images/web-store-10-offer.png" alt="Offering an approved app in the app store" width="32%">
+<img src="images/console-settings-feeds.png" alt="The feeds under Settings" width="32%">
+<img src="images/console-package-browser-allowlist-picks.png" alt="Package browser with three picks" width="32%">
+<img src="images/console-store-10-offer.png" alt="Offering an approved app in the app store" width="32%">
 </p>
 
 The app reaches devices as a setting in a signed policy: **App store app** (`desktop.store_app@1`)
@@ -71,7 +76,7 @@ F-Droid), or `android.play_app@1` for a Google Play app.
 
 ## Adding feeds
 
-**App updates → Feeds → Add feed**. Pick the type; the community sources fill in their own name and
+**Settings → App feeds → Add feed**. Pick the type; the community sources fill in their own name and
 address.
 
 | Type | Platform | What to fill in |
@@ -85,18 +90,18 @@ address.
 | Alpine repository (apk) | Linux (Alpine) | The repository as a line of `/etc/apk/repositories` names it (`https://dl-cdn.alpinelinux.org/alpine/v3.23/main`), the architecture (`x86_64`, `aarch64`, `x86`), the index format (`APKINDEX.tar.gz`, which every Alpine release has, or apk-tools 3's `packages.adb`; an address ending in `.adb` is the index itself) and the repository's public keys (the `.rsa.pub` files of `/etc/apk/keys`). **Start from a preset** fills in Alpine 3.22, 3.23 or edge, `main` or `community`, with Alpine's keys |
 | F-Droid repository | Android | Nothing for f-droid.org (its key fingerprint is filled in); for another repository its address and the SHA-256 fingerprint of its signing key as the repository publishes it |
 
-![Adding the Chocolatey community feed](images/web-store-1-feed-chocolatey.png)
+![Adding the Chocolatey community feed](images/console-store-01-feed-chocolatey.png)
 
-![Adding Debian 12 as an apt repository](images/web-store-2-feed-apt.png)
+![Adding Debian 12 as an apt repository](images/console-store-02-feed-apt.png)
 
 **Start from a preset** fills the form for a ready-made feed with the publisher's signing key, whose
 fingerprint is shown so you can compare it with the one the publisher documents: Chocolatey and
-winget; Debian 11 to 13 and Ubuntu 22.04 and 24.04 with their updates and security suites; Rocky
+winget; Debian 11 to 13 and Ubuntu 22.04, 24.04 and 26.04 with their updates and security suites; Rocky
 8 and 9, AlmaLinux 9, EPEL 9 and 10, and Fedora 44 and 45 with their updates; Microsoft's, Visual
 Studio Code's, Docker's and Google Chrome's repositories; and F-Droid. Change the architecture if
 your devices need another one, then **Add feed**.
 
-![Starting from the EPEL 9 preset](images/appstore-feed-rpm-preset.png)
+![Starting from the EPEL 9 preset](images/console-package-browser-feed-rpm-preset.png)
 
 Staging is the only part of MyDM that reaches the internet. For an apt, rpm or F-Droid repository
 it reads the whole signed index (Debian 12 main: 63,436 packages; f-droid.org: about 5,000 apps)
@@ -111,9 +116,13 @@ Google Play needs no feed: Play apps are added by package name (see
 
 ## Finding apps
 
-Open **Package browser**. The **Allow list** box at the top collects the apps you pick; under
-**Packages** each feed has a tab, plus **Google Play** and (once a Windows update catalog is
-imported) **Windows Update products**.
+Open **Apps → Feeds**. Pick a feed in the list (each shows how many apps it has, and **All feeds**
+lists every one at once, plus **Google Play** and, once a Windows update catalog is imported,
+**Windows Update products**) to see its apps. Each app has **Track app**, which tracks it (it joins the
+catalog, and its new versions go through the quarantine and approval), and **Add to policy**, which
+tracks it and opens the policy dialog. An app with no approved version yet goes into the policy as
+soon as one is approved; the catalog lists the policy under the app as waiting until then. Below
+the feeds, the **Find apps** allow list collects apps from every source at once.
 
 ### Type ahead in the allow list
 
@@ -129,21 +138,15 @@ A suggestion matches when every word you typed is part of its name, package ID, 
 (`zip` finds NanaZip and 7-Zip, `archiver` finds them by tag), or when the name is a near miss
 (`nanzip` still finds NanaZip).
 
-Typing `zip` first lists the repository indexes: `zip`, `zipcmp` and `ziproxy` from Debian 12, and
-Arcanum (`zip.arcanum`) and Zipline from F-Droid:
+Typing `zip` first lists the apps you track already (7-Zip from three feeds), then the packages in
+the feeds' lists, each with its package ID, version and feed:
 
-![Typing zip: suggestions from the Debian and F-Droid indexes](images/appstore-autocomplete-zip.png)
-
-Further down the same list come the Chocolatey packages an earlier search found: Info-ZIP, gzip,
-7-Zip, PeaZip, NanaZip, Bandizip and more, each with its package ID, version and feed:
-
-![Typing zip: NanaZip, 7-Zip and PeaZip from the Chocolatey feed](images/appstore-autocomplete-zip-feeds.png)
+![Typing zip: tracked apps first, then packages from the feeds](images/console-package-browser-autocomplete-zip.png)
 
 Pick one with the mouse, or with the arrow keys and Enter; it joins the allow list and the box clears
-for the next name. Here NanaZip and 7-Zip (Install) from Chocolatey, and `zip` from Debian 12 for
-Linux, typed as `zip`, `7-zip` and `zip` again:
+for the next name. Here NanaZip and 7-Zip (Install) from Chocolatey, and `htop` from Debian 12 for Linux:
 
-![Three picks from two feeds in the allow list](images/appstore-allowlist-picks.png)
+![Three picks from two feeds in the allow list](images/console-package-browser-allowlist-picks.png)
 
 A suggestion that comes only from devices (an installed app with no known package) says **search the
 feed for it**: picking it searches the current feed tab for that name. A suggestion the blocklist
@@ -173,7 +176,7 @@ feed, so the answer takes a few seconds and the feed's own search decides what m
 7-Zip, 7-Zip (Install), Bandizip and more. Tick the packages you allow; each tick joins the allow
 list.
 
-![Searching Chocolatey for zip, NanaZip ticked](images/appstore-search-chocolatey.png)
+![Searching Chocolatey for zip](images/console-package-browser-search-chocolatey.png)
 
 Chocolatey often has several packages for one app: `7zip` (a meta package that pulls in
 `7zip.install`), `7zip.install` and `7zip.portable`. Pick the `.install` package: it wraps the MSI or
@@ -187,7 +190,7 @@ tab lists and searches every package by any part of its name or ID, offline. Bef
 copy, and for a private winget REST source, search by the full package ID (`Publisher.App`, as
 `winget search` shows it), for example `M2Team.NanaZip` or `7zip.7zip`:
 
-![Searching winget for M2Team.NanaZip](images/appstore-search-winget.png)
+![Searching winget for M2Team.NanaZip](images/console-package-browser-search-winget.png)
 
 ### Searching an apt repository
 
@@ -196,7 +199,7 @@ anywhere in the package name: `zip` lists `zip`, `zipalign`, `zipcmp`, `zipmerge
 more. The line above the list says how many packages the index holds, when staging read it and that
 its signature was checked; **Read the index now** rereads it.
 
-![Searching Debian 12 for zip](images/appstore-search-apt.png)
+![Searching Debian 12 for zip](images/console-package-browser.png)
 
 A tracked `.deb` reaches devices as an application setting; its dependencies come from the device's
 own repositories.
@@ -207,10 +210,10 @@ An rpm repository (Rocky, Alma, RHEL, Fedora, EPEL, or a vendor's, such as Micro
 Chrome's) works like an apt repository: staging reads its whole package list, so the tab lists and
 searches it at once, with the packages for the feed's architecture plus `noarch` ones. `top` on
 EPEL 9 lists `pg_top`, `gkrellm-top` and every other package with `top` in its name or summary; the
-line above the list says how many packages EPEL holds (26,825 for x86_64) and that each package's
+line above the list says how many packages EPEL holds (26,834 for x86_64) and that each package's
 signature is checked on download:
 
-![Searching EPEL 9 for top](images/appstore-search-rpm.png)
+![Searching EPEL 9 for top](images/console-package-browser-search-rpm.png)
 
 How staging trusts what it reads depends on the repository:
 
@@ -241,8 +244,8 @@ approved and put in a policy, and the agent installed it with `dnf`, which fetch
 dropped from the policy, it was removed again.
 
 <p>
-<img src="images/appstore-rpm-tracked.png" alt="htop from EPEL 9: version approved, rolled out to the group" width="49%">
-<img src="images/appstore-rpm-device.png" alt="The Rocky device with the application setting applied" width="49%">
+<img src="images/console-app-updates-rpm-tracked.png" alt="htop from EPEL 9: version approved, rolled out to the group" width="49%">
+<img src="images/console-device-rpm-app.png" alt="The Rocky device with the application setting applied" width="49%">
 </p>
 
 ### Searching an Alpine repository
@@ -269,7 +272,7 @@ Staging downloads a tracked app's APK and accepts it only when its SHA-256, pack
 code and signing certificate match the signed index. Devices install it from the MDM, without
 Google Play.
 
-![Searching F-Droid for zip](images/appstore-search-fdroid.png)
+![Searching F-Droid for zip](images/console-package-browser-search-fdroid.png)
 
 ### Adding Google Play apps
 
@@ -279,7 +282,7 @@ package names or Play links, one per line (`org.mozilla.firefox`,
 catalog**. Each app is listed with the policy value to use (`android.play_app@1`, `AVAILABLE` to
 offer it in the device's app store) and a link to its Play page.
 
-![Adding Firefox and Teams from Google Play](images/appstore-play.png)
+![Adding apps from Google Play by package name or link](images/console-package-browser-play.png)
 
 The server never contacts Google and never stores Play APKs: the phone installs the app from the
 Play Store itself, so it needs the Play Store and a Google account. Without managed Google Play a
@@ -301,9 +304,50 @@ the content store and checks it. Then approve a version and offer it in the app 
 the app's approval setting and each group's rollout rules (automatic or manual, extra days, pinned
 versions), and replace the offered version in the policy.
 
+### One app on several platforms
+
+Firefox for Windows from winget, for Debian from its repository and for Android from F-Droid are the
+same app. **Track app** on a package looks for it in your other feeds. When they have it, a dialog
+lists every package by platform:
+
+- **All platforms** ticks one package for Windows, one for Android and one for every Linux distribution you have
+  a feed for. Or tick only the packages you need.
+- Packages marked **Same name only** share the name but may be another app. They are never ticked for you.
+
+![Track Firefox on all platforms or only some](images/console-apps-track-platforms.png)
+
+The catalog then shows the app once, with its platforms and feeds; open the row for each of them.
+Each platform keeps its own versions, approvals, policies and blocks. Apps you tracked before are
+grouped by themselves.
+
+![Firefox as one app in the catalog, opened to show each platform](images/console-apps-catalog-platforms.png)
+
+If the grouping is wrong, open the app and use **On other platforms**: **Show as one app with** joins it
+to another app, **Show separately** takes it out, and **Group automatically** returns to MyDM's choice.
+
+### Untracking an app
+
+**Untrack** in the catalog or on the app's page stops following an app, on all its platforms or the
+ones you tick.
+
+![Untrack an app on all or some of its platforms](images/console-apps-untrack.png)
+
+| What | After untracking |
+| --- | --- |
+| New versions | Not fetched, approved or rolled out any more; versions still waiting are dropped |
+| Devices | Keep the app; nothing is uninstalled |
+| Policies | Keep installing and offering the version they hold, also on new devices. To uninstall the app, remove it from the policy |
+| Adding to a policy that waited for an approved version | Cancelled |
+| App control | Blocks stay in force and allowed programs stay allowed; the app no longer counts as a catalog app for automatic approval |
+| Catalog | Shown as **No longer tracked** while a policy uses it or a list blocks it, hidden otherwise |
+| Stored installers | The nightly cleanup retires versions no policy uses |
+
+To follow it again, track it from the same feed: its history, rejected versions and group rules are
+still there, and its newest version goes through the quarantine like any other.
+
 ### Application templates
 
-**Start from an application template** on the App updates page offers ready-made sets of free
+**Start from an application template** under **Apps → Catalog** offers ready-made sets of free
 apps: development, office, graphics and design, audio and video, entertainment, games,
 engineering and CAD, IT and administration, science, and local AI and machine learning. Each comes as an **Open source** set
 and, where freeware adds something, a **Free of charge** set. Every app links to its official
@@ -366,7 +410,7 @@ file's SHA-256. A **public** feed may also send the package's public download ad
 VirusTotal doesn't know the file yet. Marking a feed public that looks private needs an Owner.
 ClamAV needs 1.5 to 3 GB of memory for its signatures (see **Server sizing** on the Settings page).
 
-**Scanning again with newer signatures:** on the App updates page, in **All versions**, tick the
+**Scanning again with newer signatures:** under **Apps → Updates**, in **All versions**, tick the
 versions to check (or click **Select older scans**: versions never scanned, scanned with older ClamAV
 signatures than the newest on the page, or looked up on VirusTotal more than a day ago) and click
 **Rescan**. Staging scans the stored packages again within a few minutes; every result is kept. A
@@ -391,14 +435,22 @@ packages too, and 64-bit Windows runs x86 ones; Linux runs packages of its own a
 an Android app runs where the phone supports one of its native code ABIs, and an app without
 native code runs everywhere.
 
+Linux PCs see only packages in their own format: a Debian or Ubuntu PC is offered .deb packages,
+a Red Hat, Rocky, Alma, Fedora or SUSE PC .rpm packages, and an Alpine device .apk packages. The
+agent reads its distribution from `/etc/os-release` (and reports it in the `os` inventory section),
+so an Ubuntu PC never lists an EL9 build of Firefox from a Rocky feed, and can't request one either.
+Until a device has reported its distribution, it sees both .deb and .rpm packages.
+
 | | Store | Install in progress |
 | --- | --- | --- |
-| Windows 11 | <img src="images/windows-store.png" alt="The App Store on Windows 11" width="380"> | <img src="images/windows-install-progress.png" alt="Windows install progress notification with a progress bar" width="380"> |
-| Windows 8.1 | <img src="images/windows81-store.png" alt="The App Store on Windows 8.1" width="380"> | <img src="images/windows81-store-installing.png" alt="An app installing in the Windows 8.1 App Store" width="380"> |
-| Windows 7 | <img src="images/windows7-store.png" alt="The App Store on Windows 7 with the Aero look" width="380"> | <img src="images/windows7-store-requested.png" alt="An unapproved app requested from the Windows 7 App Store" width="380"> |
-| Linux (web store) | <img src="images/linux-web-store.png" alt="The web store on Ubuntu" width="380"> | <img src="images/gnome-install-progress-list.png" alt="GNOME install progress notification" width="380"> |
-| KDE Plasma | | <img src="images/kde-install-progress-details.png" alt="KDE Plasma job progress with sizes" width="380"> |
-| Xfce | | <img src="images/xfce-install-progress.png" alt="Xfce install progress notification" width="380"> |
+| Windows 11 | <img src="images/windows-11-store-install.gif" alt="Installing an app from the App Store on Windows 11, step by step" width="380"> | <img src="images/windows-11-install-progress.png" alt="Windows install progress notification with a progress bar" width="380"> |
+| Windows 8.1 | <img src="images/windows-8-1-store.png" alt="The App Store on Windows 8.1" width="380"> | <img src="images/windows-8-1-store-installing.png" alt="An app installing in the Windows 8.1 App Store" width="380"> |
+| Windows 7 | <img src="images/windows-7-store.png" alt="The App Store on Windows 7 with the Aero look" width="380"> | <img src="images/windows-7-store-requested.png" alt="An unapproved app requested from the Windows 7 App Store" width="380"> |
+| Ubuntu GNOME (web store) | <img src="images/linux-gnome-store-install.gif" alt="Installing an app from the App Store on Ubuntu GNOME, step by step" width="380"> | <img src="images/linux-gnome-install-progress-list.png" alt="GNOME install progress notification" width="380"> |
+| Rocky Linux GNOME (web store) | <img src="images/linux-rocky-store-install.gif" alt="Installing Firefox from the App Store on Rocky Linux, step by step" width="380"> | |
+| KDE Plasma | <img src="images/linux-kde-store-install.gif" alt="Installing an app from the App Store on KDE Plasma, step by step" width="380"> | <img src="images/linux-kde-install-progress-details.png" alt="KDE Plasma job progress with sizes" width="380"> |
+| Cinnamon | <img src="images/linux-cinnamon-store-install.gif" alt="Installing an app from the App Store on Cinnamon, step by step" width="380"> | |
+| Xfce | | <img src="images/linux-xfce-install-progress.png" alt="Xfce install progress notification" width="380"> |
 | Android | <img src="images/android-store.png" alt="Android app store" width="180"> <img src="images/android-store-installed.png" alt="Android app store after the install" width="180"> | <img src="images/android-install-progress.png" alt="Android install progress notification" width="180"> |
 
 Apps without an icon of their own show their category's icon: MyDM brings twenty (apps, office, development, graphics, media, internet, communication, security, utilities, education, games, science, AI and machine learning, business, health, travel, shopping, weather, sports, books) and picks one from the words of the app's category, so "Developer tools" gets the development icon and an unknown category the general apps icon. They come in six sets, chosen per group under **App Store icon set** in the policy's **Agent app on the device** setting (`mdm.agent_ui@1` `store_icons`), where each set shows sample icons: **iOS** (flat rounded tiles with soft gradients), **iOS classic** (glossy rounded tiles), **Windows 7** (glossy shapes in several colours and gradients), **Metro** (flat square tiles), **Windows 11** (soft Fluent shapes), **Material** (tonal circles, as Android's themed icons), and one set per Linux desktop: **GNOME**, **KDE Plasma**, **Xfce**, **Cinnamon** and **MATE**, each in that desktop's own icon style, **Windows 3.1** (pixel icons in 16 colours) and **Comic** (hand-drawn marker outlines, in the spirit of Comic Sans) **Wacky** (a cartoon person acting the icons out) and **Blocks** (blocks with the symbol built from little cubes). Under **Own icons** in the same setting you can replace any icon with a picture of your own (a square PNG up to 512 KB), for example your company logo as the App Store icon or a category's icon; it applies to the groups the policy is assigned to. **Own icon package** takes a whole set of your own (a `.mdmicons` file): download a built-in set with **Download as a package** under it in the picker, change the pictures you want, and upload the result; publish an updated package to change the icons again. Every icon and its name: [overview](design/icon-styles.md#overview-of-every-icon). **Automatic**, the default, suits each device: the Windows 7 set on Windows 7, Metro on Windows 8 and 8.1, Windows 11 on Windows 10 and 11, on Linux the set of the desktop the person uses (GNOME for desktops without their own), and Material on Android. How each style is drawn: [Icon styles](design/icon-styles.md).
@@ -413,7 +465,7 @@ an app, Tab moves on to Install or Request).
 The store opens from **Open App Store** in the tray menu (the menu never lists apps) and shows every
 app you offer, installed or not, with search, **All / Installed / Available / Updates** and
 categories. Where a policy allows it, people can also list **unapproved apps** from your feeds and
-request one; the requests wait under **App store requests** on the **App updates** page. Details:
+request one; the requests wait under **App store requests** under **Apps → Updates**. Details:
 [Windows and Linux: App store](WINDOWS-LINUX.md#app-store),
 [Android: Apps](ANDROID-MANAGEMENT.md#apps).
 
@@ -433,8 +485,8 @@ Every pending request for the same package is decided together.
 
 
 <p>
-<img src="images/windows-store-unapproved.png" alt="Unapproved apps from the Chocolatey feed" width="49%">
-<img src="images/web-store-requests.png" alt="App store requests in the console" width="49%">
+<img src="images/windows-11-store-unapproved.png" alt="Unapproved apps from the Chocolatey feed" width="49%">
+<img src="images/console-store-requests.png" alt="App store requests in the console" width="49%">
 </p>
 
 ## More detail

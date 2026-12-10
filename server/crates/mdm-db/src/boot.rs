@@ -618,6 +618,94 @@ pub async fn host_for_device(
     .await
 }
 
+/// The active Windows, Linux or FreeBSD device a machine is, for the hardware list.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct HostDevice {
+    pub id: Uuid,
+    pub hostname: Option<String>,
+    pub platform: String,
+    pub device_group_id: Option<Uuid>,
+}
+
+/// The active device of each machine: the one linked to it (installed from the network), else one
+/// that enrolled by itself and reports the machine's serial number (last seen first).
+const HOST_DEVICES: &str = "SELECT DISTINCT ON (m.host_id) m.host_id, m.id, m.hostname, m.platform, m.device_group_id FROM (
+      SELECT h.id AS host_id, d.id, d.hostname, d.platform, d.device_group_id, d.last_seen, 0 AS rank
+        FROM boot_hosts h JOIN devices d ON d.id = h.device_id
+       WHERE h.tenant_id = $1 AND d.tenant_id = $1 AND d.status <> 'retired' AND ($2::uuid IS NULL OR h.id = $2)
+      UNION ALL
+      SELECT h.id, d.id, d.hostname, d.platform, d.device_group_id, d.last_seen, 1
+        FROM boot_hosts h JOIN devices d ON btrim(d.serial) = h.serial
+       WHERE h.tenant_id = $1 AND d.tenant_id = $1 AND d.status <> 'retired' AND d.platform <> 'android'
+         AND ($2::uuid IS NULL OR h.id = $2)
+    ) m ORDER BY m.host_id, m.rank, m.last_seen DESC NULLS LAST, m.id";
+
+#[derive(FromRow)]
+struct HostDeviceRow {
+    host_id: Uuid,
+    #[sqlx(flatten)]
+    device: HostDevice,
+}
+
+/// The active device of every machine that has one, by host ID.
+pub async fn host_devices(
+    pool: &PgPool,
+    tenant_id: Uuid,
+) -> sqlx::Result<std::collections::HashMap<Uuid, HostDevice>> {
+    let rows: Vec<HostDeviceRow> = sqlx::query_as(HOST_DEVICES)
+        .bind(tenant_id)
+        .bind(None::<Uuid>)
+        .fetch_all(pool)
+        .await?;
+    Ok(rows.into_iter().map(|r| (r.host_id, r.device)).collect())
+}
+
+/// The active device of one machine (see `host_devices`).
+pub async fn host_device(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    host_id: Uuid,
+) -> sqlx::Result<Option<HostDevice>> {
+    let row: Option<HostDeviceRow> = sqlx::query_as(HOST_DEVICES)
+        .bind(tenant_id)
+        .bind(host_id)
+        .fetch_optional(conn)
+        .await?;
+    Ok(row.map(|r| r.device))
+}
+
+/// The boot profile of each machine's latest network install, by host ID.
+pub async fn last_profiles(
+    pool: &PgPool,
+    tenant_id: Uuid,
+) -> sqlx::Result<std::collections::HashMap<Uuid, Uuid>> {
+    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT DISTINCT ON (host_id) host_id, profile_id FROM boot_sessions
+          WHERE tenant_id = $1 ORDER BY host_id, created_at DESC",
+    )
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// A machine that booted from the network with this serial number and belongs to no active device.
+pub async fn unlinked_host_by_serial(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    serial: &str,
+) -> sqlx::Result<Option<Host>> {
+    sqlx::query_as(&format!(
+        "SELECT {HOST_COLS} FROM boot_hosts h WHERE tenant_id = $1 AND serial = $2
+           AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.id = h.device_id AND d.status <> 'retired')
+         ORDER BY registered DESC, created_at LIMIT 1"
+    ))
+    .bind(tenant_id)
+    .bind(serial.trim())
+    .fetch_optional(conn)
+    .await
+}
+
 /// Arm (or, with `profile_id` None, disarm) a reinstall: the next boot of this host installs.
 pub async fn set_reinstall(
     conn: &mut PgConnection,

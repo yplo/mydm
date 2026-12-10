@@ -28,6 +28,8 @@ import com.google.android.material.textfield.TextInputLayout;
 import net.yplo.mydm.agent.AgentStore;
 import net.yplo.mydm.agent.R;
 import net.yplo.mydm.agent.net.HttpClient;
+import net.yplo.mydm.agent.backend.ChromeBookmarks;
+import net.yplo.mydm.core.ManagedBookmarks;
 import net.yplo.mydm.core.SyncEngine;
 import net.yplo.mydm.core.UserSync;
 import net.yplo.mydm.core.UserSyncView;
@@ -44,7 +46,9 @@ import java.util.List;
  * vault with the sync password, which never leaves this screen: the items are fetched as
  * ciphertext and opened here ({@link UserSync}), kept only in memory while the screen is open, and
  * the window is kept out of screenshots and the recent apps list. A copied secret is marked
- * sensitive and cleared from the clipboard after 60 s. Read-only: the phone changes nothing.
+ * sensitive and cleared from the clipboard after 60 s. Read-only: the phone changes nothing synced.
+ * Bookmarks go into Chrome as its read-only managed folder ({@link ChromeBookmarks}), refreshed each
+ * time the vault is opened here.
  */
 public final class SyncActivity extends AgentActivity {
     /** The OS account a phone links as (one person per device). */
@@ -207,10 +211,13 @@ public final class SyncActivity extends AgentActivity {
             new Thread(() -> {
                 List<UserSyncView.Row> rows = null;
                 String msg = null;
+                int marks = -1;
                 try {
                     UserSync.Unlocked u = UserSync.unlockPassword(vault.getString("tenant_id"), vault.getString("user_id"),
                             vault.getJSONObject("header"), p);
-                    rows = UserSyncView.rows(pull(u), setting);
+                    List<JSONObject> items = pull(u);
+                    rows = UserSyncView.rows(items, setting);
+                    marks = bookmarks(items);
                 } catch (UserSync.SyncException e) {
                     msg = getString(R.string.usersync_wrong_password);
                 } catch (Exception e) {
@@ -218,10 +225,11 @@ public final class SyncActivity extends AgentActivity {
                 }
                 List<UserSyncView.Row> got = rows;
                 String m = msg;
+                int n = marks;
                 ui.post(() -> {
                     busy(false);
                     if (got != null) {
-                        show(got);
+                        show(got, n);
                     } else {
                         info.setText(m);
                         go.setEnabled(true);
@@ -257,9 +265,42 @@ public final class SyncActivity extends AgentActivity {
         return out;
     }
 
-    private void show(List<UserSyncView.Row> rows) {
+    /**
+     * The person's bookmarks as Chrome's read-only managed folder, refreshed each time the vault is
+     * opened here; taken away when the policy or the person's choices leave bookmarks out. Returns
+     * how many bookmarks Chrome got, or -1 when none are given.
+     */
+    private int bookmarks(List<JSONObject> items) {
+        try {
+            if (!ManagedBookmarks.wanted(setting, items)) {
+                ChromeBookmarks.remove(this);
+                return -1;
+            }
+            JSONArray tree = ManagedBookmarks.tree(items, new ManagedBookmarks.Names(
+                    getString(R.string.usersync_bookmarks_folder), getString(R.string.usersync_bookmarks_other),
+                    getString(R.string.usersync_bookmarks_mobile), getString(R.string.usersync_bookmarks_menu)));
+            if (!ChromeBookmarks.write(this, tree, getString(R.string.usersync_bookmarks_folder))) return -1;
+            return tree.length() == 0 ? -1 : ManagedBookmarks.count(tree);
+        } catch (RuntimeException e) {
+            return -1;
+        }
+    }
+
+    private void show(List<UserSyncView.Row> rows, int marks) {
         body.removeAllViews();
-        info.setText(rows.isEmpty() ? getString(R.string.usersync_empty) : "");
+        if (marks >= 0) {
+            LinearLayout card = Ui.card(body);
+            LinearLayout line = new LinearLayout(this);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            line.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            line.addView(Ui.icon(this, R.drawable.ic_sync));
+            TextView t = Ui.text(this, getResources().getQuantityString(R.plurals.usersync_bookmarks_done, marks, marks,
+                    getString(R.string.usersync_bookmarks_folder)), false);
+            t.setPadding(Ui.dp(this, 16), 0, 0, 0);
+            line.addView(t, Ui.weight(1));
+            card.addView(line);
+        }
+        info.setText(rows.isEmpty() && marks < 0 ? getString(R.string.usersync_empty) : "");
         String section = null;
         LinearLayout card = null;
         for (UserSyncView.Row r : rows) {

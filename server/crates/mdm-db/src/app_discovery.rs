@@ -101,6 +101,26 @@ pub async fn installed_identity(
     .await
 }
 
+/// A Windows app as PCs report it, found by its catalog name: the reported name (exactly the
+/// name, or the name followed by a version or edition) and its publisher, from the most PCs.
+pub async fn windows_identity_by_name(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    name: &str,
+) -> sqlx::Result<Option<(String, String)>> {
+    sqlx::query_as(
+        "SELECT a.name, max(a.publisher) FROM device_apps a JOIN devices d ON d.id = a.device_id
+          WHERE d.tenant_id = $1 AND d.platform = 'windows' AND d.status <> 'retired'
+            AND coalesce(a.publisher, '') <> ''
+            AND (lower(a.name) = lower($2) OR lower(a.name) LIKE lower($2) || ' %')
+          GROUP BY a.name ORDER BY count(*) DESC, a.name LIMIT 1",
+    )
+    .bind(tenant_id)
+    .bind(name)
+    .fetch_optional(pool)
+    .await
+}
+
 // ---------- package searches ----------
 
 #[derive(Debug, Clone, Serialize, FromRow, PartialEq)]

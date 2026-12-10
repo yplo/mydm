@@ -130,7 +130,7 @@ impl TemplateApp {
     }
     /// The name without what the brackets say about other platforms or the suite
     /// ("Notepad++ (Linux: Geany)" -> "Notepad++").
-    fn base_name(&self) -> &str {
+    pub(crate) fn base_name(&self) -> &str {
         self.name.split(" (").next().unwrap_or(&self.name).trim()
     }
 }
@@ -167,21 +167,39 @@ fn find(st: &AppState, id: &str) -> ApiResult<AppTemplate> {
         .ok_or(ApiError::NotFound)
 }
 
+#[derive(Serialize)]
+pub struct TemplateSummary {
+    id: String,
+    name: String,
+    category: String,
+    licensing: String,
+    description: String,
+    /// Apps in the template, then how many run on each system and how many are previews.
+    apps: usize,
+    windows: usize,
+    linux: usize,
+    preview: usize,
+}
+
 /// `GET /api/v1/app-templates`: every template with its counts (not the app lists).
-pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<Value>>> {
+pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<TemplateSummary>>> {
     Ok(Json(
         templates(&st)
             .iter()
             .map(|t| {
                 let count =
                     |f: &dyn Fn(&TemplateApp) -> bool| t.apps.iter().filter(|a| f(a)).count();
-                json!({
-                    "id": t.id, "name": t.name, "category": t.category, "licensing": t.licensing,
-                    "description": t.description, "apps": t.apps.len(),
-                    "windows": count(&|a| a.windows.is_some()),
-                    "linux": count(&|a| a.linux.is_some()),
-                    "preview": count(&|a| a.maturity.is_some()),
-                })
+                TemplateSummary {
+                    apps: t.apps.len(),
+                    windows: count(&|a| a.windows.is_some()),
+                    linux: count(&|a| a.linux.is_some()),
+                    preview: count(&|a| a.maturity.is_some()),
+                    id: t.id.clone(),
+                    name: t.name.clone(),
+                    category: t.category.clone(),
+                    licensing: t.licensing.clone(),
+                    description: t.description.clone(),
+                }
             })
             .collect(),
     ))
@@ -230,12 +248,29 @@ pub struct Apply {
     min_watch_hours: Option<i32>,
 }
 
+#[derive(Serialize)]
+pub struct TemplateApplied {
+    template: String,
+    group_id: Uuid,
+    /// The policy that offers the apps; null in a dry run.
+    policy_id: Option<Uuid>,
+    dry_run: bool,
+    /// Apps per outcome.
+    pub(crate) outcomes: BTreeMap<String, usize>,
+    /// Installed copies linked to the catalog.
+    linked: usize,
+    /// Apps that had an approved version and are offered now.
+    offered: usize,
+    /// What happened to each app.
+    results: Vec<Value>,
+}
+
 /// `POST /api/v1/app-templates/{id}/apply`: put a template's apps on a device group.
 pub async fn apply(
     State(st): State<AppState>,
     Path(id): Path<String>,
     Json(b): Json<Apply>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<TemplateApplied>> {
     if crate::rbac::scope().is_some() {
         return Err(ApiError::Forbidden {
             code: "forbidden",
@@ -421,8 +456,8 @@ pub async fn apply(
                     }
                     let nb = serde_json::from_value(nb)
                         .map_err(|e| ApiError::Internal(anyhow::anyhow!("new source: {e}")))?;
-                    match crate::app_updates::create_source(State(st.clone()), Json(nb)).await {
-                        Ok((_, Json(s))) => {
+                    match crate::app_updates::track_source(&st, nb).await {
+                        Ok(s) => {
                             added += 1;
                             r["result"] = json!("added");
                             r["source_id"] = json!(s.id);
@@ -553,6 +588,7 @@ pub async fn apply(
         .await?;
         tx.commit().await?;
         if added > 0 {
+            crate::app_approve::after_add(&st).await;
             // Wake staging so the new packages are checked now, not at its next tick.
             sqlx::query("SELECT pg_notify('mdm_feed_lookup', $1)")
                 .bind(st.tenant_id.to_string())
@@ -567,11 +603,16 @@ pub async fn apply(
     } else {
         offer_approved(&st).await?
     };
-    Ok(Json(json!({
-        "template": t.id, "group_id": b.group_id, "policy_id": policy_id, "dry_run": b.dry_run,
-        "outcomes": outcome_counts(&results), "linked": to_link.len(), "offered": offered,
-        "results": results,
-    })))
+    Ok(Json(TemplateApplied {
+        template: t.id.clone(),
+        group_id: b.group_id,
+        policy_id,
+        dry_run: b.dry_run,
+        outcomes: outcome_counts(&results),
+        linked: to_link.len(),
+        offered,
+        results,
+    }))
 }
 
 /// `GET /api/v1/device-groups/{id}/app-templates`: what templates put on the group and where each

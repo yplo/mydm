@@ -40,6 +40,12 @@
         "manual": "Manual: starts only when something asks for it",
         "automatic": "Automatic: starts with Windows",
         "automatic_delayed": "Automatic (delayed start)"
+      },
+      "x-stricter": {
+        "order": [
+          "manual",
+          "disabled"
+        ]
       }
     },
     "state": {
@@ -53,6 +59,12 @@
       "x-enum-descriptions": {
         "stopped": "Stopped",
         "running": "Running"
+      },
+      "x-stricter": {
+        "order": [
+          "running",
+          "stopped"
+        ]
       }
     },
     "stop_dependents": {
@@ -226,5 +238,8 @@
         "reboot": "Restart the computer"
       }
     }
-  }
+  },
+  "x-merge": [
+    "name"
+  ]
 }

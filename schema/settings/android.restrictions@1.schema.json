@@ -17,148 +17,248 @@
     "cameraDisabled": {
       "type": "boolean",
       "title": "Block camera",
-      "description": "All cameras, for every app."
+      "description": "All cameras, for every app.",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "screenCaptureDisabled": {
       "type": "boolean",
-      "title": "Block screenshots and screen recording"
+      "title": "Block screenshots and screen recording",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "factoryResetDisabled": {
       "type": "boolean",
       "title": "Block factory reset from Settings",
-      "description": "The MDM can still wipe the device."
+      "description": "The MDM can still wipe the device.",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "safeBootDisabled": {
       "type": "boolean",
       "title": "Block safe mode",
-      "description": "Safe mode starts without the MDM's restrictions on some devices."
+      "description": "Safe mode starts without the MDM's restrictions on some devices.",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "addUserDisabled": {
       "type": "boolean",
-      "title": "Block adding users"
+      "title": "Block adding users",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "usbFileTransferDisabled": {
       "type": "boolean",
       "title": "Block USB file transfer",
-      "description": "Charging still works."
+      "description": "Charging still works.",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "mountPhysicalMediaDisabled": {
       "type": "boolean",
-      "title": "Block SD cards and USB storage"
+      "title": "Block SD cards and USB storage",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "bluetoothDisabled": {
       "type": "boolean",
-      "title": "Turn Bluetooth off"
+      "title": "Turn Bluetooth off",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "bluetoothConfigDisabled": {
       "type": "boolean",
       "title": "Block Bluetooth settings",
-      "description": "Bluetooth stays as it is but users can't pair or unpair."
+      "description": "Bluetooth stays as it is but users can't pair or unpair.",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "outgoingCallsDisabled": {
       "type": "boolean",
       "title": "Block outgoing calls",
-      "description": "Emergency calls still work."
+      "description": "Emergency calls still work.",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "smsDisabled": {
       "type": "boolean",
-      "title": "Block SMS"
+      "title": "Block SMS",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "adjustVolumeDisabled": {
       "type": "boolean",
       "title": "Block volume changes",
-      "description": "Mutes the device and locks the volume."
+      "description": "Mutes the device and locks the volume.",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "modifyAccountsDisabled": {
       "type": "boolean",
-      "title": "Block adding or removing accounts"
+      "title": "Block adding or removing accounts",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "installAppsDisabled": {
       "type": "boolean",
       "title": "Block installing apps",
-      "description": "The MDM can still install apps."
+      "description": "The MDM can still install apps.",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "uninstallAppsDisabled": {
       "type": "boolean",
-      "title": "Block uninstalling apps"
+      "title": "Block uninstalling apps",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "networkResetDisabled": {
       "type": "boolean",
-      "title": "Block network settings reset"
+      "title": "Block network settings reset",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "funDisabled": {
       "type": "boolean",
       "title": "Block Easter eggs",
-      "description": "Hides the Android version game."
+      "description": "Hides the Android version game.",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "statusBarDisabled": {
       "type": "boolean",
       "title": "Hide the status bar",
-      "description": "Notifications and quick settings can't be opened. Mostly for kiosks."
+      "description": "Notifications and quick settings can't be opened. Mostly for kiosks.",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "keyguardDisabled": {
       "type": "boolean",
       "title": "Turn the lock screen off",
-      "description": "Only when no passcode is required. Mostly for kiosks."
+      "description": "Only when no passcode is required. Mostly for kiosks.",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "wifiConfigDisabled": {
       "type": "boolean",
       "title": "Block Wi-Fi settings",
-      "description": "Users can't add or change Wi-Fi networks; the MDM still can."
+      "description": "Users can't add or change Wi-Fi networks; the MDM still can.",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "shareLocationDisabled": {
       "type": "boolean",
-      "title": "Block location sharing"
+      "title": "Block location sharing",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "setWallpaperDisabled": {
       "type": "boolean",
-      "title": "Block changing the wallpaper"
+      "title": "Block changing the wallpaper",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "setUserIconDisabled": {
       "type": "boolean",
-      "title": "Block changing the user picture"
+      "title": "Block changing the user picture",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "createWindowsDisabled": {
       "type": "boolean",
       "title": "Block pop-up windows",
-      "description": "Apps can't draw over others (toasts, chat heads)."
+      "description": "Apps can't draw over others (toasts, chat heads).",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "credentialsConfigDisabled": {
       "type": "boolean",
-      "title": "Block certificate and credential settings"
+      "title": "Block certificate and credential settings",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "cellBroadcastsConfigDisabled": {
       "type": "boolean",
-      "title": "Block emergency broadcast settings"
+      "title": "Block emergency broadcast settings",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "tetheringConfigDisabled": {
       "type": "boolean",
-      "title": "Block hotspot and tethering"
+      "title": "Block hotspot and tethering",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "vpnConfigDisabled": {
       "type": "boolean",
-      "title": "Block VPN settings"
+      "title": "Block VPN settings",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "dataRoamingDisabled": {
       "type": "boolean",
-      "title": "Block data roaming"
+      "title": "Block data roaming",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "unmuteMicrophoneDisabled": {
       "type": "boolean",
-      "title": "Mute the microphone"
+      "title": "Mute the microphone",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "mobileNetworksConfigDisabled": {
       "type": "boolean",
-      "title": "Block mobile network settings"
+      "title": "Block mobile network settings",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "outgoingBeamDisabled": {
       "type": "boolean",
-      "title": "Block NFC sharing"
+      "title": "Block NFC sharing",
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "debuggingFeaturesAllowed": {
       "type": "boolean",
       "title": "Allow developer options and USB debugging",
-      "description": "Off by default on managed devices; turn on only for test devices."
+      "description": "Off by default on managed devices; turn on only for test devices.",
+      "x-stricter": {
+        "order": "off"
+      }
     }
-  }
+  },
+  "x-merge": []
 }

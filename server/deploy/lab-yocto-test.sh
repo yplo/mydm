@@ -10,14 +10,14 @@
 #   sh server/deploy/lab-yocto-test.sh clean   remove the build volume, caches and containers
 # Everything runs in podman inside the Podman WSL machine (AGENTS.md dev machine notes). The
 # build directory is the podman volume mydm-yocto; downloads and shared state go to
-# $YOCTO_CACHE (default D:\Development\mydm-yocto-cache). One heavy job at a time: the build
+# $YOCTO_CACHE (default E:\Development\mydm-yocto-cache). One heavy job at a time: the build
 # uses 4 threads (yocto/kas/lab.yml) at nice 10. QEMU's guest reaches the host's 8443 as
 # 10.0.2.2, which the lab server's certificate names.
 set -u
 what=${1:-test}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 API=${API:-http://127.0.0.1:8080/api/v1}
-LAB=${LAB:-/d/Development/mydm/.lab}
+LAB=${LAB:-/e/Development/mydm/.lab}
 KAS_IMAGE=${KAS_IMAGE:-ghcr.io/siemens/kas/kas:latest}
 VOLUME=mydm-yocto
 QEMU=mydm-yocto-qemu
@@ -29,7 +29,7 @@ case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*)
     w() { MSYS_NO_PATHCONV=1 wsl.exe -d podman-machine-default -u root -- "$@"; }
     ROOT_IN=$(to_wsl "$ROOT")
-    CACHE=${YOCTO_CACHE:-/d/Development/mydm-yocto-cache}
+    CACHE=${YOCTO_CACHE:-/e/Development/mydm-yocto-cache}
     CACHE_IN=$(to_wsl "$CACHE") ;;
   *) w() { "$@"; }; ROOT_IN=$ROOT; CACHE=${YOCTO_CACHE:-$ROOT/../mydm-yocto-cache}; CACHE_IN=$CACHE ;;
 esac

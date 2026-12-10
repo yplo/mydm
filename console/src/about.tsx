@@ -5,11 +5,11 @@
 // terms ask legal notices to name MyDM with its link, so a server renamed on the Settings page
 // (branding.product_name) still says "Based on MyDM" here and on the sign-in page.
 import { useEffect, useState } from "react";
-import { ExternalLink, Info } from "lucide-react";
+import { Braces, ExternalLink, Info } from "lucide-react";
 import { api } from "./api";
 import { productName, useBranding } from "./branding";
 import { t } from "./i18n";
-import { Section } from "./ui";
+import { Note, Section } from "./ui";
 
 export const PROJECT_URL = "https://github.com/yplo/mydm";
 export const COPYRIGHT = "© 2026 MyDM contributors"; // i18n-ignore
@@ -34,17 +34,29 @@ export function attribution(name: string): string {
 export function AboutPage() {
   const b = useBranding();
   const [running, setRunning] = useState<string | null>(null);
+  const [demo, setDemo] = useState(false);
   useEffect(() => {
     // Every role may read it (setting.view); an older server without the endpoint shows no version.
     api
       .get<{ running?: string }>("/server-update")
       .then((r) => setRunning(r.running ?? null))
       .catch(() => setRunning(null));
+    // Demo servers run on DEMO signing keys and a DEMO root CA (README "Trying it out: demo
+    // mode"); an older server without the endpoint shows nothing.
+    api
+      .get<{ demo_keys?: boolean }>("/setup")
+      .then((r) => setDemo(r.demo_keys === true))
+      .catch(() => setDemo(false));
   }, []);
   return (
     <>
       <Section title={attribution(productName(b))} icon={Info}>
         <p>{t("Self-hosted, offline-first device management for Windows, Linux and Android.")}</p>
+        {demo && (
+          <Note tone="bad">
+            {t("This is a demo server. It runs on demo signing keys and a demo root CA whose private halves are stored on the server: never enroll real devices or expose it to the internet. Start a new installation without MDM_DEMO for real use.")}
+          </Note>
+        )}
         <dl className="kv">
           {running && (
             <div>
@@ -63,6 +75,11 @@ export function AboutPage() {
             </dd>
           </div>
         </dl>
+      </Section>
+      <Section title={t("For scripts and integrations")} icon={Braces}>
+        <p>
+          <a href="#/api-docs">{t("API documentation")}</a>
+        </p>
       </Section>
       <Section title={t("Links")} icon={ExternalLink}>
         <ul className="about-links">

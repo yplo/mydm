@@ -44,11 +44,13 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | File | What it holds |
 | --- | --- |
 | `agent_source.rs` | Agent packages from the publisher's signed index (PLAN.md, "Agent and server updates from the console"). |
+| `boot_images.rs` | Boot image downloads (docs/design/first-run-setup-recovery-and-system-status-in-the-web-admin.md, "Demo mode"): staging takes a queued `boot_image_downloads` row, reads the preset's checksum list and checks its signature with the pinned … |
 | `drivers.rs` | Driver updates on staging (PLAN.md, "Driver updates from Windows Update"): the only place that talks to the Microsoft Update Catalog. |
 | `lib.rs` | Staging: the only process that talks to app feeds (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"; ARCHITECTURE.md §5.2). |
 | `main.rs` | Binary entry point: reads the environment and starts the program. |
 | `pass_through.rs` | Pass-through downloads on staging (PLAN.md, "Pass-through downloads (proxy instead of storing)"): whether pass-through is in effect (the setting `content.pass_through`, or low free space on the content volume, with hysteresis; each … |
 | `scan.rs` | Malware scan of converted packages (PLAN.md "Malware scan of staged packages before approval"): which scanners run (settings `scan.*`), what a feed may send VirusTotal (public or private), and what the results do to the version (review … |
+| `web_app_icons.rs` | Icons of web apps, read from their sites (docs/contracts/v1.md §28.3): staging takes a queued `web_app_icon_lookups` row, asks the site for its icons (`mdm_feeds::site_icons`: HTTPS and public addresses only) and stores the files. |
 <!-- modules:end -->
 
 ## Routes

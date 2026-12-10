@@ -11,6 +11,7 @@ import type { SettingType } from "./api";
 import { changedFields, type EffectivePolicy, type EffRow, type EffSource, effectiveSheet, fieldHistory, filterRows, foldedVersions, reasonText, sameValue, type SettingHistory, sourceLabel, visibleRows } from "./effectivePolicy";
 import { ExportButtons } from "./exportButtons";
 import { InstallPlanSection } from "./installPlanView";
+import { DeviceReadinessSection } from "./readinessView";
 import { t, tn } from "./i18n";
 import { Err, useLoad } from "./pages";
 import { flatten } from "./policyMerge";
@@ -257,6 +258,7 @@ export function EffectivePolicyView({ deviceId, groupId }: { deviceId?: string; 
           )}
         </>
       )}
+      {deviceId && <DeviceReadinessSection deviceId={deviceId} />}
       {deviceId && <InstallPlanSection deviceId={deviceId} />}
     </>
   );

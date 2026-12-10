@@ -7,7 +7,11 @@ The MDM is API-first: the web console uses the same public REST API that scripts
 
 **REST API (`/api/v1`):**
 
-- **Spec:** an OpenAPI 3.1 file is generated from the server code and served at `/api/v1/openapi.json`, with a built-in docs page. Plugins add their own routes and they appear in the spec.
+- **Spec:** an OpenAPI 3.1 file is generated from the server code and served at `/api/v1/openapi.json`, with a built-in docs page in the console (`#/api-docs`, `console/src/apiDocsView.tsx`; read-only, it never sends a call). Plugins add their own routes and they appear in the spec.
+  - **Types** (`scripts/openapi_schemas.py`, run by `scripts/doc-tables.py`): request bodies, query and path parameters and answers are described from the Rust types in the handlers' signatures, following their serde attributes. Schema names are the type's place in the code (`db.devices.Device`); where the form that is read differs from the one that is written, the request's is called `…-Input`.
+  - **Open by design:** objects allow unknown fields and enums in answers allow unknown values, since a version only grows. A client generated from the document must ignore what it doesn't know.
+  - **Not guessed:** what the code answers as free-form JSON is listed by its field names without types, or left undescribed; setting values are described by `schema/settings` (`GET /api/v1/setting-types`).
+  - **Per caller:** a signed-in caller gets the operations their role may use and only the types those need.
 - **Authentication:** admins use OIDC bearer tokens; scripts use API tokens. Both are checked by RBAC with their role and scope, so a token scoped to Site A only sees Site A's devices.
 - **Devices use a separate path** (`/device/v1`) that accepts only device certificates (mTLS), so admin and device traffic never share endpoints.
 - **Conventions:** JSON, cursor pagination, filtering and sorting on list endpoints, `Idempotency-Key` on create calls so retries never duplicate, and `ETag` / `If-Match` on policy edits so two admins can't overwrite each other.

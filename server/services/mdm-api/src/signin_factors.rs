@@ -27,7 +27,7 @@ use mdm_core::policy::CommandType;
 use mdm_db::{audit, end_users, signin_factors as db};
 use mdm_http::{ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 use uuid::Uuid;
 
 /// How long a reset command waits for an offline device (it also drops the factors at its next
@@ -98,12 +98,26 @@ pub struct ResetBody {
     pub second_factor: SecondFactor,
 }
 
+/// The command that takes the factors off one device.
+#[derive(Serialize)]
+pub struct ResetCommand {
+    device_id: Uuid,
+    command_id: Uuid,
+}
+
+#[derive(Serialize)]
+pub struct FactorsReset {
+    /// Factors removed.
+    removed: usize,
+    commands: Vec<ResetCommand>,
+}
+
 /// `POST /api/v1/end-users/{id}/signin-factors/reset`
 pub async fn reset(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(b): Json<ResetBody>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<FactorsReset>> {
     check_reason(&b.reason)?;
     end_users::get(&st.pool, st.tenant_id, id)
         .await?
@@ -136,11 +150,16 @@ pub struct DeviceHolder {
     pub recovery_codes_left: usize,
 }
 
+#[derive(Serialize)]
+pub struct DeviceHolders {
+    holders: Vec<DeviceHolder>,
+}
+
 /// `GET /api/v1/devices/{id}/signin-factors`
 pub async fn device_list(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<DeviceHolders>> {
     device_of_tenant(&st, id).await?;
     let bindings = db::bindings_of_device(&st.pool, id).await?;
     let mut ids: Vec<Uuid> = bindings.iter().map(|b| b.holder_id).collect();
@@ -149,7 +168,7 @@ pub async fn device_list(
     let holders = db::holders(&st.pool, &ids).await?;
     let factors = db::factors_of(&st.pool, &ids, true).await?;
     let recovery = db::recovery_of(&st.pool, &ids).await?;
-    let out: Vec<DeviceHolder> = holders
+    let holders = holders
         .into_iter()
         .filter(|h| h.tenant_id == st.tenant_id)
         .map(|h| DeviceHolder {
@@ -169,7 +188,7 @@ pub async fn device_list(
             recovery_codes_left: recovery.iter().filter(|r| r.holder_id == h.id).count(),
         })
         .collect();
-    Ok(Json(json!({ "holders": out })))
+    Ok(Json(DeviceHolders { holders }))
 }
 
 #[derive(Deserialize)]
@@ -184,7 +203,7 @@ pub async fn device_reset(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(b): Json<DeviceResetBody>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<FactorsReset>> {
     check_reason(&b.reset.reason)?;
     device_of_tenant(&st, id).await?;
     let bound = db::bindings_of_device(&st.pool, id)
@@ -215,22 +234,48 @@ async fn reset_holder(
     h: &db::Holder,
     b: &ResetBody,
     target: &str,
-) -> ApiResult<Json<Value>> {
-    let reason = b.reason.trim();
+) -> ApiResult<Json<FactorsReset>> {
     let method = check_step_up(st, &b.second_factor, "end_user.factors.reset").await?;
-    let by = actor();
     let mut tx = st.pool.begin().await?;
-    if let Some(f) = b.factor_id {
-        let mine = db::get(&mut tx, f)
+    let (removed, commands) = reset_in(
+        st,
+        &mut tx,
+        h,
+        b.factor_id,
+        b.reason.trim(),
+        &method,
+        &actor(),
+        target,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(FactorsReset { removed, commands }))
+}
+
+/// The reset itself, in the caller's transaction after its step-up (`method`); also used by the
+/// password reset that covers both (crate::password_resets).
+#[allow(clippy::too_many_arguments)]
+pub async fn reset_in(
+    st: &AppState,
+    tx: &mut sqlx::PgConnection,
+    h: &db::Holder,
+    factor_id: Option<Uuid>,
+    reason: &str,
+    method: &str,
+    by: &str,
+    target: &str,
+) -> ApiResult<(usize, Vec<ResetCommand>)> {
+    if let Some(f) = factor_id {
+        let mine = db::get(&mut *tx, f)
             .await?
             .is_some_and(|f| f.holder_id == h.id);
         if !mine {
             return Err(ApiError::NotFound);
         }
     }
-    let removed = db::reset(&mut tx, h.id, b.factor_id, &by, reason).await?;
+    let removed = db::reset(&mut *tx, h.id, factor_id, by, reason).await?;
     let factor_ids: Vec<Uuid> = removed.iter().map(|f| f.id).collect();
-    let mut devices: Vec<Uuid> = db::bindings_of_holder(&mut tx, h.id)
+    let mut devices: Vec<Uuid> = db::bindings_of_holder(&mut *tx, h.id)
         .await?
         .into_iter()
         .map(|b| b.device_id)
@@ -238,32 +283,32 @@ async fn reset_holder(
     devices.sort();
     devices.dedup();
     let params = json!({"holder_id": h.id, "factor_ids": factor_ids,
-                        "all": b.factor_id.is_none()});
+                        "all": factor_id.is_none()});
     let mut commands = vec![];
     for d in &devices {
         let c = crate::policy::issue_command(
             st,
-            &mut tx,
+            &mut *tx,
             *d,
             CommandType::ResetSigninFactors,
             &params,
             RESET_TTL_SECS,
         )
         .await?;
-        commands.push(json!({"device_id": d, "command_id": c.id}));
+        commands.push(ResetCommand {
+            device_id: *d,
+            command_id: c.id,
+        });
     }
     audit::append(
-        &mut tx,
+        &mut *tx,
         st.tenant_id,
-        &by,
+        by,
         "end_user.factors.reset",
         target,
-        json!({"holder_id": h.id, "factor_ids": factor_ids, "all": b.factor_id.is_none(),
+        json!({"holder_id": h.id, "factor_ids": factor_ids, "all": factor_id.is_none(),
                "reason": reason, "step_up": method, "devices": devices}),
     )
     .await?;
-    tx.commit().await?;
-    Ok(Json(
-        json!({"removed": factor_ids.len(), "commands": commands}),
-    ))
+    Ok((factor_ids.len(), commands))
 }

@@ -13,6 +13,7 @@ import { fail, Msg, useLoad, type Flash } from "./pages";
 import { Empty, Note, PlatformIcon, Section, Status, platformLabel } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import { usePaged } from "./readable";
+import { LearntVersions, TraceRuleFields, type TraceRule } from "./traceLearning";
 
 // ---------------------------------------------------------------------------------------------
 // Types (as /api/v1 sends them)
@@ -30,6 +31,9 @@ export interface Rule {
   package?: string;
   repo_key?: string;
   signing_cert_sha256?: string;
+  /** Catalog app the entry stands for. */
+  app_id?: string;
+  channel?: string;
 }
 
 export interface Program {
@@ -77,7 +81,7 @@ interface EntryRow {
 
 interface RuleRow {
   id: string;
-  rule: { kind: string; publishers?: string[]; products?: string[]; keys?: string[]; certificates?: string[]; min_devices?: number; min_percent?: number; min_days?: number };
+  rule: { kind: string; publishers?: string[]; products?: string[]; keys?: string[]; certificates?: string[]; min_devices?: number; platform_percent?: number | null; min_percent?: number; min_days?: number; update_policies?: boolean };
 }
 
 interface ListDetail extends AppList {
@@ -181,6 +185,8 @@ export function describeRule(r: Rule): string {
       return r.repo_key ? t("Package {name} from {repo}", { name: r.package ?? "", repo: r.repo_key }) : t("Package {name}", { name: r.package ?? "" });
     case "android_package":
       return t("App {name}", { name: r.package ?? "" });
+    case "origin":
+      return r.channel === "store" ? t("App {name} installed by Google Play", { name: r.package ?? "" }) : t("Installed by MyDM from the app catalog");
     default:
       return r.kind;
   }
@@ -195,6 +201,7 @@ export function flagLabel(f: string): string {
       single_device: t("one device only"),
       remote_access: t("remote-access tool"),
       blocked_elsewhere: t("blocked in another list"),
+      installed_elsewhere: t("name in catalog, installed elsewhere"),
     }[f] ?? f
   );
 }
@@ -215,41 +222,23 @@ const when = (v?: string) => fmtDateTime(v);
 // The page
 // ---------------------------------------------------------------------------------------------
 
-type Tab = "lists" | "training" | "events" | "requests" | "quiet";
-
+/** App control, at `#/apps/control/<part>`: lists (and one list's editor), training, events, requests
+ * and quiet reporting; the sidebar lists the parts (navTree.ts). */
 export function AppControlPage({ go, args }: { go: (r: string) => void; args: string[] }) {
-  if (args[0] === "list" && args[1]) return <ListEditor id={args[1]} go={go} />;
-  return <AppControlHome go={go} />;
-}
-
-function AppControlHome({ go }: { go: (r: string) => void }) {
-  const [tab, setTab] = useState<Tab>("lists");
-  const [requests] = useLoad<RequestRow[]>("/app-control/requests?open=true&limit=200");
-  const waiting = requests?.length ?? 0;
-  const tabs: [Tab, string, typeof ListChecks][] = [
-    ["lists", t("Lists"), ListChecks],
-    ["training", t("Training"), GraduationCap],
-    ["events", t("Events"), Eye],
-    ["requests", t("Requests"), Inbox],
-    ["quiet", t("Quiet reporting"), VolumeX],
-  ];
-  return (
-    <>
-      <div className="tabs page-tabs" role="tablist">
-        {tabs.map(([id, label, I]) => (
-          <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "tab active" : "tab"} onClick={() => setTab(id)}>
-            <I size={16} aria-hidden="true" /> {label}
-            {id === "requests" && waiting > 0 && <span className="tab-count">{tn(waiting, "{n} waiting", "{n} waiting")}</span>}
-          </button>
-        ))}
-      </div>
-      {tab === "lists" && <Lists go={go} />}
-      {tab === "training" && <TrainingRuns go={go} />}
-      {tab === "events" && <Events go={go} />}
-      {tab === "requests" && <Requests go={go} />}
-      {tab === "quiet" && <QuietReporting go={go} />}
-    </>
-  );
+  switch (args[0]) {
+    case "list":
+      return args[1] ? <ListEditor id={args[1]} go={go} /> : <Lists go={go} />;
+    case "training":
+      return <TrainingRuns go={go} />;
+    case "events":
+      return <Events go={go} />;
+    case "requests":
+      return <Requests go={go} />;
+    case "quiet":
+      return <QuietReporting go={go} />;
+    default:
+      return <Lists go={go} />;
+  }
 }
 
 function Lists({ go }: { go: (r: string) => void }) {
@@ -410,6 +399,7 @@ function ListEditor({ id, go }: { id: string; go: (r: string) => void }) {
       <Suggestions list={l} onChange={done} />
       <AddFromInventory list={l} onChange={done} />
       {l.kind === "allow" && <AutoRules list={l} rules={detail.rules} onChange={done} />}
+      {l.kind === "allow" && l.platform !== "android" && <LearntVersions listId={l.id} rules={detail.rules.length} onChange={done} />}
       <Replay list={l} />
       <Section title={t("Versions")} icon={RefreshCw}>
         {detail.versions.length === 0 ? (
@@ -483,7 +473,11 @@ function Entries({ list, entries, onChange }: { list: AppList; entries: EntryRow
                   <td>
                     <strong>{e.name}</strong>
                     {e.action === "block" && list.kind === "allow" && <Status value="failed" label={t("blocked")} />}
-                    {e.app_source_id ? (
+                    {e.rule.app_id ? (
+                      <div className="small-text">
+                        <a href={`#/app/${e.rule.app_id}`}>{t("App in the catalog")}</a>
+                      </div>
+                    ) : e.app_source_id ? (
                       <div className="small-text">
                         <a href={`#/app-update/${e.app_source_id}`}>{t("Kept updated from its feed")}</a>
                       </div>
@@ -715,6 +709,14 @@ function ruleText(r: RuleRow["rule"]): string {
       return t("Android apps signed by {n} certificates", { n: (r.certificates ?? []).length });
     case "spread":
       return t("Seen on at least {devices} devices ({percent} %) for {days} days, with no warning flags", { devices: r.min_devices ?? 0, percent: r.min_percent ?? 0, days: r.min_days ?? 0 });
+    case "trace":
+      return (
+        (r.platform_percent != null
+          ? t("New versions of approved apps that at least {share} % of all devices on the platform report, {percent} % of them with the same programs, for {days} days", { share: r.platform_percent, percent: r.min_percent ?? 0, days: r.min_days ?? 0 })
+          : t("New versions of approved apps that at least {devices} devices report, {percent} % of them with the same programs, for {days} days", { devices: r.min_devices ?? 0, percent: r.min_percent ?? 0, days: r.min_days ?? 0 })) +
+        " · " +
+        (r.update_policies ? t("updates policies by itself") : t("waits for you to publish"))
+      );
     default:
       return r.kind;
   }
@@ -723,6 +725,7 @@ function ruleText(r: RuleRow["rule"]): string {
 function AutoRules({ list, rules, onChange }: { list: AppList; rules: RuleRow[]; onChange: (m: Flash) => void }) {
   const [kind, setKind] = useState("publisher");
   const [values, setValues] = useState("");
+  const [trace, setTrace] = useState<TraceRule>({ min_devices: 5, min_percent: 80, min_days: 3, update_policies: false });
   const add = async (e: FormEvent) => {
     e.preventDefault();
     const v = values
@@ -732,6 +735,8 @@ function AutoRules({ list, rules, onChange }: { list: AppList; rules: RuleRow[];
     const body =
       kind === "catalog"
         ? { kind }
+        : kind === "trace"
+        ? { kind, ...trace }
         : kind === "publisher"
           ? { kind, publishers: v }
           : kind === "repository"
@@ -758,6 +763,7 @@ function AutoRules({ list, rules, onChange }: { list: AppList; rules: RuleRow[];
   return (
     <Section title={t("Auto-approve rules")} icon={Check}>
       <p className="hint">{t("Apps these rules cover are approved without asking you; unsigned programs, remote-access tools and anything a block list names never are. Rules run every 15 minutes.")}</p>
+      <p className="hint">{t("With the App catalog rule, every app you add to the catalog is approved on this list as MyDM installs it. An approval you remove stays removed.")}</p>
       {rules.length > 0 && (
         <ul>
           {rules.map((r) => (
@@ -777,8 +783,10 @@ function AutoRules({ list, rules, onChange }: { list: AppList; rules: RuleRow[];
           <option value="repository">{t("Repositories")}</option>
           <option value="android_signer">{t("Android signers")}</option>
           <option value="spread">{t("Seen on many devices")}</option>
+          {list.platform !== "android" && <option value="trace">{t("Learned from install traces")}</option>}
         </select>
-        {kind !== "catalog" && (
+        {kind === "trace" && <TraceRuleFields value={trace} onChange={setTrace} />}
+        {kind !== "catalog" && kind !== "trace" && (
           <input
             placeholder={kind === "spread" ? t("devices, percent, days (e.g. 5, 10, 7)") : t("Comma-separated")}
             value={values}

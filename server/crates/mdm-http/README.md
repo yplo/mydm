@@ -28,4 +28,5 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `guard.rs` | Quiet answers for unrecognised traffic, per-address rate limits and fail2ban-style bans (PLAN.md, "Quiet answers to unrecognised traffic"). |
 | `lib.rs` | Helpers shared by the HTTP services (`mdm-api`, `mdm-device`). |
 | `serve.rs` | Serving a router so that a response marked [`Silence`] is never sent: the connection is closed without a byte instead (PLAN.md, "Quiet answers to unrecognised traffic"; `protection.answer` = `drop`). |
+| `tls.rs` | TLS for services that answer browsers and devices themselves until `mdm-gateway` does (ARCHITECTURE.md §7): a server certificate from the built-in CA or from files, and optional client certificates. |
 <!-- modules:end -->

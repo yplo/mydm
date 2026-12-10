@@ -111,6 +111,14 @@ function sourceLabels(): Record<string, string> {
   return { os: t("System"), user: t("User"), catalog: t("Catalog") };
 }
 
+/** How an installed app got onto the device (inventory `origin`); apps MyDM installed link to the catalog. */
+function originCell(v: unknown): ReactNode {
+  if (!isObj(v)) return <span className="muted">—</span>;
+  const label = { mdm: "MyDM", store: "Google Play", repository: t("Package repository"), other: t("Something else") }[String(v.channel)]; // i18n-ignore
+  if (v.channel === "mdm" && typeof v.app_id === "string") return <a href={`#/app/${encodeURIComponent(v.app_id)}`}>{label}</a>;
+  return label ?? <span className="muted">—</span>;
+}
+
 /** Wire values shown as words ("file_based" -> "File based") for these fields. */
 const ENUM_KEYS = new Set(["management_mode", "encryption", "selinux", "source", "backend", "agent", "agent_flavor", "method", "platform", "state", "status", "result", "kind"]);
 const MONO_KEYS = /(^|_)(id|ids|key|kid|mac|serial|sha256|hash|fingerprint|build_id|app_key|product_code|package|path|addresses|imeis)$/;
@@ -198,7 +206,8 @@ export function filterRows<T extends Obj>(rows: T[], q: string): T[] {
   });
 }
 
-export const PAGE_SIZES = [10, 25, 50, 100];
+/** Rows per page offered on every paged list (owner, 6 Dec 2026). */
+export const PAGE_SIZES = [25, 50, 100, 500, 1000];
 
 /** The page size for one list, remembered in this browser (same keys as the other paged lists). */
 export function usePageSize(list: string, fallback = 25): [number, (n: number) => void] {
@@ -372,7 +381,7 @@ function Cell({ k, v }: { k: string; v: unknown }) {
 }
 
 /** Copy text to the clipboard, with a short "Copied" confirmation. */
-function CopyButton({ text }: { text: string }) {
+export function CopyButton({ text, label = t("Copy JSON") }: { text: string; label?: string }) {
   const [done, setDone] = useState(false);
   return (
     <button
@@ -385,7 +394,7 @@ function CopyButton({ text }: { text: string }) {
       }}
     >
       {done ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-      {done ? t("Copied") : t("Copy JSON")}
+      {done ? t("Copied") : label}
     </button>
   );
 }
@@ -423,7 +432,7 @@ interface SectionRow {
 }
 
 /** Sections in the order they are shown; others follow in alphabetical order. */
-const SECTION_ORDER = ["hardware", "os", "image", "network", "apps", "containers", "security", "users", "mdm"];
+const SECTION_ORDER = ["hardware", "os", "image", "network", "apps", "containers", "security", "users", "local_accounts", "directory_accounts", "mdm"];
 
 function sectionTitle(name: string): string {
   const titles: Record<string, string> = {
@@ -433,6 +442,8 @@ function sectionTitle(name: string): string {
     apps: t("Software"),
     security: t("Security"),
     users: t("Users"),
+    local_accounts: t("Local accounts"),
+    directory_accounts: t("Directory accounts"),
     mdm: t("Management agent"),
     security_tools: t("Security tools"),
     containers: t("Containers"),
@@ -513,7 +524,7 @@ function Network({ data }: { data: Obj }) {
 
 function Software({ data }: { data: unknown }) {
   if (!isRows(data)) return <Readable value={data} name="apps" />;
-  const extra = columnsOf(data).filter((k) => !["name", "version", "publisher", "source", "app_key"].includes(k));
+  const extra = columnsOf(data).filter((k) => !["name", "version", "publisher", "source", "app_key", "origin"].includes(k));
   return (
     <>
       <p className="hint">{tn(data.length, "{n} app installed.", "{n} apps installed.")}</p>
@@ -526,6 +537,8 @@ function Software({ data }: { data: unknown }) {
           { key: "version" },
           { key: "publisher" },
           { key: "source" },
+          // Older agents don't report it: no empty column then.
+          ...(data.some((a) => a.origin) ? [{ key: "origin", label: t("Installed by"), render: (a: Obj) => originCell(a.origin) }] : []),
           { key: "app_key" },
           ...extra.map((key) => ({ key })),
         ]}

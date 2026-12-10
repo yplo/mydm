@@ -8,6 +8,18 @@
     "windows"
   ],
   "x-impact": "Approved updates install in the background once their deferral (3 days by default) has passed, without asking the user; most finish at the next restart, which the agent does not force (the report says when a restart is pending). A scan takes one to a few minutes of CPU and disk, and the catalog takes about 700 MB on the PC and on the MDM server. The setting shows as failed while updates of the chosen kind are missing.",
+  "x-requires": [
+    {
+      "id": "content-store",
+      "title": "Content store",
+      "where": "server",
+      "check": {
+        "kind": "server",
+        "name": "content_store"
+      },
+      "fix": "Set MDM_CONTENT_DIR on the server, so update files can be stored"
+    }
+  ],
   "x-amapi": {
     "field": null,
     "amapi_mode": "not for Android"

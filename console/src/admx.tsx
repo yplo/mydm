@@ -427,7 +427,7 @@ export function PolicyBrowser({ onPick, onClose }: { onPick: (p: PolicySummary, 
           </div>
           <div className="admx-pane">
             {crumbs}
-            {!spot && !searching && <p className="hint">{t("Pick a folder on the left, or search all policies.")}</p>}
+            {!spot && !searching && <p className="hint">{t("Pick a folder, or search all policies.")}</p>}
             {!searching && subfolders.length > 0 && (
               <ul className="admx-results admx-folders">
                 {subfolders.map((f) => (

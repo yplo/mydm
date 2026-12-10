@@ -58,6 +58,7 @@ windows.workspace = true
 # Software security keys (mdm_core::fido::soft) for the sign-in factor tests.
 mdm-core = { workspace = true, features = ["soft-fido"] }
 mdm-pkginfo.workspace = true
+p256.workspace = true
 tar.workspace = true
 hex.workspace = true
 axum.workspace = true

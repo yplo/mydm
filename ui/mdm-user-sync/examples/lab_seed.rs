@@ -11,15 +11,20 @@
 //!   cargo run -p mdm-user-sync --example lab_seed -- <device url> <credential file> <os account>
 //!       <username> <MyDM password file> <sync password file> <git password> <env value> [--list]
 //!
+//! With `LAB_SEED_BOOKMARKS=1` it also uploads a few shared bookmarks (`browser.bookmarks@1`, one
+//! set for all browsers, including a `javascript:` one the phone must leave out), for the Android
+//! read-only Chrome folder.
+//!
 //! With `--list` it uploads nothing and applies nothing: each kind on the server with its count
 //! (`kind <provider> <n>`), to check what another device uploaded.
 
 use anyhow::{bail, Context as _, Result};
 use mdm_core::local::UserSyncStatus;
 use mdm_core::user_sync::crypto::VaultHeader;
+use mdm_core::user_sync::merge::Rule;
 use mdm_core::user_sync::wire::*;
 use mdm_user_sync::engine::Session;
-use mdm_user_sync::providers::{env_tokens, git};
+use mdm_user_sync::providers::{env_tokens, git, Provider, VaultBacked};
 use mdm_user_sync::transport::Transport;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -136,6 +141,20 @@ impl Transport for Http {
     }
 }
 
+const BOOKMARKS: &str = "browser.bookmarks@1";
+
+/// The lab's providers: git and variables, and shared bookmarks kept only in the store.
+fn providers() -> Vec<Box<dyn Provider>> {
+    let mut p = vec![git::provider(), env_tokens::provider()];
+    if std::env::var_os("LAB_SEED_BOOKMARKS").is_some() {
+        p.push(Box::new(VaultBacked {
+            name: BOOKMARKS,
+            rule: |_| Rule::NewerWins,
+        }));
+    }
+    p
+}
+
 fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let list = a.len() == 9 && a[8] == "--list";
@@ -164,7 +183,7 @@ fn main() -> Result<()> {
         s.unlock(&read(sync_pw)?)?;
         if !list {
             // Take the server's items first, so a new value is a change and not a conflict.
-            s.sync(&[git::provider(), env_tokens::provider()])?;
+            s.sync(&providers())?;
         }
     } else {
         s.create(&read(sync_pw)?, false)?;
@@ -186,8 +205,32 @@ fn main() -> Result<()> {
     m.entry(env_tokens::NAME.into())
         .or_default()
         .insert("GITLAB_TOKEN".into(), json!({"value": env_value}));
+    if std::env::var_os("LAB_SEED_BOOKMARKS").is_some() {
+        let b = m.entry(BOOKMARKS.into()).or_default();
+        let mark = |parent: &str, index: i64, title: &str, url: &str| json!({"type": "url", "parent": parent, "index": index, "title": title, "url": url, "added": "13380000000000000"});
+        b.insert(
+            "shared|default|lab1".into(),
+            mark("root:toolbar", 0, "MyDM lab", "https://lab.example/"),
+        );
+        b.insert(
+            "shared|default|work".into(),
+            json!({"type": "folder", "parent": "root:toolbar", "index": 1, "title": "Work", "added": "13380000000000000"}),
+        );
+        b.insert(
+            "shared|default|wiki".into(),
+            mark("work", 0, "Team wiki", "https://wiki.example/"),
+        );
+        b.insert(
+            "shared|default|other".into(),
+            mark("root:other", 0, "Other site", "https://other.example/"),
+        );
+        b.insert(
+            "shared|default|js".into(),
+            mark("root:toolbar", 2, "Script", "javascript:alert(1)"),
+        );
+    }
     s.set_local(&m)?;
-    let r = s.sync(&[git::provider(), env_tokens::provider()])?;
+    let r = s.sync(&providers())?;
     println!("uploaded {}", r.uploaded);
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())

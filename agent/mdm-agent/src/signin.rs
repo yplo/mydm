@@ -43,6 +43,10 @@ pub struct Created {
     pub created_at: DateTime<Utc>,
     #[serde(default)]
     pub last_signin_at: Option<DateTime<Utc>>,
+    /// Made by a work-account sign-in (contract §23.8): the person has no MyDM password, so the
+    /// account's password is theirs alone and changes only in Windows' own settings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub work_account: bool,
 }
 
 pub fn accounts_path(dir: &Path) -> PathBuf {
@@ -60,6 +64,23 @@ fn save_accounts(dir: &Path, list: &[Created]) -> Result<()> {
     write_private(&accounts_path(dir), &serde_json::to_vec_pretty(list)?)
 }
 
+/// Remember an account a sign-in made, or refresh the record of one made before (its creation
+/// time stays).
+pub(crate) fn record_account(dir: &Path, made: Created) -> Result<()> {
+    let mut list = load_accounts(dir);
+    match list.iter_mut().find(|c| c.account == made.account) {
+        Some(c) => {
+            c.last_signin_at = made.last_signin_at;
+            c.account_type = made.account_type;
+            c.username = made.username;
+            c.end_user_id = made.end_user_id;
+            c.work_account = made.work_account;
+        }
+        None => list.push(made),
+    }
+    save_accounts(dir, &list)
+}
+
 /// The held policy's user sign-in setting, when it is on.
 pub fn setting(st: &State, platform: Platform) -> Option<Setting> {
     let merged = crate::agent::held_merged(st, platform);
@@ -69,6 +90,11 @@ pub fn setting(st: &State, platform: Platform) -> Option<Setting> {
         .find(|m| m.setting.setting_type == SETTING_DESKTOP)
         .and_then(|m| serde_json::from_value::<Setting>(m.setting.value.clone()).ok())
         .filter(|s| s.enabled)
+}
+
+/// The account as single sign-on names it: `.\ana` and `PC\ana` are `ana`.
+fn sso_account(sys: &dyn Sys, account: &str) -> String {
+    crate::signin_factors::factor_account(sys.platform(), account, &crate::local::computer_name())
 }
 
 /// `factor_status` and `factor_check` from a sign-in surface, after the OS accepted the password.
@@ -109,6 +135,16 @@ fn factor_answer(
         now,
     ) {
         sfs::Checked::Ok => {
+            if crate::device_sso::counts(surface) {
+                let code = req.code.clone().unwrap_or_default();
+                crate::device_sso::factor_used(
+                    store,
+                    st,
+                    &merged,
+                    &sso_account(sys, account),
+                    crate::device_sso::Used::Code(code),
+                );
+            }
             let mut r = LocalResponse::new(v, LocalResult::Ok);
             r.account = Some(account.to_string());
             r
@@ -156,21 +192,37 @@ async fn factor_key_answer(
     let dir = store.dir.clone();
     let pin = req.pin.clone();
     let name = account.clone();
+    let sso = crate::device_sso::counts(surface);
+    let challenge = match sso {
+        true => crate::device_sso::challenge(&dir, &st, &merged, &sso_account(sys, &account)).await,
+        false => None,
+    };
+    let held = st.clone();
     let got = tokio::task::spawn_blocking(move || {
         sfs::check_key(
             &dir,
-            &st,
+            &held,
             &name,
             pin.as_deref(),
             require_pin,
             crate::fido_hid::devices(),
             sfs::TOUCH,
+            challenge,
             crate::clock::now(),
         )
     })
     .await;
     match got {
-        Ok(sfs::KeyChecked::Ok) => {
+        Ok(sfs::KeyChecked::Ok(proof)) => {
+            if sso {
+                crate::device_sso::factor_used(
+                    store,
+                    &st,
+                    &merged,
+                    &sso_account(sys, &account),
+                    crate::device_sso::Used::Key(proof),
+                );
+            }
             let mut r = LocalResponse::new(v, LocalResult::Ok);
             r.account = Some(account);
             r
@@ -592,14 +644,33 @@ pub async fn answer(store: &Store, sys: &dyn Sys, line: &str) -> LocalResponse {
         return LocalResponse::new(v, LocalResult::NotEnabled);
     };
     // Once a person's account exists the OS's own sign-in takes over, but that person can still
-    // change their MyDM password (a must-change password, or one they want to replace).
-    if !offered(&store.dir, &setting) && req.op != LocalOp::ChangePassword {
+    // change their MyDM password (a must-change password, or one they want to replace). An
+    // approved work account may still finish its own account (`signin_complete`).
+    if !offered(&store.dir, &setting)
+        && !matches!(req.op, LocalOp::ChangePassword | LocalOp::BrokerComplete)
+    {
         return LocalResponse::new(v, LocalResult::NotEnabled);
+    }
+    let work = crate::work_account::offered(&setting);
+    let broker_op = matches!(
+        req.op,
+        LocalOp::BrokerRequest | LocalOp::BrokerPoll | LocalOp::BrokerComplete
+    );
+    if (req.op == LocalOp::Signin && !setting.mydm_password) || (broker_op && !work) {
+        return LocalResponse::new(v, LocalResult::NotEnabled);
+    }
+    if broker_op {
+        return work_account_answer(store, sys, &st, &req).await;
     }
     match req.op {
         LocalOp::Status => {
+            if !setting.mydm_password && !work {
+                return LocalResponse::new(v, LocalResult::NotEnabled);
+            }
             let mut r = LocalResponse::new(v, LocalResult::Status);
-            r.enabled = true;
+            // `enabled`: the MyDM password (older surfaces show their tile only for it).
+            r.enabled = setting.mydm_password;
+            r.work_account = work;
             r
         }
         LocalOp::Signin => match signin(store, sys, &st, &setting, &req).await {
@@ -624,11 +695,43 @@ pub async fn answer(store: &Store, sys: &dyn Sys, line: &str) -> LocalResponse {
         | LocalOp::Breakglass
         | LocalOp::FactorStatus
         | LocalOp::FactorCheck
-        | LocalOp::FactorKey => LocalResponse::new(v, LocalResult::Unknown),
+        | LocalOp::FactorKey
+        | LocalOp::BrokerRequest
+        | LocalOp::BrokerPoll
+        | LocalOp::BrokerComplete => LocalResponse::new(v, LocalResult::Unknown),
         LocalOp::Unknown => {
             LocalResponse::new(v, LocalResult::Unknown).message("unknown operation")
         }
     }
+}
+
+/// The work-account ops (`crate::work_account`, contract §23.8).
+async fn work_account_answer(
+    store: &Store,
+    sys: &dyn Sys,
+    st: &State,
+    req: &LocalRequest,
+) -> LocalResponse {
+    use crate::work_account as wa;
+    let v = req.v;
+    let id = req.request_id;
+    let r = match (req.op, id) {
+        (LocalOp::BrokerRequest, _) => wa::request(store, st, v).await,
+        (LocalOp::BrokerPoll, Some(id)) => wa::poll(store, st, v, id).await,
+        (LocalOp::BrokerComplete, Some(id)) => {
+            let Some(pw) = req.new_password.as_deref() else {
+                return LocalResponse::new(v, LocalResult::Unknown)
+                    .message("`new_password` is missing");
+            };
+            wa::complete(store, sys, v, id, pw).await
+        }
+        _ => return LocalResponse::new(v, LocalResult::Unknown).message("`request_id` is missing"),
+    };
+    r.unwrap_or_else(|e| {
+        tracing::warn!(error = %format!("{e:#}"), "work-account sign-in failed");
+        LocalResponse::new(v, LocalResult::Failed)
+            .message("The account couldn't be set up on this device. Ask your administrator.")
+    })
 }
 
 /// The account a username had on this device, for offline sign-in.
@@ -652,7 +755,7 @@ pub fn open_settings(st: &State) -> Vec<String> {
 }
 
 /// Rounds until every setting is applied, at most `SETUP_ROUNDS`. `Err` lists what is still open.
-async fn set_up(store: &Store, sys: &dyn Sys) -> std::result::Result<(), Vec<String>> {
+pub(crate) async fn set_up(store: &Store, sys: &dyn Sys) -> std::result::Result<(), Vec<String>> {
     let plugins = crate::plugins::all();
     let mut open = vec![];
     for _ in 0..SETUP_ROUNDS {
@@ -768,8 +871,9 @@ async fn signin(
     }
     // The password the account gets: the new one when the person just replaced a one-time one.
     let password = req.new_password.as_deref().unwrap_or(&req.password);
-    let mut list = load_accounts(&store.dir);
-    let ours = list.iter().any(|c| c.account == account.name);
+    let ours = load_accounts(&store.dir)
+        .iter()
+        .any(|c| c.account == account.name);
     ensure_account(
         sys,
         &account.name,
@@ -779,22 +883,18 @@ async fn signin(
         ours,
     )?;
     let now = crate::clock::now();
-    match list.iter_mut().find(|c| c.account == account.name) {
-        Some(c) => {
-            c.last_signin_at = Some(now);
-            c.account_type = account.account_type;
-            c.username = user.username.clone();
-        }
-        None => list.push(Created {
+    record_account(
+        &store.dir,
+        Created {
             account: account.name.clone(),
             end_user_id: user.id,
             username: user.username.clone(),
             account_type: account.account_type,
             created_at: now,
             last_signin_at: Some(now),
-        }),
-    }
-    save_accounts(&store.dir, &list)?;
+            work_account: false,
+        },
+    )?;
     tracing::info!(account = %account.name, "user signed in with a MyDM account");
     out.account = Some(account.name);
     out.display_name = Some(user.display_name);
@@ -818,6 +918,10 @@ async fn change_password(
         return Ok(LocalResponse::new(v, LocalResult::NotAllowed)
             .message("You have no MyDM account on this device."));
     };
+    if created.work_account {
+        return Ok(LocalResponse::new(v, LocalResult::NotAllowed)
+            .message("This account's password is changed in Windows' own settings."));
+    }
     Ok(
         match change_password_of(store, sys, st, &created, &req.password, new).await? {
             PasswordOutcome::Answer(a) => from_server(v, &a),
@@ -924,6 +1028,7 @@ pub fn unlock_console(once: bool) -> Result<()> {
             action,
             surface: None,
             pin: None,
+            request_id: None,
         })
         .ok()?;
         line.push('\n');
@@ -1335,6 +1440,7 @@ mod tests {
                 account_type: AccountType::Standard,
                 created_at: crate::clock::now(),
                 last_signin_at: None,
+                work_account: false,
             }],
         )
         .unwrap();
@@ -1401,6 +1507,7 @@ mod tests {
             account_type: AccountType::Standard,
             created_at: crate::clock::now(),
             last_signin_at: None,
+            work_account: false,
         };
         save_accounts(&dir, std::slice::from_ref(&made)).unwrap();
         assert_eq!(created_for(&dir, "jdoe"), Some(made.clone()));

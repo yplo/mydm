@@ -689,3 +689,6 @@ export function windowsTemplates() {
     });
   return [w(1), w(2), s(1), s(2)];
 }
+
+/** Every Windows control, for the framework templates (schema/templates/frameworks). */
+export { ALL as windowsControls };

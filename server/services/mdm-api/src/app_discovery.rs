@@ -190,9 +190,29 @@ pub async fn feed_packages(
     let feed = app_updates::feed(&st.pool, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    package_page(&st, Some(feed), q).await.map(Json)
+}
+
+/// `GET /api/v1/feed-packages?q=&category=&skip=&limit=`: the packages of every feed's stored
+/// list at once (indexes and catalogs), for the console's **Add app** and the Apps page's package
+/// list; each says its feed and whether it is tracked or blocked. Nothing here reaches a feed.
+pub async fn all_feed_packages(
+    State(st): State<AppState>,
+    Query(q): Query<PackageQuery>,
+) -> ApiResult<Json<Value>> {
+    package_page(&st, None, q).await.map(Json)
+}
+
+/// One page of stored feed packages, of one feed or of all.
+async fn package_page(
+    st: &AppState,
+    feed: Option<app_updates::Feed>,
+    q: PackageQuery,
+) -> ApiResult<Value> {
+    let id = feed.as_ref().map(|f| f.id);
     let query = q.q.unwrap_or_default();
     check_len("q", Some(&query), 100)?;
-    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let limit = q.limit.unwrap_or(50).clamp(1, 1000);
     let skip = q.skip.unwrap_or(0).clamp(0, 1_000_000);
     let category = match q.category.as_deref().filter(|c| !c.is_empty()) {
         None => None,
@@ -204,60 +224,69 @@ pub async fn feed_packages(
                 .ok_or_else(|| ApiError::BadRequest(format!("unknown category `{c}`")))?,
         ),
     };
-    let (total, rows) = mdm_db::feed_packages::search(
-        &st.pool,
-        st.tenant_id,
-        Some(id),
-        &query,
-        category,
-        skip,
-        limit,
-    )
-    .await?;
-    let categories: Vec<Value> = mdm_db::feed_packages::categories(
-        &st.pool,
-        st.tenant_id,
-        Some(id),
-    )
-    .await?
-    .into_iter()
-    .map(|(c, n)| json!({"category": if c.is_empty() { "none" } else { c.as_str() }, "count": n}))
-    .collect();
-    let state = mdm_db::feed_packages::state(&st.pool, st.tenant_id, id).await?;
+    let (total, rows) =
+        mdm_db::feed_packages::search(&st.pool, st.tenant_id, id, &query, category, skip, limit)
+            .await?;
+    let categories: Vec<Value> = mdm_db::feed_packages::categories(&st.pool, st.tenant_id, id)
+        .await?
+        .into_iter()
+        .map(|(c, n)| json!({"category": if c.is_empty() { "none" } else { c.as_str() }, "count": n}))
+        .collect();
+    let state = match id {
+        Some(id) => json!(mdm_db::feed_packages::state(&st.pool, st.tenant_id, id).await?),
+        None => Value::Null,
+    };
+    let feeds: std::collections::HashMap<Uuid, app_updates::Feed> = match feed {
+        Some(f) => [(f.id, f)].into(),
+        None => app_updates::feeds(&st.pool, st.tenant_id)
+            .await?
+            .into_iter()
+            .map(|f| (f.id, f))
+            .collect(),
+    };
     let blocks = db::blocklist(&st.pool, st.tenant_id).await?;
-    let tracked: std::collections::HashMap<String, Uuid> =
+    let tracked: std::collections::HashMap<(Uuid, String), (Uuid, Uuid)> =
         app_updates::sources(&st.pool, st.tenant_id)
             .await?
             .into_iter()
-            .filter(|s| s.feed_id == id)
-            .map(|s| (s.package_id.to_ascii_lowercase(), s.id))
+            .map(|s| {
+                (
+                    (s.feed_id, s.package_id.to_ascii_lowercase()),
+                    (s.id, s.app_id),
+                )
+            })
             .collect();
     let packages: Vec<Value> = rows
         .into_iter()
-        .map(|p| {
+        .filter_map(|p| {
+            let f = feeds.get(&p.feed_id)?;
             let mut v = json!({
-                "feed_id": id, "feed_name": feed.name, "feed_kind": feed.kind,
+                "feed_id": f.id, "feed_name": f.name, "feed_kind": f.kind,
                 "id": p.package_id, "name": p.name.as_deref().unwrap_or(&p.package_id),
                 "latest_version": p.version,
                 "publisher": p.publisher, "description": p.description, "section": p.section,
                 "homepage": p.homepage,
                 "category": p.category.as_deref().filter(|c| !c.is_empty()),
             });
-            if let Some(s) = tracked.get(&p.package_id.to_ascii_lowercase()) {
+            if let Some((s, app)) = tracked.get(&(f.id, p.package_id.to_ascii_lowercase())) {
                 v["tracked"] = json!(s);
+                v["app_id"] = json!(app);
             }
-            if let Some(b) = db::blocked_by(&blocks, id, &p.package_id) {
+            if let Some(b) = db::blocked_by(&blocks, f.id, &p.package_id) {
                 v["blocked"] = json!(b.pattern);
             }
-            v
+            Some(v)
         })
         .collect();
-    Ok(Json(
+    Ok(
         json!({"total": total, "skip": skip, "packages": packages, "index": state, "categories": categories}),
-    ))
+    )
 }
 
-/// `POST /api/v1/app-feeds/{id}/refresh`: ask staging to read the feed's index now (apt).
+/// `POST /api/v1/app-feeds/{id}/refresh`: ask staging to read the feed's index or catalog again
+/// now, in the background. `GET /api/v1/app-feeds` then shows it queued (`index.requested_at`
+/// after `index.refreshed_at`), running (`index.started_at`, `index.progress`) and done
+/// (`index.packages`). `409` for a paused feed or a catalog while the catalog cache is off.
 pub async fn refresh_feed(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
@@ -267,12 +296,25 @@ pub async fn refresh_feed(
         .await?
         .ok_or(ApiError::NotFound)?;
     let kind = mdm_feeds::FeedKind::parse(&feed.kind);
-    if !kind.has_index()
-        && !(kind.has_catalog()
-            && mdm_feeds::catalog::source(kind, &feed.url, &feed.options).is_some())
-    {
+    if !crate::app_updates::refreshable(&feed) {
         return Err(ApiError::BadRequest(
-            "only apt, rpm, F-Droid, Chocolatey (NuGet v2) and winget community feeds have an index or catalog to read; search other feeds instead".into(),
+            "only apt, rpm, Alpine, F-Droid, Chocolatey (NuGet v2) and winget community feeds have an index or catalog to read; search other feeds instead".into(),
+        ));
+    }
+    if !feed.enabled {
+        return Err(ApiError::Conflict(
+            "the feed is paused: resume it to refresh it".into(),
+        ));
+    }
+    if !kind.has_index()
+        && !st
+            .settings
+            .get(&st.pool, st.tenant_id)
+            .await?
+            .bool("updates.catalog_cache")
+    {
+        return Err(ApiError::Conflict(
+            "the catalog cache is off (setting updates.catalog_cache): turn it on to keep this feed's catalog".into(),
         ));
     }
     let actor = crate::rbac::actor();
@@ -477,8 +519,8 @@ pub async fn create_link(
                     }
                     let nb = serde_json::from_value(body)
                         .map_err(|e| ApiError::BadRequest(format!("track: {e}")))?;
-                    let (_, Json(s)) =
-                        crate::app_updates::create_source(State(st.clone()), Json(nb)).await?;
+                    let s = crate::app_updates::track_source(&st, nb).await?;
+                    crate::app_approve::after_add(&st).await;
                     (s, true)
                 }
             }
@@ -791,8 +833,8 @@ pub async fn import(State(st): State<AppState>, Json(b): Json<Import>) -> ApiRes
             Ok(nb) => nb,
             Err(e) => return Err(ApiError::BadRequest(format!("track: {e}"))),
         };
-        match crate::app_updates::create_source(State(st.clone()), Json(nb)).await {
-            Ok((_, Json(s))) => {
+        match crate::app_updates::track_source(&st, nb).await {
+            Ok(s) => {
                 added += 1;
                 tracked.push(key);
                 out.push(json!({"feed_id": feed.id, "package_id": id, "result": "added", "source_id": s.id}));
@@ -807,6 +849,7 @@ pub async fn import(State(st): State<AppState>, Json(b): Json<Import>) -> ApiRes
         }
     }
     if added > 0 {
+        crate::app_approve::after_add(&st).await;
         // Wake staging so the new packages are checked now, not at its next tick.
         sqlx::query("SELECT pg_notify('mdm_feed_lookup', $1)")
             .bind(st.tenant_id.to_string())

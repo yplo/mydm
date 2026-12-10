@@ -32,6 +32,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 <!-- modules:begin -->
 | File | What it holds |
 | --- | --- |
+| `choices.rs` | The person's own choices of what syncs, within the policy (docs/design/user-settings-sync.md, "The person's own choices"). |
 | `engine.rs` | The sync session: open or create the vault, unlock it, and run a round (docs/design/user-settings-sync.md, "Cryptography", "Conflicts and merging"). |
 | `keystore.rs` | Remembering the opened sync key on this device (docs/design/user-settings-sync.md, "Remembering the key on a device"), so the person types their sync password once per device. |
 | `lib.rs` | `mydm-sync`: the person's own settings sync client (docs/design/user-settings-sync.md, "Where the code runs"; contract docs/contracts/v1.md §36). |
@@ -50,11 +51,12 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `providers/pictures.rs` | `personal.pictures@1`: the desktop wallpaper, the lock screen picture and the account picture (docs/design/user-settings-sync.md, "Pictures"). |
 | `providers/places.rs` | Firefox bookmarks in `places.sqlite` (docs/design/user-settings-sync.md, "Browser bookmarks"; decision 5: `rusqlite` with bundled SQLite, in `mydm-sync` only). |
 | `providers/profiles.rs` | Browser profiles beyond the default one, `browser.profile@1` (docs/design/user-settings-sync.md, "Browser profiles"). |
+| `providers/shared_bookmarks.rs` | One set of bookmarks for all browsers: `browser.bookmarks@1` with `bookmarks_scope: shared` (docs/design/user-settings-sync.md, "One set of bookmarks for all browsers"). |
 | `providers/shell_layout.rs` | `windows.shell_layout@1`: the taskbar pins and the Windows 11 Start pins (docs/design/user-settings-sync.md, "Windows settings", `windows.shell_layout@1`). |
 | `providers/thunderbird_prefs.rs` | `thunderbird.prefs@1`: Thunderbird preferences on an allow-list (docs/design/user-settings-sync.md, "Browser settings"; the same `prefs.js` handling as `firefox.prefs@1`). |
 | `providers/win_credentials.rs` | `windows.credentials@1`: entries of Windows Credential Manager, through Windows' own API as the signed-in person, never by copying the DPAPI-protected vault files (docs/design/user-settings-sync.md, "Windows Credential Manager"). |
 | `providers/win_settings.rs` | `windows.settings@1`: the person's own Windows settings on an allow-list, one item per registry value under `HKCU` (docs/design/user-settings-sync.md, "Windows settings"): light or dark mode, transparency and accent colour, mouse, keyboard … |
 | `store.rs` | The device's local settings sync state, per device user (docs/design/user-settings-sync.md, "Conflicts and merging"): the vault it belongs to, the pull cursor, and for every item the **base** (the item as last synced, kept as the server's … |
-| `summary.rs` | What the tray's **Settings sync** tab shows (`mdm_ui_core::info::SyncSummary`): whether sync is on, set up and open on this device, the last round, storage, conflicts, how many items of each kind are synced and which apps the policy … |
+| `summary.rs` | What the tray's **Settings sync** tab shows (`mdm_ui_core::info::SyncSummary`): whether sync is on, set up and open on this device, the last round, storage, conflicts, how many items of each kind are synced, which apps the policy describes … |
 | `transport.rs` | The calls `mydm-sync` makes (contract docs/contracts/v1.md §36.4 and §36.5): relayed by the agent over `agent_local@1` ([`Agent`]), which fills in the caller's OS account, or answered by an in-memory server with the same compare-and-set … |
 <!-- modules:end -->

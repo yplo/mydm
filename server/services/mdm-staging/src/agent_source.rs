@@ -17,7 +17,7 @@ use mdm_feeds::{fetch, FeedClient, FeedConfig, FeedKind};
 use serde_json::json;
 
 impl Staging {
-    fn plain_client(&self, url: &str, egress: mdm_feeds::net::Egress) -> FeedClient {
+    pub(crate) fn plain_client(&self, url: &str, egress: mdm_feeds::net::Egress) -> FeedClient {
         FeedClient::new(
             FeedKind::Unknown,
             FeedConfig {

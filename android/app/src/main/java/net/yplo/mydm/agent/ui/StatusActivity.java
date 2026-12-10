@@ -356,7 +356,12 @@ public final class StatusActivity extends AgentActivity {
         String type = s.optString("type");
         String title = Labels.settingTitle(this, type);
         String sub = "default".equals(id) ? null : id;
-        if (type.startsWith("android.applications@") || type.startsWith("android.play_app@")) {
+        if (type.startsWith("android.web_app@")) {
+            JSONObject names = AgentStore.get(this).backendState().optJSONObject("app_names");
+            String n = names == null ? "" : names.optString(id, "");
+            sub = n.isEmpty() ? null : title;
+            if (!n.isEmpty()) title = n;
+        } else if (type.startsWith("android.applications@") || type.startsWith("android.play_app@")) {
             try {
                 android.content.pm.PackageManager pm = getPackageManager();
                 title = pm.getApplicationLabel(pm.getApplicationInfo(id, 0)).toString();
@@ -523,7 +528,7 @@ public final class StatusActivity extends AgentActivity {
     }
 
     /** The merged policy from everything the agent holds (verified policies only). */
-    static PolicyMerge.Result held(AgentStore store) {
+    public static PolicyMerge.Result held(AgentStore store) {
         SyncEngine.State st = store.loadState();
         if (st == null) return null;
         List<JSONObject> refs = new ArrayList<>();

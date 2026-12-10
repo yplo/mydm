@@ -57,11 +57,9 @@ def call(method, path, body=None, raw=None, headers=None):
 
 
 def sql(q):
-    cmd = ["podman", "exec", "-i", "mdm-db", "psql", "-U", "mdm", "-d", DB, "-v", "ON_ERROR_STOP=1", "-tA"]
+    cmd = ["wsl", "-d", os.environ.get("MYDM_WSL", "podman-machine-default"), "-u", "root", "--exec", "podman", "exec", "-i", "mdm-db", "psql",
+           "-U", "mdm", "-d", DB, "-v", "ON_ERROR_STOP=1", "-tA"]
     p = subprocess.run(cmd, input=q, capture_output=True, text=True)
-    if p.returncode != 0:
-        cmd = ["wsl", "-d", "podman-machine-default", "-u", "root", "--"] + cmd
-        p = subprocess.run(cmd, input=q, capture_output=True, text=True)
     if p.returncode != 0:
         sys.exit("psql: " + p.stderr)
     return p.stdout.strip()

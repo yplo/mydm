@@ -60,6 +60,8 @@ pub struct OldVersion {
     pub version: String,
     pub approved_at: Option<DateTime<Utc>>,
     pub sha256: Option<String>,
+    /// Why it is retired, kept on the version.
+    pub reason: String,
 }
 
 pub async fn old_app_versions(
@@ -68,7 +70,8 @@ pub async fn old_app_versions(
     default_keep: i64,
 ) -> sqlx::Result<Vec<OldVersion>> {
     sqlx::query_as(
-        "SELECT source_id, version, approved_at, sha256 FROM (
+        "SELECT source_id, version, approved_at, sha256,
+                'replaced by newer approved versions (cleanup)' AS reason FROM (
              SELECT v.source_id, v.version, v.approved_at, v.sha256,
                     row_number() OVER (PARTITION BY v.source_id ORDER BY v.approved_at DESC NULLS LAST, v.first_seen_at DESC) AS n,
                     COALESCE(s.keep_previous_approved, $2) AS keep
@@ -86,21 +89,37 @@ pub async fn old_app_versions(
     .await
 }
 
+/// Approved versions of apps that are no longer tracked. The caller keeps those a policy uses.
+pub async fn untracked_versions(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<OldVersion>> {
+    sqlx::query_as(
+        "SELECT v.source_id, v.version, v.approved_at, v.sha256, $2 AS reason
+           FROM app_upstream_versions v
+           JOIN app_sources s ON s.tenant_id = v.tenant_id AND s.id = v.source_id
+          WHERE v.tenant_id = $1 AND v.status = 'approved' AND s.untracked_at IS NOT NULL
+          ORDER BY v.source_id, v.approved_at",
+    )
+    .bind(tenant_id)
+    .bind(crate::app_updates::UNTRACKED)
+    .fetch_all(pool)
+    .await
+}
+
 /// Mark an approved version retired (it stays in the history).
 pub async fn retire_version(
     conn: &mut PgConnection,
     tenant_id: Uuid,
     source_id: Uuid,
     version: &str,
+    reason: &str,
 ) -> sqlx::Result<bool> {
     Ok(sqlx::query(
-        "UPDATE app_upstream_versions SET status = 'retired',
-                status_reason = 'replaced by newer approved versions (cleanup)'
+        "UPDATE app_upstream_versions SET status = 'retired', status_reason = $4
           WHERE tenant_id = $1 AND source_id = $2 AND version = $3 AND status = 'approved'",
     )
     .bind(tenant_id)
     .bind(source_id)
     .bind(version)
+    .bind(reason)
     .execute(conn)
     .await?
     .rows_affected()

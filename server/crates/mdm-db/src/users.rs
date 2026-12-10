@@ -26,9 +26,13 @@ pub struct User {
     pub disabled_at: Option<DateTime<Utc>>,
     pub created_by: String,
     pub created_at: DateTime<Utc>,
+    /// The emergency account (`crate::break_glass`).
+    pub break_glass: bool,
+    /// Unknown for passwords set before this was recorded.
+    pub password_set_at: Option<DateTime<Utc>>,
 }
 
-const UCOLS: &str = "id, tenant_id, username, display, password_hash, role, device_group_ids, require_phishing_resistant, failed_logins, locked_until, disabled_at, created_by, created_at";
+pub(crate) const UCOLS: &str = "id, tenant_id, username, display, password_hash, role, device_group_ids, require_phishing_resistant, failed_logins, locked_until, disabled_at, created_by, created_at, break_glass, password_set_at";
 
 #[allow(clippy::too_many_arguments)]
 pub async fn create(
@@ -43,8 +47,8 @@ pub async fn create(
     actor: &str,
 ) -> sqlx::Result<User> {
     sqlx::query_as(&format!(
-        "INSERT INTO admin_users (id, tenant_id, username, display, password_hash, role, device_group_ids, require_phishing_resistant, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING {UCOLS}"
+        "INSERT INTO admin_users (id, tenant_id, username, display, password_hash, role, device_group_ids, require_phishing_resistant, created_by, password_set_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now()) RETURNING {UCOLS}"
     ))
     .bind(Uuid::now_v7())
     .bind(tenant_id)
@@ -121,7 +125,7 @@ pub async fn login_ok(conn: &mut PgConnection, id: Uuid) -> sqlx::Result<()> {
 }
 
 pub async fn set_password(conn: &mut PgConnection, id: Uuid, hash: &str) -> sqlx::Result<()> {
-    sqlx::query("UPDATE admin_users SET password_hash = $2 WHERE id = $1")
+    sqlx::query("UPDATE admin_users SET password_hash = $2, password_set_at = now() WHERE id = $1")
         .bind(id)
         .bind(hash)
         .execute(conn)
@@ -197,15 +201,15 @@ pub async fn delete(conn: &mut PgConnection, tenant_id: Uuid, id: Uuid) -> sqlx:
     Ok(done)
 }
 
-/// Enabled Owner accounts other than `except`, locked until the transaction ends so two admins
-/// can't each remove one of the last two Owners at the same time.
+/// Enabled Owner accounts other than `except` (the emergency account never counts), locked until
+/// the transaction ends so two admins can't each remove one of the last two Owners at the same time.
 pub async fn other_owners(
     conn: &mut PgConnection,
     tenant_id: Uuid,
     except: Uuid,
 ) -> sqlx::Result<usize> {
     let ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM admin_users WHERE tenant_id = $1 AND role = 'owner' AND id <> $2
+        "SELECT id FROM admin_users WHERE tenant_id = $1 AND role = 'owner' AND id <> $2 AND NOT break_glass
             AND disabled_at IS NULL AND deleted_at IS NULL FOR UPDATE",
     )
     .bind(tenant_id)

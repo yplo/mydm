@@ -123,6 +123,7 @@ public final class ManagementMode {
             case "unenroll":
                 return wp ? "remove_profile" : "run";
             case "reboot":
+            case "reset_password": // the passcode is the person's where they also use the phone (contract §40)
                 return wp ? "not_allowed" : "run";
             default:
                 return "run";

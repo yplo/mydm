@@ -23,7 +23,7 @@
 //! another place and are never touched.
 
 use super::apps::{running, Env};
-use super::{firefox, places, profiles};
+use super::{firefox, places, profiles, shared_bookmarks as shared};
 use super::{Context, Entry, Provider};
 use anyhow::{bail, Context as _, Result};
 use md5::{Digest, Md5};
@@ -206,7 +206,9 @@ pub fn checksum(doc: &Value) -> String {
 
 /// Take the node with `guid` out of the tree.
 fn take(node: &mut Value, guid: &str) -> Option<Value> {
-    let kids = node["children"].as_array_mut()?;
+    // `get_mut`, never `node["children"]` on a `&mut`: that would add `"children": null` to
+    // every bookmark it passes.
+    let kids = node.get_mut("children")?.as_array_mut()?;
     if let Some(i) = kids.iter().position(|c| c["guid"].as_str() == Some(guid)) {
         return Some(kids.remove(i));
     }
@@ -217,7 +219,7 @@ fn find_mut<'a>(node: &'a mut Value, guid: &str) -> Option<&'a mut Value> {
     if node["guid"].as_str() == Some(guid) {
         return Some(node);
     }
-    node["children"]
+    node.get_mut("children")?
         .as_array_mut()?
         .iter_mut()
         .find_map(|c| find_mut(c, guid))
@@ -284,7 +286,7 @@ pub fn place(doc: &mut Value, guid: &str, v: &Value) -> Result<bool> {
         + 1;
     let mut old = None;
     for r in ROOTS {
-        if let Some(n) = take(&mut doc["roots"][r], guid) {
+        if let Some(n) = doc["roots"].get_mut(r).and_then(|n| take(n, guid)) {
             old = Some(n);
             break;
         }
@@ -303,6 +305,13 @@ pub fn place(doc: &mut Value, guid: &str, v: &Value) -> Result<bool> {
     }
     node["name"] = title.into();
     node["type"] = kind.into();
+    // The added date is part of the value: keep it in step, or the next read differs.
+    if let Some(a) = v["added"]
+        .as_str()
+        .filter(|a| a.parse::<i64>().is_ok_and(|n| n > 0))
+    {
+        node["date_added"] = a.into();
+    }
     if kind == "url" {
         node["url"] = url.into();
         if let Some(o) = node.as_object_mut() {
@@ -325,6 +334,27 @@ pub fn place(doc: &mut Value, guid: &str, v: &Value) -> Result<bool> {
     Ok(true)
 }
 
+/// Whether the tree holds a node with `guid`.
+pub(super) fn has(doc: &Value, guid: &str) -> bool {
+    let mut d = doc.clone();
+    ROOTS.iter().any(|r| {
+        d["roots"]
+            .get_mut(*r)
+            .and_then(|n| find_mut(n, guid))
+            .is_some()
+    })
+}
+
+/// Takes the node with `guid` (and what it holds) out of the tree; `false` when it isn't there.
+pub(super) fn remove(doc: &mut Value, guid: &str) -> bool {
+    ROOTS.iter().any(|r| {
+        doc["roots"]
+            .get_mut(*r)
+            .and_then(|n| take(n, guid))
+            .is_some()
+    })
+}
+
 /// Only addresses a browser opens as a page, never `javascript:` or `file:`.
 fn safe_url(u: &str) -> bool {
     let l = u.to_ascii_lowercase();
@@ -341,7 +371,7 @@ fn safe_url(u: &str) -> bool {
         .any(|p| l.starts_with(p))
 }
 
-fn load(path: &PathBuf) -> Result<Value> {
+pub(super) fn load(path: &PathBuf) -> Result<Value> {
     match std::fs::read(path) {
         Ok(b) => {
             let v: Value = serde_json::from_slice(&b).context("Bookmarks isn't JSON")?;
@@ -355,7 +385,7 @@ fn load(path: &PathBuf) -> Result<Value> {
     }
 }
 
-fn save(path: &PathBuf, doc: &mut Value) -> Result<()> {
+pub(super) fn save(path: &PathBuf, doc: &mut Value) -> Result<()> {
     doc["checksum"] = checksum(doc).into();
     let text = serde_json::to_string_pretty(doc)?;
     let bak = path.with_file_name("Bookmarks.mydm-bak");
@@ -370,7 +400,7 @@ fn save(path: &PathBuf, doc: &mut Value) -> Result<()> {
 
 /// Firefox's bookmarks: the file itself while Firefox is closed, else a copy of it (with its
 /// write-ahead log), so a running Firefox is never disturbed.
-fn read_places(path: &std::path::Path) -> Result<Vec<(String, Value)>> {
+pub(super) fn read_places(path: &std::path::Path) -> Result<Vec<(String, Value)>> {
     if !running(&firefox::process_names()) {
         return places::entries(&places::open(path)?);
     }
@@ -394,7 +424,7 @@ fn read_places(path: &std::path::Path) -> Result<Vec<(String, Value)>> {
 
 /// Keeps `places.sqlite.mydm-bak` from before this round's first change (a copy older than ten
 /// minutes is replaced).
-fn backup(path: &std::path::Path, c: &rusqlite::Connection) -> Result<()> {
+pub(super) fn backup(path: &std::path::Path, c: &rusqlite::Connection) -> Result<()> {
     let bak = path.with_file_name("places.sqlite.mydm-bak");
     let fresh = std::fs::metadata(&bak)
         .and_then(|m| m.modified())
@@ -454,6 +484,11 @@ impl Bookmarks {
         }
     }
 
+    /// A per-browser key of a default profile.
+    fn is_default(key: &str) -> bool {
+        profiles::split_key(key).is_some_and(|(_, p, _)| p == "default")
+    }
+
     fn pending<'a>(cx: &'a mut Context) -> &'a mut std::collections::BTreeMap<String, Value> {
         cx.local.entry(PENDING.to_string()).or_default()
     }
@@ -489,7 +524,17 @@ impl Provider for Bookmarks {
 
     fn read(&self, cx: &mut Context) -> Result<Vec<Entry>> {
         let mut out = vec![];
+        // One tree for all browsers: their default profiles are read through it.
+        let shared = shared::on(cx.setting);
+        if shared {
+            let targets = shared::targets(&self.env, cx);
+            out.extend(shared::read(cx, &targets)?);
+        }
+        let own = |p: &str| !(shared && p == "default");
         for (p, dir) in profiles::synced(&self.env, cx, "firefox") {
+            if !own(&p) {
+                continue;
+            }
             let path = dir.join("places.sqlite");
             if path.is_file() {
                 for (g, v) in read_places(&path)? {
@@ -499,6 +544,9 @@ impl Provider for Bookmarks {
         }
         for b in &BROWSERS {
             for (p, dir) in profiles::synced(&self.env, cx, b.id) {
+                if !own(&p) {
+                    continue;
+                }
                 let path = dir.join("Bookmarks");
                 if path.exists() {
                     out.extend(entries(&load(&path)?, &format!("{}|{p}|", b.id)));
@@ -508,6 +556,7 @@ impl Provider for Bookmarks {
         // Waiting items count as there, so they aren't taken for deleted here.
         let pending: Vec<Entry> = Self::pending(cx)
             .iter()
+            .filter(|(k, _)| !(shared && Self::is_default(k)))
             .map(|(k, v)| Entry::new(k.clone(), v.clone()))
             .collect();
         out.extend(pending);
@@ -515,6 +564,10 @@ impl Provider for Bookmarks {
     }
 
     fn write(&self, cx: &mut Context, item: &ItemPlain) -> Result<()> {
+        if let Some(id) = shared::id_of_key(&item.key) {
+            let targets = shared::targets(&self.env, cx);
+            return shared::owe_all(cx, &targets, id, Some(&item.value));
+        }
         if let Some((profile, guid)) = firefox_key(&item.key) {
             return self.write_firefox(cx, profile, guid, item);
         }
@@ -535,6 +588,10 @@ impl Provider for Bookmarks {
     }
 
     fn delete(&self, cx: &mut Context, key: &str) -> Result<()> {
+        if let Some(id) = shared::id_of_key(key) {
+            let targets = shared::targets(&self.env, cx);
+            return shared::owe_all(cx, &targets, id, None);
+        }
         Self::pending(cx).remove(key);
         if let Some((profile, guid)) = firefox_key(key) {
             let Some(path) = self.places(cx, profile) else {
@@ -566,6 +623,14 @@ impl Provider for Bookmarks {
     }
 
     fn holds(&self, cx: &Context, key: &str) -> bool {
+        // Items of the other scope wait unchanged (never deleted) until the scope comes back.
+        let shared = shared::on(cx.setting);
+        if shared::id_of_key(key).is_some() {
+            return shared && !shared::targets(&self.env, cx).is_empty();
+        }
+        if shared && Self::is_default(key) {
+            return false;
+        }
         if let Some((profile, _)) = firefox_key(key) {
             return self.places(cx, profile).is_some() || profiles::removed(cx, profile);
         }
@@ -575,6 +640,10 @@ impl Provider for Bookmarks {
     }
 
     fn ready(&self, key: &str) -> bool {
+        // Shared items are owed to running browsers and written when each closes.
+        if shared::id_of_key(key).is_some() {
+            return true;
+        }
         if key.starts_with("firefox|") {
             return !running(&firefox::process_names());
         }
@@ -640,6 +709,22 @@ mod tests {
         let loop_ = json!({"type": "folder", "title": "News", "parent": "aaaa-1"});
         assert!(place(&mut d2, "aaaa-1", &loop_).is_err());
         assert!(checksum(&d2).len() == 32 && checksum(&d2) != checksum(&d));
+        // Placing and removing leave the browser's shape alone: no `children` on bookmarks, no
+        // root added (found in the GNOME lab run: `"children": null` on every bookmark passed).
+        assert!(remove(&mut d2, "dddd-4") && has(&d2, "cccc-3"));
+        fn bare(n: &Value) -> bool {
+            match n["type"].as_str() {
+                Some("url") => n.get("children").is_none(),
+                _ => n["children"].as_array().is_some_and(|k| k.iter().all(bare)),
+            }
+        }
+        for r in ROOTS {
+            assert!(d2["roots"].get(r).is_none_or(bare), "{r}: {d2}");
+        }
+        assert_eq!(
+            d2["roots"].as_object().unwrap().len(),
+            d["roots"].as_object().unwrap().len()
+        );
     }
 
     /// The checksum walks the roots in order, ids, UTF-16 titles and types.
