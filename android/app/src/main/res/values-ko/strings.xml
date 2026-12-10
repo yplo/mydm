@@ -95,6 +95,7 @@
     <string name="unlock_use_breakglass">비상 코드 사용</string>
     <string name="unlock_breakglass_hint">20자리 비상 코드</string>
     <string name="unlock_reason_wrong_breakglass">잘못된 비상 코드</string>
+    <string name="passcode_reset_title">IT 부서에서 암호를 재설정했습니다</string>
     <string name="unlock_passcode_removed">암호가 제거되었습니다. 설정에서 새 암호를 지정하세요.</string>
     <string name="unlock_passcode_no_token">이 기기에서는 아직 암호를 재설정할 수 없습니다(활성 재설정 토큰 없음).</string>
     <string name="unlock_not_available">이 에이전트 버전에서는 아직 %s을(를) 사용할 수 없습니다.</string>
@@ -118,6 +119,13 @@
     <string name="play_required_title">필수 앱</string>
     <string name="play_required_text">조직에서 %s 앱을 요구합니다. 탭하여 Google Play에서 설치하세요.</string>
     <string name="play_update_text">조직에서 %s 앱의 최신 버전을 요구합니다. 탭하여 Google Play에서 업데이트하세요.</string>
+    <string name="web_app_add_title">웹 앱 필요</string>
+    <string name="web_app_add_text">조직에서 %s 앱을 홈 화면에 추가하도록 요구합니다. 탭하여 추가하세요.</string>
+    <string name="web_app_add">홈 화면에 추가</string>
+    <string name="web_app_not_added">홈 화면에 바로가기를 추가하지 못했습니다.</string>
+    <string name="web_app_removed">조직에서 이 웹 앱을 더 이상 제공하지 않습니다.</string>
+    <string name="web_app_no_browser">이 기기에 이 주소를 열 수 있는 앱이 없습니다.</string>
+    <string name="web_app_reload">새로고침</string>
     <string name="signin_title">이 디바이스에 로그인</string>
     <string name="signin_intro">회사 사용자 이름과 암호를 사용하세요. 시작하기 전에 디바이스가 자동으로 설정됩니다.</string>
     <string name="signin_username">사용자 이름</string>
@@ -253,5 +261,12 @@
     <string name="usersync_env">환경 변수</string>
     <string name="usersync_copy">복사</string>
     <string name="usersync_copy_of">%1$s의 비밀 값 복사</string>
+    <string name="usersync_bookmarks_folder">내 북마크</string>
+    <string name="usersync_bookmarks_other">기타 북마크</string>
+    <string name="usersync_bookmarks_mobile">모바일 북마크</string>
+    <string name="usersync_bookmarks_menu">북마크 메뉴</string>
+    <plurals name="usersync_bookmarks_done">
+        <item quantity="other">컴퓨터의 북마크 %1$d개가 Chrome의 읽기 전용 폴더 \'%2$s\'에 있습니다. 내 설정을 열 때마다 업데이트됩니다.</item>
+    </plurals>
     <string name="usersync_copied">복사했습니다. 60초 후 클립보드에서 지워집니다.</string>
 </resources>

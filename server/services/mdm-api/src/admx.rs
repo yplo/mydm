@@ -6,6 +6,7 @@
 //! `windows.admin_templates@1` settings into registry values when a policy is published. All in
 //! Rust on the server (`mdm-admx`); no Windows machine is involved.
 
+use crate::answers::Items;
 use crate::AppState;
 use axum::{
     extract::{Path, Query, State},
@@ -16,7 +17,7 @@ use mdm_admx::{Catalog, Class, State as PolicyState, Template};
 use mdm_core::policy::Setting;
 use mdm_db::{admx as db, audit};
 use mdm_http::{ApiError, ApiResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -91,12 +92,20 @@ pub struct ImportBody {
     adml: BTreeMap<String, String>,
 }
 
+#[derive(Serialize)]
+pub struct ImportedTemplate {
+    file_name: String,
+    namespace: String,
+    policy_count: i32,
+    sha256: String,
+}
+
 /// `PUT /api/v1/admx/{file}`: import (or replace) one template with its languages.
 pub async fn put_template(
     State(st): State<AppState>,
     Path(file): Path<String>,
     Json(body): Json<ImportBody>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ImportedTemplate>> {
     let file = valid_file(&file)
         .ok_or_else(|| ApiError::BadRequest("the file name must be <name>.admx".into()))?;
     if body.adml.len() > 40 || body.adml.keys().any(|l| !valid_lang(l)) {
@@ -161,15 +170,20 @@ pub async fn put_template(
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(
-        json!({"file_name": file, "namespace": parsed.admx.namespace, "policy_count": count, "sha256": sha}),
-    ))
+    Ok(Json(ImportedTemplate {
+        file_name: file,
+        namespace: parsed.admx.namespace.clone(),
+        policy_count: count,
+        sha256: sha,
+    }))
 }
 
-pub async fn list_templates(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    Ok(Json(
-        json!({"items": db::list(&st.pool, st.tenant_id).await?}),
-    ))
+pub async fn list_templates(
+    State(st): State<AppState>,
+) -> ApiResult<Json<Items<db::TemplateInfo>>> {
+    Ok(Json(Items {
+        items: db::list(&st.pool, st.tenant_id).await?,
+    }))
 }
 
 /// `DELETE /api/v1/admx/{file}`. Published policies keep the values they were resolved to.
@@ -209,11 +223,17 @@ pub struct SearchQuery {
     limit: Option<usize>,
 }
 
+#[derive(Serialize)]
+pub struct PolicyMatches {
+    total: usize,
+    items: Vec<mdm_admx::Summary>,
+}
+
 /// `GET /api/v1/admx/policies`.
 pub async fn search(
     State(st): State<AppState>,
     Query(q): Query<SearchQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<PolicyMatches>> {
     if q.q.len() > 200 {
         return Err(ApiError::BadRequest("q: at most 200 characters".into()));
     }
@@ -234,7 +254,7 @@ pub async fn search(
         q.offset.unwrap_or(0),
         q.limit.unwrap_or(50).clamp(1, 200),
     );
-    Ok(Json(json!({"total": total, "items": items})))
+    Ok(Json(PolicyMatches { total, items }))
 }
 
 #[derive(Deserialize)]
@@ -245,11 +265,11 @@ pub struct LangQuery {
 pub async fn categories(
     State(st): State<AppState>,
     Query(q): Query<LangQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Items<mdm_admx::CategoryInfo>>> {
     let c = catalog(&st).await?;
-    Ok(Json(
-        json!({"items": c.categories(q.lang.as_deref().unwrap_or("en-US"))}),
-    ))
+    Ok(Json(Items {
+        items: c.categories(q.lang.as_deref().unwrap_or("en-US")),
+    }))
 }
 
 /// `GET /api/v1/admx/policies/{id}`.
@@ -290,15 +310,22 @@ fn resolve_one(
     c.resolve(id, target, state, el)
 }
 
+#[derive(Serialize)]
+pub struct ResolvedPolicy {
+    title: String,
+    /// Registry values the policy sets, as `windows.admin_templates@1` carries them.
+    values: Vec<Value>,
+}
+
 /// `POST /api/v1/admx/resolve`: preview the registry values of one choice.
 pub async fn resolve(
     State(st): State<AppState>,
     Json(b): Json<ResolveBody>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ResolvedPolicy>> {
     let c = catalog(&st).await?;
     let (title, values) =
         resolve_one(&c, &b.id, &b.class, &b.state, &b.elements).map_err(ApiError::BadRequest)?;
-    Ok(Json(json!({"title": title, "values": values})))
+    Ok(Json(ResolvedPolicy { title, values }))
 }
 
 /// At publish: fill in `title` and `values` of every `windows.admin_templates@1` policy from the

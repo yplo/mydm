@@ -91,6 +91,7 @@ pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
     let mut admin_at: Option<Instant> = None;
     let mut installing_asked = false;
     let mut activity_at: Option<Instant> = None;
+    let mut sso_shown = 0;
     // App control blocks already shown (ids), so each is announced once.
     let mut seen_blocks: BTreeSet<String> = BTreeSet::new();
     loop {
@@ -160,7 +161,16 @@ pub fn run(cmds: Receiver<Cmd>, emit: impl Fn(Event)) {
                 let _ = c.activity(a);
             }
         }
-        if first || differs(&last, &now) {
+        // Signing in to and out of work apps (crate::sso) changes the menu too.
+        for (title, body, warning) in crate::sso::take_notes() {
+            emit(Event::Notify {
+                title,
+                body,
+                warning,
+            });
+        }
+        let sso = crate::sso::version();
+        if first || differs(&last, &now) || std::mem::replace(&mut sso_shown, sso) != sso {
             notify_changes(last.as_ref(), now.as_ref(), &mut asked, &emit);
             emit(Event::Status(now.clone().map(Box::new)));
             first = false;

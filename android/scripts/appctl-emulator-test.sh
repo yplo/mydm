@@ -13,8 +13,9 @@
 # installed app and suggests it with its signing certificate, and with usage access counts its
 # launches; a block list suspends it (and the
 # block reaches the server); hide hides it; an enforced allow list naming nothing hides it and
-# turns installs from unknown sources off while system apps stay; dropping the setting brings
-# everything back. Wipes the emulator first (-wipe-data) and stops it at the end.
+# turns installs from unknown sources off while system apps stay; an app added to the catalog is
+# approved (Play apps only when Google Play installed them, uploads by their signer); dropping the
+# setting brings everything back. Wipes the emulator first (-wipe-data) and stops it at the end.
 set -eu
 AVD=${AVD:-mdm35}
 LAB=${LAB:-.lab-appctl}
@@ -59,7 +60,8 @@ for i in $(seq 1 10); do
   adb_ shell dpm set-device-owner "$PKG/.AdminReceiver" >/dev/null 2>&1 && break
   sleep 6
 done
-adb_ install -r "$TESTAPK" >/dev/null
+# With Google Play named as the installer, which adb may claim but did not start the install as.
+adb_ install -r -i com.android.vending "$TESTAPK" >/dev/null
 ok 'adb_ shell pm list packages | grep -q "$TPKG"' "the test app is installed"
 
 run=$(date +%s)
@@ -126,6 +128,24 @@ echo "  unknown-sources restriction lines: before $srcs_before, with the allow l
 ok '[ "$during" -gt "$srcs_before" ]' "installs from unknown sources are off"
 ok 'adb_ shell pm list packages | grep -q "com.android.settings"' "system apps stay"
 ok 'adb_ shell pm list packages | grep -q "$PKG"' "the agent stays"
+
+# Catalog apps are approved when they are added (docs/design/app-provenance-tracing.md, "As built").
+al=$(jget "$(api -d "{\"name\":\"Phones allow $run\",\"platform\":\"android\",\"kind\":\"allow\"}" "$API/api/v1/app-lists")" id)
+api -d '{}' "$API/api/v1/app-lists/$al/publish" >/dev/null
+publish "$pid" "[{\"type\":\"android.app_control@1\",\"value\":{\"mode\":\"enforce\",\"list_kind\":\"allow\",\"lists\":[{\"id\":\"$al\"}]}}]"
+api -d "{\"packages\":[{\"package\":\"$TPKG\",\"name\":\"Lab test app from Play\"}]}" "$API/api/v1/apps/play" >/dev/null
+ok '! api "$API/api/v1/app-lists/$al" | grep -q "\"channel\":\"store\""' "an app on a block list is not approved by itself"
+play=$(api "$API/api/v1/apps?platform=android" | python -c "import json,sys; print(next(a['id'] for a in json.load(sys.stdin) if a['identifier'] == 'play:$TPKG'))" | tr -d '')
+api -X DELETE "$API/api/v1/apps/$play/block" >/dev/null
+api -d '{}' "$API/api/v1/apps/$play/approve" >/dev/null
+ok 'api "$API/api/v1/app-lists/$al" | grep -q "\"channel\":\"store\""' "unblocked and approved, the Play app is approved as installed by Google Play"
+sync_now
+sync_now
+ok 'adb_ shell dumpsys package "$TPKG" | grep -q "hidden=true"' "installed over adb in Google Play's name it stays hidden"
+curl -fsS -H "$H" -H "Content-Type: application/octet-stream" --data-binary @"$TESTAPK" "$API/api/v1/apps/android" >/dev/null
+sync_now
+sync_now
+ok '! adb_ shell dumpsys package "$TPKG" | grep -q "hidden=true"' "uploaded to the catalog, the app with that signer is approved and back"
 
 # Dropping the setting brings everything back.
 publish "$pid" '[{"type":"mdm.agent_config@1","value":{"poll_interval_secs":900}}]'

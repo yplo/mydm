@@ -1,20 +1,25 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+import { CHANGED as EMERGENCY_CHANGED } from "./breakGlass";
 import { api } from "./api";
 import { createCredential } from "./webauthn";
 import { useLoad, fail, Msg, type Flash } from "./pages";
 import { ChevronDown, ChevronRight, CircleCheck, FileUp, Fingerprint, KeyRound, LogIn, Pencil, Plus, RotateCcw, Ban, Save, ScrollText, ShieldCheck, Smartphone, Trash2, UserCog, UserPlus, Users as UsersIcon } from "lucide-react";
 import { accountsFromCsv, type AccountRow } from "./adminUsersCsv";
-import { Empty, nice, NewPasswordFields, Note, passwordProblem, QrCode, Section, Status } from "./ui";
+import { Empty, NewPasswordFields, Note, passwordProblem, QrCode, Section, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import { isObj, JsonToggle, Pager, usePageSize, usePaged } from "./readable";
 import { DurationInput } from "./duration";
+import { roleName, RoleSelect, useRoles, type Role } from "./roles";
+import { SamlSso } from "./samlSso";
 
 export interface Me {
   actor: string;
   role: string;
+  /** A custom role's name; missing from older servers. */
+  role_name?: string | null;
   permissions: string[];
   device_groups: string[] | null;
   /** Added 30 Nov 2026; missing from older servers. */
@@ -25,8 +30,6 @@ export interface Me {
 export function can(me: Me | null, perm: string): boolean {
   return !!me && (me.permissions.includes("*") || me.permissions.includes(perm));
 }
-
-const ROLES = ["admin", "policy_author", "app_manager", "helpdesk", "auditor", "read_only"];
 
 interface Token {
   id: string;
@@ -41,6 +44,7 @@ interface Token {
 export function Access() {
   const [tokens, err, reload] = useLoad<Token[]>("/api-tokens");
   const pagedTokens = usePaged(tokens, "apiTokens");
+  const roles = useRoles();
   const [groups] = useLoad<{ id: string; name: string }[]>("/device-groups");
   const [form, setForm] = useState({ name: "", role: "read_only", group: "", ttl_days: 365 });
   const [secret, setSecret] = useState<string | null>(null);
@@ -61,7 +65,7 @@ export function Access() {
     }
   };
   return (
-    <Section title={t("API tokens")} icon={KeyRound}>
+    <Section title={t("API tokens")} icon={KeyRound} actions={<a href="#/api-docs">{t("API documentation")}</a>}>
       {err && <Note tone="bad">{err}</Note>}
       <table>
         <thead>
@@ -78,7 +82,7 @@ export function Access() {
           {pagedTokens.page.map((tok) => (
             <tr key={tok.id}>
               <td>{tok.name}</td>
-              <td>{nice(tok.role)}</td>
+              <td>{roleName(tok.role, roles)}</td>
               <td>{tok.device_group_ids ? tok.device_group_ids.map((g) => groups?.find((x) => x.id === g)?.name ?? g).join(", ") : t("all devices")}</td>
               <td>{new Date(tok.expires_at).toLocaleDateString()}</td>
               <td>{tok.last_used_at ? new Date(tok.last_used_at).toLocaleString() : "never"}</td>
@@ -104,11 +108,7 @@ export function Access() {
       </label>
       <label className="field">
         <span className="label">{t("Role")}</span>
-        <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-          {ROLES.map((r) => (
-            <option key={r}>{r}</option>
-          ))}
-        </select>
+        <RoleSelect value={form.role} roles={roles} onChange={(role) => setForm({ ...form, role })} />
       </label>
       <label className="field">
         <span className="label">{t("Limit to device group")}</span>
@@ -150,6 +150,8 @@ interface UserRow {
     locked_until?: string;
     disabled_at?: string;
     created_at: string;
+    /** The emergency account, changed only in its own section. */
+    break_glass?: boolean;
   };
   factors: string[];
 }
@@ -172,7 +174,7 @@ interface AccountEdit {
 }
 
 /** Edit an account: name, role, device-group scope, security key. */
-function AccountForm({ value, groups, onChange, onSave, onCancel }: { value: AccountEdit; groups: { id: string; name: string }[]; onChange: (v: AccountEdit) => void; onSave: () => void; onCancel: () => void }) {
+function AccountForm({ value, groups, roles, onChange, onSave, onCancel }: { value: AccountEdit; groups: { id: string; name: string }[]; roles: Role[] | null; onChange: (v: AccountEdit) => void; onSave: () => void; onCancel: () => void }) {
   return (
     <form
       onSubmit={(e) => {
@@ -186,13 +188,7 @@ function AccountForm({ value, groups, onChange, onSave, onCancel }: { value: Acc
       </label>
       <label className="field">
         <span className="label">{t("Role")}</span>
-        <select value={value.role} onChange={(e) => onChange({ ...value, role: e.target.value })}>
-          {["owner", ...ROLES].map((r) => (
-            <option key={r} value={r}>
-              {nice(r)}
-            </option>
-          ))}
-        </select>
+        <RoleSelect value={value.role} roles={roles} owner onChange={(role) => onChange({ ...value, role })} />
       </label>
       <label className="field checkbox">
         <input type="checkbox" checked={value.groups === null} onChange={(e) => onChange({ ...value, groups: e.target.checked ? null : [] })} />
@@ -231,11 +227,17 @@ function AccountForm({ value, groups, onChange, onSave, onCancel }: { value: Acc
 /** Local console accounts (Owner): create, reset (new password, factors cleared), disable. */
 export function Users() {
   const [rows, err, reload] = useLoad<UserRow[]>("/users");
+  useEffect(() => {
+    window.addEventListener(EMERGENCY_CHANGED, reload);
+    return () => window.removeEventListener(EMERGENCY_CHANGED, reload);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [form, setForm] = useState({ username: "", display: "", role: "helpdesk", password: "", require_phishing_resistant: false });
   const [confirm, setConfirm] = useState("");
   const [reset, setReset] = useState<{ id: string; password: string; confirm: string } | null>(null);
   const [edit, setEdit] = useState<AccountEdit | null>(null);
   const pagedUsers = usePaged(rows, "consoleAccounts");
+  const roles = useRoles();
   const [groups] = useLoad<{ id: string; name: string }[]>("/device-groups");
   const [pending, setPending] = useState<{ accounts: AccountRow[]; check: ImportResult } | null>(null);
   const [imported, setImported] = useState<ImportResult | null>(null);
@@ -274,12 +276,14 @@ export function Users() {
             <tr>
               <td className="mono">{u.username}</td>
               <td>{u.display}</td>
-              <td>{nice(u.role)}</td>
-              <td>{factors.length ? factors.join(", ") : t("not set up yet")}</td>
+              <td>{roleName(u.role, roles)}</td>
+              <td>{u.break_glass ? t("none (emergency account)") : factors.length ? factors.join(", ") : t("not set up yet")}</td>
               <td>
                 <Status value={u.disabled_at ? "disabled" : u.locked_until && new Date(u.locked_until) > new Date() ? "locked" : "active"} />
               </td>
               <td>
+                {!u.break_glass && (
+                <>
                 <button
                   onClick={() => {
                     setReset(null);
@@ -312,6 +316,8 @@ export function Users() {
                   <Trash2 aria-hidden="true" />
                   {t("Delete")}
                 </button>
+                </>
+                )}
               </td>
             </tr>
             {edit?.id === u.id && (
@@ -320,6 +326,7 @@ export function Users() {
                   <AccountForm
                     value={edit}
                     groups={groups ?? []}
+                    roles={roles}
                     onChange={setEdit}
                     onCancel={() => setEdit(null)}
                     onSave={() =>
@@ -398,11 +405,7 @@ export function Users() {
       />
       <label className="field">
         <span className="label">{t("Role")}</span>
-        <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-          {["owner", ...ROLES].map((r) => (
-            <option key={r}>{r}</option>
-          ))}
-        </select>
+        <RoleSelect value={form.role} roles={roles} owner onChange={(role) => setForm({ ...form, role })} />
       </label>
       <label className="field">
         <span className="label">
@@ -658,7 +661,7 @@ export function MyFactors() {
   );
 }
 
-interface Mapping {
+export interface Mapping {
   group: string;
   role: string;
   device_group_ids?: string[];
@@ -674,6 +677,7 @@ interface SsoForm {
 }
 
 interface Provider {
+  kind?: string;
   issuer: string;
   client_id: string;
   redirect_uri: string;
@@ -681,62 +685,15 @@ interface Provider {
   role_mappings: Mapping[];
 }
 
-/** Single sign-on (OIDC): the identity provider and which of its groups get which role. */
-export function Sso() {
-  const [data, err, reload] = useLoad<{ provider: Provider | null }>("/oidc");
+/** Which identity provider groups (or app roles) get which role, first match wins (OIDC and SAML). */
+export function RoleMappings({ maps, onChange }: { maps: Mapping[]; onChange: (maps: Mapping[]) => void }) {
   const [groups] = useLoad<{ id: string; name: string }[]>("/device-groups");
-  const [form, setForm] = useState<SsoForm | null>(null);
-  const [msg, setMsg] = useState<Flash>(null);
-  const p = data?.provider;
-  const f: SsoForm = form ?? {
-    issuer: p?.issuer ?? "",
-    client_id: p?.client_id ?? "",
-    client_secret: "",
-    redirect_uri: p?.redirect_uri ?? `${window.location.origin}/api/v1/auth/oidc/callback`,
-    groups_claim: p?.groups_claim ?? "groups",
-    maps: p?.role_mappings ?? [{ group: "", role: "read_only" }],
-  };
-  const set = (patch: Partial<SsoForm>) => setForm({ ...f, ...patch });
+  const roles = useRoles();
+  const f = { maps };
+  const set = (patch: { maps: Mapping[] }) => onChange(patch.maps);
   const setMap = (i: number, patch: Partial<Mapping>) => set({ maps: f.maps.map((m, j) => (j === i ? { ...m, ...patch } : m)) });
-  const save = async () => {
-    try {
-      await api.put("/oidc", {
-        issuer: f.issuer.trim(),
-        client_id: f.client_id.trim(),
-        client_secret: f.client_secret || undefined,
-        redirect_uri: f.redirect_uri.trim(),
-        groups_claim: f.groups_claim.trim() || "groups",
-        role_mappings: f.maps.filter((m) => m.group.trim()),
-      });
-      setMsg(t("Saved. Single sign-on is on."));
-      setForm(null);
-      reload();
-    } catch (e) {
-      setMsg(fail(e));
-    }
-  };
-  const fields: [keyof SsoForm, string][] = [
-    ["issuer", t("Issuer URL")],
-    ["client_id", t("Client ID")],
-    ["redirect_uri", t("Redirect URI")],
-    ["groups_claim", t("Groups claim")],
-  ];
   return (
-    <Section title={t("Single sign-on (OIDC)")} icon={LogIn}>
-      {err && <Note tone="bad">{err}</Note>}
-      <p className="muted">
-        {t("Register MyDM with your identity provider as a confidential client with the redirect URI below. A user gets the role of the first group in this list they belong to; anyone in none of them is refused.")}
-      </p>
-      {fields.map(([k, label]) => (
-        <label className="field" key={k}>
-          <span className="label">{label}</span>
-          <input value={f[k] as string} onChange={(e) => set({ [k]: e.target.value })} />
-        </label>
-      ))}
-      <label className="field">
-        <span className="label">{t("Client secret")}</span>
-        <input type="password" placeholder={p ? "unchanged" : ""} value={f.client_secret} onChange={(e) => set({ client_secret: e.target.value })} />
-      </label>
+    <>
       <h3>
         <UserCog size={16} aria-hidden="true" /> {t("Group → role")}
       </h3>
@@ -756,11 +713,7 @@ export function Sso() {
                 <input value={m.group} onChange={(e) => setMap(i, { group: e.target.value })} />
               </td>
               <td>
-                <select value={m.role} onChange={(e) => setMap(i, { role: e.target.value })}>
-                  {["owner", ...ROLES].map((r) => (
-                    <option key={r}>{r}</option>
-                  ))}
-                </select>
+                <RoleSelect value={m.role} roles={roles} owner onChange={(role) => setMap(i, { role })} />
               </td>
               <td>
                 <select value={m.device_group_ids?.[0] ?? ""} onChange={(e) => setMap(i, { device_group_ids: e.target.value ? [e.target.value] : undefined })}>
@@ -784,7 +737,88 @@ export function Sso() {
       <button onClick={() => set({ maps: [...f.maps, { group: "", role: "read_only" }] })}>
         <Plus aria-hidden="true" />
         {t("Add mapping")}
-      </button>{" "}
+      </button>
+    </>
+  );
+}
+
+/** Single sign-on: OIDC or SAML 2.0, the identity provider and which of its groups get which role. */
+export function Sso() {
+  const [data, err, reload] = useLoad<{ provider: Provider | null }>("/oidc");
+  const [proto, setProto] = useState<"oidc" | "saml" | null>(null);
+  const [form, setForm] = useState<SsoForm | null>(null);
+  const [msg, setMsg] = useState<Flash>(null);
+  const p = data?.provider;
+  const f: SsoForm = form ?? {
+    issuer: p?.issuer ?? "",
+    client_id: p?.client_id ?? "",
+    client_secret: "",
+    redirect_uri: p?.redirect_uri ?? `${window.location.origin}/api/v1/auth/oidc/callback`,
+    groups_claim: p?.groups_claim ?? "groups",
+    maps: p?.role_mappings ?? [{ group: "", role: "read_only" }],
+  };
+  const set = (patch: Partial<SsoForm>) => setForm({ ...f, ...patch });
+  const current = proto ?? (p?.kind === "saml" ? "saml" : "oidc");
+  const save = async () => {
+    try {
+      await api.put("/oidc", {
+        issuer: f.issuer.trim(),
+        client_id: f.client_id.trim(),
+        client_secret: f.client_secret || undefined,
+        redirect_uri: f.redirect_uri.trim(),
+        groups_claim: f.groups_claim.trim() || "groups",
+        role_mappings: f.maps.filter((m) => m.group.trim()),
+      });
+      setMsg(t("Saved. Single sign-on is on."));
+      setForm(null);
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const fields: [keyof SsoForm, string][] = [
+    ["issuer", t("Issuer URL")],
+    ["client_id", t("Client ID")],
+    ["redirect_uri", t("Redirect URI")],
+    ["groups_claim", t("Groups claim")],
+  ];
+  const choose = (
+    <div className="field" role="radiogroup" aria-label={t("Protocol")}>
+      <span className="label">{t("Protocol")}</span>
+      <label>
+        <input type="radio" checked={current === "oidc"} onChange={() => setProto("oidc")} /> OpenID Connect {/* i18n-ignore */}
+      </label>{" "}
+      <label>
+        <input type="radio" checked={current === "saml"} onChange={() => setProto("saml")} /> SAML 2.0 {/* i18n-ignore */}
+      </label>
+    </div>
+  );
+  if (current === "saml") {
+    return (
+      <Section title={t("Single sign-on")} icon={LogIn}>
+        {choose}
+        <SamlSso onSaved={reload} />
+      </Section>
+    );
+  }
+  return (
+    <Section title={t("Single sign-on")} icon={LogIn}>
+      {err && <Note tone="bad">{err}</Note>}
+      {choose}
+      <p className="muted">
+        {t("Register MyDM with your identity provider as a confidential client with the redirect URI below. A user gets the role of the first group in this list they belong to; anyone in none of them is refused.")}
+      </p>
+      {fields.map(([k, label]) => (
+        <label className="field" key={k}>
+          <span className="label">{label}</span>
+          <input value={f[k] as string} onChange={(e) => set({ [k]: e.target.value })} />
+        </label>
+      ))}
+      <label className="field">
+        <span className="label">{t("Client secret")}</span>
+        <input type="password" placeholder={p ? "unchanged" : ""} value={f.client_secret} onChange={(e) => set({ client_secret: e.target.value })} />
+      </label>
+      <RoleMappings maps={f.maps} onChange={(maps) => set({ maps })} />
       <button className="primary" disabled={!f.issuer || !f.client_id} onClick={save}>
         <ShieldCheck aria-hidden="true" />
         {t("Save")}
@@ -803,8 +837,11 @@ interface AuditEntry {
   detail: unknown;
 }
 
-export function Audit() {
-  const [data, err] = useLoad<{ chain_ok: boolean; first_bad_id: number | null; items: AuditEntry[] }>("/audit?limit=200");
+/** `only`: what one person did in a span of time (`[actor, from, until]`, from the address). */
+export function Audit({ only = [] }: { only?: string[] }) {
+  const [actor, from, until] = only.map(decodeURIComponent);
+  const filter = actor && from && until ? `&${new URLSearchParams({ actor, from, until })}` : "";
+  const [data, err] = useLoad<{ chain_ok: boolean; first_bad_id: number | null; items: AuditEntry[] }>(`/audit?limit=200${filter}`);
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [offset, setOffset] = useState(0);
   const [limit, setLimit] = usePageSize("audit", 50);
@@ -821,6 +858,11 @@ export function Audit() {
       {data && (
         <Note tone={data.chain_ok ? "ok" : "bad"}>
           {data.chain_ok ? t("The hash chain verifies: no entry was changed or removed.") : t("The hash chain is broken at entry {first_bad_id}.", { first_bad_id: data.first_bad_id })}
+        </Note>
+      )}
+      {filter && (
+        <Note>
+          {t("Only what {who} did from {from} to {until}.", { who: actor, from: fmtDateTime(from), until: fmtDateTime(until) })} <a href="#/audit">{t("Show everything")}</a>
         </Note>
       )}
       {data && data.items.length === 0 && <Empty icon={ScrollText}>{t("No entries yet.")}</Empty>}

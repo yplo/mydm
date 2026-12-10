@@ -12,6 +12,7 @@
 //! `desktop.user_sync@1` setting allows into its `app_definitions`, so the policy signature
 //! covers them.
 
+use crate::answers::Items;
 use crate::rbac;
 use crate::AppState;
 use axum::{
@@ -23,6 +24,7 @@ use mdm_core::policy::Setting;
 use mdm_core::user_sync::app_def::{check, AppDef};
 use mdm_db::{audit, user_sync as db};
 use mdm_http::{ApiError, ApiResult};
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -151,47 +153,82 @@ pub fn touches(d: &Value) -> Vec<String> {
     out
 }
 
-fn summary(id: &str, c: &Current) -> Value {
+#[derive(Serialize)]
+pub struct AppSummary {
+    id: String,
+    /// Null, like the fields below, when the definition was removed.
+    name: Option<String>,
+    description: Option<String>,
+    version: Option<u64>,
+    platforms: Option<Value>,
+    source: &'static str,
+    built_in_version: Option<u64>,
+    removed: bool,
+    uploaded_by: Option<String>,
+    uploaded_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// The files and registry keys it syncs, in words.
+    touches: Vec<String>,
+}
+
+fn summary(id: &str, c: &Current) -> AppSummary {
     let d = c.definition.as_ref();
-    json!({
-        "id": id,
-        "name": d.and_then(|d| d["name"].as_str()),
-        "description": d.and_then(|d| d["description"].as_str()),
-        "version": d.and_then(|d| d["version"].as_u64()),
-        "platforms": d.map(|d| d["platforms"].clone()),
-        "source": c.source,
-        "built_in_version": c.built_in_version,
-        "removed": c.definition.is_none(),
-        "uploaded_by": c.uploaded.as_ref().map(|u| u.actor.clone()),
-        "uploaded_at": c.uploaded.as_ref().map(|u| u.created_at),
-        "touches": d.map(touches).unwrap_or_default(),
-    })
+    AppSummary {
+        id: id.to_string(),
+        name: d.and_then(|d| d["name"].as_str()).map(str::to_string),
+        description: d
+            .and_then(|d| d["description"].as_str())
+            .map(str::to_string),
+        version: d.and_then(|d| d["version"].as_u64()),
+        platforms: d.map(|d| d["platforms"].clone()),
+        source: c.source,
+        built_in_version: c.built_in_version,
+        removed: c.definition.is_none(),
+        uploaded_by: c.uploaded.as_ref().map(|u| u.actor.clone()),
+        uploaded_at: c.uploaded.as_ref().map(|u| u.created_at),
+        touches: d.map(touches).unwrap_or_default(),
+    }
 }
 
 /// `GET /api/v1/user-sync/apps`.
-pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    let items: Vec<Value> = current(&st)
+pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Items<AppSummary>>> {
+    let items = current(&st)
         .await?
         .iter()
         .map(|(id, c)| summary(id, c))
         .collect();
-    Ok(Json(json!({"items": items})))
+    Ok(Json(Items { items }))
+}
+
+#[derive(Serialize)]
+pub struct AppDetail {
+    #[serde(flatten)]
+    summary: AppSummary,
+    /// The whole definition (`user_sync_app@1`), or null when it was removed.
+    definition: Option<Value>,
 }
 
 /// `GET /api/v1/user-sync/apps/{id}`: the summary and the whole current definition.
-pub async fn get(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+pub async fn get(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<AppDetail>> {
     let all = current(&st).await?;
     let c = all.get(&id).ok_or(ApiError::NotFound)?;
-    let mut v = summary(&id, c);
-    v["definition"] = c.definition.clone().unwrap_or(Value::Null);
-    Ok(Json(v))
+    Ok(Json(AppDetail {
+        summary: summary(&id, c),
+        definition: c.definition.clone(),
+    }))
+}
+
+#[derive(Serialize)]
+pub struct UploadedDefinition {
+    id: String,
+    version: u32,
+    touches: Vec<String>,
 }
 
 /// `POST /api/v1/user-sync/apps`: upload a definition (new app, or a higher version of one).
 pub async fn upload(
     State(st): State<AppState>,
     Json(body): Json<Value>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<UploadedDefinition>)> {
     if serde_json::to_vec(&body).map(|b| b.len()).unwrap_or(0) > MAX_DEFINITION_BYTES {
         return Err(ApiError::BadRequest(format!(
             "a definition is at most {} KiB",
@@ -240,7 +277,11 @@ pub async fn upload(
     tx.commit().await?;
     Ok((
         StatusCode::CREATED,
-        Json(json!({"id": d.id, "version": d.version, "touches": touches(&stored)})),
+        Json(UploadedDefinition {
+            id: d.id,
+            version: d.version,
+            touches: touches(&stored),
+        }),
     ))
 }
 

@@ -27,7 +27,7 @@ SERIAL=${SERIAL:-emulator-5554}
 API=${API:-http://127.0.0.1:18894}/api/v1
 DEVICE_URL=${DEVICE_URL:-http://10.0.2.2:18895}
 APK=${APK:-android/app/build/outputs/apk/offline/debug/mydm-agent-offline-debug.apk}
-: "${ADMIN:?set ADMIN to the test server's admin token}"
+: "${ADMIN:?set ADMIN to the admin token of the test server}"
 : "${TESTAPPS:?set TESTAPPS to the folder with testapp-1.apk, testapp-2.apk and testapp-3.apk}"
 PKG=net.yplo.mydm.agent
 APP=net.yplo.mydm.testapp

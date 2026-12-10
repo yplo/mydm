@@ -7,40 +7,56 @@ public admin API (`/api/v1`), so anything it does can also be scripted.
 **Contents**
 
 - [Signing in](#signing-in)
+  - [The emergency account (Owner)](#the-emergency-account-owner)
   - [Setting up single sign-on (Owner)](#setting-up-single-sign-on-owner)
+  - [Single sign-on for web apps](#single-sign-on-for-web-apps)
+  - [Signing in silently on managed devices](#signing-in-silently-on-managed-devices)
 - [Pages](#pages)
+  - [On a phone or tablet](#on-a-phone-or-tablet)
   - [Devices](#devices)
   - [Device users](#device-users)
   - [Compliance](#compliance)
   - [Security tools](#security-tools)
   - [Admin rights](#admin-rights)
+  - [Scripts](#scripts)
   - [Groups](#groups)
   - [Policies](#policies)
   - [Admin Templates](#admin-templates)
   - [Enrollment](#enrollment)
   - [Network boot](#network-boot)
+  - [Sites](#sites)
   - [Apps](#apps)
+  - [Web apps](#web-apps)
   - [App updates](#app-updates)
+  - [Driver updates](#driver-updates)
+  - [App control](#app-control)
   - [Package browser](#package-browser)
   - [Keys](#keys)
   - [Access](#access)
+  - [Roles](#roles)
+  - [API documentation](#api-documentation)
   - [Audit](#audit)
+  - [Updates](#updates)
   - [Settings](#settings)
+  - [Your account](#your-account)
+  - [About](#about)
 <!-- toc:end -->
 
 ## Signing in
 
+![The sign-in page with the helpdesk contact](images/console-signin.png)
+
 **With a MyDM account:** enter your username and password, then the 6-digit code from your
 authenticator app (or a hardware token code, or a recovery code). The first time, the console shows a
 key to add to your authenticator app and then gives you 10 recovery codes; keep them safe. Owners
-create accounts under **Access → Console accounts** and can reset one (new password, second steps set
+create accounts under **Settings → Console accounts** and can reset one (new password, second steps set
 up again), **Edit** one (name, role, device groups, security key required; a new role or scope signs
 the person out), disable or **Delete** one, or import many from a CSV file (columns `username`,
 `role`, optional `name`, `device_groups` separated by `;`, `require_security_key`): the console first
 checks the file and shows what it would create, then creates the accounts and shows each first
 password once. The last enabled Owner account can't be demoted, disabled or deleted. Both forms ask for the password twice and only save once the two match. Ten wrong attempts lock an account for 15 minutes.
 
-**Security keys and passkeys (FIDO2/WebAuthn, including older U2F keys):** under **Access → Your
+**Security keys and passkeys (FIDO2/WebAuthn, including older U2F keys):** under **Your account → Your
 sign-in steps → Add security key**, touch the key (or use Windows Hello, Touch ID or a phone
 passkey). From then on **Use my security key** signs you in. Accounts created with "require a
 security key" can only sign in with their key once they have one. The server must know the
@@ -49,17 +65,48 @@ console's address (`MDM_CONSOLE_URL`); open the console at that address (in the 
 
 
 Once single sign-on is set up, click **Sign in with single sign-on**: you sign in at your identity
-provider (any OIDC provider: Keycloak, Authentik, Entra ID, Okta…) and come back with a 12-hour
+provider (any OIDC or SAML 2.0 provider: Keycloak, Authentik, Entra ID, AD FS, Okta…) and come back with a 12-hour
 session. Your role comes from your groups there. You can always sign in with a **token** instead (the
 bootstrap token from `MDM_ADMIN_TOKENS`, or an API token). The session lives only in that browser tab;
 **Sign out** ends it on the server too.
+
+### The emergency account (Owner)
+
+The way back into the console when nobody can sign in with their own account: single sign-on is down, every
+Owner lost their second step, or the only Owner left. It is an Owner account with a long password on paper.
+Make it before you need it.
+
+1. Under **Settings → Console accounts → Emergency account**, press **Make the emergency account**, choose
+   its name and confirm with your own second step.
+2. **Print the sheet** and lock it away. The password is shown only this once.
+3. If the server still accepts a token from `MDM_ADMIN_TOKENS`, the page says so. With the sheet in the safe you can
+   take the token out of the environment and restart the server.
+
+![The emergency account under Console accounts](images/console-break-glass.png)
+
+**In an emergency**, enter the name and password from the sheet on the normal sign-in page. Dashes, spaces and lower
+case don't matter, and no second step is asked for. The session ends after one hour. Repair or make a normal Owner
+account first: the emergency account can't view device passwords or recovery keys and can't give approvals.
+
+**Afterwards** every Owner sees a warning on every page, with the time, the address and a link to what was done. It
+stays until an Owner signed in with a normal account enters the reason. Then press **Replace password** and print a new
+sheet: the old password and any session opened with it end at once.
+
+![The warning every Owner sees after the account was used](images/console-break-glass-warning.png)
+
+- Wrong passwords never lock this account. They are in the audit log (`break_glass.sign_in_failed`), and the limits
+  and bans per address apply.
+- The page reminds you to replace the password after a year (setting **auth.break_glass_max_age_days**, 0 turns
+  it off).
+- There is one such account. It can't be edited, get a second step or another role, and doesn't count as the last
+  Owner account that must stay.
 
 ### Setting up single sign-on (Owner)
 
 1. In your identity provider, create a confidential OIDC client with the redirect URI
    `https://<server>/api/v1/auth/oidc/callback`, and have it put the user's groups in the ID token
    (claim `groups` by default).
-2. In **Access → Single sign-on**, enter the issuer URL, client ID and secret, and map IdP groups to
+2. In **Settings → Single sign-on**, enter the issuer URL, client ID and secret, and map IdP groups to
    roles (optionally limited to one device group). The first matching group wins; users in none of
    them are refused, and the refusal is audited.
 
@@ -68,6 +115,39 @@ The server needs to reach the identity provider; on an air-gapped site that mean
 
 A mapping's group is matched against the groups claim and the roles claim (`roles` by default), so
 app roles of your identity provider can be mapped the same way as groups.
+
+#### SAML 2.0
+
+Choose **SAML 2.0** under **Protocol** on **Settings → Single sign-on** when your identity provider
+speaks SAML rather than OIDC (AD FS, Shibboleth, older Okta or Entra ID set-ups). One provider is in
+use at a time: saving a SAML provider replaces an OIDC one and the other way round.
+
+1. In your identity provider, add MyDM as a service provider (relying party). Easiest: give it
+   MyDM's metadata address `https://<server>/api/v1/saml/metadata` (shown on the page once SAML is
+   saved). By hand: entity ID `https://<server>/api/v1/saml/metadata`, ACS (HTTP-POST)
+   `https://<server>/api/v1/saml/acs`, and MyDM's signing certificate (**Certificate** under
+   **MyDM's signing keys**) if it checks request signatures.
+2. Have it sign the response or the assertion (or both), **not** encrypt the assertion, and send
+   attributes for groups (`groups` by default) or roles (`roles`), the e-mail address (`email`) and
+   the display name (`displayName`). A persistent or username NameID names the person, unless you
+   name a **User ID attribute**.
+3. In MyDM, enter the identity provider's metadata address (MyDM reads it again every day; it must
+   be `https://`, or `http://` only on loopback) or paste its metadata XML, adjust the attribute
+   names, and map groups or roles to MyDM roles as for OIDC. **Person is keyed by** →
+   **Entra ID tenant and object ID** names Entra people by tenant and object ID as for OIDC.
+
+MyDM starts every sign-in itself (no sign-ins started at the identity provider) and refuses an
+answer that isn't signed by a certificate from the metadata or pasted under **Extra identity
+provider certificates**, that answers another request or comes twice, that is meant for another
+audience or address, or whose times are off by more than two minutes. Refusals are audited
+(`saml.response_refused`). Step-up for viewing secrets asks the identity provider to sign the person
+in again (`ForceAuthn`).
+
+**Certificate changes.** The identity provider's: the table lists each certificate with its expiry
+(red when less than 30 days are left). Its metadata usually lists the next one before the switch,
+and MyDM accepts every listed certificate; with pasted metadata, add the next certificate under
+**Extra identity provider certificates**. MyDM's own: **Prepare next key** puts the next certificate
+into MyDM's metadata; once the identity provider knows it, **Activate** it and **Retire** the old one.
 
 #### Microsoft Entra ID (Microsoft 365)
 
@@ -110,12 +190,155 @@ The menu shows only what your role may use; the server checks every request anyw
 | Auditor | View everything, including the audit log |
 | Read-only | View |
 
+Owners can also make their own roles: see [Roles](#roles).
+
+### Single sign-on for web apps
+
+MyDM can be the identity provider of your web apps (Grafana, GitLab, Nextcloud, anything that speaks
+OpenID Connect). People sign in once, with the MyDM password they use on their devices and an optional
+second factor, and every app you registered lets them in. It is off until an Owner turns it on, and
+separate from single sign-on **to** this console ([above](#setting-up-single-sign-on-owner)).
+
+1. Under **Settings → Single sign-on for web apps** set **Single sign-on source** to MyDM. The server
+   needs its browser address in `MDM_CONSOLE_URL` (with `https://`) and `MDM_KEK`.
+2. Under **Settings → SSO apps** choose the kind of app, its name and its host name. The template fills
+   in the addresses; check the redirect address, because sign-ins go back only to exactly that one.
+3. Pick **who may use it**: every device user, or device groups. A person counts through the groups of
+   the devices assigned to them. Nobody can sign in until you choose.
+4. Copy the client ID and the client secret into the app. The secret is shown once. The app's page in
+   MyDM lists the other values it asks for (issuer, discovery address).
+
+People open the app, or their own page at `https://<server>/sso/account`, which lists their apps,
+signed-in browsers and the apps they allowed, and where they add a passkey for web sign-ins.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor P as Person
+  participant A as Web app
+  participant S as MyDM /sso
+  P->>A: Opens the app
+  A->>S: Sends the browser to sign in (PKCE)
+  alt no session yet
+    S->>P: MyDM password, then the second factor
+  end
+  S->>S: May this person use this app?
+  S-->>A: Browser returns with a one-time code
+  A->>S: Exchanges the code, proving itself with its secret
+  S-->>A: Signed ID token with name, email, groups and roles
+  A-->>P: Signed in
+```
+
+| To do | Where |
+| --- | --- |
+| Change an app's secret without an outage | **New secret** on the app, enter it there, then **Revoke** the old one. Two work at once |
+| Stop an app | Edit it and tick **Paused**. Running sign-ins end |
+| Take the right to use it away | Remove the group. The app's sign-ins end; people still allowed sign in again |
+| Sign a person out of everything | The person's page under **Device users**, **Web app sign-ins**, **Sign out everywhere** |
+| Give roles in the app | Edit the app, **Roles in the app**: names per device group, sent as `roles` |
+| Roll the signing key | **Keys for web sign-ins**: **Prepare the next key**, after 7 days **Use now**, a day later **Retire** the old one. **Replace at once** is for a leaked key and signs everyone out |
+
+Apps that keep running after a sign-out notice it at once when they have a back-channel logout address,
+otherwise when their access token ends (10 minutes by default). Owner and Admin manage apps
+(`sso.apps.manage`), Helpdesk can see them and end sessions (`sso.sessions.manage`), and only roles with
+`key.manage` touch the keys. Sign-ins, refused sign-ins and every change are in the audit log.
+
+### Signing in silently on managed devices
+
+People who signed in to their managed Windows or Linux device can open the same web apps without a
+sign-in page. The device's sign-in counts for the browser, including its second factor. Edge, Chrome
+and Chromium work; Firefox shows the normal page.
+
+1. Give MyDM a second address for browser certificates, for example
+   `MDM_SSO_DEVICE_URL=https://sso-device.example.org:8444` and `MDM_SSO_DEVICE_LISTEN=0.0.0.0:8444`, and
+   open that port. Use a host name under the same domain as the console. Browsers must reach this address
+   directly: a proxy that ends TLS would swallow the certificate.
+2. The address gets its own certificate from MyDM's server TLS CA, so devices must trust MyDM's root
+   (`desktop.ca_certificates@1`). To use another certificate, set `MDM_SSO_DEVICE_CERT` and
+   `MDM_SSO_DEVICE_KEY`. Device certificates also need the device identity CA (**Settings → Certificates**).
+3. Under **Settings → Single sign-on for web apps** turn on the silent sign-in on managed devices (Owner).
+4. Publish a policy with **Sign in to work apps with the device** (`desktop.device_sso@1`). **Readiness** in
+   the policy editor says what is missing on the server.
+
+**Whose account is it?** MyDM decides from its own records, not from the name:
+
+| Account on the device | Signed in to work apps |
+| --- | --- |
+| Made by [signing in with a MyDM account](WINDOWS-LINUX.md#signing-in-with-a-mydm-account) | Yes, as that person |
+| Directory account `name@domain` of the person assigned to the device | Yes, as that person |
+| Any other local account, `DOMAIN\name`, `AzureAD\name` | No, the normal sign-in page |
+
+**What people see:** the tray shows **Signed in to work apps as …** with **Open my work apps** and **Sign
+out of work apps**. After signing out, work apps ask again until they choose **Sign in to work apps** or
+sign in to the device again. Signing out of the web apps in the browser does the same.
+
+**When it ends:** at sign-out from the device, when another user takes the screen (it returns with the
+first one), and within seconds when the person is unassigned or disabled, or the device is unenrolled or
+not compliant. Open apps notice like at any other sign-out. If a device loses its connection before it can
+report a sign-out, the session ends after the idle time (**Settings**). An admin ends it on the person's
+page under **Web app sign-ins**; it then stays ended until the person's next sign-in to the device.
+
+**Second factors:** a code or security key used at the device's sign-in or unlock counts for apps that
+always ask for one. A person who has a second factor but signed in to the device without it is asked for
+it once in the browser (**Second factor** setting). If the device was offline when the factor was used,
+only the device checked it. Each app accepts that unless you untick **Accept a second factor that only the
+managed device checked**.
+
+Good to know:
+
+- On shared computers, also turn on **Remove the certificate when the person signs out**. The server
+  refuses the certificate at once; the key itself is deleted at that person's next sign-in.
+- On Linux the key is kept in software in the person's browser key store, and `certutil` is needed
+  (`libnss3-tools` or `nss-tools`). Chromium from a snap has its own store and shows the normal page.
+- If another policy file on Linux already sets `AutoSelectCertificateForUrls`, the setting is reported
+  as failed and nothing is changed: add MyDM's entry to that file yourself.
+- Browsers may ask once for access to the local network when the console is on a public address and the
+  certificate address on a private one.
+
 ## Pages
 
-The navigation on the left groups the pages into **Fleet** (Devices, Device users, Groups, Security tools, Admin rights, Enrollment, Network boot),
-**Configuration** (Policies, Apps) and **Security** (Signing keys, Access, Audit log), and shows only
-the pages your role may use. Below it you pick the theme: follow the system, light or dark. QR codes
-stay black on white in the dark theme too, so phones scan them from any screen.
+The navigation on the left is a tree of six areas, and shows only what your role may use:
+
+| Area | Pages |
+| --- | --- |
+| **Devices** | All devices, Groups, Enrollment, Network boot (Machines, Hardware, Enrollment codes, Boot profiles, Boot images), Scripts |
+| **People** | Device users, Admin rights, Settings sync |
+| **Policies** | All policies, Admin Templates |
+| **Apps** | Catalog, Feeds, Updates, Installed, Web apps, App control (Lists, Training, Events, Requests, Quiet reporting), Agent packages, Driver updates |
+| **Security** | Compliance (Profiles, By framework, Services, Evidence, Actions, Import), Security tools, Audit log |
+| **Settings** | Everything you configure, with [a tree of its own](#settings) |
+
+Clicking an area opens it at its first page; the arrow beside it opens or closes it without leaving the
+page you are on. A number beside a page counts what waits for an admin there (machines at the boot menu,
+app control requests). Above each page's title you see which area it is in. Every page has its own
+address, so you can bookmark or share it, and addresses from before the tree still work.
+
+Pages with many parts have a second tree beside their content: [Settings](#settings), [a device](#devices)
+and [Groups](#groups), each with a search box above it.
+
+At the bottom of the navigation you pick the theme (follow the system, light or dark) and the language;
+your name opens **Your account**, and **About** sits below it. QR codes stay black on white in the dark
+theme too, so phones scan them from any screen.
+
+Long lists are paged: **Rows** under a list picks 25, 50, 100, 500 or 1000 rows per page, and each
+list remembers its choice in your browser.
+
+### On a phone or tablet
+
+The console works in a phone's browser too; nothing needs installing and every page is there.
+
+- The navigation is behind the menu button at the top left. Picking a page, tapping beside the menu
+  or Escape closes it.
+- Lists show one card per row: the name first, then each value with its column's name.
+- The neighbouring pages of the same area are a strip of tabs above the page.
+- The trees of **Settings**, a device and **Groups**, and the settings of a policy, fold behind a button above the page.
+- Tabs scroll sideways, and dialogs open from the bottom of the screen.
+
+On a tablet or in a narrow window tables stay tables; one that is too wide scrolls sideways by itself.
+
+| Menu | Devices | Apps | Add to a policy |
+| --- | --- | --- | --- |
+| ![The menu on a phone](images/console-phone-menu.png) | ![The device list on a phone](images/console-phone-devices.png) | ![The app catalog on a phone](images/console-phone-apps.png) | ![Adding an app to a policy on a phone](images/console-phone-add-to-policy.png) |
 
 ### Devices
 
@@ -124,27 +347,60 @@ for a day. Below them, all enrolled devices with serial number, asset tag, platf
 last check-in. Search by name, serial, asset tag or IMEI. Retired devices (unenrolled, wiped or
 replaced by a new enrollment of the same hardware) are hidden. The device page shows the serial
 number, IMEIs (every SIM slot) and the asset tag: read from the device's firmware where set, or
-typed in by an admin (**Edit**), which then wins. Click one for its
-details, the per-setting report, commands, offline unlock codes, local admin passwords (Windows and
-Linux: show with a reason and a fresh second factor, rotate now, version history, rollback warning)
-and inventory. The **Effective policy** tab lists every setting the device should hold, the policy
-and policy version each one comes from, and the values of other policies it overrode (see
-[Effective policy](#effective-policy)).
+typed in by an admin (**Edit**), which then wins.
 
-![Devices](images/web-devices.png)
-![Device detail](images/web-device.png)
+Click a device for its page. The commands (sync, lock, restart, message and so on) are at the top; below
+them a tree lists the device's sections, with **Find on this device** above it. Only sections that fit the
+device and your role are there:
+
+| Group | Sections |
+| --- | --- |
+| **Status** | Overview (details and the commands sent), Settings on the device (the per-setting report), Effective policy (every setting the device should hold, the policy and version it comes from and what it overrode, see [Effective policy](#effective-policy)), Compliance, Inventory |
+| **Security** | Security tools, Windows services, App control |
+| **People and accounts** | User sign-in (accounts and sign-in factors), Local accounts (password reset; on Android, Passcode reset), Temporary admin rights, Settings sync |
+| **Passwords and codes** | Local admin passwords (show with a reason and a fresh second factor, rotate now, version history, rollback warning; on Android, Credential vault), BitLocker recovery keys, Offline and break-glass codes |
+| **Actions** | Scripts, Reinstall from the network |
+
+Each section has its own address (`#/device/<id>/inventory`), so you can send a colleague straight to it.
+
+![Devices](images/console-devices.png)
+![Device detail](images/console-device.png)
 
 The **User** column shows whom each device is assigned to; the search also finds devices by the
 user's name, username or email, and **Only devices without a user** lists the ones nobody has yet.
 On the device page, **User** links to the person; **Assign** or **Change** picks one by search, and
 **Remove** unassigns the device.
 
-![Device list with users](images/console-devices-users.png)
-![User on the device page](images/console-device-owner.png)
+**Local accounts** on a Windows or Linux device page lists the accounts of people on that device and
+resets a forgotten password. **Reset password** asks for a reason and your own fresh second factor,
+then shows a temporary password **once**: read it out to the person after checking who they are. They
+must choose their own at the next sign-in. The list below shows each reset: **Waiting for the
+device**, **Set on the device**, **Changed by the person**, **Ran out unused** (after 24 hours by
+default the device replaces it with one nobody knows), **Failed** with the reason. A device that is
+offline gets it when it is back, within 7 days; MyDM doesn't store the password, so if it is lost,
+reset again.
+
+- **Administrator accounts** wait for a second admin, who approves on the same page with their own
+  second factor; then you press **Send now**. Turn this off under Settings, **Second admin for
+  administrator accounts** (Owner).
+- **Also reset the person's sign-in factors and recovery codes** does both in one step, for someone who lost the
+  phone and forgot the password (needs the right to reset sign-in factors too).
+- **Not here:** accounts the credential vault manages (rotate them there), Microsoft accounts and
+  accounts from Entra ID, a domain or another directory (reset them at the identity provider), and
+  the person's MyDM password (Device users).
+- **What the person loses:** passwords saved in Windows and files encrypted with EFS were protected
+  by the old password and can't be opened after a reset; on Linux the login keyring keeps the old
+  password.
+- **Android:** fully managed phones have **Reset passcode** instead. It removes the passcode and asks
+  for a new one; until then anyone holding the phone can open it.
+
+Owner, Admin and Helpdesk can reset (permission `device.password_reset`); every step is in the audit
+log, without the password. Devices with an older agent say so instead of listing accounts. States:
+[design](design/remote-unlock-and-password-reset.md#as-built-online-reset).
 
 ### Device users
 
-The people who use your devices, separate from the console accounts on the Access page. Devices
+The people who use your devices, separate from the console accounts under Settings. Devices
 enroll without a user: create users here afterwards (username, name, email, department, employee
 ID, notes), or **Import from a CSV file** whose first row names the columns (`username` is
 required; `name`, `email`, `department`, `employee_id` and `notes` are optional, commas or
@@ -155,7 +411,7 @@ enrolled and unassigned. When the same hardware enrolls again, the new record ke
 Owner, Admin and Helpdesk can change users; every role can see them.
 
 ![Device users](images/console-device-users.png)
-![A device user and their devices](images/console-device-user.png)
+![A device user](images/console-end-user.png)
 
 **Sign-in factors** on a user's page lists the second factors the person registered in the MyDM
 tray for signing in on devices whose policy turns on `desktop.signin_factor@1`: type
@@ -183,7 +439,7 @@ table of disks and how full each one is), operating system, network interfaces, 
 management agent, each with the time it was reported. Fields a newer agent adds show up with a
 plain label. **View as JSON** shows the raw report, with **Copy JSON**.
 
-![Device inventory](images/web-device-inventory.png)
+![Device inventory](images/console-device-inventory.png)
 
 On Windows and Linux devices with Docker or Podman, the **Containers** section lists each engine (how it
 runs: system engine, rootless user engine, Docker Desktop or Podman machine; its VM, version and whether
@@ -215,16 +471,16 @@ audit mode; nothing reaches devices until you assign the policy to a group. Devi
 test profiles (an older release, or the last release for an older OS) and devices without a profile
 are counted apart, never as non-compliant.
 
-![Compliance](images/web-compliance.png)
+![Compliance](images/console-compliance.png)
 
 The device page has a **Compliance** section with each profile's state, score, passes and failures;
 click one for every rule's result and the value found.
 
-![Compliance on a device](images/web-device-compliance.png)
+![Compliance on a device](images/console-device-compliance.png)
 
 #### Compliance actions and network quarantine
 
-Tab **Actions** of the Compliance page sets, per device group, what happens to a device that stays
+**Security → Compliance → Actions** sets, per device group, what happens to a device that stays
 non-compliant: **Tell the user** (a message on the device, optionally your own text), **Quarantine
 network** (optionally the VLAN to use) and **Lock the device**, each a number of hours after the
 device was first reported non-compliant (0 = at once). A device counts as non-compliant when its
@@ -232,7 +488,7 @@ last policy report or a compliance profile's latest result says so. When it is c
 leaves a quarantine the plan put it in by itself, and the steps start over the next time. Devices
 that report no compliance, such as an older agent, are never acted on. Notify and lock are the
 usual signed **Message** and **Lock** commands; a plan with them needs a role that may send commands.
-The tab also lists the devices non-compliant or in quarantine now, with **Release**, and **Run now**
+The page also lists the devices non-compliant or in quarantine now, with **Release**, and **Run now**
 (the server runs a round every 5 minutes). Quarantine a single device by hand with
 `mydmctl compliance quarantine <device> [--vlan] [--reason]`; such a quarantine stays until released.
 
@@ -313,12 +569,12 @@ devices. A device whose agent doesn't report security tools yet (an older releas
 for an older OS) is counted apart and never as unprotected. On Windows, Defender running in passive
 mode next to another anti-malware is shown as passive, not as a fault.
 
-![Security tools](images/web-security-tools.png)
+![Security tools](images/console-security-tools.png)
 
 The device page has a **Security tools** section with each product, its version, whether it runs and
 its signature version and date.
 
-![Security tools on a device](images/web-device-security-tools.png)
+![Security tools on a device](images/console-device-security-tools.png)
 
 ### Admin rights
 
@@ -365,19 +621,26 @@ stateDiagram-v2
   removed --> [*]
 ```
 
+### Scripts
+
+The script library: PowerShell, shell and Python scripts with versions, approved by a second admin before they run; running a script or a free command on a device or a group, policy scripts at startup, sign-in or on a schedule, and the run history with each device's output (viewing output is audited). Guide: [SCRIPTS.md](SCRIPTS.md).
+
+![Scripts](images/console-scripts.png)
+
 ### Groups
 
-Create device groups and assign policy versions to them with priorities. Saving signs a new group
+The tree beside the page lists your groups, with **Find a group** above it and the box for a new group's
+name below it. Open a group to assign policy versions to it with priorities. Saving signs a new group
 manifest; picking an older version and saving is a rollback. **Delete group** archives a group
 that has no active devices: its enrollment tokens stop working and its assignments, rollout rules
 and approvals go, while its history stays in the audit log and its name is free again.
 
-![Groups](images/web-groups.png)
+![Groups](images/console-groups.png)
 
 #### Effective policy
 
-When a group has several policies, the **Effective policy** tab (next to **Assignments** on the
-group, and next to **Overview** on a device page) shows what the devices end up with after the
+When a group has several policies, **Effective policy** (a tab next to **Assignments** on the
+group, and a section of a device's tree) shows what the devices end up with after the
 policies are merged, the same way the devices merge them:
 
 - **Settings in effect**: every setting that applies, with its value, and **From**: the policy and
@@ -410,6 +673,9 @@ shows just the conflicts. **Excel** and **CSV** export one row per field with it
 priority and the overridden values, for review. To change what wins, change the priorities or the
 assigned versions on **Assignments** and save. The tab only reads: it never changes a policy.
 
+![Effective policy of a group](images/console-group-effective.png)
+![Effective policy of a device](images/console-device-effective.png)
+
 #### Install plans
 
 With the setting **Install plan check** (`mdm.install_plan@1`) in a device's policy, the device
@@ -426,7 +692,7 @@ repairs of drift and versions the device already had are never held.
   check plans. Store installs a person asked for are never held.
 - **Require**: nothing new is installed without a valid approval, also offline.
 
-The device page's **Effective policy** tab ends with an **Install plan** section: when the device
+A device's **Effective policy** section ends with an **Install plan** section: when the device
 last asked, until when the answer is valid, and each item with **Approved** or **Held** and why
 (for instance *Approval revoked*, *Rollout halted* or *Not yet in this device's rollout phase*).
 A device asks at most `install_plans.max_per_device_hour` times an hour (Settings page, default 12).
@@ -446,16 +712,16 @@ sequenceDiagram
 ### Policies
 
 Create policies, give each a description, and publish versions. The policy list shows which
-platforms each policy reaches. Settings are picked by category (Security, Network, Apps, Device,
-Updates, Agent) and show their platforms, a plain "What this does" note, a label and explanation for
+platforms each policy reaches. **Add a setting** opens the setting types by category (Security, Network,
+Apps, Device, Updates, Agent and more) with a search and a platform filter. Settings show their platforms, a plain "What this does" note, a label and explanation for
 every field, the allowed range and default, and plain-language choices instead of raw values ("PIN
 without repeating or ordered digits" rather than `NUMERIC_COMPLEX`). "Not managed" leaves a
 setting as it is on the device. All of this comes from the setting schemas, so new setting types
 appear without a console update. Every version is kept.
 
-A policy can mix Windows, Linux and Android settings. The sidebar on the left lists every setting in
-the policy with its platforms; click one to jump to it, or pick a platform at the top of the sidebar
-to see only what that platform's devices get. Each setting shows **Applies to**: a setting for one
+A policy can mix Windows, Linux and Android settings. The list beside the policy has every setting in
+it by category, with its platforms; click one to jump to it, close categories you don't need, search, or
+pick a platform at the top to see only what that platform's devices get. Each setting shows **Applies to**: a setting for one
 platform (say, an Android passcode) is sent only to that platform, and a Windows-and-Linux setting
 (firewall, applications) can be limited to one of the two with its checkboxes. When the policy is
 published, every setting carries its platforms in the signed policy, and each device applies only
@@ -464,8 +730,14 @@ group with a mixed policy shows no errors for the Windows or Linux parts. (Versi
 28 Nov 2026 have no platforms on their settings; devices report the other platforms' settings there
 as "unsupported" until the policy is published again.)
 
-![Policies](images/web-policies.png)
-![Policy editor](images/web-policy.png)
+When every setting of a policy works on, say, Windows but some are also sent to other platforms, the
+policy's page says so and offers **Limit to Windows**, which sets **Applies to** on all of them at once.
+Publish, then use **Move to** under **Device groups**. Policies made from the compliance, CIS and
+Microsoft baseline templates before those named their platforms show this; leave it if the wider reach
+is what you want.
+
+![Policies](images/console-policies.png)
+![Policy editor](images/console-policy.png)
 
 #### Drafts
 
@@ -498,6 +770,40 @@ The states come from `mdm-api/src/policy_drafts.rs`: `outdated` is worked out on
 latest version is above the draft's `base_version`), and publishing deletes the draft in the same
 transaction that signs the new version.
 
+#### Readiness
+
+**Check readiness** at the bottom of the policy editor checks the settings in the editor against
+the devices they would reach: the devices of the groups the policy is assigned to, or every device
+you may see while it isn't assigned. For each setting it counts the devices that are **Ready**, that
+**Will be set up** first, that are **Blocked** and that are **Not reported**, and **Show devices**
+lists the blocked ones with what is missing and how to fix it (for example *TPM: the device reports
+false · Turn on the TPM in the PC's firmware settings*). What the server lacks comes first: a
+missing vault key, signing keys, content store, staging, identity provider or recent backup.
+
+The check works only from what devices last reported (their inventory, at most 30 days old), so it
+asks no device and changes nothing, and it never stops you publishing. A device that doesn't
+report something a setting needs (an older agent, or an OS that has no such fact) is counted under
+**Not reported**, never as blocked. Each setting type declares what it needs in its schema
+(`x-requires`): an OS version, a Windows edition, a fact such as a TPM, or a server check; every
+setting is also checked against the setting types the device's agent says it can apply. A
+device's **Effective policy** section shows a **Readiness** section when something keeps the device
+from one of its settings. The same report is `mydmctl policies readiness <policy> [--draft]`.
+
+```mermaid
+flowchart TD
+  S[Setting and device] --> P{Setting reaches the device's platform}
+  P -- no --> X[Left out]
+  P -- yes --> R{Each requirement that applies}
+  R -- the device doesn't report the fact --> N[Not reported]
+  R -- not met, can be set up automatically --> U[Will be set up]
+  R -- not met --> B[Blocked, with the fix]
+  R -- met --> OK[Ready]
+```
+
+The worst requirement decides the setting's state, in the order blocked, not reported, will be set
+up, ready (`mdm_core::readiness::State::worst`). Automatic setup on the device is not built yet:
+until then, nothing declares it.
+
 #### Compare and merge
 
 **Compare and merge** (on the Policies page, in a policy's sidebar, or **Compare** on a template
@@ -512,13 +818,33 @@ setting pick **Left**, **Right** or **Leave out**. **Start from** fills in every
 everything with the left or the right winning, only one side's settings, or only what both share.
 Compliance profiles are compared field by field, so a changed rule shows as its own row.
 
+**Everything, stricter wins** goes further. It merges inside a setting, value by value, and matches
+settings of the same type even when their IDs differ, as long as they reach the same platforms. The
+**Result** column shows each value and which side it came from:
+
+- Passwords, lockout, screen lock, encryption and restrictions: the longer, shorter, or switched-on
+  value, whichever is stricter. "Never" counts as the weakest.
+- Windows user rights: the right given to fewer accounts. "Deny" rights go to the accounts of both
+  sides, and auditing covers what either side audits.
+- Registry values, policy values and kernel parameters: MyDM can't know what each one means, so the
+  compliance checks of the two sides decide. The value that meets both sides' checks wins.
+- A value only one side sets is taken.
+
+Where neither value is clearly stricter, the row has a **Left**/**Right** choice and a note at the top
+counts what is open; the left value is used until you choose. Settings that can't be mixed, such as a
+Wi-Fi network, are chosen as a whole. Only settings of the same type are compared: a password length
+in `desktop.password@1` and one in `windows.security_policy@1` both stay. This happens once, when you
+save. Two policies assigned to one group still follow their priority.
+
+![Stricter wins](images/console-policy-merge-strict.png)
+
 **Result** shows how many settings the merged policy has and which platforms it reaches. Save it as
 a **New policy** (name and description) or as a **New version of a policy**, which publishes the
 merged settings as that policy's next signed version. Groups keep the version they are assigned
 until you assign the new one, so nothing changes on devices until you do. Policies kept by the
 Settings page (agent timing) can't be the target.
 
-![Compare and merge](images/web-policy-merge.png)
+![Compare and merge](images/console-policy-merge.png)
 
 #### Export for review
 
@@ -558,12 +884,12 @@ a Linux boot logo and the Windows "About" logo. Each image field shows a preview
   fields use the same symbols: beside the name in a wide logo, on the tile of a square one. The
   symbols are generic drawings, not anyone's trademark.
 
-![Starting from an industry](images/web-branding-industries.png)
+![Starting from an industry](images/console-branding-industries.png)
 
 Images are stored in the content store like any other file and referenced by their SHA-256. Policy
 authors can upload images (only images) without the general content upload permission.
 
-![Creating a branded wallpaper](images/web-branding.png)
+![Creating a branded wallpaper](images/console-branding.png)
 
 ### Admin Templates
 
@@ -585,20 +911,20 @@ as the template defines them (check boxes, numbers with their allowed range, dro
 Not configured. Security Settings (password and lockout policy, user rights, audit policy, security
 options) are the setting **Security settings (Windows)**.
 
-![Admin Templates](images/web-admx-templates.png)
-![Administrative Templates in a policy](images/web-admx-policy.png)
+![Admin Templates](images/console-admx-templates.png)
+![Administrative Templates in a policy](images/console-admx-policy.png)
 
 ### Enrollment
 
 Android QR codes (with optional Wi-Fi) and one-line install commands for Windows and Linux. Tokens are
 masked unless you tick **show token**; treat both as secrets.
 
-![Android QR](images/web-enroll-qr.png)
-![One-line install](images/web-enroll-oneliner.png)
+![Android QR](images/console-enroll-qr.png)
+![One-line install](images/console-enroll-oneliner.png)
 
 ### Network boot
 
-Install Windows and Linux on machines that start from the network, on five tabs: **Machines**
+Install Windows and Linux on machines that start from the network, on five pages under **Devices → Network boot**: **Machines**
 (approve a waiting machine by the six digits on its screen and pick its boot profile; each install's
 steps), **Boot profiles** (cards showing each profile's OS, group and accounts, and the profile
 editor), **Enrollment codes** (create, copy or print a code; how often each was used), **Boot
@@ -606,14 +932,111 @@ images** and **Hardware** (every machine with its IPv4/IPv6 configuration). A de
 network** to put a known device back. Step by step with screenshots:
 [Installing and recovering PCs from the network](NETBOOT.md).
 
-![Network boot page](images/netboot-console-waiting.png)
+![Network boot page](images/console-netboot-waiting.png)
+
+### Sites
+
+Branch sites, the device groups at each, and their edges: content caches on the branch network that devices download from first. Add a site, add an edge (its join token is shown once), watch each edge's state, cache and device reports, revoke it. Guide: [BRANCH-SITES.md](BRANCH-SITES.md).
+
+![Sites](images/console-sites.png)
 
 ### Apps
+
+Everything about apps is on one page, in the order you use it:
+
+1. **Settings → App feeds**: add the feeds apps come from and **Refresh** them (see below).
+2. **Apps → Feeds**: pick a feed (each shows its number of apps) and, on an app, **Track app** to
+   keep it in the catalog with its new versions, or **Add to policy** to track it and put it in a policy (if no version is approved yet, it goes
+   in once one is). Below: the allow list for several sources at once, application templates, and
+   uploads of an Android app or a desktop package.
+3. **Apps → Catalog**: only the apps, with filters (name, platform, blocked, not in a policy, seen
+   on devices), the feed each app comes from, **Add to tracked apps** (opens **Feeds**, where you
+   pick apps to track or upload a package), the policies that use each app, **Add to policy** and **Block** or
+   **Unblock**. Open an app for its details, versions, quarantine, approval and rollout per group.
+   **Seen on devices, not in the catalog** lists what devices report that no catalog app stands
+   for, with how many devices have it: **Add to catalog** files it without a feed (Windows apps
+   by name, others by package), **Link to package** tracks it from a feed, and **Block** adds it
+   and blocks it.
+4. **Add to policy** (on a catalog row or an app's page): pick a policy and how the app reaches
+   devices. This publishes a new signed version of the policy.
+5. **The policy's page**: assign the policy to device groups (**Device groups** section). The
+   policy's **Apps in this policy** section lists its apps with **Configure rollout**, **Pause** or
+   **Resume**, **Urgent push** and **Remove**.
+
+![From a feed to a policy, step by step](images/console-apps-flow.gif)
+
+```mermaid
+flowchart LR
+  feeds[Settings: App feeds<br/>add and refresh] --> add[Apps: Feeds<br/>pick a feed, Add]
+  add --> catalog[Apps: Catalog<br/>the app's page]
+  upload[Feeds: upload an APK<br/>or a package] --> catalog
+  add -->|Add to policy| policy
+  catalog -->|Add to policy| policy[Policy<br/>apps in this policy]
+  policy -->|Assign to group| group[Device group]
+  group --> devices[Devices install at their next sync]
+```
+
+**Block** stops an app from running on its devices through app control: the app goes on a block
+list of its platform (the first one, or a new list named `Blocked apps (<platform>)`), the list is
+published, and every policy whose app control setting uses the list gets a new version, with the
+groups that had its newest version moved to it. Linux and Android apps are blocked by package name;
+a Windows app by its publisher and name as PCs report them, so it can be blocked once a PC has it
+installed (otherwise block it under **App control** by file hash or from training). A list with
+other unpublished changes keeps the change in its draft until you publish it under **App control**.
+A list no policy uses yet blocks nothing until you add it to a policy's **App control** setting.
+**Unblock** takes the app off every block list the same way. The system's own packages (shells,
+the C library, package managers, the agent) are never blocked.
+
+**App details** belong to the app: its name, category, publisher and description are on the app's
+page under **Details**, where **Edit details** changes them. Apps from a feed start with the feed's
+category and publisher; once you edit them, feed refreshes leave them alone. Every policy setting
+that names the app takes them when the policy is next published, so the store, the device and the
+reports show the same name and category everywhere. In the policy editor these fields, and the
+package's hash, size, architectures (and on Android its version code and signer), are shown
+read-only with a link to the app's page; they come from the app and the uploaded file.
+
+The other pages under **Apps** are **Updates** (app store requests from users, every version of every
+tracked app, approval rules, the blocklist and list import), **Installed** (what devices report), **Web apps**, **App control** and
+**Agent packages**. Older addresses (`#/app-updates`, `#/packages`, `#/web-apps`, `#/app-control`)
+open the matching page, and `#/app-update/<id>` opens the app's page.
+
+![Apps: the catalog](images/console-apps.png)
+
+#### App feeds and Refresh
+
+**Settings → App feeds** lists every feed with how many apps it provides and when its list was
+last read. **Refresh** reads the list again in the background: the row shows **Refresh queued**,
+then a progress bar while staging downloads the index (bytes so far, of the size the feed
+announced) and while it stores the packages (count so far, of the total), then the new app count.
+The page follows by itself; you can leave it. Refreshed apps show at once under **Apps →
+Feeds**. Feeds whose packages can only be searched (NuGet v3 feeds, private winget REST sources)
+have no list to refresh; the Chocolatey and winget community catalogs need **Settings → App
+updates → Copy feed catalogs** on. A paused feed isn't refreshed.
+
+How a feed's list moves (`feed_indexes`: `requested_at`, `started_at`, `refreshed_at`; staging's
+`refresh_indexes` and `refresh_catalogs` in `mdm-staging/src/lib.rs` run it):
+
+```mermaid
+stateDiagram-v2
+  [*] --> queued: Refresh, or the feed's check interval
+  queued --> downloading: staging starts the read
+  downloading --> storing: index read and checked
+  storing --> idle: packages stored, count updated
+  downloading --> idle: error (shown on the feed)
+  idle --> queued: Refresh
+```
+
+Feeds added from a preset are marked **public**, so the malware scan may look their packages up on
+VirusTotal; a feed you add yourself with a credential stays private.
+
+![App feeds in Settings](images/console-settings-feeds.png)
 
 **Installed apps on devices** lists every app the devices report, collated across the fleet and
 split by platform (tabs), with how many devices have it and in which versions; click an app for the
 devices that have it. System packages (the base OS) are hidden unless you tick **include system
 packages**.
+
+![Installed apps on devices](images/console-installed-apps.png)
 
 **Tracked as** links a Windows or Linux app to a Chocolatey, NuGet or winget package, so it becomes a
 tracked app on the App updates page (quarantine, approval and rollout as for any tracked app).
@@ -626,7 +1049,7 @@ the column shows the newest approved version and how many devices run something 
 apps not tracked yet** to see what is left. Searching and linking need Owner or Admin (not limited
 to some groups) and are audited; on an offline server, type the package ID.
 
-![Linking an installed app to a feed package](images/web-installed-apps-link.png)
+![Linking an installed app to a feed package](images/console-installed-apps-link.png)
 
 A tracked app takes its **icon and description from the feed** (the package's summary and icon,
 updated with each newer version), shown on the App updates page and in the app catalog. Icons are
@@ -661,8 +1084,10 @@ on every feed or one, with a reason. Tracking, linking an installed app and impo
 blocked package, and package searches show it as blocked. Blocking a package already tracked
 doesn't stop tracking it: the console names those so you can decide.
 
-Upload Android apps to the catalog (all versions kept) and upload signed agent releases used by QR
-provisioning.
+Upload Android apps to the catalog (all versions kept) under **Feeds**, and signed agent
+releases used by QR provisioning under **Agent packages**. That page also lists the Windows and Linux
+agent packages the publisher offers and sends agent updates to groups (**Update agents**,
+[UPDATES.md](UPDATES.md#releasing-an-agent-version-to-devices)).
 
 **Desktop applications**: upload an MSI, installer EXE, .deb or .rpm. The server reads the package
 (product code, package name, version, publisher, and for an MSI whether it is built for all users,
@@ -672,14 +1097,21 @@ still change both afterwards. NSIS, Inno Setup and WiX bundle EXEs (Notepad++, W
 others) get their silent switches and installed name filled in; for any other EXE, add its silent
 switches and the name it shows under Apps and features.
 
-![Apps](images/web-apps.png)
+### Web apps
+
+Under **Apps → Web apps**: the catalogue of web sites that devices install as apps, with their names, addresses, window style and icons (drawn in the theme color or made from an upload). Add one here, then a **Web app** setting to a policy. Guide: [WEB-APPS.md](WEB-APPS.md).
+
+![Web apps](images/console-web-apps.png)
 
 ### App updates
+
+Each tracked app's page (**Apps → Catalog**, then the app) holds what this section describes;
+**Apps → Updates** lists every version of every tracked app.
 
 Keeps Windows apps up to date from **Chocolatey or NuGet feeds** and **winget**, without either
 being installed on devices, and Linux apps from **apt repositories** (see Package browser).
 
-1. **Feeds** (bottom of the page): add the Chocolatey community repository, a company Chocolatey or
+1. **Feeds** (**Settings → App feeds**): add the Chocolatey community repository, a company Chocolatey or
    NuGet feed (with its API key, stored encrypted and never shown again), the winget community
    repository or a private winget REST source.
 2. **Track a package**: pick the feed, give the package ID (`notepadplusplus.install`,
@@ -740,8 +1172,8 @@ Feed keys need `MDM_FEED_SEAL_KEY` on the server (see `server/README.md`).
 
 **All versions** lists every version of every tracked app with filters: status (unapproved, ready,
 needs review, in quarantine, approved, rejected, withdrawn), architecture, pinned or not, feed, app,
-and a search over name, package and version; sort by release, first seen, name or status; 10, 25,
-50 or 100 rows per page (remembered). Tick versions to **Approve** or **Reject** them together; a
+and a search over name, package and version; sort by release, first seen, name or status; 25, 50,
+100, 500 or 1000 rows per page (remembered). Tick versions to **Approve** or **Reject** them together; a
 version still in quarantine or with review notes asks for a reason.
 
 Approval per tracked app can also be **automatic once enough earlier versions were approved by a
@@ -760,13 +1192,28 @@ Feeds can go through a proxy: staging uses `MDM_PROXY` (with `MDM_PROXY_USER` an
 `MDM_PROXY_PASSWORD`, and `MDM_NO_PROXY` for hosts reached directly); per feed, **Proxy** can be
 `none` (direct) or another proxy address.
 
-![App updates](images/web-app-updates.png)
-![Tracked app](images/web-app-update.png)
+![App updates](images/console-app-updates.png)
+![Tracked app](images/console-app-update.png)
+
+### Driver updates
+
+Drivers for the hardware Windows devices report, found by staging in the Microsoft Update Catalog: approve, offer in the App store or roll back per group, add a driver package by hand, and watch the space driver files take. Guide: [DRIVER-UPDATES.md](DRIVER-UPDATES.md).
+
+![Driver updates](images/console-drivers.png)
+
+### App control
+
+Application allow and block lists: the lists with their apps and versions, training on a group or one device and the suggested list it gives, approval requests from users, auto-approve rules, the events devices report and **Quiet reporting** for noisy apps such as developer builds. Guide: [APP-CONTROL.md](APP-CONTROL.md).
+
+![A list with its entries and the suggestions from training](images/console-app-control-list.png)
 
 ### Package browser
 
-Shows what your feeds offer and lets you pick the apps you allow; each pick becomes a tracked app
-with the quarantine, approval and blocklist rules of **App updates**.
+**Apps → Feeds** shows what your feeds offer and lets you pick the apps you allow; each pick
+becomes a tracked app with the quarantine, approval and blocklist rules of **App updates**. **Track app**
+on a package's row adds it to the catalog; **Add to policy** adds it and opens the policy dialog.
+Ticking several rows shows a bar above the list with **Track N apps**. A package already in the
+catalog links to its page and keeps **Add to policy**.
 
 - **Allow list**: click into the box or type any part of a name, package ID or tag, or a near
   miss ("nanzip" finds NanaZip). The list below the box ticks and unticks packages and stays open,
@@ -775,7 +1222,9 @@ with the quarantine, approval and blocklist rules of **App updates**.
   has one (apt and rpm repositories, F-Droid, the Chocolatey and winget community catalogs),
   packages recent searches found and app names devices report (nothing here reaches the internet). Press Enter or click to add a package; pick as many as you like, from any
   feeds, then **Track**. A name devices report without a known package searches the open feed for it.
-- **Packages**: one tab per feed. Staging copies the catalog of Chocolatey (NuGet v2) feeds and of
+- **Packages**: pick a feed in the **Feed** list (grouped by type: Windows, Debian and Ubuntu,
+  RHEL and Fedora, Alpine, Android, then Google Play and Windows Update products), or **All feeds**
+  to list and search every feed that keeps a package list at once. Staging copies the catalog of Chocolatey (NuGet v2) feeds and of
   the winget community repository once a day (names, versions, summaries and tags; no packages:
   a few MB), so those tabs list and search everything at once, offline; **Read the index now**
   copies it again. Settings → App updates turns the copy off or changes how often it runs. Until
@@ -784,7 +1233,7 @@ with the quarantine, approval and blocklist rules of **App updates**.
   tab and they join the allow list. Tracked packages and packages the blocklist covers can't be
   ticked.
 - **apt repositories** (Debian, Ubuntu, vendor repositories such as Microsoft's or Docker's): add
-  them under App updates → Feeds as *apt repository* with the suite (`bookworm`, `noble`), the
+  them under Settings → App feeds as *apt repository* with the suite (`bookworm`, `resolute`), the
   components (`main contrib`), the architecture and the repository's **signing key** (its armored
   `.asc`). Staging reads the signed `Release` file, refuses it unless the key signed it (or it
   expired), checks each `Packages` index and each `.deb` against the SHA-256 the signed files give,
@@ -792,8 +1241,8 @@ with the quarantine, approval and blocklist rules of **App updates**.
   refreshes it; otherwise staging rereads it at the feed's check interval. A tracked `.deb` reaches
   devices as a `desktop.applications@1` setting (format `deb`); its dependencies come from the
   device's own repositories, as with any `.deb` in the content store.
-- **Presets**: under App updates → Feeds, **Start from a preset** fills in a ready-made feed: Debian
-  11, 12 and 13 and Ubuntu 22.04 and 24.04 (each with its updates and security suites), Rocky,
+- **Presets**: under Settings → App feeds, **Start from a preset** fills in a ready-made feed: Debian
+  11, 12 and 13 and Ubuntu 22.04, 24.04 and 26.04 (each with its updates and security suites), Rocky,
   Alma, EPEL 9 and 10, Fedora 44 and 45 with their updates, Microsoft's, Visual Studio Code's, Docker's and Google Chrome's repositories,
   Chocolatey, winget and F-Droid, with the publisher's signing key and its fingerprint. Check the
   fields, change the architecture or components if needed, then **Add feed**.
@@ -809,85 +1258,81 @@ with the quarantine, approval and blocklist rules of **App updates**.
   every version then needs review. A tracked `.rpm` reaches devices as a `desktop.applications@1`
   setting (format `rpm`), installed with `dnf`, `yum` or `zypper`. Details:
   [App store management](APP-STORE.md#searching-a-yum-or-dnf-repository).
-- **Windows Update products** (when a Windows update catalog has been imported): the products and
-  their classifications with update counts; tick products to list their updates.
+- **Windows Update products**: the products and their classifications with update counts from the
+  imported Windows update catalog; tick products to list their updates. **Import the catalog**
+  uploads Microsoft's offline catalog (`wsusscn2.cab`, about 700 MB) and reads it in the background
+  (a minute or two); the page shows the progress and then the products. MyDM doesn't download the
+  file itself: get it from Microsoft (`go.microsoft.com/fwlink/?LinkId=76054`) on a PC with internet
+  access, and import it again each month (**Import a newer catalog**).
 - **Import a list of packages**: paste one package ID per line for one feed (`choco list`,
   `winget export` and `apt list` output work as they are).
 
 Worked examples of searching each kind of feed, Google Play and the type-ahead suggestions
 (`zip` finds NanaZip and 7-Zip) are in [App store management](APP-STORE.md#finding-apps).
 
-![Package browser](images/web-package-browser.png)
-![Package browser: an apt repository](images/web-package-browser-apt.png)
+![Package browser](images/console-package-browser.png)
 
 #### From a feed to the app store, step by step
 
-This walkthrough takes three apps from three kinds of source to the app store on devices: 7-Zip
-from Chocolatey (Windows), VLC from winget (Windows) and htop from Debian's repository (Linux), plus
-an Android APK. The same steps work for any feed and package.
+This walkthrough takes three apps from two kinds of source to the app store on devices: NanaZip and
+7-Zip from Chocolatey (Windows) and htop from Debian's repository (Linux), plus an Android APK. The same steps work for any feed and package.
 
-1. **Add the feeds** (App updates → Feeds). Pick the type; the Chocolatey community feed and the
+1. **Add the feeds** (Settings → App feeds). Pick the type; the Chocolatey community feed and the
    winget community repository fill in their own name and address, so **Add feed** is all they need.
 
-   ![Adding the Chocolatey community feed](images/web-store-1-feed-chocolatey.png)
+   ![Adding the Chocolatey community feed](images/console-store-01-feed-chocolatey.png)
 
    An apt repository also needs its suite, components, architecture and the repository's signing key
    (for Debian 12, the `debian-archive-bookworm-automatic.asc` key from any Debian 12 system's
    `/etc/apt/trusted.gpg.d/`). Staging then reads the signed index; the Package browser shows how
    many packages it holds and that the signature was checked.
 
-   ![Adding Debian 12 as an apt repository](images/web-store-2-feed-apt.png)
+   ![Adding Debian 12 as an apt repository](images/console-store-02-feed-apt.png)
 
-   ![The three feeds](images/web-store-3-feeds.png)
+   ![The feeds](images/console-settings-feeds.png)
 
-2. **Pick the packages** (Package browser). Search a feed's tab and tick what you allow; each tick
-   joins the allow list at the top, from as many feeds as you like. winget answers only searches by
-   package ID or name.
+2. **Pick the packages** (Apps → Feeds). Pick a feed in the list, search it and tick what you want,
+   from as many feeds as you like, or type names under **Find apps**.
 
-   ![Chocolatey: 7zip.install ticked](images/web-store-4-browse-chocolatey.png)
+   ![Searching Chocolatey for zip](images/console-package-browser-search-chocolatey.png)
 
-   ![winget: VideoLAN.VLC ticked](images/web-store-5-browse-winget.png)
+   ![NanaZip, 7-Zip and htop picked under Find apps](images/console-package-browser-allowlist-picks.png)
 
-   ![Debian: htop ticked; the allow list holds all three](images/web-store-6-browse-apt-picks.png)
+3. **Track them.** Choose how new versions are approved and click **Track 3 apps**. Staging fetches each package at once, converts it into the content store and checks it.
 
-3. **Track them.** Choose how new versions are approved (here **Manual**) and click **Track 3
-   packages**. Staging fetches each package at once, converts it into the content store and checks it.
+   ![All three tracked](images/console-store-07-tracked.png)
 
-   ![All three tracked](images/web-store-7-tracked.png)
-
-4. **Approve a version** (App updates → All versions). New versions wait out the quarantine; to
+4. **Approve a version** (Apps → Updates → All versions). New versions wait out the quarantine; to
    approve one earlier, tick it, click **Approve** and give a reason (it goes into the audit log). A
-   version staging hasn't converted yet (no installer shown) can't be approved, and the list says
-   which one when you try: VLC waits here because GitHub was rate-limiting the winget manifests,
-   and staging retries on its own.
+   version staging hasn't converted yet (no installer shown, like NanaZip here) can't be approved, and
+   the list says which one when you try.
 
-   ![Approving a version](images/web-store-8-approve.png)
+   ![Three versions waiting for approval](images/console-store-08-approve.png)
 
-   ![A version that has no package yet](images/web-store-8b-not-converted.png)
+   Set **Status** to **Approved** to see what has been approved, and why:
 
-   ![7-Zip and htop approved](images/web-store-9-approved.png)
+   ![Approved versions](images/console-store-09-approved.png)
 
-5. **Offer it in the app store.** On the tracked app's page, under **Add to a policy**, pick the
-   policy and **Offer in the app store: users install it themselves**, then **Add the newest
-   approved version**. This writes a `desktop.store_app@1` setting into a new signed version of the
+5. **Offer it in the app store.** On the catalog row or the app's page, click **Add to policy**,
+   pick the policy and **Offer in the app store: users install it themselves**, then **Add**. This writes a `desktop.store_app@1` setting into a new signed version of the
    policy; later approved versions replace it by the group's rollout rules.
 
-   ![Offering 7-Zip in the app store](images/web-store-10-offer.png)
+   ![Adding an app to a policy](images/console-store-10-offer.png)
 
-6. **Android apps** come from APKs you upload under Apps → App catalog (which also lists the tracked
+6. **Android apps** come from APKs you upload under Apps → Feeds (the catalog also lists the tracked
    Windows and Linux apps, each with its platform). The server reads the package
    name, version and signer and shows the `android.applications@1` value; add it to the policy with
    **installType** `AVAILABLE` to offer it in the phone's app store (`FORCE_INSTALLED` installs it on
-   every phone instead).
+   every phone instead). **Add to policy** on the app's row does this for you.
 
-   ![An APK uploaded to the catalog](images/web-store-11-android-apk.png)
 
 7. **Check the policy and assign it.** The policy now holds one setting per app; each platform takes
-   only its own. Assign the policy to a group (Groups → **Add a policy…** → **Save and sign**).
+   only its own. Assign the policy to a group from the policy's **Device groups** section
+   (**Assign to group**), or from the group (Groups → **Add a policy…** → **Save and sign**).
 
-   ![The app store policy](images/web-store-12-policy.png)
+   ![The app store policy](images/console-store-12-policy.png)
 
-   ![The policy assigned to a group](images/web-store-13-group.png)
+   ![The policy assigned to a group](images/console-store-13-group.png)
 
 Devices pick the change up at their next sync. Users then find the apps in the tray's **App store**
 menu on Windows and Linux and in the agent's **App store** screen on Android, with a progress
@@ -896,19 +1341,53 @@ and [Android](ANDROID-MANAGEMENT.md).
 
 ### Keys
 
-Signing keys and the key manifest. Online keys (policy, command) are generated here; the trust root
+**Settings → Keys and secrets → Signing keys** (the old address `#/keys` opens it). Signing keys and the key manifest. Online keys (policy, command) are generated here; the trust root
 stays offline: **Download draft manifest**, sign it on the offline machine with
 `mdm-keytool manifest-sign`, then **Upload signed manifest**. Activate a new key only after devices
 have the manifest that announces it; **Revoke** is the emergency path. A role's active key can only
 be revoked together with a replacement: create a next key, publish a manifest that lists it, and
 **Revoke** then offers to activate it in the same step. The last valid trust root can't be revoked.
 
+![Signing keys](images/console-keys.png)
+
 ### Access
 
-API tokens for scripts and integrations, each with a role, an optional device-group scope and an
+**Settings → Console and access**: console accounts, API tokens and single sign-on, each its own
+section (the old address `#/access` opens Console accounts). API tokens for scripts and integrations, each with a role, an optional device-group scope and an
 expiry. The secret is shown once.
 
-![Access](images/web-access.png)
+![Access](images/console-access.png)
+
+### Roles
+
+**Settings → Roles** (Owners only) lists every role, what it may do and who holds it. Built-in roles
+can't be changed. To make your own, press **Copy** on the closest one (or **New role**), give it a
+name and tick permissions on or off; they are grouped by area. Then pick it wherever you pick a role:
+console accounts (also in the CSV import, by its name), API tokens and single sign-on groups. Limits
+to device groups work as with built-in roles.
+
+- Managing roles, accounts, API tokens, single sign-on, signing keys, security settings and server
+  updates stays with Owners and can't be part of a custom role.
+- Changing a role's permissions signs out everyone who holds it; API tokens get the new permissions
+  at once. **History** shows every change, and the audit log who made it.
+- A role somebody holds can't be deleted: give its holders another role first.
+
+![Roles](images/console-roles.png)
+
+![Choosing a role's permissions](images/console-role-edit.png)
+
+### API documentation
+
+What scripts and integrations can do with the admin API. Open it from **About**, or from **Settings →
+API tokens**. The page lists the calls your own role may use, grouped by area; type part of a path, a
+word or a permission to narrow the list. Opening a call shows its permission, parameters, body and
+answers, and an example `curl` command that takes the token from the variable `MYDM_TOKEN`. **Link to
+this call** gives an address you can share. The page only describes calls, it never sends one.
+
+**Download OpenAPI file** saves the same description for code generators and API clients. Later
+releases can add fields and values, so clients must ignore the ones they don't know.
+
+![One call with its body and answer](images/console-api-docs.png)
 
 ### Audit
 
@@ -918,17 +1397,49 @@ paged like the other long lists. The same readable view with **View as JSON** is
 console shows a policy value, such as after uploading an APK or a desktop package and on the App
 updates page.
 
-![Audit entry details](images/web-audit-detail.png)
+![Audit entry details](images/console-audit-detail.png)
 
-![Audit](images/web-audit.png)
+![Audit](images/console-audit.png)
+
+### Updates
+
+Updates of MyDM itself: the agent packages the publisher's signed index offers and where each is stored, the signed agent releases and their rollout (per group, **Update now**, **Halt**, trial group, A/B test, **Promote**, stages), the same phases for app and Windows update deployment, and server image updates carried out by the updater on the container host. Guide: [UPDATES.md](UPDATES.md).
+
+![Updates](images/console-updates.png)
 
 ### Settings
 
-**System → Settings** holds the server-wide settings, one card per area: console sign-in and
+**Settings** holds everything you configure, in one place. A tree beside the page lists every section:
+
+| Group | Sections |
+| --- | --- |
+| **Organization** | Name, helpdesk and language (branding, helpdesk, region and language) |
+| **Console and access** | Console accounts; Roles; API tokens; Single sign-on; Single sign-on for web apps (SSO apps and its settings); Sign-in and protection (sessions, lockout, unrecognised traffic and bans) |
+| **Keys and secrets** | Signing keys and certificates; Credential vault |
+| **Devices** | Enrollment and check-in (enrollment, agent timing); Device users (sign-in, settings sync); Admin rights and scripts; Sites |
+| **Apps and updates** | App feeds; App updates (updates, deployment); App checks and rules (malware scan, app control, web apps); Windows and driver updates; MyDM updates (agents, server, packages) |
+| **Server** | Internet access; Storage and cleanup; Backups; Server sizing and environment; Changes, export and import |
+
+A section shows everything that belongs together on one page; its parts are listed under it in the tree
+while it is open, clicking a part goes straight to it, and the part you are at is highlighted. Sections and parts each have an address
+(`#/settings/<section>`), so you can bookmark or share them. **Find a setting** above the tree narrows it to the
+sections and parts whose name, or one of whose settings, matches what you type. The tree shows only the
+sections your role may see; a section a newer server adds appears under **Other**. Where these guides say
+**Settings → Agent timing**, type that name into **Find a setting** or look under its section.
+
+![Settings: the tree and a section](images/console-settings.png)
+
+![Finding a setting, step by step](images/console-settings-find.gif)
+
+The pages that used to have their own place in the navigation now open in Settings, and their old
+addresses still work: `#/access` (Console accounts), `#/keys` (Signing keys), `#/updates` (Agent
+and server updates) and `#/sites` (Sites).
+
+The server-wide settings sections hold, among others: console sign-in and
 sessions (session length, idle timeout, minimum password length, lockout, second-factor window),
 credential vault, signing key and device certificate lifetimes, enrollment and device defaults,
-branding (product name, organization, accent colour, sign-in message), helpdesk contact, default
-language, internet access (outbound proxy) and app update defaults. Change values and press
+branding (product name, organization, accent colour, sign-in message), helpdesk contact, region
+and default language, internet access (outbound proxy) and app update defaults. Change values and press
 **Save** on that card; every server service uses them within 10 seconds, without a restart.
 
 - **Changed** marks a value that differs from the default; **Reset** goes back to it.
@@ -943,11 +1454,11 @@ language, internet access (outbound proxy) and app update defaults. Change value
 
 - **Devices: agent timing** sets how often agents check in, retry after a failed sync and put changed settings back, and the offline unlock limits, for every device. **Agent timing per device group** below it gives one group its own values (empty boxes use the value for everyone) and shows where each value in effect comes from; **Values for one device** looks a device up by name, serial number or ID. Devices get the values in a signed policy named *Settings: group name*, which the Policies page shows read-only. A policy you write with its own agent timing wins over it for its groups.
 
-![Agent timing per device group](images/web-admin-settings-groups.png)
+![Agent timing per device group](images/console-settings-groups.png)
 
 - **Two-admin approval** (Changes and approvals): when on, a change to a security setting waits under **Waiting for approval** at the top of the page until a different Owner approves it; the requester can withdraw it. Turning it off needs that approval too, so keep at least two Owners (or an Owner and the bootstrap token).
 
-![Waiting for approval](images/web-admin-settings-approval.png)
+![Waiting for approval](images/console-settings-approval.png)
 
 ```mermaid
 stateDiagram-v2
@@ -979,10 +1490,34 @@ stateDiagram-v2
   be turned on (memory, disk space or speed, a slow link, another feature it needs) and how it is
   switched. The figures are estimates: the ticks don't change the server.
 
-![Server sizing: memory bar and features](images/web-settings-sizing.png)
+![Server sizing: memory bar and features](images/console-settings-sizing.png)
+
+  Below that, **Device reports waiting** shows the reports that arrived while the server was busy: how
+  many wait, since when, and the ones that could not be applied, each with its error and **Retry**.
+  Reports are applied in the order they arrived, normally within seconds. A device's page says so while
+  some of its reports wait. **Reports kept waiting** (Enrollment) is how many may wait; 0 turns the queue
+  off, and devices that come while the server is busy are told to come back later.
 
 - **Export and import** copies the changed settings (never secrets) to a file and back; an import lists what it would change, and what it skips, before you apply it.
 
-Branding and the helpdesk contact also appear on the sign-in page.
+Branding and the helpdesk contact also appear on the sign-in page ([Signing in](#signing-in)). Devices show the helpdesk from the setting **Helpdesk details** (`mdm.helpdesk@1`) in their policy: the tray menu and Device status window, and the Android status screen's Help card. Demo mode fills in both with a fictional helpdesk for the organization's region.
 
-![Settings](images/web-admin-settings.png)
+**Region** (Language card) is the country or region your organization is in. While it is empty, the console sets it from the browser of the first admin who may change settings (its language and region settings); **Use this browser's region** under the field offers the same guess later. `MDM_REGION` in the environment fixes it. Demo mode picks its people, company name and helpdesk number for this region.
+
+![Helpdesk settings](images/console-settings-helpdesk.png)
+
+**Banned clients**, at the end of **Unrecognised traffic and bans**, lists the addresses the server stopped answering after failed sign-ins, failed enrollments or probing, with the reason and when the ban ends; **Unban** lifts one at once (also `mydmctl bans`). Bans are shared by all services, and the limits are the `protection.*` settings.
+
+![Banned clients](images/console-settings-banned.png)
+
+### Your account
+
+Your own sign-in steps as a local account: an authenticator app (TOTP), security keys, a hardware token and recovery codes. Every local account reaches this page, whatever its role, also one that skipped setting up a second step at sign-in. Single sign-on users manage their sign-in at their identity provider.
+
+![Your account](images/console-account.png)
+
+### About
+
+The server's version, copyright, licence (LGPL-3.0-only with the attribution terms in NOTICE) and links to the source, release notes and issue tracker. On a demo server it also warns that the server runs on demo signing keys ([FIRST-RUN.md](FIRST-RUN.md#demo-mode)).
+
+![About on a demo server](images/console-about.png)

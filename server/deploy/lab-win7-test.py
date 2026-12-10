@@ -25,7 +25,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 LAB = os.path.join(ROOT, ".lab-win7")
-API = "http://127.0.0.1:18980"
+API = "http://192.168.243.10:18920"  # the VM mdm-labhost
 AGENT = r"C:\Program Files\MyDM\mydm-agent.exe"
 sys.path.insert(0, HERE)
 shell = __import__("lab-win7-shell")

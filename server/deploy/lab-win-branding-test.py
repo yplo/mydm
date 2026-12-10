@@ -4,8 +4,8 @@
 # Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 """Lab only: desktop.branding@1 (PLAN.md, "Branding images") on the Windows 11 lab VM.
 
-Uses its own test server (default API http://127.0.0.1:18780, device API :18781, e.g. lab-run.sh
-with LAB=<worktree>/.lab-branding and its own database) and a second agent instance on the VM with
+Uses its own test server (default API http://127.0.0.1:18780, device API :18781:
+LAB=.lab-branding lab.sh up appctl) and a second agent instance on the VM with
 its own state directory, run as LocalSystem through a scheduled task, with `mdm-tray.exe` beside it
 (the screensaver). The VM's own agent service is stopped during the run.
 
@@ -273,17 +273,17 @@ if a.shots:
     os.makedirs(a.shots, exist_ok=True)
     as_user("powershell -NoProfile -Command (New-Object -ComObject Shell.Application).MinimizeAll()")
     time.sleep(3)
-    shot("win-branding-desktop.png")
+    shot("windows-11-branding-desktop.png")
     # Task Scheduler won't start a .scr itself (0x80070002); cmd does, as Windows would.
     vm("$a = New-ScheduledTaskAction -Execute cmd.exe -Argument '/c %s\\MyDM.scr /s'; "
        "$p = New-ScheduledTaskPrincipal -UserId lab -LogonType Interactive; "
        "Register-ScheduledTask -TaskName MyDMScr -Action $a -Principal $p -Force | Out-Null; Start-ScheduledTask MyDMScr; Start-Sleep 6; "
        "Unregister-ScheduledTask MyDMScr -Confirm:$false" % WEB)
-    shot("win-branding-screensaver.png")
+    shot("windows-11-branding-screensaver.png")
     vm("Get-Process | Where-Object { $_.Path -like '*MyDM.scr' } | Stop-Process -Force")
     as_user("rundll32.exe user32.dll,LockWorkStation")
     time.sleep(5)
-    shot("win-branding-lockscreen.png")
+    shot("windows-11-branding-lockscreen.png")
 vm("Stop-Service MyDMAgent -ErrorAction SilentlyContinue")
 tunnel = open_tunnel()
 

@@ -4,10 +4,10 @@
 """Lab only: a branch-site edge end to end (docs/design/network-edge-and-staging-sites.md,
 phase 1), against the branch test server of lab-edge-run.sh.
 
-    python server/deploy/lab-edge-test.py <static linux agent binary> [mdm-edge binary]
+    python server/deploy/lab-edge-test.py <static linux agent binary>
 
 Makes a group, a site serving it and an edge, publishes a policy naming a picture, and starts the
-real mdm-edge (LAN 127.0.0.1:18882), which reaches the server only through lab-tcp-forward.py
+real mdm-edge of `lab.sh build edge` in a container (LAN 127.0.0.1:18882), which reaches the server only through lab-tcp-forward.py
 (127.0.0.1:18885, the "WAN"). An Alpine container (podman, the device) runs the agent and reaches
 the server and the edge through SSH reverse tunnels. It checks that the edge joins and prefetches
 the picture; that the device gets it from the edge even when the server no longer has it; that
@@ -28,15 +28,14 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 MAIN = os.path.abspath(os.path.join(ROOT, "..", "mydm"))
 KEY = os.path.join(MAIN, ".lab", "vm_ed25519")
 LAB = os.path.join(ROOT, ".lab-edge")
-API = "http://127.0.0.1:18880"
+API = "http://127.0.0.1:18860"
 EDGE = "http://127.0.0.1:18882"
 NAME = "mydm-edge-lab"
 DIR = "/var/lib/mdm-edge-lab"
 BIN = "/usr/local/bin/mdm-agent"
 
 agent = sys.argv[1]
-edge_bin = sys.argv[2] if len(sys.argv) > 2 else os.path.join(
-    os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "server", "target")), "debug", "mdm-edge.exe")
+RUST, EDGE_CT, WAN_CT = "docker.io/library/rust:1-bookworm", "mydm-lab-edge-box", "mydm-lab-edge-wan"
 admin = open(os.path.join(LAB, "admin.txt")).read().strip()
 SSH = ["ssh", "-i", KEY, "-p", "2224", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
        "-o", "LogLevel=ERROR", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "root@127.0.0.1"]
@@ -56,7 +55,14 @@ def ok(cond, what):
 
 
 def podman(*args, check=True):
-    return subprocess.run(["podman", *args], capture_output=True, text=True, env=ENV, check=check).stdout.strip()
+    r = subprocess.run(["wsl", "-d", os.environ.get("MYDM_WSL", "podman-machine-default"), "-u", "root", "--exec", "podman", *args],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", env=ENV, check=check)
+    return (r.stdout + (r.stderr if args[0] == "logs" else "")).strip()
+
+
+def in_wsl(path):
+    path = os.path.abspath(path).replace("\\", "/")
+    return "/mnt/" + path[0].lower() + path[2:]
 
 
 def dev(cmd, timeout=600):
@@ -112,10 +118,12 @@ def blob_path(root, sha):
 
 
 def start_wan():
-    return subprocess.Popen([sys.executable, os.path.join(HERE, "lab-tcp-forward.py"), "18885", "127.0.0.1:18881"])
+    podman("rm", "-f", WAN_CT, check=False)
+    podman("run", "-d", "--name", WAN_CT, "--network", "host", "-v", f"{in_wsl(HERE)}:/d:ro", RUST,
+           "python3", "/d/lab-tcp-forward.py", "18885", "127.0.0.1:18861")
 
 
-wan = edge = tunnel = None
+tunnel = None
 try:
     # The site, its group and the edge; a policy naming a picture.
     group = next((g for g in api("/device-groups") if g["name"] == "edge lab"), None) or api("/device-groups", {"name": "edge lab"})
@@ -136,13 +144,16 @@ try:
     ok(len(assigned) >= 1, "the site's group has the managed Edges: policy")
 
     # The edge, behind the "WAN".
-    wan = start_wan()
+    start_wan()
     edge_dir = os.path.join(LAB, "edge")
     shutil.rmtree(edge_dir, ignore_errors=True)
-    edge = subprocess.Popen([edge_bin], env=dict(os.environ, MDM_SERVER_URL="http://127.0.0.1:18885", MDM_EDGE_TOKEN=token,
-                                                 MDM_EDGE_DIR=edge_dir, MDM_EDGE_LISTEN="127.0.0.1:18882",
-                                                 MDM_EDGE_SYNC_SECS="30", MDM_EDGE_CACHE_GB="1"),
-                            stdout=open(os.path.join(LAB, "edge.log"), "w"), stderr=subprocess.STDOUT)
+    os.makedirs(edge_dir)
+    with open(os.path.join(LAB, "edge.env"), "w", newline="\n") as f:  # the token stays off the command line
+        f.write(f"MDM_SERVER_URL=http://127.0.0.1:18885\nMDM_EDGE_TOKEN={token}\nMDM_EDGE_DIR=/edge\n"
+                "MDM_EDGE_LISTEN=127.0.0.1:18882\nMDM_EDGE_SYNC_SECS=30\nMDM_EDGE_CACHE_GB=1\n")
+    podman("rm", "-f", EDGE_CT, check=False)
+    podman("run", "-d", "--name", EDGE_CT, "--network", "host", "--env-file", in_wsl(os.path.join(LAB, "edge.env")),
+           "-v", f"{in_wsl(edge_dir)}:/edge", "-v", "mydm-target-edge:/target:ro", "--entrypoint", "/target/debug/mdm-edge", RUST)
     ok(wait("the edge's prefetch", lambda: (get(EDGE + "/edge/status") or {}).get("missing_items") == 0
             and (get(EDGE + "/edge/status") or {}).get("items", 0) >= 1), "the edge joined and prefetched the picture")
     ok(wait("the edge's report", lambda: edge_row().get("status") == "active" and edge_row().get("report", {}).get("items", 0) >= 1),
@@ -156,13 +167,13 @@ try:
            " && chmod 700 /root/.ssh && chmod 600 /root/.ssh/authorized_keys && passwd -u root >/dev/null 2>&1;"
            " exec /usr/sbin/sshd -D -e -o AllowTcpForwarding=yes")
     wait("sshd in the container", lambda: dev("echo up") == "up", minutes=2, every=3)
-    tunnel = subprocess.Popen(SSH[:-1] + ["-N", "-R", "18881:127.0.0.1:18881", "-R", "18882:127.0.0.1:18882", "root@127.0.0.1"])
+    tunnel = subprocess.Popen(SSH[:-1] + ["-N", "-R", "18861:127.0.0.1:18861", "-R", "18882:127.0.0.1:18882", "root@127.0.0.1"])
     time.sleep(3)
     subprocess.run(["scp", "-q", "-P", "2224", "-i", KEY, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
                     "-o", "LogLevel=ERROR", "-o", "UserKnownHostsFile=/dev/null", agent, f"root@127.0.0.1:{BIN}"], check=True)
     dev(f"chmod 0755 {BIN}")
     tok = api("/enrollment-tokens", {"platform": "linux", "device_group_id": group["id"]})["token"]
-    print("  ", dev(f"{A} enroll --server http://127.0.0.1:18881 --token {tok} --allow-http 2>&1 | tail -1"), flush=True)
+    print("  ", dev(f"{A} enroll --server http://127.0.0.1:18861 --token {tok} --allow-http 2>&1 | tail -1"), flush=True)
     cached = f"{DIR}/content/{sha}.png"
 
     def device_has():
@@ -171,12 +182,12 @@ try:
     # 1. The server no longer has the file: the device can only get it from the edge.
     server_copy = blob_path(os.path.join(LAB, "content"), sha)
     os.remove(server_copy)
+    dev(f"rm -f {cached}")  # enrolling already synced once
     dev(f"{A} sync >/dev/null 2>&1")
     ok(device_has(), "the device downloaded the picture from the edge (the server no longer had it)")
 
     # 2. The WAN is cut: the edge keeps serving from its cache.
-    wan.terminate()
-    wan.wait()
+    podman("rm", "-f", "-t", "1", WAN_CT)
     ok(wait("the edge noticing the WAN is down", lambda: (get(EDGE + "/edge/status") or {}).get("wan_ok") is False, minutes=2),
        "the edge reports the server unreachable")
     dev(f"rm -f {cached}")
@@ -185,7 +196,7 @@ try:
 
     # 3. The edge's copy is corrupted: the device falls back to the server and reports the edge,
     #    which is revoked (threshold set to 1 device for the lab).
-    wan = start_wan()
+    start_wan()
     os.makedirs(os.path.dirname(server_copy), exist_ok=True)
     open(server_copy, "wb").write(picture)
     edge_copy = blob_path(os.path.join(edge_dir, "cache"), sha)
@@ -200,12 +211,12 @@ try:
     ok(row.get("reports_24h", {}).get("hash_mismatch", {}).get("devices") == 1, "the device reported the mismatch")
     ok(row.get("status") == "revoked", "the edge was revoked automatically")
     # The revoked edge can't reach the server any more.
-    ok(wait("the edge being shut out", lambda: "401" in open(os.path.join(LAB, "edge.log")).read(), minutes=2),
+    ok(wait("the edge being shut out", lambda: "401" in podman("logs", EDGE_CT), minutes=2),
        "the revoked edge is shut out (401 on its next sync)")
 finally:
-    for p in (tunnel, edge, wan):
-        if p:
-            p.terminate()
+    if tunnel:
+        tunnel.terminate()
+    podman("rm", "-f", "-t", "1", EDGE_CT, WAN_CT, check=False)
     if os.environ.get("KEEP") != "1":
         podman("rm", "-f", NAME, check=False)
     print(f"{passed} passed, {failed} failed")

@@ -18,6 +18,7 @@ A policy is a document with a name, a version number and a list of typed setting
 **Contents**
 
 - [Compare and merge policies](#compare-and-merge-policies)
+  - [Stricter wins](#stricter-wins)
 - [Effective policy](#effective-policy)
 <!-- toc:end -->
 
@@ -33,8 +34,32 @@ choice for a side that lacks the setting counts as leave out. The result is publ
 existing endpoints as a new policy (`POST /policies`, then `POST /policies/{id}/versions`) or as the
 next version of an existing, non-managed policy, so it is signed, validated against the setting
 schemas and audited like any edit. No server or device change: older agents see an ordinary policy
-version. Not yet: field-level merging inside one setting (a merged setting is copied whole from one
-side), and merging more than two sources at once.
+version. Not yet: merging more than two sources at once.
+
+### Stricter wins
+
+(Asked for by the owner, 7 Dec 2026, with the NIST and PCI DSS templates; console only,
+`console/src/policyStrict.ts`.) A preset that merges value by value. The device merge is unchanged: it
+still goes by priority and never compares strictness.
+
+- **What is stricter is in the setting schemas**, as annotations that don't change validation.
+  `x-merge` on a type lists the fields two settings must share to be merged (a service's `name`, a
+  group policy's `scope`; an empty list for none); without it a type is only chosen as a whole.
+  `x-key` on a list names the fields that tell its entries apart. `x-stricter.order` on a field is
+  `higher`, `lower`, `on`, `off`, `union`, `user_rights`, `audit`, `checks`, `ask`, or the values from
+  weakest to strictest (several lists where they can't be compared with each other). `weakest` and
+  `strictest` name values outside the order, such as 0 for "never".
+- **Matching:** same type, scope, platforms and `x-merge` fields, whatever the ID; the result keeps the
+  left ID. Settings for different platforms are never merged: both stay, the second with a new ID.
+  Compliance profiles always stay side by side.
+- **`checks`** (registry, policy values, sysctl): the value that meets every compliance rule of both
+  sides wins over one that doesn't; when both meet them, `at_least`, `at_most` and `between` give the
+  direction. An exact value that only one side asks for decides nothing.
+- **Never guess:** anything else is `ask`, and the person picks. Firewall rules are always `ask`, since
+  a rule may open a port.
+
+A new setting type that limits something gets these annotations; a test checks that every order is
+known and every listed value exists.
 
 **Export for review:** a policy's or template's settings, a comparison and a merge result export to
 CSV (RFC 4180, UTF-8 with BOM, formula-like text prefixed with `'`) or `.xlsx` (written in the

@@ -25,8 +25,8 @@ import sys
 import time
 import urllib.request
 
-API = os.environ.get("API", "http://127.0.0.1:18280/api/v1")
-LAB = os.environ.get("LAB", ".lab-netboot")
+API = os.environ.get("API", "http://192.168.243.10:18280/api/v1")
+LAB = os.environ.get("LAB") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "mydm-lab", "netboot")
 TARGETS = {
     "7": {"label": "Windows 7", "mac": "00:50:56:3a:10:02", "host": "pxe-win7", "version": "6.1.",
           "build": 7601, "edition": "Windows 7 ULTIMATE", "key": "",

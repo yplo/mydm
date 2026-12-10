@@ -10,7 +10,7 @@ use axum::{
     http::StatusCode,
     Json,
 };
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use mdm_core::secrets;
 use mdm_db::{api_tokens, audit, groups, preferences};
 use mdm_http::{check_len, page_limit, ApiError, ApiResult};
@@ -22,11 +22,11 @@ use uuid::Uuid;
 /// `preferences` (added 30 Nov 2026) holds the person's console language; older consoles ignore it.
 pub async fn me(State(st): State<AppState>) -> ApiResult<Json<Value>> {
     let (actor, role, scope) = rbac::PRINCIPAL
-        .try_with(|p| (p.actor.clone(), p.role, p.device_groups.clone()))
-        .unwrap_or_else(|_| ("system".into(), Role::ReadOnly, None));
+        .try_with(|p| (p.actor.clone(), p.role.clone(), p.device_groups.clone()))
+        .unwrap_or_else(|_| ("system".into(), Role::ReadOnly.into(), None));
     let prefs = preferences::get(&st.pool, st.tenant_id, &preference_key()).await?;
     Ok(Json(
-        json!({"actor": actor, "role": role, "permissions": role.permissions(), "device_groups": scope, "preferences": prefs}),
+        json!({"actor": actor, "role": role.key(), "role_name": role.name(), "permissions": role.permissions(), "device_groups": scope, "preferences": prefs}),
     ))
 }
 
@@ -130,9 +130,7 @@ pub async fn create(
         return Err(ApiError::BadRequest("`name` is required".into()));
     }
     check_len("name", Some(name), 100)?;
-    let role = Role::parse(&b.role)
-        .ok_or_else(|| ApiError::BadRequest(format!("unknown role `{}`", b.role)))?;
-    if role == Role::Owner {
+    if b.role == Role::Owner.as_str() {
         return Err(ApiError::BadRequest(
             "API tokens can't be owners; use a narrower role".into(),
         ));
@@ -142,6 +140,7 @@ pub async fn create(
         return Err(ApiError::BadRequest("`ttl_days` must be 1-730".into()));
     }
     let mut tx = st.pool.begin().await?;
+    let role = crate::roles::assign(&mut tx, st.tenant_id, &b.role).await?;
     if let Some(gs) = &b.device_group_ids {
         if gs.is_empty() || gs.len() > 100 {
             return Err(ApiError::BadRequest(
@@ -172,7 +171,7 @@ pub async fn create(
         st.tenant_id,
         name,
         &secrets::hash_secret(&secret),
-        role.as_str(),
+        role,
         b.device_group_ids.as_deref(),
         Utc::now() + Duration::days(days),
         &rbac::actor(),
@@ -213,14 +212,31 @@ pub async fn revoke(
 }
 
 #[derive(Deserialize)]
-pub struct Limit {
+pub struct AuditQuery {
     #[serde(default)]
     limit: Option<i64>,
+    /// Only entries of this actor, as the log writes it (`user:ana`).
+    #[serde(default)]
+    actor: Option<String>,
+    /// Only entries from this time on (RFC 3339).
+    #[serde(default)]
+    from: Option<DateTime<Utc>>,
+    /// Only entries up to this time (RFC 3339).
+    #[serde(default)]
+    until: Option<DateTime<Utc>>,
 }
 
 /// Newest audit entries, plus whether the hash chain still verifies.
-pub async fn audit(State(st): State<AppState>, Query(q): Query<Limit>) -> ApiResult<Json<Value>> {
-    let entries = audit::recent(&st.pool, st.tenant_id, page_limit(q.limit)).await?;
+pub async fn audit(
+    State(st): State<AppState>,
+    Query(q): Query<AuditQuery>,
+) -> ApiResult<Json<Value>> {
+    let filter = audit::Filter {
+        actor: q.actor,
+        from: q.from,
+        until: q.until,
+    };
+    let entries = audit::recent(&st.pool, st.tenant_id, page_limit(q.limit), &filter).await?;
     let broken_at = audit::verify_chain(&st.pool, st.tenant_id).await?;
     Ok(Json(
         json!({"chain_ok": broken_at.is_none(), "first_bad_id": broken_at, "items": entries}),

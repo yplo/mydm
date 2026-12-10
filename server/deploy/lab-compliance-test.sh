@@ -18,7 +18,7 @@ ip=${1:?usage: lab-compliance-test.sh <vm ip>}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 API=${API:-http://127.0.0.1:18780}/api/v1
 DEV_PORT=${DEV_PORT:-18781}
-: "${ADMIN:?set ADMIN to the test server's admin token}"
+: "${ADMIN:?set ADMIN to the admin token of the test server}"
 AGENT=${AGENT:-$ROOT/agent/dist/mdm-agent-x86_64}
 A=/usr/local/lib/mdm-compliance/mdm-agent
 D=/var/lib/mdm-compliance

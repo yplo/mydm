@@ -173,6 +173,8 @@ pub async fn enroll_with(
         policies: Default::default(),
         seen_commands: Default::default(),
         merged_sha256: None,
+        discovery_at: None,
+        server_device_api: vec![],
         poll_interval_secs: e.poll_interval_secs.map(u64::from).unwrap_or(300),
         mqtt_port: None,
         applied: Default::default(),
@@ -206,9 +208,12 @@ pub struct Round {
     pub rotated: Vec<(String, i64, mdm_core::vault::RotateReason)>,
     /// Seconds until the next round.
     pub next_secs: u64,
+    /// The server is crowded and asked for the next round no sooner than this (contract §37).
+    pub next_check_in: Option<u64>,
 }
 
 const INVENTORY_EVERY_SECS: i64 = 6 * 3600;
+const DISCOVERY_EVERY_HOURS: i64 = 24;
 
 /// Ask for signed time and act on it (crate::clock); problems go into the round's list.
 /// The held policy's `mdm.signed_time@1`, or its defaults.
@@ -307,6 +312,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
             return Err(e);
         }
     };
+    out.next_check_in = resp.next_check_in;
     if resp.status == StatusCode::UNAUTHORIZED || resp.status == StatusCode::FORBIDDEN {
         if key.is_some() {
             // Most likely the certificate expired while the device was away.
@@ -361,6 +367,21 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         return Ok(out);
     }
 
+    // The signed discovery document, once a day: which device API versions the server serves
+    // and whether ours is going away (contract §8).
+    if st
+        .discovery_at
+        .is_none_or(|t| (now - t).num_hours() >= DISCOVERY_EVERY_HOURS)
+    {
+        match crate::discovery::check(&client, &st.trust, now).await {
+            Ok(d) => {
+                st.discovery_at = Some(now);
+                st.server_device_api = d.offered;
+                out.problems.extend(d.warning);
+            }
+            Err(e) => tracing::info!(error = %format!("{e:#}"), "discovery not used"),
+        }
+    }
     // Temporary admin rights: report requests, grants and removals; learn decisions.
     if let Err(e) = crate::admin_access::sync(&client, &store.dir).await {
         out.problems.push(format!("admin rights requests: {e:#}"));
@@ -369,11 +390,17 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     if let Err(e) = crate::app_control::sync(&client, &store.dir).await {
         out.problems.push(format!("app control reports: {e:#}"));
     }
+    // Temporary passwords: changed by the person, or run out (contract §40).
+    if let Err(e) = crate::password_reset::sync(&client, &store.dir).await {
+        out.problems.push(format!("password resets: {e:#}"));
+    }
     // Sign-in factors: report use, then fetch what this device needs to check them offline
     // (contract §35).
     if let Err(e) = crate::signin_factors::sync(&client, &store.dir, &st).await {
         out.problems.push(format!("sign-in factors: {e:#}"));
     }
+    // Silent single sign-on: keep the sessions of people signed in to the OS (contract §41).
+    crate::device_sso::tick(&store.dir, sys, true).await;
 
     // Policy.
     let mut round_gate: Option<std::sync::Arc<crate::schedule::Gate>> = None;
@@ -420,12 +447,23 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
             p.report_only,
             now.timestamp(),
         ));
+        // What this agent installed for which catalog app: app control's origin rules.
+        out.problems
+            .extend(crate::app_origin::update(&store.dir, sys, &st.applied));
+        // Where new apps came from and what came with them.
+        out.problems
+            .extend(crate::provenance::observe(&store.dir, sys, &m, now));
         // App control: the lists of every held setting together, pins, the program watcher.
         out.problems
             .extend(crate::app_control::configure(&store.dir, sys, &m));
-        crate::appstore::settle(&store.dir, &m, &out.settings, &marked);
         st.last_settings = out.settings.clone();
         st.last_checked_at = Some(Utc::now());
+        // Saved before the requests end: the store reads the saved state, and between the two an app
+        // just installed would show as not installed (and a store window stop refreshing there).
+        if !marked.is_empty() {
+            store.save(&st)?;
+        }
+        crate::appstore::settle(&store.dir, &m, &out.settings, &marked);
         if let Err(e) = crate::signin_factors::note_setting(
             &store.dir,
             crate::signin_factors::setting_of(&m).as_ref(),
@@ -572,6 +610,11 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     {
         let mut all = crate::inventory::collect(sys);
         crate::inventory::add_clock(&mut all, st.clock.as_ref());
+        crate::password_reset::add_inventory(&mut all, sys, &store.dir, &st);
+        crate::app_origin::annotate(&mut all, &store.dir);
+        if let Some(p) = crate::provenance::section(&store.dir) {
+            all.insert(mdm_core::provenance::SECTION.into(), p);
+        }
         let mut inv = crate::inventory::changed(all, &st.inventory_hashes);
         let mut resp = client.post("/device/v1/inventory", &inv).await?;
         // A server older than the security tools inventory refuses unknown sections with 400:
@@ -909,6 +952,13 @@ fn run_command(
             Ok(m) => (CommandStatus::Done, m),
             Err(e) => (CommandStatus::Failed, format!("{e:#}")),
         },
+        // A temporary password for a local account (contract §40).
+        CommandType::ResetPassword => {
+            let r = crate::password_reset::command(sys, dir, st, c);
+            // The seal key and the account changed: send the inventory in this round.
+            st.inventory_at = None;
+            r
+        }
         // Queued for the script watcher; the final ack follows with the result
         // (docs/design/remote-commands-and-scripts.md).
         CommandType::RunScript => crate::scripts::accept(dir, sys, c),
@@ -1134,13 +1184,20 @@ pub fn enforce_offline(
     ) {
         tracing::warn!(%problem, "agent protection");
     }
+    for p in crate::app_origin::update(&store.dir, sys, &st.applied) {
+        tracing::warn!(problem = %p, "install origins");
+    }
+    for p in crate::provenance::observe(&store.dir, sys, &merged, Utc::now()) {
+        tracing::warn!(problem = %p, "app provenance");
+    }
     for p in crate::app_control::configure(&store.dir, sys, &merged) {
         tracing::warn!(problem = %p, "app control");
     }
-    crate::appstore::settle(&store.dir, &merged, &reports, &marked);
     st.last_settings = reports.clone();
     st.last_checked_at = Some(Utc::now());
+    // Before the requests end, so the store never shows an app just installed as not installed.
     store.save(&st)?;
+    crate::appstore::settle(&store.dir, &merged, &reports, &marked);
     Ok(reports)
 }
 
@@ -1172,16 +1229,24 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
     }
     // The sign-in surfaces (credential provider, PAM module) hand typed MyDM credentials here.
     crate::signin::spawn(store.dir.clone());
+    // SSO sessions end with the OS sessions that started them.
+    crate::device_sso::spawn(store.dir.clone());
     // Offline codes count their time on the monotonic clock: save what is left every minute,
     // and bring a kiosk back as soon as its pause runs out (contract §27.1).
     {
         let dir = store.dir.clone();
+        let nudge = nudge.clone();
         tokio::spawn(async move {
             let mut every = tokio::time::interval(Duration::from_secs(60));
             loop {
                 every.tick().await;
                 let d = dir.clone();
+                let n = nudge.clone();
                 let ended = tokio::task::spawn_blocking(move || {
+                    // Temporary passwords (contract §40): changed, or run out.
+                    if crate::password_reset::tick(&d, &crate::sys::OsSys::new()) {
+                        n.notify_one();
+                    }
                     // Second-factor lockouts and bypasses count the same way (contract §35).
                     crate::signin_factors::tick(&d);
                     crate::kiosk_unlock::tick(&d)
@@ -1226,7 +1291,8 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
                     tracing::info!("unenrolled; stopping");
                     return Ok(());
                 }
-                r.next_secs
+                // A crowded server's suggestion stretches this one wait (contract §37).
+                r.next_secs.max(r.next_check_in.unwrap_or(0))
             }
             Err(e) => {
                 failures += 1;
@@ -1246,7 +1312,13 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
                 // Retry with backoff, but come back at least every 15 minutes: that is also the
                 // offline drift check. The policy's longer cap is for phones on battery.
                 let n = agent_config::numbers(None);
-                backoff(n.backoff_start_secs, n.backoff_cap_secs.min(900), failures)
+                let wait = backoff(n.backoff_start_secs, n.backoff_cap_secs.min(900), failures);
+                // A busy server (503/429 with Retry-After) names the earliest retry: wait at
+                // least that, spread out, but no longer than the shared limit (contract §37).
+                match net::busy_in(&e) {
+                    Some(b) => mdm_core::backoff::after_busy(b.secs, wait, unit_random()),
+                    None => wait,
+                }
             }
         };
         tokio::select! {
@@ -1257,13 +1329,15 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
     }
 }
 
-/// Exponential backoff with up to 20 % jitter.
+/// Exponential backoff with ±20 % jitter, never over `cap` (the shared rule,
+/// `mdm_core::backoff::delay`, which the Android agent computes the same way).
 pub fn backoff(start: u64, cap: u64, failures: u32) -> u64 {
-    let base = start
-        .saturating_mul(1u64 << failures.saturating_sub(1).min(20))
-        .min(cap);
-    let jitter = (rand_u64() % (base / 5 + 1)) as i64 - (base / 10) as i64;
-    (base as i64 + jitter).max(1) as u64
+    mdm_core::backoff::delay(start, cap, failures, unit_random())
+}
+
+/// A uniform number in `[0, 1)` for jitter.
+fn unit_random() -> f64 {
+    (rand_u64() >> 11) as f64 / (1u64 << 53) as f64
 }
 
 fn rand_u64() -> u64 {

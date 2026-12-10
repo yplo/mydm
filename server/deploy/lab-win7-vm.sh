@@ -26,7 +26,7 @@ iso=${2:?usage: lab-win7-vm.sh <name> <iso> <prerequisites folder>}
 pre=${3:?usage: lab-win7-vm.sh <name> <iso> <prerequisites folder>}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 MAIN=${MAIN:-$ROOT}
-LAB_VMS=${LAB_VMS:-/c/VirtualMachines/mydm-lab}
+LAB_VMS=${LAB_VMS:-/e/VirtualMachines/mydm-lab}
 VMW="/c/Program Files (x86)/VMware/VMware Workstation"
 dir="$LAB_VMS/$name"
 [ -e "$dir/$name.vmx" ] && { echo "exists: $dir/$name.vmx" >&2; exit 1; }

@@ -158,7 +158,7 @@ else:
 # Graphical themes need the script and label plugins and, on Debian/Ubuntu, fontconfig.
 graphical = has_plymouth and vm(
     "ls /usr/lib/*/plymouth/label*.so /usr/lib64/plymouth/label*.so 2>/dev/null | head -1") != "" and vm(
-    "command -v fc-cache >/dev/null && echo yes") == "yes"
+    "{ command -v fc-cache || grep -q dracut /usr/sbin/update-initramfs; } >/dev/null 2>&1 && echo yes") == "yes"
 print("graphical Plymouth themes possible:", graphical)
 if graphical:
     check(vm("sha256sum /usr/share/plymouth/themes/mydm/logo.png | cut -d' ' -f1") == hashlib.sha256(imgs["boot"][1]).hexdigest(), "Plymouth logo")

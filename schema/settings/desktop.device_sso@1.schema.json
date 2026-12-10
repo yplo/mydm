@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.device_sso@1",
+  "title": "Sign in to work apps with the device (Windows and Linux)",
+  "description": "A person who is signed in to this device with an account MyDM knows is signed in to the organisation's web apps too, without a second prompt. The agent tells the server about the sign-in, and the browser proves it with a certificate that only this account on this device has. It ends when the person signs out of the device, when they choose Sign out of work apps in the tray, and at once when the device is unassigned, unenrolled or not compliant.",
+  "x-category": "Security",
+  "x-platforms": [
+    "windows",
+    "linux"
+  ],
+  "x-impact": "Edge, Chrome and Chromium open work apps without a sign-in page on these devices. Firefox shows the normal sign-in page. Only accounts that belong to a device user count: an account made by the MyDM sign-in, or the directory account (name@domain) of the person assigned to the device. Needs MyDM as the apps' identity provider (Settings, Single sign-on for apps) with \"Sign in silently on managed devices\" turned on there.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android yet"
+  },
+  "x-requires": [
+    {
+      "id": "device-sso",
+      "title": "Certificate address for silent sign-on",
+      "where": "server",
+      "check": {
+        "kind": "server",
+        "name": "device_sso"
+      },
+      "fix": "Set MDM_SSO_DEVICE_URL and MDM_SSO_DEVICE_LISTEN, and turn on sso.device_signin under Settings"
+    }
+  ],
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean",
+      "default": true,
+      "title": "Turned on"
+    },
+    "browsers": {
+      "type": "array",
+      "title": "Browsers that use it without asking",
+      "description": "The agent adds a browser policy that picks the certificate for the MyDM address only. Other certificate policies stay as they are.",
+      "items": {
+        "type": "string",
+        "enum": [
+          "chrome",
+          "edge",
+          "chromium"
+        ],
+        "x-enum-descriptions": {
+          "chrome": "Google Chrome",
+          "edge": "Microsoft Edge",
+          "chromium": "Chromium (Linux)"
+        }
+      },
+      "uniqueItems": true,
+      "default": [
+        "chrome",
+        "edge",
+        "chromium"
+      ]
+    },
+    "remove_at_signout": {
+      "type": "boolean",
+      "default": false,
+      "title": "Remove the certificate when the person signs out",
+      "description": "For shared computers. The certificate is useless without a signed-in session either way; this also takes it back on the server, and a new one is made at the next sign-in."
+    },
+    "url": {
+      "type": "string",
+      "title": "Certificate address",
+      "description": "Filled in by the server when the policy is published.",
+      "readOnly": true,
+      "maxLength": 300
+    }
+  }
+}

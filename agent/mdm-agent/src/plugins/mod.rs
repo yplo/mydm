@@ -19,6 +19,8 @@ pub mod applications;
 pub mod branding;
 pub mod ca_certificates;
 pub mod conf;
+pub mod device_sso;
+pub mod directory_signin;
 pub mod driver_updates;
 pub mod firewall;
 pub mod freebsd;
@@ -138,7 +140,9 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(branding::Branding),
         Box::new(web_apps::WebApps),
         Box::new(user_signin::UserSignin),
+        Box::new(directory_signin::DirectorySignin),
         Box::new(signin_factor::SigninFactor),
+        Box::new(device_sso::DeviceSso),
         Box::new(kiosk::WindowsKiosk),
         Box::new(kiosk::LinuxKiosk),
         Box::new(crate::kiosk_unlock::OfflineCodes),

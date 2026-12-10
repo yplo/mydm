@@ -16,11 +16,15 @@ import com.github.openjson.JSONObject;
 
 import net.yplo.mydm.agent.AdminReceiver;
 import net.yplo.mydm.agent.AgentStore;
+import net.yplo.mydm.agent.R;
 import net.yplo.mydm.agent.net.HttpClient;
+import net.yplo.mydm.agent.sync.ResetTokenVault;
 import net.yplo.mydm.agent.ui.Notifications;
+import net.yplo.mydm.core.ManagedBookmarks;
 import net.yplo.mydm.core.DiskEncryption;
 import net.yplo.mydm.core.ManagementMode;
 import net.yplo.mydm.core.PolicyMerge;
+import net.yplo.mydm.core.WebApps;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -44,6 +48,7 @@ public final class DpcBackend implements PolicyBackend {
     /** Install plans for this round (contract §38), set by the sync job; null: nothing asked. */
     public PlanGate plan;
     private final PlayApps playApps;
+    private final WebAppShortcuts webApps;
     private final NetworkSettings net;
     private final KioskManager kiosk;
     private final SigninManager signin;
@@ -63,6 +68,7 @@ public final class DpcBackend implements PolicyBackend {
         this.store = AgentStore.get(ctx);
         this.apps = new AppInstaller(this.ctx, dpm, admin, http);
         this.playApps = new PlayApps(this.ctx, apps);
+        this.webApps = new WebAppShortcuts(this.ctx, http);
         this.net = new NetworkSettings(this.ctx, dpm, admin);
         this.kiosk = new KioskManager(this.ctx, dpm, admin);
         this.signin = new SigninManager(this.ctx, dpm, admin);
@@ -183,6 +189,7 @@ public final class DpcBackend implements PolicyBackend {
         UpdateGate gate = UpdateGate.load(ctx, settings, bs);
         apps.gate = gate;
         apps.plan = plan;
+        webApps.begin();
         bs.put("update_schedule", gate.schedule != null);
         if (isDeviceOwner() && gate.restartDue(bs)) {
             bs.remove(UpdateGate.RESTART);
@@ -214,6 +221,7 @@ public final class DpcBackend implements PolicyBackend {
         // waits (PLAN.md, User sign-in on enrolled devices and kiosk hardening).
         boolean hasKiosk = false, signinPending = false;
         JSONObject signinValue = null;
+        JSONObject userSyncValue = null;
         for (PolicyMerge.Merged m : settings) {
             if ("android.kiosk".equals(m.setting.typeName())) hasKiosk = true;
             if ("android.user_signin".equals(m.setting.typeName()) && m.setting.major() == 1) signinValue = (JSONObject) m.setting.value;
@@ -290,6 +298,16 @@ public final class DpcBackend implements PolicyBackend {
                                 managedApps.put(pv.getString("packageName"));
                                 if (AppInstaller.policyName(pv) != null) appNames.put(pv.getString("packageName"), AppInstaller.policyName(pv));
                                 r = playApps.apply(pv, appState);
+                            }
+                            break;
+                        case "android.web_app":
+                            if (s.major() != 1) {
+                                r = unsupportedMajor(s);
+                            } else {
+                                JSONObject wv = (JSONObject) s.value;
+                                WebApps.App wa = WebApps.of(wv);
+                                appNames.put(wa.id, wa.title);
+                                r = webApps.apply(wv, bs, hasKiosk);
                             }
                             break;
                         case "android.wifi":
@@ -456,8 +474,10 @@ public final class DpcBackend implements PolicyBackend {
                             // Read by UpdateGate; reported after the loop with what it holds back.
                             r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
                             if (s.major() == 1) scheduleIndex = out.size();
+                            break;
                         case "android.user_sync":
                             // Read by the My settings screen (ui/SyncActivity) from the merged policy.
+                            if (s.major() == 1) userSyncValue = (JSONObject) s.value;
                             r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
                             break;
                         default:
@@ -515,6 +535,7 @@ public final class DpcBackend implements PolicyBackend {
             }
             if (!sawUpdate && bs.optBoolean("system_update", false) && (isDeviceOwner() || isProfileOwner())) dpm.setSystemUpdatePolicy(admin, null);
             if (!sawBranding) branding.release(bs);
+            webApps.finish(bs);
             if (!sawSources) HttpClient.setEdges(new ArrayList<>());
             // What went wrong with the site's edges this round (devices report misbehaving edges).
             http.sendEdgeReports();
@@ -539,6 +560,14 @@ public final class DpcBackend implements PolicyBackend {
         if (!sawKioskUnlock && !sawKiosk) bs.remove("kiosk_unlock");
         if (!sawOfflineCodes) bs.remove(OfflineCodes.CONFIG);
         if (signinValue == null) signin.release(bs, sawKiosk);
+        // Synced bookmarks in Chrome (written by My settings): gone once the policy no longer allows them.
+        if (userSyncValue == null || !ManagedBookmarks.allowedBy(userSyncValue)) {
+            try {
+                ChromeBookmarks.remove(ctx);
+            } catch (RuntimeException ignored) {
+                // Retried at the next round.
+            }
+        }
         if (!sawKiosk && bs.has(KioskManager.STATE)) {
             bs.remove(KioskManager.STATE);
             kiosk.release(true);
@@ -840,6 +869,8 @@ public final class DpcBackend implements PolicyBackend {
                 case "message":
                     Notifications.message(ctx, c.optJSONObject("params"));
                     return Result.of("done");
+                case "reset_password":
+                    return resetPasscode();
                 case "pause_kiosk": {
                     // The remote twin of the exit_kiosk unlock code: KioskManager suspends the
                     // kiosk until then (0 ends a pause now); the next apply acts on it.
@@ -857,6 +888,29 @@ public final class DpcBackend implements PolicyBackend {
             }
         } catch (SecurityException e) {
             return new Result("failed", e.getMessage());
+        }
+    }
+
+    /**
+     * The online twin of the reset_passcode unlock code (contract §40): remove the passcode with
+     * the reset token; a policy that requires one asks for it at once. No password travels: the
+     * token is this phone's own.
+     */
+    private Result resetPasscode() {
+        if (!isDeviceOwner()) return new Result("unsupported", "needs device owner");
+        try {
+            byte[] token = ResetTokenVault.token(store);
+            if (token == null || !resetPasswordTokenActive()) {
+                return new Result("failed", "the passcode reset token isn't active yet: the person has to unlock the phone with their passcode once first");
+            }
+            if (!resetPasswordWithToken("", token)) return new Result("failed", "Android refused the reset token");
+            store.queueEvent("security.passcode_reset", java.time.Instant.now(), new JSONObject().put("via", "command"));
+            Notifications.message(ctx, new JSONObject()
+                    .put("title", ctx.getString(R.string.passcode_reset_title))
+                    .put("body", ctx.getString(R.string.unlock_passcode_removed)));
+            return new Result("done", "the passcode was removed");
+        } catch (Exception e) {
+            return new Result("failed", "the passcode reset token can't be read");
         }
     }
 

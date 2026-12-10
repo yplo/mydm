@@ -506,7 +506,7 @@ impl Inner {
 
 #[cfg(test)]
 mod tests {
-    use super::super::client::{assert, register, Ask, Credential};
+    use super::super::client::{self, register, Ask, Asserted, Credential};
     use super::super::{rp_id, Error};
     use super::*;
 
@@ -516,6 +516,16 @@ mod tests {
             require_pin,
             touch: Duration::from_secs(5),
         }
+    }
+
+    /// With a challenge of the client's own.
+    fn assert(
+        devs: Vec<Box<dyn super::super::hid::HidDevice>>,
+        rp: &str,
+        creds: &[Credential],
+        ask: &Ask,
+    ) -> super::super::Result<Asserted> {
+        client::assert(devs, rp, creds, ask, None)
     }
 
     fn cred(r: &super::super::client::Registered) -> Credential {
@@ -548,6 +558,25 @@ mod tests {
         let a = assert(vec![key.device()], &rp, &[c.clone()], &ask(None, false)).unwrap();
         assert_eq!(a.index, 0);
         c.sign_count = a.sign_count;
+        // With a server's challenge the same proof can be checked there.
+        let given = [9u8; 32];
+        let one = std::slice::from_ref(&c);
+        let s = client::assert(vec![key.device()], &rp, one, &ask(None, false), Some(given));
+        let s = s.unwrap();
+        let check = |hash: &[u8; 32]| {
+            super::super::check_assertion(
+                &c.public_key,
+                &rp,
+                hash,
+                &s.auth_data,
+                &s.signature,
+                c.sign_count,
+                false,
+            )
+        };
+        assert!(check(&given).is_ok());
+        assert!(check(&[8; 32]).is_err(), "another challenge");
+        c.sign_count = s.sign_count;
         // Another tenant's relying party finds nothing.
         assert_eq!(
             assert(

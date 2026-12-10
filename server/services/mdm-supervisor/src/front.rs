@@ -94,8 +94,19 @@ fn no_store(mut r: Response) -> Response {
     r
 }
 
-async fn status(axum::extract::State(f): axum::extract::State<Front>) -> Response {
-    no_store(Json(f.status.snapshot().await).into_response())
+/// The state for everyone; the server's version only for a signed-in admin or API token, so
+/// visitors can't look up what runs here. One exception: right after an approved host update
+/// started this server, until the updater reports (15 minutes at most), because the updater of
+/// v26.12.2 reads the version without its token and rolls back when it is missing.
+async fn status(
+    axum::extract::State(f): axum::extract::State<Front>,
+    headers: HeaderMap,
+) -> Response {
+    let mut s = f.status.snapshot().await;
+    if f.status.host_update_waiting().await || admin_ok(&f, &headers).await {
+        s.version = Some(mdm_http::SERVER_VERSION);
+    }
+    no_store(Json(s).into_response())
 }
 
 /// Memory, disk and network figures for the console's sizing panel: only for a signed-in admin
@@ -414,6 +425,7 @@ mod tests {
             .unwrap();
         assert_eq!(s["state"], "starting");
         assert_eq!(s["v"], 1);
+        assert!(s.get("version").is_none());
 
         // The sizing figures only for a signed-in admin, so not before the API answers.
         let res = http
@@ -428,6 +440,46 @@ mod tests {
         assert!(!api_ready(&f.client, &api, None).await, "key required");
         assert!(api_ready(&f.client, &api, f.internal_key.as_deref()).await);
         f.ready.store(true, Ordering::Relaxed);
+
+        // The version only for a signed-in admin; visitors still get the state.
+        for (token, shown) in [(None, false), (Some("wrong"), false), (Some("good"), true)] {
+            let mut rq = http.get(format!("{base}/system/v1/status"));
+            if let Some(t) = token {
+                rq = rq.bearer_auth(t);
+            }
+            let s: serde_json::Value = rq.send().await.unwrap().json().await.unwrap();
+            assert_eq!(s["state"], "starting");
+            assert_eq!(s["version"] == mdm_http::SERVER_VERSION, shown, "{s}");
+            assert_eq!(s.get("version").is_some(), shown, "{s}");
+        }
+        // While the host updater waits for this server, its older script sees it without a token.
+        for (line, shown) in [
+            ("MDM-HOST-UPDATE waiting", true),
+            ("MDM-HOST-UPDATE finished", false),
+        ] {
+            let waiting = crate::status::parse_host_update(line).unwrap();
+            f.status.host_update(waiting).await;
+            let s: serde_json::Value = http
+                .get(format!("{base}/system/v1/status"))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(s.get("version").is_some(), shown, "{s}");
+        }
+        // The event stream never carries it (browsers can't send a credential there).
+        let mut ev = http
+            .get(format!("{base}/system/v1/events"))
+            .bearer_auth("good")
+            .send()
+            .await
+            .unwrap();
+        let first = String::from_utf8(ev.chunk().await.unwrap().unwrap().to_vec()).unwrap();
+        assert!(first.contains("\"state\""), "{first}");
+        assert!(!first.contains("\"version\""), "{first}");
+        drop(ev);
 
         // Sizing figures, with no paths or process details, for an admin; nothing for others.
         for bad in [None, Some("wrong")] {

@@ -2,7 +2,7 @@
   "template_format": 1,
   "id": "cis-ubuntu-server-l2",
   "name": "Ubuntu 24.04 server hardening (CIS Level 2 aligned)",
-  "description": "Hardening for Ubuntu 24.04 LTS servers following CIS Level 2 Server (all of Level 1 plus it, including auditd, separate partitions and more kernel modules off): kernel network parameters and password, history and lockout rules are enforced; kernel modules, partitions, services, SSH, sudo, file permissions and logging are tested. IPv4 forwarding is turned off, which breaks container hosts and routers: there, remove net.ipv4.ip_forward from the kernel parameters setting and turn its rule off by tailoring. 163 recommendations are tested and reported on the Compliance page: 33 enforced by the settings of this policy, 130 report-only (no MyDM setting changes them; fix them by hand or with your own tools). Based on the CIS Ubuntu Linux 24.04 LTS Benchmark v1.0.0, Level 2 - Server; rule titles and checks are MyDM's own, each names its CIS recommendation number so you can look it up in your copy of the benchmark. Not produced, certified or endorsed by CIS. Hardening can lock people or services out: assign it to a test group first, and turn rules off with tailoring where your site needs them.",
+  "description": "Hardening for Ubuntu 24.04 LTS servers following CIS Level 2 Server (all of Level 1 plus it, including auditd, separate partitions and more kernel modules off): kernel network parameters and password, history and lockout rules are enforced; kernel modules, partitions, services, SSH, sudo, file permissions and logging are tested. IPv4 forwarding is turned off, which breaks container hosts and routers: there, remove net.ipv4.ip_forward and the net.ipv4.conf forwarding values from the kernel parameters setting and turn their rules off by tailoring. 192 recommendations are tested and reported on the Compliance page: 41 enforced by the settings of this policy, 151 report-only (no MyDM setting changes them; fix them by hand or with your own tools). Based on the CIS Ubuntu Linux 24.04 LTS Benchmark v2.0.0, Level 2 - Server; rule titles and checks are MyDM's own, each names its CIS recommendation number so you can look it up in your copy of the benchmark. Not produced, certified or endorsed by CIS. Hardening can lock people or services out: assign it to a test group first, and turn rules off with tailoring where your site needs them.",
   "category": "Security",
   "platforms": [
     "linux"
@@ -38,13 +38,24 @@
           "net.ipv4.conf.default.log_martians": 1,
           "net.ipv4.tcp_syncookies": 1,
           "net.ipv6.conf.all.accept_ra": 0,
-          "net.ipv6.conf.default.accept_ra": 0
+          "net.ipv6.conf.default.accept_ra": 0,
+          "kernel.apparmor_restrict_unprivileged_unconfined": 1,
+          "fs.protected_hardlinks": 1,
+          "fs.protected_symlinks": 1,
+          "kernel.dmesg_restrict": 1,
+          "kernel.kptr_restrict": 1,
+          "net.ipv4.conf.all.forwarding": 0,
+          "net.ipv4.conf.default.forwarding": 0,
+          "net.ipv6.conf.default.forwarding": 0
         }
       }
     },
     {
       "type": "desktop.password@1",
       "id": "cis-password",
+      "platforms": [
+        "linux"
+      ],
       "value": {
         "lockout_threshold": 5,
         "lockout_minutes": 15,
@@ -58,6 +69,9 @@
     {
       "type": "desktop.compliance_profile@1",
       "id": "cis",
+      "platforms": [
+        "linux"
+      ],
       "value": {
         "mode": "audit",
         "check_interval_hours": 24,
@@ -67,7 +81,7 @@
           "name": "Ubuntu 24.04 server hardening (CIS Level 2 aligned)",
           "benchmark": {
             "title": "CIS Ubuntu Linux 24.04 LTS Benchmark",
-            "version": "v1.0.0",
+            "version": "v2.0.0",
             "profile": "Level 2 - Server"
           },
           "rules": [
@@ -214,7 +228,7 @@
             {
               "id": "kmod-usb-storage",
               "title": "The usb-storage kernel module can't be loaded",
-              "reference": "1.1.1.9",
+              "reference": "1.1.1.10",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -227,7 +241,7 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "1.1.1.9"
+                  "id": "1.1.1.10"
                 }
               ]
             },
@@ -832,7 +846,7 @@
             {
               "id": "sysctl-kernel.randomize_va_space",
               "title": "Address space layout randomization is on",
-              "reference": "1.5.1",
+              "reference": "1.5.9",
               "level": 1,
               "severity": "high",
               "check": {
@@ -854,14 +868,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "1.5.1"
+                  "id": "1.5.9"
                 }
               ]
             },
             {
               "id": "sysctl-kernel.yama.ptrace_scope",
               "title": "ptrace is limited to a process's own descendants",
-              "reference": "1.5.2",
+              "reference": "1.5.3",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -887,14 +901,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "1.5.2"
+                  "id": "1.5.3"
                 }
               ]
             },
             {
               "id": "sysctl-fs.suid_dumpable",
               "title": "setuid programs don't write core dumps",
-              "reference": "1.5.3",
+              "reference": "1.5.4",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -916,14 +930,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "1.5.3"
+                  "id": "1.5.4"
                 }
               ]
             },
             {
               "id": "apport-off",
               "title": "Apport crash reporting is off",
-              "reference": "1.5.5",
+              "reference": "1.5.7",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -938,14 +952,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "1.5.5"
+                  "id": "1.5.7"
                 }
               ]
             },
             {
               "id": "banner-issue-permissions",
               "title": "/etc/issue is owned by root and not writable by others",
-              "reference": "1.6.5",
+              "reference": "1.6.7",
               "level": 1,
               "severity": "low",
               "check": {
@@ -960,14 +974,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "1.6.5"
+                  "id": "1.6.7"
                 }
               ]
             },
             {
               "id": "banner-issue-net-permissions",
               "title": "/etc/issue.net is owned by root and not writable by others",
-              "reference": "1.6.6",
+              "reference": "1.6.8",
               "level": 1,
               "severity": "low",
               "check": {
@@ -982,25 +996,7 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "1.6.6"
-                }
-              ]
-            },
-            {
-              "id": "gdm-absent",
-              "title": "The GNOME display manager is not installed on servers",
-              "reference": "1.7.1",
-              "level": 2,
-              "severity": "medium",
-              "check": {
-                "type": "package",
-                "name": "gdm3",
-                "installed": false
-              },
-              "references": [
-                {
-                  "framework": "cis",
-                  "id": "1.7.1"
+                  "id": "1.6.8"
                 }
               ]
             },
@@ -1029,7 +1025,7 @@
             {
               "id": "svc-avahi",
               "title": "Avahi is not in use",
-              "reference": "2.1.2",
+              "reference": "2.1.3",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1044,14 +1040,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.2"
+                  "id": "2.1.3"
                 }
               ]
             },
             {
               "id": "svc-dhcp-server",
               "title": "No DHCP server is running",
-              "reference": "2.1.3",
+              "reference": "2.1.5",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1066,14 +1062,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.3"
+                  "id": "2.1.5"
                 }
               ]
             },
             {
               "id": "svc-dns-server",
               "title": "No DNS server is running",
-              "reference": "2.1.4",
+              "reference": "2.1.7",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1088,14 +1084,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.4"
+                  "id": "2.1.7"
                 }
               ]
             },
             {
               "id": "svc-dnsmasq",
               "title": "dnsmasq is not in use",
-              "reference": "2.1.5",
+              "reference": "2.1.9",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1110,14 +1106,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.5"
+                  "id": "2.1.9"
                 }
               ]
             },
             {
               "id": "svc-ftp-server",
               "title": "No FTP server is running",
-              "reference": "2.1.6",
+              "reference": "2.1.8",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1132,14 +1128,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.6"
+                  "id": "2.1.8"
                 }
               ]
             },
             {
               "id": "svc-ldap-server",
               "title": "No LDAP server is running",
-              "reference": "2.1.7",
+              "reference": "2.1.10",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1154,14 +1150,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.7"
+                  "id": "2.1.10"
                 }
               ]
             },
             {
               "id": "svc-mail-access",
               "title": "No IMAP or POP3 server is running",
-              "reference": "2.1.8",
+              "reference": "2.1.11",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1176,14 +1172,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.8"
+                  "id": "2.1.11"
                 }
               ]
             },
             {
               "id": "svc-nfs-server",
               "title": "No NFS server is running",
-              "reference": "2.1.9",
+              "reference": "2.1.12",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1198,14 +1194,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.9"
+                  "id": "2.1.12"
                 }
               ]
             },
             {
               "id": "svc-nis-server",
               "title": "No NIS server is running",
-              "reference": "2.1.10",
+              "reference": "2.1.13",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1220,14 +1216,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.10"
+                  "id": "2.1.13"
                 }
               ]
             },
             {
               "id": "svc-cups",
               "title": "The print server (CUPS) is not in use",
-              "reference": "2.1.11",
+              "reference": "2.1.14",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1242,14 +1238,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.11"
+                  "id": "2.1.14"
                 }
               ]
             },
             {
               "id": "svc-rpcbind",
               "title": "rpcbind is not in use",
-              "reference": "2.1.12",
+              "reference": "2.1.15",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1264,14 +1260,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.12"
+                  "id": "2.1.15"
                 }
               ]
             },
             {
               "id": "svc-rsync",
               "title": "The rsync daemon is not in use",
-              "reference": "2.1.13",
+              "reference": "2.1.16",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1286,14 +1282,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.13"
+                  "id": "2.1.16"
                 }
               ]
             },
             {
               "id": "svc-samba",
               "title": "No Samba file server is running",
-              "reference": "2.1.14",
+              "reference": "2.1.17",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1308,14 +1304,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.14"
+                  "id": "2.1.17"
                 }
               ]
             },
             {
               "id": "svc-snmp",
               "title": "No SNMP agent is running",
-              "reference": "2.1.15",
+              "reference": "2.1.18",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1330,14 +1326,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.15"
+                  "id": "2.1.18"
                 }
               ]
             },
             {
               "id": "svc-tftp-server",
               "title": "No TFTP server is running",
-              "reference": "2.1.16",
+              "reference": "2.1.20",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1352,14 +1348,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.16"
+                  "id": "2.1.20"
                 }
               ]
             },
             {
               "id": "svc-web-proxy",
               "title": "No web proxy (squid) is running",
-              "reference": "2.1.17",
+              "reference": "2.1.21",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1374,14 +1370,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.17"
+                  "id": "2.1.21"
                 }
               ]
             },
             {
               "id": "svc-apache",
               "title": "No Apache web server is running",
-              "reference": "2.1.18",
+              "reference": "2.1.6",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1396,14 +1392,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.18"
+                  "id": "2.1.6"
                 }
               ]
             },
             {
               "id": "svc-nginx",
               "title": "No nginx web server is running",
-              "reference": "2.1.18",
+              "reference": "2.1.6",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1418,14 +1414,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.18"
+                  "id": "2.1.6"
                 }
               ]
             },
             {
               "id": "svc-xinetd",
               "title": "xinetd is not in use",
-              "reference": "2.1.19",
+              "reference": "2.1.22",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1440,14 +1436,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.19"
+                  "id": "2.1.22"
                 }
               ]
             },
             {
               "id": "pkg-x-server",
               "title": "No X Window System server is installed on servers",
-              "reference": "2.1.20",
+              "reference": "2.1.23",
               "level": 2,
               "severity": "medium",
               "check": {
@@ -1458,7 +1454,7 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.1.20"
+                  "id": "2.1.23"
                 }
               ]
             },
@@ -1556,7 +1552,7 @@
               "id": "pkg-ldap-client",
               "title": "The LDAP client tools are not installed",
               "reference": "2.2.5",
-              "level": 2,
+              "level": 1,
               "severity": "low",
               "check": {
                 "type": "package",
@@ -1722,7 +1718,7 @@
             {
               "id": "cron-d-permissions",
               "title": "/etc/cron.d is only accessible to root",
-              "reference": "2.4.1.7",
+              "reference": "2.4.1.8",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1737,7 +1733,7 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "2.4.1.7"
+                  "id": "2.4.1.8"
                 }
               ]
             },
@@ -1766,52 +1762,12 @@
             {
               "id": "kmod-dccp",
               "title": "The dccp kernel module can't be loaded",
-              "reference": "3.2.1",
-              "level": 2,
+              "reference": "3.2.3",
+              "level": 1,
               "severity": "medium",
               "check": {
                 "type": "kernel_module",
                 "name": "dccp",
-                "expect": {
-                  "loadable": false
-                }
-              },
-              "references": [
-                {
-                  "framework": "cis",
-                  "id": "3.2.1"
-                }
-              ]
-            },
-            {
-              "id": "kmod-tipc",
-              "title": "The tipc kernel module can't be loaded",
-              "reference": "3.2.2",
-              "level": 2,
-              "severity": "medium",
-              "check": {
-                "type": "kernel_module",
-                "name": "tipc",
-                "expect": {
-                  "loadable": false
-                }
-              },
-              "references": [
-                {
-                  "framework": "cis",
-                  "id": "3.2.2"
-                }
-              ]
-            },
-            {
-              "id": "kmod-rds",
-              "title": "The rds kernel module can't be loaded",
-              "reference": "3.2.3",
-              "level": 2,
-              "severity": "medium",
-              "check": {
-                "type": "kernel_module",
-                "name": "rds",
                 "expect": {
                   "loadable": false
                 }
@@ -1824,14 +1780,34 @@
               ]
             },
             {
-              "id": "kmod-sctp",
-              "title": "The sctp kernel module can't be loaded",
-              "reference": "3.2.4",
-              "level": 2,
+              "id": "kmod-tipc",
+              "title": "The tipc kernel module can't be loaded",
+              "reference": "3.2.6",
+              "level": 1,
               "severity": "medium",
               "check": {
                 "type": "kernel_module",
-                "name": "sctp",
+                "name": "tipc",
+                "expect": {
+                  "loadable": false
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.2.6"
+                }
+              ]
+            },
+            {
+              "id": "kmod-rds",
+              "title": "The rds kernel module can't be loaded",
+              "reference": "3.2.4",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "kernel_module",
+                "name": "rds",
                 "expect": {
                   "loadable": false
                 }
@@ -1844,10 +1820,30 @@
               ]
             },
             {
+              "id": "kmod-sctp",
+              "title": "The sctp kernel module can't be loaded",
+              "reference": "3.2.5",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "kernel_module",
+                "name": "sctp",
+                "expect": {
+                  "loadable": false
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.2.5"
+                }
+              ]
+            },
+            {
               "id": "sysctl-net.ipv4.ip_forward",
               "title": "IPv4 forwarding is off (not on routers or container hosts)",
-              "reference": "3.3.1",
-              "level": 1,
+              "reference": "3.3.1.1",
+              "level": 2,
               "severity": "medium",
               "check": {
                 "type": "sysctl",
@@ -1868,14 +1864,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.1"
+                  "id": "3.3.1.1"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv6.conf.all.forwarding",
               "title": "IPv6 forwarding is off",
-              "reference": "3.3.1",
+              "reference": "3.3.2.1",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1897,14 +1893,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.1"
+                  "id": "3.3.2.1"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv4.conf.all.send_redirects",
               "title": "ICMP redirects are not sent",
-              "reference": "3.3.2",
+              "reference": "3.3.1.4",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1926,14 +1922,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.2"
+                  "id": "3.3.1.4"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv4.conf.default.send_redirects",
               "title": "ICMP redirects are not sent by new interfaces",
-              "reference": "3.3.2",
+              "reference": "3.3.1.5",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -1955,14 +1951,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.2"
+                  "id": "3.3.1.5"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv4.icmp_ignore_bogus_error_responses",
               "title": "Bogus ICMP error responses are ignored",
-              "reference": "3.3.3",
+              "reference": "3.3.1.6",
               "level": 1,
               "severity": "low",
               "check": {
@@ -1984,14 +1980,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.3"
+                  "id": "3.3.1.6"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv4.icmp_echo_ignore_broadcasts",
               "title": "Broadcast ICMP echo requests are ignored",
-              "reference": "3.3.4",
+              "reference": "3.3.1.7",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -2013,14 +2009,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.4"
+                  "id": "3.3.1.7"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv4.conf.all.accept_redirects",
               "title": "IPv4 ICMP redirects are not accepted",
-              "reference": "3.3.5",
+              "reference": "3.3.1.8",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -2042,14 +2038,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.5"
+                  "id": "3.3.1.8"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv4.conf.default.accept_redirects",
               "title": "IPv4 ICMP redirects are not accepted by new interfaces",
-              "reference": "3.3.5",
+              "reference": "3.3.1.9",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -2071,14 +2067,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.5"
+                  "id": "3.3.1.9"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv6.conf.all.accept_redirects",
               "title": "IPv6 ICMP redirects are not accepted",
-              "reference": "3.3.5",
+              "reference": "3.3.2.3",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -2100,14 +2096,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.5"
+                  "id": "3.3.2.3"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv6.conf.default.accept_redirects",
               "title": "IPv6 ICMP redirects are not accepted by new interfaces",
-              "reference": "3.3.5",
+              "reference": "3.3.2.4",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -2129,14 +2125,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.5"
+                  "id": "3.3.2.4"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv4.conf.all.secure_redirects",
               "title": "Secure ICMP redirects are not accepted",
-              "reference": "3.3.6",
+              "reference": "3.3.1.10",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -2158,14 +2154,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.6"
+                  "id": "3.3.1.10"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv4.conf.default.secure_redirects",
               "title": "Secure ICMP redirects are not accepted by new interfaces",
-              "reference": "3.3.6",
+              "reference": "3.3.1.11",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -2187,14 +2183,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.6"
+                  "id": "3.3.1.11"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv4.conf.all.rp_filter",
               "title": "Reverse path filtering is on",
-              "reference": "3.3.7",
+              "reference": "3.3.1.12",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -2216,14 +2212,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.7"
+                  "id": "3.3.1.12"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv4.conf.default.rp_filter",
               "title": "Reverse path filtering is on for new interfaces",
-              "reference": "3.3.7",
+              "reference": "3.3.1.13",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -2245,14 +2241,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.7"
+                  "id": "3.3.1.13"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv4.conf.all.accept_source_route",
               "title": "IPv4 source-routed packets are refused",
-              "reference": "3.3.8",
+              "reference": "3.3.1.14",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -2274,14 +2270,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.8"
+                  "id": "3.3.1.14"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv4.conf.default.accept_source_route",
               "title": "IPv4 source-routed packets are refused by new interfaces",
-              "reference": "3.3.8",
+              "reference": "3.3.1.15",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -2303,14 +2299,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.8"
+                  "id": "3.3.1.15"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv6.conf.all.accept_source_route",
               "title": "IPv6 source-routed packets are refused",
-              "reference": "3.3.8",
+              "reference": "3.3.2.5",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -2332,14 +2328,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.8"
+                  "id": "3.3.2.5"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv6.conf.default.accept_source_route",
               "title": "IPv6 source-routed packets are refused by new interfaces",
-              "reference": "3.3.8",
+              "reference": "3.3.2.6",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -2361,14 +2357,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.8"
+                  "id": "3.3.2.6"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv4.conf.all.log_martians",
               "title": "Packets with impossible addresses are logged",
-              "reference": "3.3.9",
+              "reference": "3.3.1.16",
               "level": 1,
               "severity": "low",
               "check": {
@@ -2390,14 +2386,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.9"
+                  "id": "3.3.1.16"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv4.conf.default.log_martians",
               "title": "Packets with impossible addresses are logged on new interfaces",
-              "reference": "3.3.9",
+              "reference": "3.3.1.17",
               "level": 1,
               "severity": "low",
               "check": {
@@ -2419,14 +2415,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.9"
+                  "id": "3.3.1.17"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv4.tcp_syncookies",
               "title": "TCP SYN cookies are on",
-              "reference": "3.3.10",
+              "reference": "3.3.1.18",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -2448,14 +2444,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.10"
+                  "id": "3.3.1.18"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv6.conf.all.accept_ra",
               "title": "IPv6 router advertisements are not accepted",
-              "reference": "3.3.11",
+              "reference": "3.3.2.7",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -2477,14 +2473,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.11"
+                  "id": "3.3.2.7"
                 }
               ]
             },
             {
               "id": "sysctl-net.ipv6.conf.default.accept_ra",
               "title": "IPv6 router advertisements are not accepted by new interfaces",
-              "reference": "3.3.11",
+              "reference": "3.3.2.8",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -2506,7 +2502,7 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "3.3.11"
+                  "id": "3.3.2.8"
                 }
               ]
             },
@@ -2531,7 +2527,7 @@
             {
               "id": "svc-ufw",
               "title": "The ufw firewall is on",
-              "reference": "4.1.3",
+              "reference": "4.1.2",
               "level": 1,
               "severity": "high",
               "check": {
@@ -2545,7 +2541,7 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "4.1.3"
+                  "id": "4.1.2"
                 }
               ]
             },
@@ -2868,7 +2864,7 @@
             {
               "id": "ssh-max-startups",
               "title": "SSH limits unauthenticated connections (MaxStartups 10:30:60 or stricter)",
-              "reference": "5.1.18",
+              "reference": "5.1.17",
               "level": 1,
               "severity": "medium",
               "check": {
@@ -2882,14 +2878,14 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "5.1.18"
+                  "id": "5.1.17"
                 }
               ]
             },
             {
               "id": "ssh-max-sessions",
               "title": "SSH allows at most 10 sessions per connection",
-              "reference": "5.1.17",
+              "reference": "5.1.18",
               "level": 1,
               "severity": "low",
               "check": {
@@ -2903,7 +2899,7 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "5.1.17"
+                  "id": "5.1.18"
                 }
               ]
             },
@@ -3319,7 +3315,7 @@
               "id": "login-defs-min-days",
               "title": "Passwords can be changed again only after a day",
               "reference": "5.4.1.2",
-              "level": 1,
+              "level": 2,
               "severity": "low",
               "check": {
                 "type": "file",
@@ -3408,7 +3404,7 @@
             {
               "id": "svc-journald",
               "title": "systemd-journald is running",
-              "reference": "6.1.1.1",
+              "reference": "6.1.1.1.1",
               "level": 1,
               "severity": "low",
               "check": {
@@ -3421,7 +3417,7 @@
               "references": [
                 {
                   "framework": "cis",
-                  "id": "6.1.1.1"
+                  "id": "6.1.1.1.1"
                 }
               ]
             },
@@ -3740,6 +3736,695 @@
                 {
                   "framework": "cis",
                   "id": "7.2.2"
+                }
+              ]
+            },
+            {
+              "id": "kmod-overlay",
+              "title": "The overlay kernel module can't be loaded",
+              "reference": "1.1.1.6",
+              "level": 2,
+              "severity": "medium",
+              "check": {
+                "type": "kernel_module",
+                "name": "overlay",
+                "expect": {
+                  "loadable": false
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.1.1.6"
+                }
+              ]
+            },
+            {
+              "id": "kmod-firewire-core",
+              "title": "The firewire-core kernel module can't be loaded",
+              "reference": "1.1.1.9",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "kernel_module",
+                "name": "firewire-core",
+                "expect": {
+                  "loadable": false
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.1.1.9"
+                }
+              ]
+            },
+            {
+              "id": "kmod-atm",
+              "title": "The atm kernel module can't be loaded",
+              "reference": "3.2.1",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "kernel_module",
+                "name": "atm",
+                "expect": {
+                  "loadable": false
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.2.1"
+                }
+              ]
+            },
+            {
+              "id": "kmod-can",
+              "title": "The can kernel module can't be loaded",
+              "reference": "3.2.2",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "kernel_module",
+                "name": "can",
+                "expect": {
+                  "loadable": false
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.2.2"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-kernel.apparmor_restrict_unprivileged_unconfined",
+              "title": "Unprivileged programs can't switch to the unconfined AppArmor profile",
+              "reference": "1.3.1.4",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "kernel.apparmor_restrict_unprivileged_unconfined",
+                "expect": {
+                  "op": "equals",
+                  "value": 1
+                }
+              },
+              "remediation": {
+                "setting_type": "linux.sysctl@1",
+                "value": {
+                  "values": {
+                    "kernel.apparmor_restrict_unprivileged_unconfined": 1
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.3.1.4"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-fs.protected_hardlinks",
+              "title": "Hard links to other users' files are refused",
+              "reference": "1.5.1",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "fs.protected_hardlinks",
+                "expect": {
+                  "op": "equals",
+                  "value": 1
+                }
+              },
+              "remediation": {
+                "setting_type": "linux.sysctl@1",
+                "value": {
+                  "values": {
+                    "fs.protected_hardlinks": 1
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.5.1"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-fs.protected_symlinks",
+              "title": "Symbolic links in shared folders are followed only when safe",
+              "reference": "1.5.2",
+              "level": 2,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "fs.protected_symlinks",
+                "expect": {
+                  "op": "equals",
+                  "value": 1
+                }
+              },
+              "remediation": {
+                "setting_type": "linux.sysctl@1",
+                "value": {
+                  "values": {
+                    "fs.protected_symlinks": 1
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.5.2"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-kernel.dmesg_restrict",
+              "title": "Only administrators can read the kernel log",
+              "reference": "1.5.5",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "kernel.dmesg_restrict",
+                "expect": {
+                  "op": "equals",
+                  "value": 1
+                }
+              },
+              "remediation": {
+                "setting_type": "linux.sysctl@1",
+                "value": {
+                  "values": {
+                    "kernel.dmesg_restrict": 1
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.5.5"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-kernel.kptr_restrict",
+              "title": "Kernel addresses are hidden from users",
+              "reference": "1.5.8",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "kernel.kptr_restrict",
+                "expect": {
+                  "op": "one_of",
+                  "values": [
+                    1,
+                    2
+                  ]
+                }
+              },
+              "remediation": {
+                "setting_type": "linux.sysctl@1",
+                "value": {
+                  "values": {
+                    "kernel.kptr_restrict": 1
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.5.8"
+                }
+              ]
+            },
+            {
+              "id": "pkg-prelink",
+              "title": "prelink is not installed",
+              "reference": "1.5.6",
+              "level": 1,
+              "severity": "low",
+              "check": {
+                "type": "package",
+                "name": "prelink",
+                "installed": false
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "1.5.6"
+                }
+              ]
+            },
+            {
+              "id": "svc-kea",
+              "title": "No Kea DHCP server is running",
+              "reference": "2.1.5",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "service",
+                "name": "kea-dhcp4-server",
+                "expect": {
+                  "state": "stopped",
+                  "start": "disabled",
+                  "absent_ok": true
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.1.5"
+                }
+              ]
+            },
+            {
+              "id": "pkg-telnet-server",
+              "title": "No telnet server is installed",
+              "reference": "2.1.19",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "package",
+                "name": "inetutils-telnetd",
+                "installed": false
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.1.19"
+                }
+              ]
+            },
+            {
+              "id": "cron-yearly-permissions",
+              "title": "/etc/cron.yearly is only accessible to root",
+              "reference": "2.4.1.7",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/cron.yearly",
+                "expect": {
+                  "exists": true,
+                  "mode_max": "0700",
+                  "owner": "root"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "2.4.1.7"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.ipv4.conf.all.forwarding",
+              "title": "IPv4 forwarding is off on every interface",
+              "reference": "3.3.1.2",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.ipv4.conf.all.forwarding",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "linux.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.ipv4.conf.all.forwarding": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.3.1.2"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.ipv4.conf.default.forwarding",
+              "title": "IPv4 forwarding is off on new interfaces",
+              "reference": "3.3.1.3",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.ipv4.conf.default.forwarding",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "linux.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.ipv4.conf.default.forwarding": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.3.1.3"
+                }
+              ]
+            },
+            {
+              "id": "sysctl-net.ipv6.conf.default.forwarding",
+              "title": "IPv6 forwarding is off on new interfaces",
+              "reference": "3.3.2.2",
+              "level": 1,
+              "severity": "medium",
+              "check": {
+                "type": "sysctl",
+                "key": "net.ipv6.conf.default.forwarding",
+                "expect": {
+                  "op": "equals",
+                  "value": 0
+                }
+              },
+              "remediation": {
+                "setting_type": "linux.sysctl@1",
+                "value": {
+                  "values": {
+                    "net.ipv6.conf.default.forwarding": 0
+                  }
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "3.3.2.2"
+                }
+              ]
+            },
+            {
+              "id": "pam-pwquality-difok",
+              "title": "A new password differs from the old one in at least 2 characters",
+              "reference": "5.3.3.2.1",
+              "level": 1,
+              "severity": "low",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/pwquality.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*difok\\s*=\\s*([2-9]|[1-9][0-9]+)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "5.3.3.2.1"
+                }
+              ]
+            },
+            {
+              "id": "pam-pwquality-maxrepeat",
+              "title": "Passwords repeat a character at most 3 times in a row",
+              "reference": "5.3.3.2.4",
+              "level": 1,
+              "severity": "low",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/pwquality.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*maxrepeat\\s*=\\s*[1-3]\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "5.3.3.2.4"
+                }
+              ]
+            },
+            {
+              "id": "pam-pwquality-maxsequence",
+              "title": "Passwords hold sequences of at most 3 characters",
+              "reference": "5.3.3.2.5",
+              "level": 1,
+              "severity": "low",
+              "check": {
+                "type": "file",
+                "path": "/etc/security/pwquality.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*maxsequence\\s*=\\s*[1-3]\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "5.3.3.2.5"
+                }
+              ]
+            },
+            {
+              "id": "login-defs-hash",
+              "title": "New passwords are hashed with yescrypt or SHA-512",
+              "reference": "5.4.1.4",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/login.defs",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*ENCRYPT_METHOD\\s+(SHA512|YESCRYPT)\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "5.4.1.4"
+                }
+              ]
+            },
+            {
+              "id": "uid0-root-only",
+              "title": "root is the only account with UID 0",
+              "reference": "5.4.2.1",
+              "level": 1,
+              "severity": "high",
+              "check": {
+                "type": "file",
+                "path": "/etc/passwd",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "^(r|ro|roo|root[^:]+|[^r:][^:]*|r[^o:][^:]*|ro[^o:][^:]*|roo[^t:][^:]*):[^:]*:0+:"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "5.4.2.1"
+                }
+              ]
+            },
+            {
+              "id": "shells-no-nologin",
+              "title": "nologin is not listed as a login shell",
+              "reference": "5.4.3.1",
+              "level": 2,
+              "severity": "low",
+              "check": {
+                "type": "file",
+                "path": "/etc/shells",
+                "expect": {
+                  "exists": true,
+                  "no_pattern": "/nologin\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "5.4.3.1"
+                }
+              ]
+            },
+            {
+              "id": "audit-backlog",
+              "title": "The audit queue holds at least 8192 events at boot",
+              "reference": "6.2.1.4",
+              "level": 2,
+              "severity": "low",
+              "check": {
+                "type": "file",
+                "path": "/proc/cmdline",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(^|\\s)audit_backlog_limit=(819[2-9]|8[2-9][0-9]{2}|9[0-9]{3}|[1-9][0-9]{4,})(\\s|$)"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "6.2.1.4"
+                }
+              ]
+            },
+            {
+              "id": "auditd-keep-logs",
+              "title": "Audit logs are never deleted automatically",
+              "reference": "6.2.2.2",
+              "level": 2,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/audit/auditd.conf",
+                "expect": {
+                  "exists": true,
+                  "pattern": "(?i)^\\s*max_log_file_action\\s*=\\s*keep_logs\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "6.2.2.2"
+                }
+              ]
+            },
+            {
+              "id": "audit-rule-sudoers",
+              "title": "Changes to /etc/sudoers are audited",
+              "reference": "6.2.3.1",
+              "level": 2,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/audit/audit.rules",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*-(w\\s+/etc/sudoers\\s|a\\s+(always,exit|exit,always)\\s.*-F\\s+path=/etc/sudoers(\\s|$))"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "6.2.3.1"
+                }
+              ]
+            },
+            {
+              "id": "audit-rule-group",
+              "title": "Changes to /etc/group are audited",
+              "reference": "6.2.3.11",
+              "level": 2,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/audit/audit.rules",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*-(w\\s+/etc/group\\s|a\\s+(always,exit|exit,always)\\s.*-F\\s+path=/etc/group(\\s|$))"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "6.2.3.11"
+                }
+              ]
+            },
+            {
+              "id": "audit-rule-passwd",
+              "title": "Changes to /etc/passwd are audited",
+              "reference": "6.2.3.12",
+              "level": 2,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/audit/audit.rules",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*-(w\\s+/etc/passwd\\s|a\\s+(always,exit|exit,always)\\s.*-F\\s+path=/etc/passwd(\\s|$))"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "6.2.3.12"
+                }
+              ]
+            },
+            {
+              "id": "audit-rule-shadow",
+              "title": "Changes to /etc/shadow are audited",
+              "reference": "6.2.3.13",
+              "level": 2,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/audit/audit.rules",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*-(w\\s+/etc/shadow\\s|a\\s+(always,exit|exit,always)\\s.*-F\\s+path=/etc/shadow(\\s|$))"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "6.2.3.13"
+                }
+              ]
+            },
+            {
+              "id": "audit-rule-opasswd",
+              "title": "Changes to /etc/security/opasswd are audited",
+              "reference": "6.2.3.14",
+              "level": 2,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/audit/audit.rules",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*-(w\\s+/etc/security/opasswd\\s|a\\s+(always,exit|exit,always)\\s.*-F\\s+path=/etc/security/opasswd(\\s|$))"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "6.2.3.14"
+                }
+              ]
+            },
+            {
+              "id": "audit-rule-immutable",
+              "title": "Audit rules can't be changed until the next restart",
+              "reference": "6.2.3.29",
+              "level": 2,
+              "severity": "medium",
+              "check": {
+                "type": "file",
+                "path": "/etc/audit/audit.rules",
+                "expect": {
+                  "exists": true,
+                  "pattern": "^\\s*-e\\s+2\\s*$"
+                }
+              },
+              "references": [
+                {
+                  "framework": "cis",
+                  "id": "6.2.3.29"
                 }
               ]
             }

@@ -21,7 +21,7 @@ use mdm_core::{
 };
 use mdm_db::{commands, devices, groups, policies};
 use mdm_http::{ApiError, ApiResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -88,6 +88,29 @@ async fn assigned(st: &AppState, group_id: Uuid) -> ApiResult<Option<Assigned>> 
         manifest,
         sources,
     }))
+}
+
+/// The settings a device of this group and platform should hold: the group's merged policy
+/// (readiness, `readiness.rs`).
+pub(crate) async fn group_settings(
+    st: &AppState,
+    group_id: Option<Uuid>,
+    platform: Platform,
+) -> ApiResult<Vec<Setting>> {
+    let Some(g) = group_id else {
+        return Ok(vec![]);
+    };
+    let Some(a) = assigned(st, g).await? else {
+        return Ok(vec![]);
+    };
+    let versions: Vec<PolicyVersion> = a.sources.iter().map(|s| s.version.clone()).collect();
+    let merged = merge(&a.manifest.policies, &versions, platform);
+    Ok(merged.settings.iter().map(|m| m.setting.clone()).collect())
+}
+
+/// The settings of a stored policy version.
+pub(crate) fn version_settings(envelope: Value) -> ApiResult<Vec<Setting>> {
+    Ok(payload::<PolicyVersion>(envelope)?.settings)
 }
 
 /// A setting's state in the device's latest report, by type and id.
@@ -364,6 +387,40 @@ pub struct HistoryQuery {
     scope: Option<Scope>,
 }
 
+#[derive(Serialize)]
+pub struct HistorySetting {
+    #[serde(rename = "type")]
+    setting_type: String,
+    /// Empty = every platform.
+    platforms: Vec<Platform>,
+    scope: Scope,
+    value: Value,
+}
+
+#[derive(Serialize)]
+pub struct HistoryVersion {
+    version: i64,
+    published_by: String,
+    published_at: DateTime<Utc>,
+    /// Null where the version doesn't have the setting.
+    setting: Option<HistorySetting>,
+}
+
+#[derive(Serialize)]
+pub struct SettingHistory {
+    policy_id: Uuid,
+    /// The policy's name.
+    name: String,
+    latest_version: Option<i64>,
+    /// The setting's type without its major.
+    #[serde(rename = "type")]
+    setting_type: String,
+    id: String,
+    scope: Scope,
+    /// Newest first.
+    versions: Vec<HistoryVersion>,
+}
+
 /// `GET /policies/{id}/setting-history?type=&id=&scope=`: one setting in every version of a
 /// policy, newest first (`setting` is null in a version that doesn't have it), for the Effective
 /// policy tab's field history.
@@ -371,7 +428,7 @@ pub async fn setting_history(
     State(st): State<AppState>,
     Path(policy_id): Path<Uuid>,
     Query(q): Query<HistoryQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<SettingHistory>> {
     let policy = policies::get(&st.pool, st.tenant_id, policy_id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -386,25 +443,25 @@ pub async fn setting_history(
             .settings
             .iter()
             .find(|s| s.type_name() == name && s.id == id && s.scope == scope);
-        versions.push(json!({
-            "version": v.version,
-            "published_by": v.published_by,
-            "published_at": v.published_at,
-            "setting": hit.map(|s| json!({
-                "type": s.setting_type,
-                "platforms": s.platforms,
-                "scope": s.scope,
-                "value": s.value,
-            })),
-        }));
+        versions.push(HistoryVersion {
+            version: v.version,
+            published_by: v.published_by,
+            published_at: v.published_at,
+            setting: hit.map(|s| HistorySetting {
+                setting_type: s.setting_type.clone(),
+                platforms: s.platforms.clone(),
+                scope: s.scope,
+                value: s.value.clone(),
+            }),
+        });
     }
-    Ok(Json(json!({
-        "policy_id": policy_id,
-        "name": policy.name,
-        "latest_version": policy.latest_version,
-        "type": name,
-        "id": id,
-        "scope": scope,
-        "versions": versions,
-    })))
+    Ok(Json(SettingHistory {
+        policy_id,
+        name: policy.name,
+        latest_version: policy.latest_version,
+        setting_type: name,
+        id,
+        scope,
+        versions,
+    }))
 }

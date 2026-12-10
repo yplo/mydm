@@ -111,11 +111,11 @@ function PlanEditor({ group, plan, reload }: { group: Group; plan?: Plan; reload
   }
 
   return (
-    <fieldset className="field">
+    <fieldset className="boxed">
       <legend className="label">{group.name}</legend>
       {steps.length === 0 && <p className="muted">{t("No actions: non-compliant devices are only reported.")}</p>}
       {steps.map((s, i) => (
-        <div key={i} className="row wrap">
+        <div key={i} className="row steps">
           <label className="field">
             <span className="label">{t("Hours after it turned non-compliant")}</span>
             <input type="number" min={0} max={8760} value={s.after_hours} onChange={(e) => change(i, { after_hours: Number(e.target.value) })} />
@@ -142,10 +142,10 @@ function PlanEditor({ group, plan, reload }: { group: Group; plan?: Plan; reload
               <input value={s.vlan ?? ""} maxLength={64} onChange={(e) => change(i, { vlan: e.target.value })} />
             </label>
           )}
-          <button className="icon" title={t("Remove step")} aria-label={t("Remove step")} onClick={() => setSteps(steps.filter((_, j) => j !== i))}>
+          <span className="muted">{waitLabel(s.after_hours)}</span>
+          <button className="icon-only" title={t("Remove step")} aria-label={t("Remove step")} onClick={() => setSteps(steps.filter((_, j) => j !== i))}>
             <Trash2 size={16} aria-hidden="true" />
           </button>
-          <span className="muted">{waitLabel(s.after_hours)}</span>
         </div>
       ))}
       <div className="row">

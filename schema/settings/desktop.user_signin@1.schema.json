@@ -20,6 +20,18 @@
       "default": true,
       "title": "Turned on"
     },
+    "mydm_password": {
+      "type": "boolean",
+      "default": true,
+      "title": "Sign in with a MyDM password",
+      "description": "People type their MyDM username and password on the sign-in screen. Turn it off to offer only the work-account sign-in below."
+    },
+    "work_account": {
+      "type": "boolean",
+      "default": false,
+      "title": "Sign in with the work account (QR code)",
+      "description": "Windows: the tile shows a QR code and a short code. The person scans it with their phone, signs in at the organisation's identity provider and approves the code; back at the PC they choose a password for the local account. Needs single sign-on set up on the server and the console address (MDM_CONSOLE_URL). Agents and servers without it don't show this choice."
+    },
     "who": {
       "type": "string",
       "enum": [

@@ -1,0 +1,104 @@
+{
+  "apps": [
+    {
+      "name": "Notepad++",
+      "package_sha256": "e3b0607a092ce2604fbdac027db2c94915995e8e568ebd226f8c5493c2f61a80",
+      "trace": {
+        "app_key": "win:{A23B657D-838B-4C9B-8F9D-386E50C1A76B}",
+        "name": "Notepad++ (x64)",
+        "version": "8.9.9.1",
+        "channel": "mdm",
+        "installer": {
+          "sha256": "e3b0607a092ce2604fbdac027db2c94915995e8e568ebd226f8c5493c2f61a80"
+        },
+        "programs": [
+          {
+            "path": "C:\\Program Files\\Notepad++\\notepad++.exe",
+            "sha256": "5518ad65f576b993c48da1878bda83a62f7a101d246aefab472379ca8800390c"
+          },
+          {
+            "path": "C:\\Program Files\\Notepad++\\updater\\GUP.exe",
+            "sha256": "6c5a2612dafcda7b8f501e53d41d297f57d41f62f8cb476e8498b287950da53e"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WinMerge",
+      "package_sha256": "7b31e9fe35c8be9537237ba30a6b67941855ff0a47721432cc7dde1743f20b34",
+      "trace": {
+        "app_key": "win:WinMerge_is1",
+        "name": "WinMerge x64",
+        "version": "2.16.60.2",
+        "channel": "mdm",
+        "installer": {
+          "sha256": "7b31e9fe35c8be9537237ba30a6b67941855ff0a47721432cc7dde1743f20b34"
+        },
+        "app_signer": {
+          "by": "Takashi Sawanaka"
+        },
+        "programs": [
+          {
+            "path": "C:\\Program Files\\WinMerge\\Commands\\cliphcat\\cliphcat.exe",
+            "sha256": "e69e9a3b6f4d54481931e4fb7c553898804104d55838b38641845fbbb6673178"
+          },
+          {
+            "path": "C:\\Program Files\\WinMerge\\Commands\\jq\\jq.exe",
+            "sha256": "414ec99417830178bd2f6e77fc78b34de3b12fc6b6c3229f07038c5811307124"
+          },
+          {
+            "path": "C:\\Program Files\\WinMerge\\Commands\\md4c\\md2html.exe",
+            "sha256": "971a810ac5d3f1a5b26822062d3485109e768815b745a299faece553d466c26b"
+          },
+          {
+            "path": "C:\\Program Files\\WinMerge\\Commands\\msys2\\usr\\bin\\patch.exe",
+            "sha256": "d8c8da3035746a5516f0990618dfafb54a50c7cd1b33517a96fc458f779275cf"
+          },
+          {
+            "path": "C:\\Program Files\\WinMerge\\Commands\\tidy-html5\\tidy.exe",
+            "sha256": "a0047feb097747bbf8393f6cd6e3a849f8bb4227e5b6a401b858c7dd188c4441"
+          },
+          {
+            "path": "C:\\Program Files\\WinMerge\\WinMerge32BitPluginProxy.exe",
+            "sha256": "5a520b3de6c24fbd81a0281f7b3d3fdb97455f1d5e14880bde423dd765a2c8b6"
+          },
+          {
+            "path": "C:\\Program Files\\WinMerge\\WinMergeU.exe",
+            "sha256": "866bd9e27644bc15df4f2ac3cb1eb6bbc320feb9006d73dff3eec9820af4bde4"
+          },
+          {
+            "path": "C:\\Program Files\\WinMerge\\unins000.exe",
+            "sha256": "969dafc1e21d4b51329be034edd308354368153c6340e1046f627a10815f841f"
+          }
+        ]
+      }
+    },
+    {
+      "name": "7-Zip",
+      "package_sha256": "6dc822569e777d9a3ecd5ffcbc22b55600af87e6c5d9810a64e8566cf5a4af9f",
+      "trace": {
+        "app_key": "win:{23170F69-40C1-2702-2606-000001000000}",
+        "name": "7-Zip 26.06 (x64 edition)",
+        "version": "26.06.00.0",
+        "channel": "mdm",
+        "installer": {
+          "sha256": "6dc822569e777d9a3ecd5ffcbc22b55600af87e6c5d9810a64e8566cf5a4af9f"
+        },
+        "programs": [
+          {
+            "path": "C:\\Program Files\\7-Zip\\7z.exe",
+            "sha256": "dc0493429fe28136fcb177a0e77c9875cbb3b0bff5f2f8eeba4df302e98cef76"
+          },
+          {
+            "path": "C:\\Program Files\\7-Zip\\7zFM.exe",
+            "sha256": "a12710799d5cb9b3076b86dd0f92d4a503b7062bc3efac62b7f4cb8a74e05931"
+          },
+          {
+            "path": "C:\\Program Files\\7-Zip\\7zG.exe",
+            "sha256": "5eb5d21003927be4d53401b9b6bbe8a787caabb38eaafaf0d429a136d7031621"
+          }
+        ]
+      }
+    }
+  ]
+}

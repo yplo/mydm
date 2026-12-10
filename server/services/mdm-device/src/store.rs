@@ -63,14 +63,61 @@ async fn allowed(st: &AppState, tenant_id: Uuid, device_id: Uuid) -> ApiResult<S
     Ok(platform)
 }
 
-/// Feed kinds whose packages install on `platform`.
-fn kinds(platform: &str) -> Vec<&'static str> {
+/// The package format a Linux device installs, from the distribution its agent reports in the
+/// `os` inventory section (`None`: not reported, or another platform).
+async fn native_format(
+    st: &AppState,
+    tenant_id: Uuid,
+    device_id: Uuid,
+) -> ApiResult<Option<&'static str>> {
+    let dist: Option<String> = sqlx::query_scalar(
+        "SELECT i.data ->> 'distribution' FROM device_inventory i
+           JOIN devices d ON d.id = i.device_id
+          WHERE d.tenant_id = $1 AND i.device_id = $2 AND i.section = 'os'",
+    )
+    .bind(tenant_id)
+    .bind(device_id)
+    .fetch_optional(&st.pool)
+    .await?
+    .flatten();
+    Ok(dist
+        .as_deref()
+        .and_then(mdm_core::store::linux_package_format))
+}
+
+/// The package format of a feed kind's packages.
+fn kind_format(k: mdm_feeds::FeedKind) -> &'static str {
+    match k {
+        mdm_feeds::FeedKind::Apt => "deb",
+        mdm_feeds::FeedKind::Rpm => "rpm",
+        mdm_feeds::FeedKind::Alpine => "apk",
+        _ => "",
+    }
+}
+
+/// Feed kinds whose packages install on `platform`; on Linux only the device's own package
+/// format once its agent reported the distribution (an Ubuntu PC never sees EL9 rpms). Alpine
+/// feeds only for Alpine devices.
+fn kinds(platform: &str, native: Option<&str>) -> Vec<&'static str> {
     use mdm_feeds::FeedKind::*;
-    [NugetV2, NugetV3, WingetGithub, WingetRest, Apt, Rpm, Fdroid]
-        .into_iter()
-        .filter(|k| k.platform() == platform)
-        .map(|k| k.as_str())
-        .collect()
+    [
+        NugetV2,
+        NugetV3,
+        WingetGithub,
+        WingetRest,
+        Apt,
+        Rpm,
+        Alpine,
+        Fdroid,
+    ]
+    .into_iter()
+    .filter(|k| k.platform() == platform)
+    .filter(|k| match (kind_format(*k), native) {
+        ("apk", n) => n == Some("apk"),
+        (f, n) => mdm_core::store::linux_format_fits(f, n),
+    })
+    .map(|k| k.as_str())
+    .collect()
 }
 
 pub async fn catalog(
@@ -79,13 +126,14 @@ pub async fn catalog(
     Query(q): Query<CatalogQuery>,
 ) -> ApiResult<Json<CatalogPage>> {
     let platform = allowed(&st, dev.tenant_id, dev.id).await?;
+    let native = native_format(&st, dev.tenant_id, dev.id).await?;
     let query = mdm_core::store::clean_query(&q.q);
     let limit = mdm_core::store::page_size(q.limit);
     let (total, rows) = db::catalog(
         &st.pool,
         dev.tenant_id,
         dev.id,
-        &kinds(&platform),
+        &kinds(&platform, native),
         &query,
         q.offset as i64,
         limit as i64,
@@ -146,7 +194,8 @@ pub async fn request(
             "no such package in the catalogue".into(),
         ));
     };
-    if mdm_feeds::FeedKind::parse(&kind).platform() != platform {
+    let native = native_format(&st, dev.tenant_id, dev.id).await?;
+    if !kinds(&platform, native).contains(&mdm_feeds::FeedKind::parse(&kind).as_str()) {
         return Err(ApiError::BadRequest(
             "that package is for another platform".into(),
         ));

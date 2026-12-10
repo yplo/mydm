@@ -17,7 +17,8 @@ import { WebAppPicker } from "./webApps";
 import { ScriptPicker } from "./scripts";
 import { ComplianceProfileEditor } from "./complianceProfileEditor";
 
-import { t } from "./i18n";
+import { createContext, useContext } from "react";
+import { t, tj } from "./i18n";
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 
 function typeOf(s: JsonSchema): string | undefined {
@@ -67,6 +68,24 @@ export function prune(v: Json, s: JsonSchema): Json | undefined {
   return v;
 }
 
+/** The catalog app the setting being edited names in `mdm.app_id` (null: none). Fields marked
+ * `x-from-app` then show what the app gives them, read-only (docs/design/app-lifecycle-and-internal-app-store.md,
+ * "App details"). */
+export const FromApp = createContext<string | null>(null);
+
+/** The catalog app a setting value names, if any. */
+export function appIdOf(v: unknown): string | null {
+  const id = (v as { mdm?: { app_id?: unknown } } | null)?.mdm?.app_id;
+  return typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id) ? id : null;
+}
+
+/** A value shown as it is: lists joined, nothing as a dash. */
+function shown(v: Json | undefined): string {
+  if (v === undefined || v === null || v === "") return "—";
+  if (Array.isArray(v)) return v.length ? v.join(", ") : "—";
+  return typeof v === "object" ? JSON.stringify(v) : String(v);
+}
+
 interface FieldProps {
   name: string;
   schema: JsonSchema;
@@ -111,6 +130,7 @@ function itemTitle(item: JsonSchema, listTitle: string): string {
 }
 
 export function SchemaField({ name, schema, value, onChange, required }: FieldProps) {
+  const fromApp = useContext(FromApp);
   const ty = typeOf(schema);
   const help = hint(schema);
   const label = (
@@ -123,6 +143,18 @@ export function SchemaField({ name, schema, value, onChange, required }: FieldPr
   if (schema.const !== undefined) return null;
   // Filled in by the server at publish (app control entries, training start): not edited here.
   if (schema.readOnly) return null;
+  // Details and package fields of a catalog app: they belong to the app and are filled at publish.
+  if (schema["x-from-app"] && fromApp) {
+    return (
+      <div className="field">
+        <span className="label">
+          {schema.title ?? humanize(name)}
+          <small className="hint">{tj("From the app: change it on {page}.", { page: <a href={`#/app/${fromApp}`}>{t("the app's page")}</a> })}</small>
+        </span>
+        <span className={/sha256|signing/i.test(name) ? "mono small-text" : undefined}>{shown(value)}</span>
+      </div>
+    );
+  }
   // Settings with an editor of their own (Administrative Templates: a searchable policy picker).
   if (schema["x-editor"] === "admx") return <AdmxEditor value={value} onChange={onChange} />;
   // App control: which app lists the setting uses.

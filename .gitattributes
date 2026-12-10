@@ -20,3 +20,5 @@ schema/drivers/roots/*.cer -text
 server/crates/mdm-feeds/tests/fixtures/alpine/** -text
 server/crates/mdm-netboot/assets/bcd-onecpu binary
 *.bmp binary
+# signed boot image checksum lists: signatures cover the exact bytes
+server/crates/mdm-feeds/tests/fixtures/boot-images/** -text

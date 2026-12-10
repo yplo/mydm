@@ -71,15 +71,42 @@ pub fn is_offer(type_name: &str) -> bool {
 }
 
 /// Apps of this kind the merged policy offers: (setting id, value). Packages built for another
-/// processor (`mdm.architectures`, `crate::cpu`) are left out: people never see an app that
-/// can't run on their PC, and can't ask for one.
+/// processor (`mdm.architectures`, `crate::cpu`) or, on Linux, in another distribution family's
+/// package format (an `.rpm` on Ubuntu) are left out: people never see an app that can't run
+/// on their PC, and can't ask for one.
 pub fn offered(merged: &MergedPolicy) -> Vec<(&str, &Value)> {
+    let native = native_format();
     merged
         .settings
         .iter()
-        .filter(|m| is_offer(m.setting.type_name()) && crate::cpu::fits_here(&m.setting.value))
+        .filter(|m| {
+            is_offer(m.setting.type_name())
+                && crate::cpu::fits_here(&m.setting.value)
+                && format_fits(&m.setting.value, native)
+        })
         .map(|m| (m.setting.id.as_str(), &m.setting.value))
         .collect()
+}
+
+/// This Linux device's own package format (`deb`, `rpm`, `apk`) from its os-release `ID`
+/// (`mdm_core::store::linux_package_format`); `None` elsewhere or when unknown.
+fn native_format() -> Option<&'static str> {
+    static F: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    *F.get_or_init(|| {
+        if crate::sys::this_platform() != mdm_core::Platform::Linux {
+            return None;
+        }
+        sysinfo::System::distribution_id_like()
+            .into_iter()
+            .chain(std::iter::once(sysinfo::System::distribution_id()))
+            .rev()
+            .find_map(|d| mdm_core::store::linux_package_format(&d))
+    })
+}
+
+/// Whether an offered app's package format installs on a device of `native` format.
+fn format_fits(value: &Value, native: Option<&str>) -> bool {
+    mdm_core::store::linux_format_fits(value["format"].as_str().unwrap_or(""), native)
 }
 
 /// Optional drivers that fit this PC: (store id, driver item).
@@ -562,8 +589,20 @@ pub fn icon(dir: &Path, merged: &MergedPolicy, id: &str, set: &str) -> Option<(S
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use mdm_core::policy::{MergedSetting, Setting};
     use serde_json::json;
+
+    #[test]
+    fn linux_packages_of_another_family_are_not_offered() {
+        let rpm = json!({"name": "Firefox", "format": "rpm"});
+        let deb = json!({"name": "Firefox", "format": "deb"});
+        let msi = json!({"name": "7-Zip", "format": "msi"});
+        assert!(!format_fits(&rpm, Some("deb")));
+        assert!(format_fits(&deb, Some("deb")));
+        assert!(format_fits(&rpm, None));
+        assert!(format_fits(&msi, Some("rpm")));
+    }
 
     fn merged(values: &[(&str, &str, Value)]) -> MergedPolicy {
         MergedPolicy {

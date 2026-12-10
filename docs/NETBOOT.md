@@ -33,6 +33,7 @@ installer's answer files.** User files are not restored.
   - [Windows 7, 8 and 8.1](#windows-7-8-and-81)
 - [Bazzite and other bootc images](#bazzite-and-other-bootc-images)
 - [Recovering a known device](#recovering-a-known-device)
+- [Machines without a boot profile](#machines-without-a-boot-profile)
 - [Processor architectures](#processor-architectures)
 - [Troubleshooting](#troubleshooting)
 <!-- toc:end -->
@@ -71,24 +72,25 @@ installer's answer files.** User files are not restored.
 
 ## The Network boot page
 
-The page has five tabs:
+**Devices → Network boot** has five pages:
 
-- **Machines**: machines waiting at the boot menu for an approval (the tab shows how many), and the
-  installs with each step the installer reported.
+- **Machines**: machines waiting at the boot menu for an approval (the navigation shows how many),
+  [machines without a boot profile](#machines-without-a-boot-profile), and the installs with each step
+  the installer reported.
 - **Boot profiles**: one card per profile with its OS, boot image, device group, host name rule and
   accounts. **New boot profile** opens the editor: what to install (pick a boot image), where it goes
   (device group, host name rule), install settings and the local accounts, one row each.
 - **Enrollment codes**: create a code for a boot profile (how many machines, how long it stays
   valid), copy or print it, and see how often each code was used.
 - **Boot images**: the uploaded ISOs.
-- **Hardware**: every machine that booted from the network, with its IP configuration, and
-  registering hardware in advance.
+- **Hardware**: every machine that booted from the network, with its IP configuration, its device and
+  its boot profile, which you can assign here, and registering hardware in advance.
 
 A boot profile decides the OS (through its boot image) and the device group. It isn't a policy: the
 group's policies, which can mix Windows, Linux and Android settings, reach the device after it
 enrolls, and each device applies only its own platform's settings.
 
-![Boot profiles](images/netboot-console-profiles.png)
+![Boot profiles](images/console-netboot-profiles.png)
 
 What the boot menu does with a machine (`mdm-device/src/boot.rs`, `menu`):
 
@@ -116,7 +118,7 @@ flowchart TB
    **Show network details** lists the interface's MAC; the IPv4 address and mask, whether it came
    from DHCP or was set statically, the IPv4 gateway and IPv4 DNS server; the IPv6 address and
    prefix with how it was configured (DHCPv6, SLAAC, link-local or static), IPv6 gateway and IPv6 DNS server; the domain and the MDM address the machine uses. The
-   console's machine cards and Hardware tab show the same details.
+   console's machine cards and Hardware page show the same details.
 
    ![Network details at the boot menu](images/netboot-menu-network.png)
 
@@ -130,11 +132,11 @@ flowchart TB
    you are approving the machine in front of you), pick the boot profile (each tile shows its OS and
    group), optionally a host name, and choose **Approve and install**.
 
-   ![Waiting machines in the console](images/netboot-console-waiting.png)
+   ![Waiting machines in the console](images/console-netboot-waiting.png)
 
-   The Hardware tab lists every machine that booted from the network with the same details.
+   The Hardware page lists every machine that booted from the network with the same details.
 
-   ![Hardware with each machine's IPv4 and IPv6 configuration](images/netboot-console-hardware.png)
+   ![Hardware with each machine's IPv4 and IPv6 configuration](images/console-netboot-hardware.png)
 
 4. The machine shows what it will install (boot profile, OS, host name) and a 10-second warning
    before the disk is erased; any key cancels and boots the disk.
@@ -146,17 +148,17 @@ flowchart TB
 
    ![Ubuntu fetching the ISO from the MDM](images/netboot-ubuntu-download.png)
    ![Ubuntu's unattended installer](images/netboot-ubuntu-installer.png)
-   ![Installs: installing](images/netboot-console-installing.png)
+   ![Installs: installing](images/console-netboot-installing.png)
 
 5. The machine reboots into the new system and the agent enrolls. The install moves to
    **Enrolled**, then **Compliant** once the first compliance report arrives.
 
-   ![First boot with the MyDM agent](images/netboot-ubuntu-firstboot.png)
+   ![First boot with the MyDM agent](images/linux-ubuntu-netboot-firstboot.png)
 
 6. The device page shows the new device in its group, with the profile's apps installed and the
    admin account's password already rotated and escrowed.
 
-   ![The new device in the console](images/netboot-device-enrolled.png)
+   ![The new device in the console](images/console-netboot-device-enrolled.png)
 
 A pairing and the install session it starts (`boot_pairings.status`, `boot_sessions.status`):
 
@@ -189,17 +191,17 @@ stateDiagram-v2
 ## A new machine: enrolment code
 
 For a batch of machines, or when no admin is at the console, create a code on the **Enrollment
-codes** tab: pick the boot profile, how many machines it may install and how long it stays valid (up
+codes** page: pick the boot profile, how many machines it may install and how long it stays valid (up
 to 7 days). The code is shown once, large, with **Copy** and **Print card** (a card with the code and
 the three steps for the person at the machine). The code decides what is installed: its boot
 profile's OS and group. At the boot menu choose **Install: enter an enrolment code** and type it;
 dashes are optional. The machine shows the boot profile and OS it will install, and the install
 starts after the 10-second warning. Revoke the code when the batch is done.
 
-![Creating an enrolment code](images/netboot-console-codes.png)
+![Creating an enrolment code](images/console-netboot-codes.png)
 ![Typing the code at the machine](images/netboot-code-entry.png)
 
-![Typing an enrolment code; Windows PE starts](images/netboot-windows-code.png)
+![Typing an enrolment code; Windows PE starts](images/netboot-windows-11-code.png)
 
 ## Windows
 
@@ -208,17 +210,17 @@ and the agent's `pe-install` mode wipes the disk (UEFI/GPT), applies `install.wi
 writes an answer file with the profile's accounts, time zone and language, and makes the agent
 install and enroll at first start. Windows setup's own screens are skipped.
 
-![The MyDM network install in Windows PE](images/netboot-windows-pe.png)
+![The MyDM network install in Windows PE](images/netboot-windows-11-pe.png)
 
-![Applying the Windows image](images/netboot-windows-apply.png)
+![Applying the Windows image](images/netboot-windows-11-apply.png)
 
 The machine restarts into Windows, which finishes setup on its own and starts the agent. The
 agent enrolls the device and the install moves to **Compliant**. The profile's accounts are there;
 any account other than the administrator chooses its password at its first sign-in.
 
-![Windows starting after the image was applied](images/netboot-windows-firstboot.png)
-![A profile account signing in for the first time](images/netboot-windows-signin.png)
-![The Windows device in the console](images/netboot-device-enrolled-windows.png)
+![Windows starting after the image was applied](images/windows-11-netboot-firstboot.png)
+![A profile account signing in for the first time](images/windows-11-netboot-signin.png)
+![The Windows device in the console](images/console-netboot-device-enrolled-windows.png)
 
 ### Windows 7, 8 and 8.1
 
@@ -258,9 +260,9 @@ What is different from a Windows 10 or 11 install:
 
 | | |
 | --- | --- |
-| <img src="images/netboot-win7-countdown.png" alt="The MyDM network install countdown for Windows 7" width="380"> | <img src="images/netboot-win7-pe.png" alt="Windows PE applying Windows 7 through WIMGAPI" width="380"> |
-| <img src="images/netboot-win7-firstboot.png" alt="Windows 7 installing its updates at first start" width="380"> | <img src="images/netboot-win7-signin.png" alt="Windows 7 sign-in screen with the work account tile" width="380"> |
-| <img src="images/netboot-win81-signin.png" alt="Windows 8.1 sign-in screen with the work account tile" width="380"> | |
+| <img src="images/netboot-windows-7-countdown.png" alt="The MyDM network install countdown for Windows 7" width="380"> | <img src="images/netboot-windows-7-pe.png" alt="Windows PE applying Windows 7 through WIMGAPI" width="380"> |
+| <img src="images/windows-7-netboot-firstboot.png" alt="Windows 7 installing its updates at first start" width="380"> | <img src="images/windows-7-netboot-signin.png" alt="Windows 7 sign-in screen with the work account tile" width="380"> |
+| <img src="images/windows-8-1-netboot-signin.png" alt="Windows 8.1 sign-in screen with the work account tile" width="380"> | |
 
 ## Bazzite and other bootc images
 
@@ -341,7 +343,7 @@ sequenceDiagram
 ```
 
 ![Anaconda deploying Bazzite from the registry](images/netboot-bazzite-deploy.png)
-![The installed Bazzite at its login screen](images/netboot-bazzite-login.png)
+![The installed Bazzite at its login screen](images/linux-bazzite-netboot-login.png)
 
 A profile on a Fedora netinstall image must name a container image: the console asks for one, the
 API refuses the profile without it, and a profile changed by hand to have none shows *this boot
@@ -357,7 +359,7 @@ A known device boots its own disk unless you arm a reinstall:
    Linux PC into a Windows one (enroll it as a new machine for that). The reinstall stays armed for
    24 hours, and **Cancel reinstall** disarms it.
 
-   ![Reinstall armed on the device page](images/netboot-reinstall-armed.png)
+   ![Reinstall armed on the device page](images/console-netboot-reinstall-armed.png)
 
 2. Start the device from the network, for example from the firmware's boot menu.
 
@@ -373,13 +375,51 @@ A known device boots its own disk unless you arm a reinstall:
    once.
 
    ![Installs after the reinstall](images/netboot-installs-recovered.png)
-   ![The device back in the device list](images/netboot-device-back.png)
+   ![The device back in the device list](images/console-netboot-device-back.png)
+
+## Machines without a boot profile
+
+A machine that reached the boot menu but was never paired, and a PC that enrolled with a one-line
+command instead of a network install, have no boot profile. Assign one without registering the
+hardware again:
+
+1. Open **Network boot → Machines** (the list **Machines without a boot profile**) or **Network boot →
+   Hardware** (every machine). Choose **Assign boot profile** on a machine, or tick several and choose
+   **Assign a boot profile to … selected machines**.
+2. Pick the profile. Only profiles that fit every chosen machine are offered.
+
+   ![Assigning a boot profile to two machines on the Hardware page](images/console-netboot-assign.png)
+
+What happens next depends on the machine (`mdm-api/src/boot.rs`, `assign_one`):
+
+```mermaid
+flowchart TB
+  A["Assign boot profile"] --> D{"Enrolled device?<br/>linked, or same<br/>serial number"}
+  D -->|"no"| I["Next network boot erases<br/>the disk and installs"]
+  D -->|"yes"| K["Keeps running and<br/>boots its own disk"]
+  K --> R["Reinstall on the device page<br/>uses the assigned profile"]
+```
+
+- **No enrolled device:** the console asks first, because the next network boot erases the disk and
+  installs the profile with nobody at the keyboard. **Change → Remove the profile** takes it back
+  until then.
+- **Enrolled device:** nothing is installed. MyDM recognises a PC that enrolled by itself by its
+  serial number and shows its name. The profile must be for the device's own OS family, and it is
+  preselected when you [reinstall the device](#recovering-a-known-device). Retiring the device
+  later doesn't start an install.
+
+The device page does the same under **Reinstall from the network** with **Assign without
+reinstalling**, also for a device that never booted from the network. A PC without a usable serial
+number can't be recognised at boot: start it from the network once, or register its MAC address.
+
+Assigning needs `boot.manage`; arming a reinstall needs `boot.approve`. On the command line:
+`mydmctl boot assign-profile --profile "Office PCs" --host <id> --device <id>`.
 
 ## Processor architectures
 
 Every boot image is for one processor: **x64**, **Arm64** or **32-bit x86**. The MDM reads it from
 the ISO's EFI boot files when you add the image (`BOOTX64.EFI`, `BOOTAA64.EFI`, `BOOTIA32.EFI`) and
-shows it in the **Processor** column of the Boot images tab, where you can also set it for media that
+shows it in the **Processor** column of the Boot images page, where you can also set it for media that
 don't say (BIOS-only 32-bit ISOs) or for images added before this was recorded. An image without a
 processor is offered to every machine, as before.
 
@@ -389,7 +429,7 @@ BIOS machines always start the 32-bit BIOS loader, so the boot menu asks the CPU
 
 - When you approve a waiting machine or arm a reinstall, only the profiles whose image fits it are
   offered, and the console says how many were left out. The server refuses the others too, also
-  when you give a known machine a profile on the Hardware tab.
+  when you give a known machine a profile on the Hardware page.
 - Hardware registered in advance hasn't reported a processor yet. If its profile turns out not to
   fit, the machine's screen says so and it boots its own disk; pick a matching profile and start it
   again.

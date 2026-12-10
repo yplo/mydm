@@ -123,6 +123,7 @@
     <string name="unlock_use_breakglass">Use a break-glass code</string>
     <string name="unlock_breakglass_hint">20-character break-glass code</string>
     <string name="unlock_reason_wrong_breakglass">wrong break-glass code</string>
+    <string name="passcode_reset_title">IT reset your passcode</string>
     <string name="unlock_passcode_removed">The passcode was removed. Set a new one in Settings.</string>
     <string name="unlock_passcode_no_token">The passcode can\'t be reset on this device yet (no active reset token).</string>
     <string name="unlock_not_available">%s is not available on this agent version yet.</string>
@@ -148,6 +149,13 @@
     <string name="play_required_title">App required</string>
     <string name="play_required_text">Your organization requires %s. Tap to install it from Google Play.</string>
     <string name="play_update_text">Your organization requires a newer version of %s. Tap to update it in Google Play.</string>
+    <string name="web_app_add_title">Web app required</string>
+    <string name="web_app_add_text">Your organization wants %s on your home screen. Tap to add it.</string>
+    <string name="web_app_add">Add to home screen</string>
+    <string name="web_app_not_added">The home screen didn\'t take the shortcut.</string>
+    <string name="web_app_removed">Your organization no longer provides this web app.</string>
+    <string name="web_app_no_browser">No app on this device can open this address.</string>
+    <string name="web_app_reload">Reload</string>
     <string name="signin_title">Sign in to this device</string>
     <string name="signin_intro">Use your work username and password. The device sets itself up for you before you start.</string>
     <string name="signin_username">Username</string>
@@ -288,5 +296,13 @@
     <string name="usersync_env">Environment variables</string>
     <string name="usersync_copy">Copy</string>
     <string name="usersync_copy_of">Copy the secret of %1$s</string>
+    <string name="usersync_bookmarks_folder">My bookmarks</string>
+    <string name="usersync_bookmarks_other">Other bookmarks</string>
+    <string name="usersync_bookmarks_mobile">Mobile bookmarks</string>
+    <string name="usersync_bookmarks_menu">Bookmarks menu</string>
+    <plurals name="usersync_bookmarks_done">
+        <item quantity="one">%1$d bookmark from your computers is in Chrome, in the read-only folder %2$s. It is updated each time you open My settings.</item>
+        <item quantity="other">%1$d bookmarks from your computers are in Chrome, in the read-only folder %2$s. They are updated each time you open My settings.</item>
+    </plurals>
     <string name="usersync_copied">Copied. It is cleared from the clipboard in 60 seconds.</string>
 </resources>

@@ -85,7 +85,17 @@
             "description": "A number for dword and qword, text for string types, a list of texts for multi_string; leave out for delete."
           }
         }
+      },
+      "x-key": [
+        "key",
+        "name"
+      ],
+      "x-stricter": {
+        "order": "checks"
       }
     }
-  }
+  },
+  "x-merge": [
+    "scope"
+  ]
 }

@@ -23,6 +23,7 @@
 //! database role. Per-service Unix users with dropped privileges, Unix sockets with peer-UID checks,
 //! per-service PostgreSQL roles and the KEK unlock (TPM or passphrase) replace this before go-live.
 
+mod demo;
 mod front;
 mod resources;
 mod restore;
@@ -118,6 +119,10 @@ fn pump<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
                 status.progress(name, step).await;
                 continue;
             }
+            if let Some(waiting) = status::parse_host_update(&line) {
+                status.host_update(waiting).await;
+                continue;
+            }
             if to_stderr && !line.trim().is_empty() {
                 let safe = status::redact(&line);
                 status.service(idx, |s| s.last_error = Some(safe)).await;
@@ -140,6 +145,14 @@ async fn pause(delay: Duration, stop: &mut tokio::sync::watch::Receiver<bool>) -
     }
 }
 
+/// What demo mode hands a supervised service (demo.rs): a restart signal once the demo keys
+/// exist, and the folder whose keys give its CA pin and HTTPS listener.
+#[derive(Clone, Default)]
+struct DemoHooks {
+    restart: Option<Arc<tokio::sync::Notify>>,
+    dir: Option<PathBuf>,
+}
+
 /// Run one service forever: start, wait, record the exit, wait 1 s doubling to 60 s, start again.
 async fn supervise(
     idx: usize,
@@ -148,7 +161,12 @@ async fn supervise(
     status: Status,
     env: Vec<(String, String)>,
     mut stop: tokio::sync::watch::Receiver<bool>,
+    demo: DemoHooks,
 ) {
+    let DemoHooks {
+        restart,
+        dir: demo_dir,
+    } = demo;
     let exe = bin_dir().join(if cfg!(windows) {
         format!("{name}.exe")
     } else {
@@ -160,8 +178,14 @@ async fn supervise(
             return;
         }
         let started = Instant::now();
+        // Demo mode: the CA hash and HTTPS listener once its keys exist (demo.rs).
+        let demo_env = demo_dir
+            .as_deref()
+            .map(demo::service_env)
+            .unwrap_or_default();
         let mut child = match Command::new(&exe)
             .envs(env.iter().map(|(k, v)| (k, v)))
+            .envs(demo_env.iter().map(|(k, v)| (k, v)))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
@@ -200,6 +224,21 @@ async fn supervise(
                     None => format!("{name} stopped: {why}"),
                 }).await;
                 record_exit(&states, &status, idx, why).await;
+            }
+            _ = async {
+                match &restart {
+                    Some(r) => r.notified().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                tracing::info!(service = name, "restarting with the demo keys");
+                status.log(format!("{name} restarting with the demo keys")).await;
+                let _ = child.start_kill();
+                let _ = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
+                states.lock().await[idx].running = false;
+                status.service(idx, |s| s.running = false).await;
+                delay = Duration::from_secs(1);
+                continue;
             }
             _ = stop.changed() => {
                 tracing::info!(service = name, "stopping");
@@ -285,6 +324,67 @@ async fn watch_api(front: front::Front) {
     }
 }
 
+/// Demo mode's key ceremony once the API answers, retried every 30 s until the step is done;
+/// then the services restart with the new CA and the enrollment commands are written (demo.rs).
+async fn demo_setup(
+    front: front::Front,
+    dir: PathBuf,
+    token: String,
+    restart: Arc<tokio::sync::Notify>,
+) {
+    let api = demo::Api {
+        base: front.api.clone(),
+        token,
+        internal_key: front.internal_key.clone(),
+        client: front::client(),
+    };
+    loop {
+        if front.ready.load(Ordering::Relaxed) {
+            match demo::ceremony(&api, &dir, &front.status).await {
+                Ok(true) => {
+                    front
+                        .status
+                        .log("Demo keys made; restarting the services with them")
+                        .await;
+                    restart.notify_waiters();
+                    break;
+                }
+                Ok(false) => break,
+                Err(e) => {
+                    tracing::warn!(error = %format!("{e:#}"), "demo key ceremony");
+                    front
+                        .status
+                        .log(format!("Demo keys: {}", status::redact(&format!("{e:#}"))))
+                        .await;
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+    // Enrollment commands need the restarted API (one-liners carry the CA hash).
+    for _ in 0..60 {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        if !front.ready.load(Ordering::Relaxed) {
+            continue;
+        }
+        match demo::enrollment_commands(&api, &dir).await {
+            Ok(n) => {
+                if n > 0 {
+                    front
+                        .status
+                        .log(format!(
+                            "Demo enrollment commands written to {}",
+                            dir.display()
+                        ))
+                        .await;
+                }
+                return;
+            }
+            Err(e) => tracing::warn!(error = %format!("{e:#}"), "demo enrollment commands"),
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // `mdm-supervisor restore …`: put a backup back, then exit (docs/design/backup-upgrade-and-rollback.md).
@@ -301,14 +401,10 @@ async fn main() -> anyhow::Result<()> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let role = std::env::var("MDM_ROLE").unwrap_or_else(|_| "server".into());
     let names = services_for(&role, std::env::var("MDM_STAGING").ok().as_deref())?;
-    tracing::info!(%role, services = ?names, "mdm-supervisor starting");
+    tracing::info!(version = mdm_http::SERVER_VERSION, %role, services = ?names, "mdm-supervisor starting");
+    // This log is public on the status page: no version in it.
     let status = Status::new(&role, &names);
-    status
-        .log(format!(
-            "Supervisor {} starting ({role})",
-            env!("CARGO_PKG_VERSION")
-        ))
-        .await;
+    status.log(format!("Supervisor starting ({role})")).await;
     let states: States = Arc::new(Mutex::new(
         names
             .iter()
@@ -347,6 +443,13 @@ async fn main() -> anyhow::Result<()> {
     let fetch_key = (names.contains(&"mdm-staging") && names.contains(&"mdm-device"))
         .then(|| mdm_core::secrets::generate_secret("mdmfetch"));
 
+    // Demo mode (demo.rs): a fresh bootstrap token per start for the key ceremony, never printed,
+    // and the services restarted once the demo keys exist.
+    let demo_on = demo::requested() && public.is_some() && names.contains(&"mdm-api");
+    let demo_dir = demo_on.then(demo::keys_dir);
+    let demo_token = demo_on.then(|| mdm_core::secrets::generate_secret("mdmdemo"));
+    let restart = Arc::new(tokio::sync::Notify::new());
+
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let mut tasks = Vec::new();
     for (i, n) in names.iter().enumerate() {
@@ -369,7 +472,20 @@ async fn main() -> anyhow::Result<()> {
             if let Some(k) = &internal_key {
                 env.push(("MDM_INTERNAL_KEY".to_string(), k.clone()));
             }
+            if let Some(t) = &demo_token {
+                let tokens = std::env::var("MDM_ADMIN_TOKENS")
+                    .or_else(|_| std::env::var("MDM_ADMIN_TOKEN"))
+                    .unwrap_or_default();
+                let all = if tokens.trim().is_empty() {
+                    t.clone()
+                } else {
+                    format!("{tokens},{t}")
+                };
+                env.push(("MDM_ADMIN_TOKENS".to_string(), all));
+            }
         }
+        let restarts = (demo_on && ["mdm-api", "mdm-device", "mdm-broker"].contains(n))
+            .then(|| restart.clone());
         tasks.push(tokio::spawn(supervise(
             i,
             n,
@@ -377,6 +493,10 @@ async fn main() -> anyhow::Result<()> {
             status.clone(),
             env,
             stop_rx.clone(),
+            DemoHooks {
+                restart: restarts,
+                dir: demo_dir.clone(),
+            },
         )));
     }
 
@@ -397,6 +517,9 @@ async fn main() -> anyhow::Result<()> {
             trusted: mdm_http::guard::TrustedProxies::from_env(),
         };
         tokio::spawn(watch_api(front.clone()));
+        if let (Some(dir), Some(token)) = (demo_dir.clone(), demo_token.clone()) {
+            tokio::spawn(demo_setup(front.clone(), dir, token, restart.clone()));
+        }
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .with_context(|| format!("binding {addr}"))?;

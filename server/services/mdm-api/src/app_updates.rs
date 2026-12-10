@@ -111,6 +111,10 @@ pub struct NewFeed {
     poll_minutes: Option<i32>,
     #[serde(default)]
     trust_dates: Option<bool>,
+    /// `public` or `private` for the malware scan; left out = worked out from the feed. The
+    /// console sends `public` for a feed added from a preset.
+    #[serde(default)]
+    visibility: Option<String>,
 }
 
 pub(crate) fn check_feed_options(kind: FeedKind, options: &Value) -> ApiResult<()> {
@@ -176,8 +180,45 @@ fn seal_credential(st: &AppState, feed_id: Uuid, cred: &str) -> ApiResult<String
     ))
 }
 
-pub async fn list_feeds(State(st): State<AppState>) -> ApiResult<Json<Vec<db::Feed>>> {
-    Ok(Json(db::feeds(&st.pool, st.tenant_id).await?))
+#[derive(Serialize)]
+pub struct FeedView {
+    #[serde(flatten)]
+    feed: db::Feed,
+    /// The feed has a list that can be refreshed.
+    refreshable: bool,
+    /// The state of that list, once it was read.
+    index: Option<mdm_db::feed_packages::IndexState>,
+}
+
+/// `GET /api/v1/app-feeds`: every feed, each with what its package list holds (`index`: how many
+/// packages, when it was read, a refresh queued or running and how far it got) and whether it has
+/// a list to refresh at all (`refreshable`; feeds without one are searched instead).
+pub async fn list_feeds(State(st): State<AppState>) -> ApiResult<Json<Vec<FeedView>>> {
+    let states: std::collections::HashMap<Uuid, mdm_db::feed_packages::IndexState> =
+        mdm_db::feed_packages::states(&st.pool, st.tenant_id)
+            .await?
+            .into_iter()
+            .map(|s| (s.feed_id, s))
+            .collect();
+    let feeds = db::feeds(&st.pool, st.tenant_id).await?;
+    Ok(Json(
+        feeds
+            .into_iter()
+            .map(|f| FeedView {
+                refreshable: refreshable(&f),
+                index: states.get(&f.id).cloned(),
+                feed: f,
+            })
+            .collect(),
+    ))
+}
+
+/// Whether a feed publishes a list staging can read whole: an index (apt, rpm, Alpine, F-Droid)
+/// or a catalog (Chocolatey community, winget community).
+pub(crate) fn refreshable(f: &db::Feed) -> bool {
+    let kind = FeedKind::parse(&f.kind);
+    kind.has_index()
+        || (kind.has_catalog() && mdm_feeds::catalog::source(kind, &f.url, &f.options).is_some())
 }
 
 /// `POST /api/v1/app-feeds`. The credential is sealed under the KEK and never returned.
@@ -198,6 +239,15 @@ pub async fn create_feed(
     if !(15..=10080).contains(&poll) {
         return Err(ApiError::BadRequest("poll_minutes is 15 to 10080".into()));
     }
+    let visibility = match b.visibility.as_deref() {
+        None | Some("auto") => None,
+        Some(v @ ("public" | "private")) => Some(v),
+        Some(_) => {
+            return Err(ApiError::BadRequest(
+                "visibility is public, private or auto".into(),
+            ))
+        }
+    };
     let mut tx = st.pool.begin().await?;
     let mut feed = db::create_feed(
         &mut tx,
@@ -236,13 +286,18 @@ pub async fn create_feed(
         .await?
         .ok_or(ApiError::NotFound)?;
     }
+    if let Some(v) = visibility {
+        db::set_feed_visibility(&mut tx, st.tenant_id, feed.id, Some(v)).await?;
+        feed.visibility = Some(v.to_string());
+    }
     audit::append(
         &mut tx,
         st.tenant_id,
         &audit_actor(),
         "app_feed.create",
         &format!("app_feed:{}", feed.id),
-        json!({"name": feed.name, "kind": feed.kind, "url": feed.url, "credential": feed.has_credential}),
+        json!({"name": feed.name, "kind": feed.kind, "url": feed.url, "credential": feed.has_credential,
+               "visibility": feed.visibility}),
     )
     .await?;
     tx.commit().await?;
@@ -468,8 +523,16 @@ pub async fn list_sources(State(st): State<AppState>) -> ApiResult<Json<Vec<db::
 /// name in `mdm.app_id`. Staging records the newest version on its next round (the baseline).
 pub async fn create_source(
     State(st): State<AppState>,
-    Json(mut b): Json<NewSource>,
+    Json(b): Json<NewSource>,
 ) -> ApiResult<(StatusCode, Json<db::Source>)> {
+    let src = track_source(&st, b).await?;
+    crate::app_approve::after_add(&st).await;
+    Ok((StatusCode::CREATED, Json(src)))
+}
+
+/// Tracks a package without approving it in app control: the caller runs
+/// [`crate::app_approve::after_add`] once when it has added everything.
+pub(crate) async fn track_source(st: &AppState, mut b: NewSource) -> ApiResult<db::Source> {
     // Defaults for new app sources come from the global settings (`updates.*`).
     let defaults = st.settings.get(&st.pool, st.tenant_id).await?;
     b.approval
@@ -521,28 +584,29 @@ pub async fn create_source(
         &audit_actor(),
     )
     .await?;
-    let id = db::create_source(
-        &mut tx,
-        st.tenant_id,
-        &db::NewSource {
-            feed_id: feed.id,
-            package_id: pkg,
-            app_id: app.id,
-            approval: &approval,
-            quarantine_days: b.quarantine_days.unwrap_or(7),
-            min_watch_hours: b.min_watch_hours.unwrap_or(24),
-            include_prerelease: b.include_prerelease.unwrap_or(false),
-            prefs: &prefs,
-        },
-        &audit_actor(),
-    )
-    .await
-    .map_err(|e| match e {
-        sqlx::Error::Database(d) if d.is_unique_violation() => {
-            ApiError::Conflict("this package is already tracked on this feed".into())
-        }
-        e => e.into(),
-    })?;
+    let new = db::NewSource {
+        feed_id: feed.id,
+        package_id: pkg,
+        app_id: app.id,
+        approval: &approval,
+        quarantine_days: b.quarantine_days.unwrap_or(7),
+        min_watch_hours: b.min_watch_hours.unwrap_or(24),
+        include_prerelease: b.include_prerelease.unwrap_or(false),
+        prefs: &prefs,
+    };
+    // A package tracked before comes back with its history instead of a second row.
+    let again = db::track_again(&mut tx, st.tenant_id, &new).await?;
+    let id = match again {
+        Some(id) => id,
+        None => db::create_source(&mut tx, st.tenant_id, &new, &audit_actor())
+            .await
+            .map_err(|e| match e {
+                sqlx::Error::Database(d) if d.is_unique_violation() => {
+                    ApiError::Conflict("this package is already tracked on this feed".into())
+                }
+                e => e.into(),
+            })?,
+    };
     if let Some(n) = b.history_min_approvals {
         db::set_history_min(&mut tx, st.tenant_id, id, n).await?;
     }
@@ -553,14 +617,82 @@ pub async fn create_source(
         "app_source.create",
         &format!("app_source:{id}"),
         json!({"feed": feed.name, "package_id": pkg, "app_id": app.id, "approval": approval,
-               "quarantine_days": b.quarantine_days.unwrap_or(7), "history_min_approvals": b.history_min_approvals}),
+               "quarantine_days": b.quarantine_days.unwrap_or(7), "history_min_approvals": b.history_min_approvals,
+               "tracked_again": again.is_some()}),
     )
     .await?;
     tx.commit().await?;
+    db::source(&st.pool, st.tenant_id, id)
+        .await?
+        .ok_or(ApiError::NotFound)
+}
+
+/// A policy whose newest version still has an app.
+#[derive(Debug, Clone, Serialize)]
+pub struct PolicyRef {
+    pub id: Uuid,
+    pub name: String,
+    pub version: i64,
+}
+
+/// Answer of `DELETE /api/v1/app-updates/sources/{id}`.
+#[derive(Debug, Serialize)]
+pub struct UntrackAnswer {
+    pub source_id: Uuid,
+    pub app_id: Uuid,
+    #[serde(flatten)]
+    pub done: db::Untracked,
+    /// Policies that still have the app: they keep installing the version they hold.
+    pub policies: Vec<PolicyRef>,
+}
+
+/// `DELETE /api/v1/app-updates/sources/{id}`: stop tracking an app
+/// (docs/design/app-lifecycle-and-internal-app-store.md, "Untracking"). No new versions are
+/// fetched, approved or rolled out. Devices keep the app, policies keep the version they hold
+/// (`policies` in the answer), and app control entries stay as they are. Tracking the package
+/// again picks it up where it was. Audited as `app_source.untrack`.
+pub async fn untrack_source(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<UntrackAnswer>> {
+    if crate::rbac::scope().is_some() {
+        return Err(ApiError::Forbidden {
+            code: "forbidden",
+            message: "tracked apps are for every group: not for a caller scoped to some groups",
+        });
+    }
     let src = db::source(&st.pool, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok((StatusCode::CREATED, Json(src)))
+    let app = apps::get_app(&st.pool, st.tenant_id, src.app_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let policies: Vec<PolicyRef> = crate::apps::policies_by_app(&st, std::slice::from_ref(&app))
+        .await?
+        .remove(&app.id)
+        .unwrap_or_default();
+    let actor = audit_actor();
+    let mut tx = st.pool.begin().await?;
+    let done = db::untrack(&mut tx, st.tenant_id, id, &actor)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &actor,
+        "app_source.untrack",
+        &format!("app_source:{id}"),
+        json!({"feed": src.feed_name, "package_id": src.package_id, "app_id": src.app_id, "done": done,
+               "policies": policies.iter().map(|p| p.id).collect::<Vec<_>>()}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(UntrackAnswer {
+        source_id: id,
+        app_id: src.app_id,
+        done,
+        policies,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -687,21 +819,48 @@ pub struct GroupState {
     pub update_available: bool,
 }
 
+#[derive(Serialize)]
+pub struct SourceVersion {
+    #[serde(flatten)]
+    version: db::Upstream,
+    /// The newest result of each malware scanner; absent when the version wasn't scanned.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    scans: Vec<mdm_db::scans::Scan>,
+}
+
+#[derive(Serialize)]
+pub struct InstalledVersion {
+    version: String,
+    devices: i64,
+}
+
+#[derive(Serialize)]
+pub struct SourceDetail {
+    source: db::Source,
+    versions: Vec<SourceVersion>,
+    /// Groups that have the app in an assigned policy.
+    groups: Vec<GroupState>,
+    rules: Vec<db::Rule>,
+    rollouts: Vec<db::Rollout>,
+    /// Devices per installed version, newest first.
+    installed: Vec<InstalledVersion>,
+}
+
 /// `GET /api/v1/app-updates/sources/{id}`: the tracked app, its versions, group states, rules
 /// and recent rollouts.
 pub async fn get_source(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
-) -> ApiResult<Json<Value>> {
-    let src = db::source(&st.pool, st.tenant_id, id)
+) -> ApiResult<Json<SourceDetail>> {
+    let src = db::any_source(&st.pool, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
     let versions = db::upstream_versions(&st.pool, st.tenant_id, id).await?;
     let scans = mdm_db::scans::latest_of_source(&st.pool, st.tenant_id, id).await?;
     let hold = hold_of(&src);
-    let versions: Vec<Value> = versions
+    let versions = versions
         .into_iter()
-        .map(|v| {
+        .map(|mut v| {
             let ready = hold::ready_at(
                 &Seen {
                     published_at: v.published_at,
@@ -710,24 +869,24 @@ pub async fn get_source(
                 },
                 &hold,
             );
-            let mut j = serde_json::to_value(&v).unwrap_or(Value::Null);
-            j["ready_at"] = json!(v.ready_at.unwrap_or(ready));
-            // The newest result of each scanner (malware scan), when the version was scanned.
-            let mine: Vec<&mdm_db::scans::Scan> =
-                scans.iter().filter(|x| x.version == v.version).collect();
-            if !mine.is_empty() {
-                j["scans"] = json!(mine);
+            v.ready_at = Some(v.ready_at.unwrap_or(ready));
+            SourceVersion {
+                scans: scans
+                    .iter()
+                    .filter(|x| x.version == v.version)
+                    .cloned()
+                    .collect(),
+                version: v,
             }
-            j
         })
         .collect();
     let mut conn = st.pool.acquire().await?;
     let plan = plan_rollout(&st, &mut conn, Utc::now(), None).await?;
-    let groups: Vec<&GroupState> = plan
+    let groups = plan
         .states
-        .iter()
+        .into_iter()
         .filter(|g| g.0 == id)
-        .map(|g| &g.1)
+        .map(|g| g.1)
         .collect();
     let rules: Vec<db::Rule> = db::rules(&st.pool, st.tenant_id)
         .await?
@@ -757,13 +916,18 @@ pub async fn get_source(
     }
     let mut installed: Vec<(String, i64)> = installed.into_iter().collect();
     installed.sort_by(|a, b| version::compare(&b.0, &a.0));
-    let installed: Vec<Value> = installed
+    let installed = installed
         .into_iter()
-        .map(|(v, n)| json!({"version": v, "devices": n}))
+        .map(|(version, devices)| InstalledVersion { version, devices })
         .collect();
-    Ok(Json(
-        json!({"source": src, "versions": versions, "groups": groups, "rules": rules, "rollouts": rollouts, "installed": installed}),
-    ))
+    Ok(Json(SourceDetail {
+        source: src,
+        versions,
+        groups,
+        rules,
+        rollouts,
+        installed,
+    }))
 }
 
 fn hold_of(src: &db::Source) -> Hold {
@@ -801,6 +965,9 @@ async fn approve_in(
     ver: &str,
     reason: Option<&str>,
 ) -> ApiResult<()> {
+    if db::source(&st.pool, st.tenant_id, id).await?.is_none() {
+        return Err(ApiError::NotFound);
+    }
     let v = db::upstream(&mut *tx, st.tenant_id, id, ver)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -944,17 +1111,26 @@ async fn reject_in(
     Ok(())
 }
 
+#[derive(Serialize)]
+pub struct StatusOut {
+    status: &'static str,
+}
+
 /// `POST …/versions/{version}/approve`.
 pub async fn approve(
     State(st): State<AppState>,
     Path((id, ver)): Path<(Uuid, String)>,
     body: Option<Json<Decision>>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<StatusOut>> {
     let reason = clean_reason(body.and_then(|b| b.0.reason))?;
     let mut tx = st.pool.begin().await?;
     approve_in(&st, &mut tx, id, &ver, reason.as_deref()).await?;
     tx.commit().await?;
-    Ok(Json(json!({"status": "approved"})))
+    // An app waiting for its first approval goes into its policies now, not at the next pass.
+    if let Err(e) = crate::apps::add_waiting(&st).await {
+        tracing::warn!(error = %format!("{e:#}"), "waiting apps not added to policies");
+    }
+    Ok(Json(StatusOut { status: "approved" }))
 }
 
 /// `POST …/versions/{version}/reject`.
@@ -962,12 +1138,12 @@ pub async fn reject(
     State(st): State<AppState>,
     Path((id, ver)): Path<(Uuid, String)>,
     body: Option<Json<Decision>>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<StatusOut>> {
     let reason = clean_reason(body.and_then(|b| b.0.reason))?;
     let mut tx = st.pool.begin().await?;
     reject_in(&st, &mut tx, id, &ver, reason.as_deref()).await?;
     tx.commit().await?;
-    Ok(Json(json!({"status": "rejected"})))
+    Ok(Json(StatusOut { status: "rejected" }))
 }
 
 #[derive(Deserialize)]
@@ -985,12 +1161,18 @@ pub struct BulkDecision {
     reason: Option<String>,
 }
 
+#[derive(Serialize)]
+pub struct DecidedMany {
+    decided: usize,
+    decision: String,
+}
+
 /// `POST /api/v1/app-updates/versions/decide`: approve or reject several versions at once, all
 /// or nothing (one transaction; the first refusal names the version).
 pub async fn decide_many(
     State(st): State<AppState>,
     Json(b): Json<BulkDecision>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<DecidedMany>> {
     if b.items.is_empty() || b.items.len() > 200 {
         return Err(ApiError::BadRequest("items: 1 to 200 versions".into()));
     }
@@ -1008,9 +1190,10 @@ pub async fn decide_many(
         }
     }
     tx.commit().await?;
-    Ok(Json(
-        json!({"decided": b.items.len(), "decision": b.decision}),
-    ))
+    Ok(Json(DecidedMany {
+        decided: b.items.len(),
+        decision: b.decision,
+    }))
 }
 
 #[derive(Deserialize, Default)]
@@ -1035,12 +1218,29 @@ pub struct CatalogQuery {
     offset: Option<i64>,
 }
 
+#[derive(Serialize)]
+pub struct VersionRow {
+    #[serde(flatten)]
+    row: db::CatalogRow,
+    /// The newest result of each malware scanner; absent when the version wasn't scanned.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    scans: Vec<mdm_db::scans::Scan>,
+}
+
+#[derive(Serialize)]
+pub struct VersionPage {
+    items: Vec<VersionRow>,
+    total: i64,
+    limit: i64,
+    offset: i64,
+}
+
 /// `GET /api/v1/app-updates/versions`: every version of every tracked app, filtered and paged
 /// for the console list (PLAN.md, "App and update management in the console").
 pub async fn list_versions(
     State(st): State<AppState>,
     axum::extract::Query(q): axum::extract::Query<CatalogQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<VersionPage>> {
     let statuses: Option<Vec<String>> = match q.status.as_deref() {
         None | Some("") | Some("all") => None,
         Some("unapproved") => Some(vec![
@@ -1080,7 +1280,7 @@ pub async fn list_versions(
         source_id: q.source_id,
         text: q.q.clone().filter(|t| !t.trim().is_empty()),
         sort: sort.into(),
-        limit: q.limit.unwrap_or(25).clamp(1, 100),
+        limit: q.limit.unwrap_or(25).clamp(1, 1000),
         offset: q.offset.unwrap_or(0).clamp(0, 1_000_000),
     };
     let (items, total) = db::catalog(&st.pool, st.tenant_id, &f).await?;
@@ -1090,28 +1290,35 @@ pub async fn list_versions(
         .map(|i| (i.source_id, i.version.clone()))
         .collect();
     let scans = mdm_db::scans::latest_for(&st.pool, st.tenant_id, &keys).await?;
-    let items: Vec<Value> = items
+    let items = items
         .into_iter()
-        .map(|i| {
-            let mut j = serde_json::to_value(&i).unwrap_or(Value::Null);
-            let mine: Vec<&mdm_db::scans::Scan> = scans
+        .map(|i| VersionRow {
+            scans: scans
                 .iter()
                 .filter(|x| x.source_id == i.source_id && x.version == i.version)
-                .collect();
-            if !mine.is_empty() {
-                j["scans"] = json!(mine);
-            }
-            j
+                .cloned()
+                .collect(),
+            row: i,
         })
         .collect();
-    Ok(Json(
-        json!({"items": items, "total": total, "limit": f.limit, "offset": f.offset}),
-    ))
+    Ok(Json(VersionPage {
+        items,
+        total,
+        limit: f.limit,
+        offset: f.offset,
+    }))
 }
 
 #[derive(Deserialize)]
 pub struct RescanRequest {
     items: Vec<VersionRef>,
+}
+
+#[derive(Serialize)]
+pub struct Rescan {
+    queued: u64,
+    /// Versions without a stored installer.
+    skipped: u64,
 }
 
 /// `POST /api/v1/app-updates/versions/rescan`: scan the selected versions' stored packages again
@@ -1120,7 +1327,7 @@ pub struct RescanRequest {
 pub async fn rescan(
     State(st): State<AppState>,
     Json(b): Json<RescanRequest>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<Rescan>)> {
     if b.items.is_empty() || b.items.len() > 500 {
         return Err(ApiError::BadRequest("items: 1 to 500 versions".into()));
     }
@@ -1145,7 +1352,10 @@ pub async fn rescan(
     tx.commit().await?;
     Ok((
         StatusCode::ACCEPTED,
-        Json(json!({"queued": queued, "skipped": items.len() as u64 - queued})),
+        Json(Rescan {
+            queued,
+            skipped: items.len() as u64 - queued,
+        }),
     ))
 }
 
@@ -1154,7 +1364,7 @@ pub async fn rescan(
 /// Moving a group to another version is publishing and assigning a policy: the caller needs
 /// `group.assign` as well as the route's `policy.publish`, and every group must be in their
 /// device-group scope.
-fn may_move_groups(groups: &[Uuid]) -> ApiResult<()> {
+pub(crate) fn may_move_groups(groups: &[Uuid]) -> ApiResult<()> {
     if !crate::rbac::grants("group.assign") {
         return Err(ApiError::Forbidden {
             code: "forbidden",
@@ -1186,11 +1396,19 @@ fn default_rollout() -> String {
     "automatic".into()
 }
 
+#[derive(Serialize)]
+pub struct RuleOut {
+    group_id: Uuid,
+    rollout: String,
+    extra_days: i32,
+    pinned_version: Option<String>,
+}
+
 pub async fn put_rule(
     State(st): State<AppState>,
     Path((id, group_id)): Path<(Uuid, Uuid)>,
     Json(b): Json<RuleIn>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<RuleOut>> {
     // A rule (above all a pin) moves the group just like a rollout does.
     may_move_groups(&[group_id])?;
     if !matches!(b.rollout.as_str(), "automatic" | "manual") {
@@ -1236,9 +1454,12 @@ pub async fn put_rule(
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(
-        json!({"group_id": group_id, "rollout": b.rollout, "extra_days": b.extra_days, "pinned_version": pin}),
-    ))
+    Ok(Json(RuleOut {
+        group_id,
+        pinned_version: pin.map(str::to_string),
+        rollout: b.rollout,
+        extra_days: b.extra_days,
+    }))
 }
 
 pub async fn delete_rule(
@@ -1275,6 +1496,8 @@ pub struct EngineSummary {
     pub rolled_out: usize,
     /// Apps of application templates offered in their group's App Store this pass.
     pub template_apps_offered: usize,
+    /// Apps added to the policies they waited for (Add to policy before any approval).
+    pub policy_adds: usize,
 }
 
 /// One engine pass: state changes, automatic approvals, automatic rollouts.
@@ -1463,6 +1686,11 @@ pub async fn run_engine(st: &AppState, now: DateTime<Utc>) -> ApiResult<EngineSu
             tracing::warn!(error = %format!("{e:#}"), "application template apps not offered")
         }
     }
+    // Apps added to a policy before any version was approved go in now.
+    match crate::apps::add_waiting(st).await {
+        Ok(n) => sum.policy_adds = n,
+        Err(e) => tracing::warn!(error = %format!("{e:#}"), "waiting apps not added to policies"),
+    }
     sum.rolled_out = rollout(st, now, None, SYSTEM).await?.len();
     Ok(sum)
 }
@@ -1526,7 +1754,12 @@ pub fn merge_value(current: &Value, new: &Value, prev: Option<&Value>) -> Value 
             }
         }
     }
-    for k in ["install_args", "msi_properties", "display_name"] {
+    for k in [
+        "install_args",
+        "msi_properties",
+        "display_name",
+        "display_name_match",
+    ] {
         let customised = match (current.get(k), prev.and_then(|p| p.get(k))) {
             (None, _) => false,
             (Some(c), Some(p)) => c != p,
@@ -1827,13 +2060,41 @@ pub async fn rollout(
     Ok(moved)
 }
 
+/// A group that now gets another version of the app.
+#[derive(Serialize)]
+pub struct MovedGroup {
+    group_id: Uuid,
+    version: String,
+    policy_id: Uuid,
+    policy_version: i64,
+}
+
+#[derive(Serialize)]
+pub struct MovedOut {
+    moved: Vec<MovedGroup>,
+}
+
+fn moved_out(moved: Vec<Moved>) -> Vec<MovedGroup> {
+    moved
+        .into_iter()
+        .map(
+            |(group_id, _, version, policy_id, policy_version)| MovedGroup {
+                group_id,
+                version,
+                policy_id,
+                policy_version,
+            },
+        )
+        .collect()
+}
+
 /// `POST /api/v1/app-updates/sources/{id}/rollout`: move groups to the target (or a given
 /// approved) version now, whatever their rule says; also how to roll back after a halt.
 pub async fn rollout_now(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(req): Json<RolloutRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<MovedOut>> {
     if req.group_ids.is_empty() || req.group_ids.len() > 500 {
         return Err(ApiError::BadRequest("group_ids: 1 to 500 groups".into()));
     }
@@ -1846,9 +2107,9 @@ pub async fn rollout_now(
         return Err(ApiError::NotFound);
     }
     let moved = rollout(&st, Utc::now(), Some((id, &req)), &audit_actor()).await?;
-    Ok(Json(
-        json!({"moved": moved.iter().map(|m| json!({"group_id": m.0, "version": m.2, "policy_id": m.3, "policy_version": m.4})).collect::<Vec<_>>()}),
-    ))
+    Ok(Json(MovedOut {
+        moved: moved_out(moved),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1861,6 +2122,16 @@ pub struct UrgentRequest {
     pub group_ids: Option<Vec<Uuid>>,
 }
 
+#[derive(Serialize)]
+pub struct UrgentOut {
+    version: String,
+    status: &'static str,
+    moved: Vec<MovedGroup>,
+    /// Groups left alone because they are pinned to a version.
+    skipped_pinned: Vec<Uuid>,
+    template_apps_offered: usize,
+}
+
 /// `POST /api/v1/app-updates/sources/{id}/versions/{version}/urgent`: an urgent patch. Approves
 /// the version at once (skipping what is left of its quarantine, as an early approval with a
 /// reason) and moves the groups to it now, past their extra days and deployment phases. The
@@ -1870,7 +2141,7 @@ pub async fn urgent(
     State(st): State<AppState>,
     Path((id, ver)): Path<(Uuid, String)>,
     Json(b): Json<UrgentRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<UrgentOut>> {
     let reason = clean_reason(Some(b.reason))?
         .ok_or_else(|| ApiError::BadRequest("reason: say why this can't wait".into()))?;
     for perm in ["app.update.approve", "policy.publish"] {
@@ -1926,11 +2197,14 @@ pub async fn urgent(
         rollout(&st, Utc::now(), Some((id, &req)), &audit_actor()).await?
     };
     let offered = crate::app_templates::offer_approved(&st).await?;
-    Ok(Json(json!({
-        "version": ver, "status": "approved",
-        "moved": moved.iter().map(|m| json!({"group_id": m.0, "version": m.2, "policy_id": m.3, "policy_version": m.4})).collect::<Vec<_>>(),
-        "skipped_pinned": skipped, "template_apps_offered": offered,
-    })))
+    crate::apps::add_waiting(&st).await?;
+    Ok(Json(UrgentOut {
+        version: ver,
+        status: "approved",
+        moved: moved_out(moved),
+        skipped_pinned: skipped,
+        template_apps_offered: offered,
+    }))
 }
 
 // ---------- pause, resume, roll back (owner, 30 Nov 2026) ----------
@@ -1951,6 +2225,13 @@ fn unscoped_for(what: &'static str) -> ApiResult<()> {
     Ok(())
 }
 
+#[derive(Serialize)]
+pub struct PauseOut {
+    paused: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+}
+
 /// `POST /api/v1/app-updates/sources/{id}/pause`: stop automatic rollout of this app to every
 /// group (PLAN.md, "App and update management in the console", pause and roll back). Groups keep
 /// what they have; manual rollouts still work. Undone by `…/resume`.
@@ -1958,7 +2239,7 @@ pub async fn pause(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     body: Option<Json<PauseRequest>>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<PauseOut>> {
     unscoped_for("pausing affects every group: not for a caller scoped to some groups")?;
     let reason = clean_reason(body.and_then(|b| b.0.reason))?;
     let src = db::source(&st.pool, st.tenant_id, id)
@@ -1990,11 +2271,14 @@ pub async fn pause(
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({"paused": true, "reason": why})))
+    Ok(Json(PauseOut {
+        paused: true,
+        reason: Some(why),
+    }))
 }
 
 /// `POST /api/v1/app-updates/sources/{id}/resume`: automatic rollout again.
-pub async fn resume(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+pub async fn resume(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<PauseOut>> {
     unscoped_for("resuming affects every group: not for a caller scoped to some groups")?;
     let actor = audit_actor();
     let mut tx = st.pool.begin().await?;
@@ -2023,7 +2307,10 @@ pub async fn resume(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({"paused": false})))
+    Ok(Json(PauseOut {
+        paused: false,
+        reason: None,
+    }))
 }
 
 #[derive(Deserialize, Default)]
@@ -2033,6 +2320,17 @@ pub struct RollbackRequest {
     /// Also pause automatic rollout (default true), so nothing moves on until an admin resumes.
     #[serde(default)]
     pause: Option<bool>,
+}
+
+#[derive(Serialize)]
+pub struct RolledBack {
+    version: String,
+    /// The version the groups went back to; null when there is no older approved one.
+    to: Option<String>,
+    paused: bool,
+    moved: Vec<MovedGroup>,
+    /// Groups still on the version.
+    stayed: Vec<Uuid>,
 }
 
 /// `POST /api/v1/app-updates/sources/{id}/versions/{version}/rollback`: take an approved version
@@ -2045,7 +2343,7 @@ pub async fn rollback(
     State(st): State<AppState>,
     Path((id, ver)): Path<(Uuid, String)>,
     body: Option<Json<RollbackRequest>>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<RolledBack>> {
     unscoped_for("rolling back affects every group: not for a caller scoped to some groups")?;
     let b = body.map(|b| b.0).unwrap_or_default();
     let reason = clean_reason(b.reason)?;
@@ -2132,11 +2430,13 @@ pub async fn rollback(
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({
-        "version": ver, "to": previous, "paused": pause,
-        "moved": moved.iter().map(|m| json!({"group_id": m.0, "version": m.2, "policy_id": m.3, "policy_version": m.4})).collect::<Vec<_>>(),
-        "stayed": stayed,
-    })))
+    Ok(Json(RolledBack {
+        version: ver,
+        to: previous,
+        paused: pause,
+        moved: moved_out(moved),
+        stayed,
+    }))
 }
 
 /// Background loop in `mdm-api`: one engine pass every `tick`.

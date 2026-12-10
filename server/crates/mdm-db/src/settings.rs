@@ -119,6 +119,7 @@ pub struct Category {
 pub const CATEGORIES: &[Category] = &[
     Category { id: "sign_in", title: "Sign-in and sessions", description: "How console sign-in works for local accounts and single sign-on. The bootstrap token always works, whatever these say.", icon: "log-in" },
     Category { id: "user_signin", title: "Device user sign-in", description: "Device users signing in on enrolled devices with their MyDM username and password (setting types desktop.user_signin@1 and android.user_signin@1).", icon: "log-in" },
+    Category { id: "web_sso", title: "Single sign-on for web apps", description: "MyDM as the identity provider of the organisation's web apps (OpenID Connect): device users sign in once at /sso/ with their MyDM password, a second factor or an upstream identity provider, and every app registered under Settings, SSO apps signs them in. Off by default; while off the /sso/ addresses don't answer.", icon: "key-round" },
     Category { id: "user_sync", title: "Settings sync", description: "People syncing their credentials and settings between their own devices, end-to-end encrypted with a password only they know (setting types desktop.user_sync@1 and android.user_sync@1). The server stores only ciphertext; these limits are what it can check. A device group or one person can have their own storage limit on the group's or person's page.", icon: "refresh-cw" },
     Category { id: "vault", title: "Credential vault", description: "Viewing escrowed admin passwords and BitLocker recovery keys, and how long their history is kept.", icon: "vault" },
     Category { id: "scripts", title: "Scripts", description: "Running commands and scripts on devices: approvals, limits and how long output is kept.", icon: "terminal" },
@@ -147,6 +148,49 @@ pub const CATEGORIES: &[Category] = &[
     Category { id: "storage", title: "Storage budget", description: "How much of the content volume the MDM's files may take. Checked every hour: from the start mark, files nothing uses any more go first, oldest first, until usage is back at the stop mark. The Storage panel below shows what is used and by what.", icon: "hard-drive" },
     Category { id: "protection", title: "Unrecognised traffic and bans", description: "Callers without a credential get no answer (or a bare 404, see below) on everything but sign-in, discovery, enrollment and the other public paths. These limits count per client address; going over a sign-in or enrollment limit, or probing, bans the address (each repeat bans twice as long). Banned clients are listed below.", icon: "shield-check" },
     Category { id: "sizing", title: "Server sizing", description: "What this server has to work with. The sizing panel below compares it with the memory, disk and network each feature needs and recommends which to turn on or off. Leave a speed at 0 to use what the server measures.", icon: "gauge" },
+];
+
+const SSO_MODES: &[(&str, &str)] = &[
+    ("off", "Off"),
+    ("upstream", "From your identity provider"),
+    ("mydm", "MyDM is the identity provider"),
+];
+
+const SSO_PROTOCOLS: &[(&str, &str)] = &[("oidc", "OpenID Connect")];
+
+const SSO_SIGNIN: &[(&str, &str)] = &[
+    ("local", "MyDM password"),
+    ("upstream", "Upstream identity provider"),
+    ("both", "Both"),
+];
+
+const SSO_SECOND_FACTOR: &[(&str, &str)] = &[
+    ("off", "Off"),
+    ("optional", "When the person has one"),
+    ("required", "Required"),
+];
+
+/// Countries and regions for `locale.region` (ISO 3166-1 alpha-2). Empty: not set yet, the
+/// console sets it from the first admin's browser. Demo mode has people, companies and a helpdesk
+/// number for each (schema/demo/regions.json; mdm-api's `every_region_has_demo_data`).
+pub const REGIONS: &[(&str, &str)] = &[
+    ("", "Not set: detect from the first admin's browser"),
+    ("AU", "Australia"),
+    ("CA", "Canada"),
+    ("CN", "China"),
+    ("FR", "France"),
+    ("DE", "Germany"),
+    ("HK", "Hong Kong"),
+    ("ID", "Indonesia"),
+    ("IE", "Ireland"),
+    ("JP", "Japan"),
+    ("MY", "Malaysia"),
+    ("SG", "Singapore"),
+    ("KR", "South Korea"),
+    ("SE", "Sweden"),
+    ("TW", "Taiwan"),
+    ("GB", "United Kingdom"),
+    ("US", "United States"),
 ];
 
 const PASS_THROUGH: &[(&str, &str)] = &[
@@ -262,7 +306,17 @@ pub const REGISTRY: &[Def] = &[
     def("auth.lockout_failures", "sign_in", "Failed sign-ins before lockout", "Wrong passwords or codes in a row before a local account is locked.", int(3, 100, "attempts"), Default::Int(10), Edit::Owner),
     def("auth.lockout_minutes", "sign_in", "Lockout duration", "How long a locked local account stays locked.", int(1, 1440, "minutes"), Default::Int(15), Edit::Owner),
     def("auth.step_up_minutes", "sign_in", "Second-factor confirmation window", "How long a fresh second-factor check counts for viewing a password or recovery key (used once).", int(1, 15, "minutes"), Default::Int(5), Edit::Owner),
+    def("auth.break_glass_max_age_days", "sign_in", "Emergency account: replace the password after", "The console reminds Owners to replace the emergency account's printed password once it is older than this. 0 turns the reminder off; the password itself never runs out.", int(0, 3650, "days"), Default::Int(365), Edit::Owner),
     def("auth.require_second_factor", "sign_in", "Require two-step sign-in", "Local console accounts must set up a second step (authenticator app, hardware token or security key) at their first sign-in. Off: they may skip it and set it up later under Your account; every skip is in the audit log. Accounts that have a second step always use it, and accounts that must use a security key can never skip.", Kind::Boolean, Default::Bool(true), Edit::Owner),
+    // MyDM as an identity provider for web apps (docs/design/identity-sso-and-sign-in-security.md)
+    def("sso.mode", "web_sso", "Single sign-on source", "Where the organisation's web apps get single sign-on. Off: MyDM offers none. Upstream: from your own identity provider (apps are registered there; MyDM's SSO addresses stay off). MyDM: MyDM is the identity provider (apps are registered under SSO apps). Turning MyDM off ends every SSO session and revokes every token; registered apps are kept.", Kind::Choice(SSO_MODES), Default::Str("off"), Edit::Owner),
+    def("sso.protocols", "web_sso", "Protocols", "Which protocols MyDM's SSO offers apps. SAML follows in a later release.", Kind::Choice(SSO_PROTOCOLS), Default::Str("oidc"), Edit::Owner),
+    def("sso.user_signin", "web_sso", "How people sign in", "MyDM password: device users' MyDM password (the one they use on devices). Upstream: only through the identity provider set up under Single sign-on. Both: either.", Kind::Choice(SSO_SIGNIN), Default::Str("local"), Edit::Owner),
+    def("sso.second_factor", "web_sso", "Second factor", "Off: the password is enough (apps can still require one). Optional: asked when the person has one (authenticator app, hardware token, recovery code or browser passkey). Required: people without one can't sign in to apps until they add one on a device.", Kind::Choice(SSO_SECOND_FACTOR), Default::Str("optional"), Edit::Owner),
+    def("sso.session_idle_hours", "web_sso", "Session idle timeout", "An SSO session ends after this long without a sign-in to any app. A managed device's session ends after this long without a word from the device.", int(1, 72, "hours"), Default::Int(8), Edit::Owner),
+    def("sso.session_max_hours", "web_sso", "Session length", "A browser's SSO session ends this long after the sign-in, whatever happens. On a managed device with silent sign-in the browser then gets a new one without asking, as long as the person is signed in to the device.", int(1, 720, "hours"), Default::Int(24), Edit::Owner),
+    def("sso.upstream_new_people", "web_sso", "Add people from the identity provider", "A person who signs in through the upstream identity provider and isn't a device user yet is added as one. Off: only people already linked to it (for example through the sign-in broker) can sign in that way.", Kind::Boolean, Default::Bool(false), Edit::Owner),
+    def("sso.device_signin", "web_sso", "Sign in silently on managed devices", "People signed in to a managed device's operating system are signed in to SSO apps in its browsers without a prompt (contract section 41). Also needs MDM_SSO_DEVICE_URL and a policy with \"Sign in to work apps with the device\". Turning it off ends these sessions and revokes their certificates.", Kind::Boolean, Default::Bool(false), Edit::Owner),
     // Device user sign-in (PLAN.md, User sign-in on enrolled devices and kiosk hardening)
     def("user_signin.password_min_length", "user_signin", "Minimum device user password length", "Checked when an admin sets a device user's password and when a person picks a new one on a device.", int(8, 128, "characters"), Default::Int(12), Edit::Owner),
     def("user_signin.lockout_failures", "user_signin", "Wrong passwords before lockout", "Wrong passwords in a row, on any device, before a device user is locked.", int(3, 100, "attempts"), Default::Int(10), Edit::Owner),
@@ -302,6 +356,8 @@ pub const REGISTRY: &[Def] = &[
     env(def("vault.approval_required", "vault", "Four-eyes approval for viewing", "Every password or recovery key view needs a request approved by a different admin.", Kind::Boolean, Default::Bool(false), Edit::Owner), "MDM_VAULT_APPROVAL"),
     def("vault.request_hours", "vault", "View requests expire after", "An unanswered view request is closed after this long.", int(1, 168, "hours"), Default::Int(24), Edit::Owner),
     def("vault.approval_minutes", "vault", "Approved view must be used within", "An approved request can be used once within this time.", int(5, 1440, "minutes"), Default::Int(60), Edit::Owner),
+    def("password_reset.admin_approval", "vault", "Second admin for administrator accounts", "Resetting the password of a local administrator account waits until a different admin approves it. Accounts of ordinary people are reset at once.", Kind::Boolean, Default::Bool(true), Edit::Owner),
+    def("password_reset.valid_hours", "vault", "Temporary passwords work for", "When nobody changes a temporary password in this time, the device replaces it with one nobody knows.", int(1, 168, "hours"), Default::Int(24), Edit::Owner),
     env(def("vault.retention_days", "vault", "Keep password history for", "Older versions are pruned at the next escrow, except the current one, the one a restored device holds and the newest few. At least the longest VM snapshot or backup retention.", int(1, 36500, "days"), Default::Int(365), Edit::Owner), "MDM_VAULT_RETENTION_DAYS"),
     env(def("vault.keep_min", "vault", "Always keep at least", "Newest versions per account that are never pruned.", int(1, 1000, "versions"), Default::Int(10), Edit::Owner), "MDM_VAULT_KEEP_MIN"),
     // Signing and certificates
@@ -316,6 +372,9 @@ pub const REGISTRY: &[Def] = &[
     def("enrollment.token_max_uses", "enrollment", "Enrollment token uses", "Default number of devices one token may enroll.", int(1, 10000, "devices"), Default::Int(1), Edit::Admin),
     def("commands.expiry_days", "enrollment", "Command expiry", "Default time a command (lock, reboot, sync, message) waits for an offline device. Wipe and unenroll wait 90 days.", int(1, 90, "days"), Default::Int(7), Edit::Admin),
     def("devices.poll_secs", "enrollment", "Check-in interval", "How often devices check in when push (MQTT) is not available.", int(60, 3600, "seconds"), Default::Int(300), Edit::Admin),
+    def("devices.max_concurrent", "enrollment", "Device requests at once", "How many check-ins, syncs, reports and acknowledgements one device API process handles at the same time. Beyond this, devices are told to come back later (503 with Retry-After) and keep working on their held policy, so a burst after an outage flattens out instead of piling up. 0 = no limit.", int(0, 100_000, "requests"), Default::Int(400), Edit::Admin),
+    def("devices.busy_retry_secs", "enrollment", "Come back after", "How long a device told the server is busy waits before it asks again. Each device adds up to 20 % at random, and the server stretches the check-in interval to this while it is more than three quarters busy.", int(10, 3600, "seconds"), Default::Int(120), Edit::Admin),
+    def("ingest.max_waiting", "enrollment", "Reports kept waiting", "While the device API is more than three quarters busy, inventory, reports and compliance results are written to a queue and applied as soon as there is room. This is how many may wait; beyond it devices are told to come back later. 0 = never queue.", int(0, 1_000_000, "reports"), Default::Int(50_000), Edit::Admin),
     def("content.pass_through", "content", "Pass-through downloads", "On: feed packages and driver files are checked once on staging, then streamed to devices from where they came from instead of being stored. Saves disk; installs then need the internet link while they run. Uploads, agent releases, images and boot media are always stored.", Kind::Choice(PASS_THROUGH), Default::Str("off"), Edit::Admin),
     def("content.pass_through_auto_below_gb", "content", "Switch pass-through on below", "While the content volume has less than this much free space, pass-through is on whatever the setting above says; it goes off again once free space is 10 % above this. 0 = never.", int(0, 100_000, "GB"), Default::Int(50), Edit::Admin),
     def("content.pass_through_cache_gb", "content", "Pass-through cache", "Recently streamed items kept on disk, so devices installing the same package at once fetch it from the internet once.", int(0, 1000, "GB"), Default::Int(5), Edit::Admin),
@@ -334,7 +393,9 @@ pub const REGISTRY: &[Def] = &[
     public(planned(def("helpdesk.url", "helpdesk", "Web page", "Support portal or ticket page.", Kind::Url, Default::Str(""), Edit::Admin), TRAY_WORK)),
     public(planned(def("helpdesk.hours", "helpdesk", "Opening hours", "For example \"Mon-Fri 8:00-18:00\".", Kind::Text { max: 100 }, Default::Str(""), Edit::Admin), TRAY_WORK)),
     // Language
+    public(env(def("locale.region", "language", "Region", "Country or region your organization is in. Empty: the console fills it in from the first admin's browser (its language and region settings). Demo mode picks its people, company names and helpdesk number from it.", Kind::Choice(REGIONS), Default::Str(""), Edit::Admin), "MDM_REGION")),
     public(def("locale.default", "language", "Default language", "Language the console uses for admins who haven't picked one and whose browser language it doesn't have, as a language tag (en, en-GB, zh-CN, ja, de...).", Kind::Language, Default::Str("en"), Edit::Admin)),
+    def("locale.time_zone", "language", "Time zone", "Your organization's time zone as a name such as Europe/Berlin or Asia/Singapore, set by first-run setup from the first admin's browser. Devices keep their own clock; empty: not set.", Kind::Text { max: 64 }, Default::Str(""), Edit::Admin),
     // Internet access
     env(def("network.proxy_url", "network", "Proxy", "http:// or https:// address of the outbound proxy, without user name or password. Empty connects directly.", Kind::Url, Default::Str(""), Edit::Owner), "MDM_PROXY"),
     env(def("network.no_proxy", "network", "Bypass the proxy for", "Comma-separated host names or domains reached directly (e.g. .corp.lan, feeds.internal).", Kind::Text { max: 1000 }, Default::Str(""), Edit::Owner), "MDM_NO_PROXY"),
@@ -403,6 +464,7 @@ pub const REGISTRY: &[Def] = &[
     def("scan.private_clamav_only", "scan", "ClamAV alone for private feeds", "A private package VirusTotal doesn't know is accepted on ClamAV's clean result instead of waiting for review.", Kind::Boolean, Default::Bool(false), Edit::Admin),
     planned(def("scan.max_age_hours", "scan", "Rescan before approval after", "Scan again before automatic approval when the last scan is older, so signatures that arrived during the quarantine count.", int(1, 720, "hours"), Default::Int(24), Edit::Admin), "rescans before automatic approval"),
     def("web_apps.http_hosts", "web_apps", "Hosts allowed over plain http", "Comma-separated host names (e.g. wiki.corp.lan) whose web apps may start at an http:// address. Every other web app must use https://. Empty: https:// only.", Kind::Text { max: 2000 }, Default::Str(""), Edit::Owner),
+    def("web_apps.detect_icons", "web_apps", "Find icons on the sites", "When a web app is added, or its start address changes, staging reads its site once and takes the icon the site offers. Only public https:// sites; an uploaded icon is never replaced. Off: web apps show a drawn icon until one is uploaded.", Kind::Boolean, Default::Bool(true), Edit::Admin),
     def("app_control.observation_days", "app_control", "Keep training data for", "What devices reported running (per program and day) is kept this long for suggestions and the replay check.", int(7, 730, "days"), Default::Int(90), Edit::Admin),
     def("app_control.event_days", "app_control", "Keep block events for", "Blocked, would-block and watched-use events are kept this long.", int(7, 3650, "days"), Default::Int(180), Edit::Admin),
     def("app_control.enforce_warn_percent", "app_control", "Warn before enforcing above", "Switching a list to enforce warns when the replay of recent training data shows blocks on more than this share of devices.", int(0, 100, "%"), Default::Int(5), Edit::Admin),
@@ -419,6 +481,7 @@ pub const REGISTRY: &[Def] = &[
     def("backup.keep_monthly", "backup", "Monthly backups kept", "How many months back the newest backup of each month is kept. 0 keeps none beyond the daily and weekly ones.", int(0, 240, "months"), Default::Int(12), Edit::Owner),
     def("backup.verify_every_run", "backup", "Check every backup", "On: every backup is restored into a scratch database before it is encrypted, to prove it can be restored. Off: once a week (the first backup of each week).", Kind::Boolean, Default::Bool(false), Edit::Admin),
     def("backup.base_every_days", "backup", "Base backup every", "With WAL archiving on (MDM_BACKUP_WAL_DIR), how often a backup also takes a physical base backup for point-in-time recovery. Restores to a time start from the newest base backup before it and replay the WAL after it, so more often means faster restores and bigger backups.", int(1, 90, "days"), Default::Int(7), Edit::Owner),
+    def("inventory.retention_days", "cleanup", "Keep past inventories for", "How far back a device's inventory can be shown as it was on a past date. Older full copies are dropped by the nightly cleanup; the newest one before the limit is kept so that date still works. The change log itself is kept.", int(30, 3650, "days"), Default::Int(730), Edit::Admin),
     def("cleanup.hour_utc", "cleanup", "Run at", "Hour of the day (UTC) the cleanup runs.", int(0, 23, "hour (UTC)"), Default::Int(3), Edit::Admin),
     def("storage.mode", "storage", "When the budget is reached", "Report: the Storage panel and the log warn, nothing is deleted. Delete unused files: files no policy, approval, catalog or app version uses, older than a day, are deleted oldest first until usage is at the stop mark (audited as content.deleted). Files in use are never deleted; when they alone pass the budget, the panel says so.", Kind::Choice(STORAGE_MODES), Default::Str("report"), Edit::Owner),
     def("storage.free_percent", "storage", "Share of free space", "The MDM may use what it holds now plus this share of the content volume's free space above the minimum below. Recalculated every hour, so the budget follows the volume.", int(1, 100, "%"), Default::Int(80), Edit::Admin),

@@ -10,7 +10,7 @@
 # sources/install.wim (Desktop Experience is "Windows Server 2025 SERVERSTANDARD", or 2022; the
 # "Standard Evaluation (Desktop Experience)" label Setup shows is not the name, and a wrong name
 # stalls Setup before it touches the disk), KEY to empty (evaluations need none) and GUEST_OS, e.g.
-#   IMAGE="Windows Server 2025 SERVERSTANDARD" KEY= GUEST_OS=windows2022srvNext-64 LAB_VMS=/d/LabVMs \
+#   IMAGE="Windows Server 2025 SERVERSTANDARD" KEY= GUEST_OS=windows2022srvNext-64 LAB_VMS=/e/LabVMs \
 #     sh server/deploy/lab-win-vm.sh mdm-srv2025 <ISO>
 #
 # BIOS firmware (so setup starts from the DVD without a key press), TPM/Secure Boot checks bypassed
@@ -23,7 +23,7 @@ set -eu
 name=${1:?usage: lab-win-vm.sh <name> <iso>}
 iso=${2:?usage: lab-win-vm.sh <name> <iso>}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-LAB_VMS=${LAB_VMS:-/c/VirtualMachines/mydm-lab}
+LAB_VMS=${LAB_VMS:-/e/VirtualMachines/mydm-lab}
 VMW="/c/Program Files (x86)/VMware/VMware Workstation"
 dir="$LAB_VMS/$name"
 [ -e "$dir/$name.vmx" ] && { echo "exists: $dir/$name.vmx" >&2; exit 1; }

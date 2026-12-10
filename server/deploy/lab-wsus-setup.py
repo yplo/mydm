@@ -3,10 +3,9 @@
 # Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 r"""Lab run of the built-in WSUS endpoint against a branch test server (build plan phase 14).
 
-Server: lab-run.sh with LAB=.lab/wsus, MDM_DATABASE_URL=.../mdm_wsus, MDM_API_LISTEN=127.0.0.1:18680,
-MDM_DEVICE_LISTEN=127.0.0.1:18681, then lab-setup.sh against it. The catalog and the update's files
-are hard links from .lab/content into .lab/wsus/content. The VM reaches the server through
-`ssh -N -R 18681:127.0.0.1:18681 lab@<vm>` (the host firewall only admits the main mdm-device).
+Server: lab.sh build wsus, then lab.sh up wsus (this worktree's .lab-wsus). The catalog and the update's files
+are copies of the main checkout's .lab/content files in .lab-wsus/content. The VM reaches the server through
+`ssh -N -R 18621:127.0.0.1:18621 lab@<vm>` (WSL's ports answer on this PC only).
 
   python server/deploy/lab-wsus-setup.py setup     content rows, group, policy v1 (windows.update_source@1)
                                                    and v2 (+ windows.updates@1 approving KB5127690), token
@@ -18,11 +17,11 @@ syncs v1 (Windows Update now points at the MDM), then v2 is assigned without syn
 (so it doesn't install the update itself), the update is removed with DISM, and
 `lab-wsus-client.ps1 install` lets Windows Update find, download and install it from the MDM.
 """
-import json, subprocess, sys, urllib.request
+import json, os, subprocess, sys, urllib.request
 
-API = "http://127.0.0.1:18680"
-LAB = r"D:\Development\mydm\.lab\wsus"
-ADMIN = open(LAB + r"\admin.txt").read().strip()
+API = "http://127.0.0.1:18620"
+LAB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".lab-wsus")
+ADMIN = open(os.path.join(LAB, "admin.txt")).read().strip()
 CAT = "dc92a1c6285eab68d76360d4de4447e1f8b88241e196db7b9f8404a4e68e3518"
 XML = "9966b91b80ec276d9681b68bd03c2f4acea0a5d0da3e408380de5ba69eaea4db"
 NDP = "df471a4afb67951bb63997096995e87c91bbf1c8167424b90569af8401c283a0"
@@ -40,12 +39,12 @@ def call(method, path, body=None):
 
 
 def sql(q):
-    out = subprocess.run(["wsl", "-d", "podman-machine-default", "-u", "root", "--", "podman", "exec", "mdm-db", "psql", "-U", "mdm", "-d", "mdm_wsus", "-tAc", q], capture_output=True, text=True)
+    out = subprocess.run(["wsl", "-d", "podman-machine-default", "-u", "root", "--", "podman", "exec", "mdm-db", "psql", "-U", "mdm", "-d", "mdm_wsus_lab", "-tAc", q], capture_output=True, text=True)
     return out.stdout.strip() + out.stderr.strip()
 
 
 def update_source():
-    return {"type": "windows.update_source@1", "id": "default", "value": {"server_url": "http://127.0.0.1:18681", "block_internet": True, "install": "download_notify", "install_hour": 3}}
+    return {"type": "windows.update_source@1", "id": "default", "value": {"server_url": "http://127.0.0.1:18621", "block_internet": True, "install": "download_notify", "install_hour": 3}}
 
 
 def updates():

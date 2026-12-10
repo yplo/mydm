@@ -36,9 +36,12 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `backend/AppControlManager.java` | `android.app_control@1` on a device-owner phone (PLAN.md, "Application allow and block lists (app control)"). |
 | `backend/AppControlRequestReceiver.java` | Request approval from a blocked app's notification (not exported: only the agent's own notification can send it). |
 | `backend/AppInstaller.java` | `android.applications@1` in offline mode (PLAN.md "App lifecycle"): installs from the content store by SHA-256, silently as device owner. |
+| `backend/AppProvenance.java` | Reads what `Provenance` compares: who started each install, the signing certificate, and the permissions and roles each app holds. |
 | `backend/BrandingManager.java` | `android.branding@1`: the organization's home and lock screen wallpaper (PLAN.md, "Branding images"). |
+| `backend/ChromeBookmarks.java` | Puts the person's synced bookmarks into Chrome as its read-only managed bookmarks (docs/design/user-settings-sync.md, "Bookmarks on Android"), through Chrome's managed configuration key `ManagedBookmarks` (a JSON string), set by the agent … |
 | `backend/DpcBackend.java` | Offline mode: the agent is device owner (or profile owner) and applies AMAPI-shaped settings with DevicePolicyManager (PLAN.md, "Google Android Management API (AMAPI) compatibility"). |
 | `backend/InstallResultReceiver.java` | Result of a silent install or uninstall. |
+| `backend/InstallSource.java` | Where an installed app came from (docs/design/app-provenance-tracing.md, "Step 1"): this agent, Google Play or something else, as Android recorded it, and the catalog app a held setting names for what this agent installed. |
 | `backend/KioskManager.java` | `android.kiosk@1` in offline mode (PLAN.md, "Android kiosk mode and QR provisioning"). |
 | `backend/NetworkSettings.java` | `android.wifi@1` (ONC NetworkConfiguration, as in AMAPI openNetworkConfiguration) and `android.ca_certificate@1` in offline mode. |
 | `backend/OfflineCodes.java` | Offline codes on Android without the date and time (docs/contracts/v1.md §27): the kiosk pause and the lockout after wrong codes are counted on the time since boot (`OfflineTimer`), which a wrong or corrected clock never moves. |
@@ -48,6 +51,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `backend/SigninManager.java` | `android.user_signin@1` in offline mode (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"). |
 | `backend/StoreIconOverrides.java` | The admin's own icon pictures and icon package (owner, 5 Dec 2026; `mdm.agent_ui@1 store_icon_overrides` and `store_icon_pack`): each is downloaded by its SHA-256 from the content store during the sync (checked by `HttpClient#download`) … |
 | `backend/UpdateGate.java` | Business hours and activity holds on Android (`mdm.update_schedule@1`; docs/design/business-hours-and-activity-aware-updates.md). |
+| `backend/WebAppShortcuts.java` | `android.web_app@1` in offline mode (contract §28.4): a home screen shortcut with the web app's own icon that opens `WebAppActivity`. |
 | `backend/WorkProfileManager.java` | `android.work_profile@1` (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31): copy and paste and sharing between the work profile and the personal side, work contacts on the personal side, the names Android … |
 | `net/DeviceIdentity.java` | The device identity key and certificate (ARCHITECTURE.md §7.2, §8.3: "device identity key ... in Android Keystore (hardware-backed where available)"). |
 | `net/HttpClient.java` | HTTPS to the MDM server. |
@@ -79,5 +83,6 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `ui/SyncActivity.java` | My settings (`android.user_sync@1`; docs/design/user-settings-sync.md, "Android"): the person's synced git logins, `gh`/`glab` tokens and environment variables, to view and copy. |
 | `ui/Ui.java` | Shared Material 3 building blocks for the agent's screens: cards, section headers, buttons, state chips and the status badge, all with Material Symbols icons. |
 | `ui/UnlockActivity.java` | Offline unlock screen (PLAN.md, "Offline unlock with a device-unique code"; contract unlock@1). |
+| `ui/WebAppActivity.java` | One web app of `android.web_app@1` in its own task (contract §28.4): a Custom Tab of the default browser, or a web view kept to the app's addresses. |
 | `ui/WorkProfileSetupActivity.java` | Work profile setup on a personal phone (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31). |
 <!-- modules:end -->

@@ -19,7 +19,7 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use mdm_db::{audit, store as db};
 use mdm_http::{ApiError, ApiResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -71,11 +71,19 @@ fn clean_note(n: Option<String>) -> ApiResult<Option<String>> {
     Ok(n)
 }
 
+#[derive(Serialize)]
+pub struct StoreApproved {
+    /// Every request for the same app that this decided.
+    decided: Vec<Uuid>,
+    app_id: Uuid,
+    source_id: Uuid,
+}
+
 pub async fn approve(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     body: Option<Json<Decision>>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<StoreApproved>> {
     let note = clean_note(body.map(|b| b.0.note).unwrap_or_default())?;
     let r = {
         let mut conn = st.pool.acquire().await?;
@@ -101,10 +109,9 @@ pub async fn approve(
                 "feed_id": r.feed_id, "package_id": r.package_id, "name": r.name,
             }))
             .map_err(|_| ApiError::BadRequest("the package can't be tracked".into()))?;
-            crate::app_updates::create_source(State(st.clone()), Json(body))
-                .await?
-                .1
-                 .0
+            let s = crate::app_updates::track_source(&st, body).await?;
+            crate::app_approve::after_add(&st).await;
+            s
         }
     };
     let me = crate::rbac::actor();
@@ -135,16 +142,24 @@ pub async fn approve(
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({
-        "decided": decided, "app_id": source.app_id, "source_id": source.id,
-    })))
+    Ok(Json(StoreApproved {
+        decided,
+        app_id: source.app_id,
+        source_id: source.id,
+    }))
+}
+
+#[derive(Serialize)]
+pub struct StoreDenied {
+    /// Every request for the same app that this decided.
+    decided: Vec<Uuid>,
 }
 
 pub async fn deny(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     body: Option<Json<Decision>>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<StoreDenied>> {
     let note = clean_note(body.map(|b| b.0.note).unwrap_or_default())?;
     let me = crate::rbac::actor();
     let mut tx = st.pool.begin().await?;
@@ -177,7 +192,7 @@ pub async fn deny(
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({ "decided": decided })))
+    Ok(Json(StoreDenied { decided }))
 }
 
 /// At publish: each app store offer (`desktop.store_app@1`, `android.applications@1`) that names

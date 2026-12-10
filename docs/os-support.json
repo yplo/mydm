@@ -1,0 +1,2024 @@
+{
+  "os_support_format": 1,
+  "columns": [
+    {
+      "id": "windows",
+      "title": "Windows 10/11, Server",
+      "short": "Windows 10/11",
+      "heading": "Windows 10 and 11, Windows Server",
+      "about": "The main Windows agent: a service with plugins for every Windows setting, the tray and the WinUI 3 App Store.",
+      "releases": [
+        "Windows 11 (lab: 25H2)",
+        "Windows 10 (the WinUI 3 App Store needs 1809 or later; older releases get the tray's web store)",
+        "Windows Server 2022 and 2025 (lab: CIS and Microsoft baseline templates)"
+      ],
+      "agent": "MSI for x86_64, arm64 and x86, with the tray, the WinUI 3 App Store and the Ask IT tile",
+      "guides": [
+        "docs/WINDOWS-LINUX.md",
+        "docs/SERVICE-HARDENING.md",
+        "docs/CIS-HARDENING.md"
+      ]
+    },
+    {
+      "id": "windows_legacy",
+      "title": "Windows 7, 8, 8.1 ¹",
+      "short": "Windows 7–8.1",
+      "heading": "Windows 7, 8 and 8.1",
+      "about": "A separate build of the same agent for Windows releases Microsoft no longer supports. Settings that need Windows 10 report `unsupported`, which counts as compliant.",
+      "releases": [
+        "Windows 7 SP1 (lab: Ultimate, 21 of 21 checks on 3 Dec 2026)",
+        "Windows 8 and 8.1"
+      ],
+      "agent": "MSI of the Windows 7 build (package key `msi-win7_<arch>`), with the tray and the web store",
+      "guides": [
+        "docs/WINDOWS-LINUX.md"
+      ],
+      "footnote": "¹ Windows 7 SP1, 8 and 8.1 run a separate build of the agent (package key `msi-win7_<arch>`, `agent/packaging/build-win7.ps1`); settings that need Windows 10 report `unsupported`. Lab run on Windows 7 SP1 on 3 Dec 2026."
+    },
+    {
+      "id": "debian",
+      "title": "Debian, Ubuntu",
+      "short": "Debian, Ubuntu",
+      "heading": "Debian and Ubuntu",
+      "about": "The Linux agent as a .deb package, with the tray in the desktop add-on.",
+      "releases": [
+        "Ubuntu 26.04 LTS",
+        "Ubuntu 24.04 LTS (lab VM, server and GNOME desktop)",
+        "Debian 12 and 13 (lab: containers)",
+        "Other Debian-based releases with systemd"
+      ],
+      "agent": "`mydm-agent` .deb for x86_64, aarch64 and i686, and the desktop add-on `mydm-agent-desktop` (tray)",
+      "guides": [
+        "docs/WINDOWS-LINUX.md",
+        "docs/CIS-HARDENING.md"
+      ]
+    },
+    {
+      "id": "rhel",
+      "title": "RHEL family, Fedora",
+      "short": "RHEL, Fedora",
+      "heading": "Red Hat Enterprise Linux family and Fedora",
+      "about": "The Linux agent as an .rpm package; image-based Fedora (Fedora Atomic, Bazzite) gets the static agent.",
+      "releases": [
+        "Rocky Linux 9 (lab VM)",
+        "Red Hat Enterprise Linux and AlmaLinux 9 and 10",
+        "Fedora, Fedora Atomic and Bazzite (lab: Bazzite installed over the network)"
+      ],
+      "agent": "`mydm-agent` .rpm for x86_64, aarch64 and i686, and the desktop add-on `mydm-agent-desktop`; the static agent on image-based systems",
+      "guides": [
+        "docs/WINDOWS-LINUX.md",
+        "docs/NETBOOT.md"
+      ]
+    },
+    {
+      "id": "suse",
+      "title": "SUSE",
+      "short": "SUSE",
+      "heading": "SUSE",
+      "about": "The Linux agent as an .rpm package built for zypper.",
+      "releases": [
+        "openSUSE Leap and SUSE Linux Enterprise"
+      ],
+      "agent": "`mydm-agent` .rpm (package key `suse-<arch>`) and the desktop add-on",
+      "guides": [
+        "docs/WINDOWS-LINUX.md"
+      ]
+    },
+    {
+      "id": "alpine",
+      "title": "Alpine",
+      "short": "Alpine",
+      "heading": "Alpine Linux",
+      "about": "The static Linux agent; apps come from Alpine (apk) feeds.",
+      "releases": [
+        "Alpine 3.22 and 3.23 (lab: containers with apk-tools 2 and 3)"
+      ],
+      "agent": "static agent (`mydm-agent-<version>-<arch>`)",
+      "guides": [
+        "docs/WINDOWS-LINUX.md",
+        "docs/APP-STORE.md"
+      ]
+    },
+    {
+      "id": "yocto",
+      "title": "Yocto images ²",
+      "short": "Yocto",
+      "heading": "Yocto Project images",
+      "about": "The static Linux agent built into an image with the layer `meta-mydm`; it enrolls from a provisioning file and never updates or removes itself.",
+      "releases": [
+        "Poky scarthgap (lab: QEMU)"
+      ],
+      "agent": "recipe `mydm-agent` (static agent) and `mydm-provision`",
+      "guides": [
+        "yocto/README.md"
+      ],
+      "footnote": "² Yocto images run the static Linux agent; a setting works where the image has the tools it needs, and with a read-only root file system settings that write to `/etc` need a writable `/etc` (see [`yocto/README.md`](yocto/README.md))."
+    },
+    {
+      "id": "freebsd",
+      "title": "FreeBSD ³",
+      "short": "FreeBSD",
+      "heading": "FreeBSD",
+      "about": "The agent built for FreeBSD: pkg, rc.d, pf and sysctl. No tray yet.",
+      "releases": [
+        "FreeBSD 14 and 15, x86_64 and aarch64 (lab: 14.3)"
+      ],
+      "agent": "`mydm-agent-<version>-freebsd-<arch>.pkg`, built on FreeBSD",
+      "guides": [
+        "docs/FREEBSD.md"
+      ],
+      "footnote": "³ The FreeBSD agent (14 and 15, x86_64 and aarch64; [guide](docs/FREEBSD.md), [design](docs/design/freebsd-agent.md)), lab-run 49/49 on FreeBSD 14.3 on 5 Dec 2026. No CI build for FreeBSD yet: packages are built on FreeBSD with `agent/packaging/build-freebsd.sh`."
+    },
+    {
+      "id": "android",
+      "title": "Android",
+      "short": "Android",
+      "heading": "Android",
+      "about": "The Java agent as device owner (fully managed), or as work profile owner on personal and company-owned phones with a work profile.",
+      "releases": [
+        "Android 8 and later (lab: API 35 emulator)",
+        "Work profiles on Android 8 and later; some limits need Android 11"
+      ],
+      "agent": "APK, offline flavour (no Google libraries)",
+      "guides": [
+        "docs/ANDROID-ENROLLMENT.md",
+        "docs/ANDROID-MANAGEMENT.md"
+      ]
+    }
+  ],
+  "not_in_agent": {
+    "desktop.user_sync@1": "read by the settings sync client (`ui/mdm-user-sync`), which the tray starts; the agent only relays its requests"
+  },
+  "setting_types": [
+    {
+      "group": "Security",
+      "types": [
+        {
+          "type": "mdm.script@1",
+          "title": "scripts once, at startup, at sign-in or on a schedule",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "◐",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "◐",
+            "yocto": "◐",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Windows PowerShell, PowerShell 7 or cmd; Linux sh, bash or Python 3 (each only if installed). As SYSTEM/root or as each signed-in user. Windows 7 to 8.1 not lab-run yet; not on FreeBSD yet; Alpine and Yocto images often lack bash and Python 3"
+        },
+        {
+          "type": "desktop.password@1",
+          "title": "account passwords and lockout",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "◐",
+            "yocto": "◐",
+            "freebsd": "◐",
+            "android": "—"
+          },
+          "notes": "Windows: local security policy (`secedit`). Linux: pam_pwquality, pwhistory, faillock and login.defs; a rule whose PAM module isn't enabled reports `failed`. FreeBSD: `login.conf` (length, mixed case, maximum age); history, minimum age and lockout report `failed`"
+        },
+        {
+          "type": "desktop.screen_lock@1",
+          "title": "lock when idle",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "◐",
+            "rhel": "◐",
+            "suse": "◐",
+            "alpine": "◐",
+            "yocto": "◐",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Linux: GNOME only (locked dconf keys); without dconf `unsupported`"
+        },
+        {
+          "type": "desktop.credential_rotation@1",
+          "title": "rotating local admin password",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "◐",
+            "freebsd": "✓",
+            "android": "—"
+          },
+          "notes": "Escrowed in the vault before the password changes; Linux needs `chpasswd`; FreeBSD: `pw usermod -h 0`"
+        },
+        {
+          "type": "desktop.temporary_admin@1",
+          "title": "temporary admin rights",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "◐",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "◐",
+            "yocto": "◐",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Windows: Administrators group, Ask IT tile on the administrator prompt (not on Windows 7 to 8.1). Linux: a sudoers rule, needs `sudo` and `visudo`"
+        },
+        {
+          "type": "desktop.user_signin@1",
+          "title": "sign in with a MyDM account",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Linux: `pam_mydm.so` in GDM, LightDM, SDDM and `login`; the module ships only in the .deb and .rpm packages"
+        },
+        {
+          "type": "desktop.signin_factor@1",
+          "title": "second factor at the OS sign-in",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Linux: `pam_mydm.so factor` after the password check of the listed surfaces (GDM, LightDM, SDDM, `login`, screen lockers, `sshd`, `sudo`, polkit, xrdp); Windows: a wrapper of the password provider on the sign-in and unlock screens (and Remote Desktop), with a filter hiding the unwrapped one; Windows Hello and smart cards are not wrapped, and `windows_hello: require_factor` hides them (for every account on the PC); the agent checks TOTP, HOTP and recovery codes offline (contract §35); hardware OATH tokens imported from PSKC or CSV and assigned by serial (§35.8); FIDO2 and U2F security keys, registered in the tray and checked by the agent over HID, with their PIN (§35.9). FreeBSD still to come"
+        },
+        {
+          "type": "desktop.device_sso@1",
+          "title": "sign in to work apps with the device",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Edge, Chrome and Chromium (not Firefox, not snap Chromium); needs the tray. Windows: key in the TPM where there is one. Linux: needs `certutil` (`libnss3-tools`, `nss-tools`), key in software"
+        },
+        {
+          "type": "linux.directory_signin@1",
+          "title": "sign in with directory accounts (Entra ID, OIDC)",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Himmelblau everywhere listed; authd on Ubuntu only; SSSD idp provider on RHEL 10, recent Fedora and openSUSE (device code; Keycloak only for OIDC). Himmelblau on Debian and Ubuntu comes from the content store (`files`)"
+        },
+        {
+          "type": "desktop.compliance_profile@1",
+          "title": "compliance profile",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "◐",
+            "yocto": "◐",
+            "freebsd": "✓",
+            "android": "—"
+          },
+          "notes": "Package checks need dpkg or rpm; the rest (files, services, sysctl, registry) work everywhere; FreeBSD: `pkg`, rc.d services, `sysctl`, `mount -p`, `kldstat`"
+        },
+        {
+          "type": "windows.bitlocker@1",
+          "title": "BitLocker recovery keys",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Escrows and rotates each encrypted drive's recovery password"
+        },
+        {
+          "type": "windows.security_policy@1",
+          "title": "security settings",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Account policies, user rights, advanced audit policy, security options"
+        },
+        {
+          "type": "mdm.disk_encryption@1",
+          "title": "disk encryption and startup PIN",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "—",
+            "debian": "◐",
+            "rhel": "◐",
+            "suse": "◐",
+            "alpine": "—",
+            "yocto": "◐",
+            "freebsd": "—",
+            "android": "◐"
+          },
+          "notes": "Windows: BitLocker turned on after the recovery key is escrowed, TPM or TPM + PIN. Linux: a LUKS2 root that is already encrypted gets its recovery key escrowed and a TPM or TPM + PIN unlock (needs TPM 2.0, `systemd-cryptenroll`, dracut and `tpm2-tools`); the agent never encrypts a running system. Android: check only (storage encryption and a secure lock screen)"
+        },
+        {
+          "type": "mdm.kiosk_unlock@1",
+          "title": "offline unlock",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": "Settings for the offline unlock screen"
+        },
+        {
+          "type": "mdm.offline_codes@1",
+          "title": "offline codes and break-glass codes",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "✓",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": "Which actions an offline code may carry out (leave the kiosk, unenroll; Android also passcode reset and lost mode) and which get a break-glass code kept in the vault. Windows: the Admin unlock tile; Linux: `mydm-agent offline-unlock`"
+        },
+        {
+          "type": "mdm.signed_time@1",
+          "title": "wrong device clocks",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "✓",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": "When the agent may set the clock from the server's signed time: only when it is impossible (default), also when it is off with no time source, or never. Windows: `SetSystemTime`; Linux: `date` and `hwclock`; FreeBSD: not offered yet (the agent can set the clock there with `date -f %s`); Android 9+: as device owner, only with automatic date and time off"
+        },
+        {
+          "type": "android.password@1",
+          "title": "passcode",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": ""
+        },
+        {
+          "type": "android.screen_lock@1",
+          "title": "screen lock",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": ""
+        },
+        {
+          "type": "android.user_signin@1",
+          "title": "sign in with a MyDM account",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": ""
+        },
+        {
+          "type": "desktop.user_sync@1",
+          "title": "settings sync, end-to-end encrypted",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "◐",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Opt-in per person with their own sync password; the server stores only ciphertext. Windows 7 to 8.1 and Yocto images report `unsupported`; on Alpine only the providers whose tools are installed"
+        },
+        {
+          "type": "android.user_sync@1",
+          "title": "settings sync, end-to-end encrypted",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": "Same vault as the desktop setting; Android carries the providers it can reach (tokens and bookmarks in the agent's own store)"
+        }
+      ]
+    },
+    {
+      "group": "Network",
+      "types": [
+        {
+          "type": "desktop.firewall@1",
+          "title": "firewall",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "◐",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Windows Defender Firewall; Linux: an nftables table per setting (needs `nft`)"
+        },
+        {
+          "type": "desktop.ca_certificates@1",
+          "title": "trusted CA certificates",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "◐",
+            "freebsd": "✓",
+            "android": "—"
+          },
+          "notes": "Linux: `update-ca-certificates` or `update-ca-trust`; FreeBSD: `certctl rehash`"
+        },
+        {
+          "type": "desktop.network@1",
+          "title": "Wi-Fi and wired 802.1X",
+          "support": {
+            "windows": "◐",
+            "windows_legacy": "◐",
+            "debian": "◐",
+            "rhel": "◐",
+            "suse": "◐",
+            "alpine": "◐",
+            "yocto": "◐",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Windows: open, WPA2 and WPA3 personal Wi-Fi only; enterprise Wi-Fi and wired 802.1X `unsupported`. Linux: needs NetworkManager (Ubuntu Server doesn't have it)"
+        },
+        {
+          "type": "android.wifi@1",
+          "title": "Wi-Fi network",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "◐"
+          },
+          "notes": "Needs device owner"
+        },
+        {
+          "type": "android.ca_certificate@1",
+          "title": "trusted CA certificate",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": ""
+        },
+        {
+          "type": "freebsd.pf@1",
+          "title": "firewall (pf)",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "✓",
+            "android": "—"
+          },
+          "notes": "Rules in the pf anchor `mydm`, checked with `pfctl -n` first; the site's own pf.conf rules stay"
+        }
+      ]
+    },
+    {
+      "group": "Device",
+      "types": [
+        {
+          "type": "desktop.time@1",
+          "title": "time servers and time zone",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "◐",
+            "yocto": "◐",
+            "freebsd": "✓",
+            "android": "—"
+          },
+          "notes": "Linux: chrony or systemd-timesyncd; the time zone needs `timedatectl` (systemd); FreeBSD: ntpd and `tzsetup`"
+        },
+        {
+          "type": "desktop.branding@1",
+          "title": "branding images",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "◐",
+            "rhel": "◐",
+            "suse": "◐",
+            "alpine": "◐",
+            "yocto": "◐",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Windows: wallpaper, lock screen, screensaver, About logo; the firmware boot logo is not touched. Linux: GNOME, Cinnamon and MATE (dconf), LightDM GTK greeter, KDE lock screen, Plymouth boot logo"
+        },
+        {
+          "type": "linux.sysctl@1",
+          "title": "kernel parameters",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "✓",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": ""
+        },
+        {
+          "type": "linux.kiosk@1",
+          "title": "kiosk",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "◐",
+            "rhel": "◐",
+            "suse": "◐",
+            "alpine": "◐",
+            "yocto": "◐",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "One app in a `cage` session with automatic sign-in (GDM or LightDM); several apps report `failed` until the MyDM launcher exists"
+        },
+        {
+          "type": "windows.kiosk@1",
+          "title": "kiosk",
+          "support": {
+            "windows": "◐",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Assigned Access on Pro, Enterprise and Education; one app or several; a desktop program as the single app from Windows 11 24H2"
+        },
+        {
+          "type": "windows.registry@1",
+          "title": "registry values",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": ""
+        },
+        {
+          "type": "windows.group_policy@1",
+          "title": "local group policy",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Native Registry.pol writer, shows in `gpresult`"
+        },
+        {
+          "type": "windows.admin_templates@1",
+          "title": "Administrative Templates",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Resolved to registry values on the server from imported ADMX files"
+        },
+        {
+          "type": "android.restrictions@1",
+          "title": "device restrictions",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": ""
+        },
+        {
+          "type": "android.kiosk@1",
+          "title": "kiosk",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": ""
+        },
+        {
+          "type": "android.work_profile@1",
+          "title": "work profile",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "◐"
+          },
+          "notes": "Phones with a work profile only (fully managed: `not_allowed`); the time-off limit only on company-owned phones with Android 11+"
+        },
+        {
+          "type": "android.branding@1",
+          "title": "wallpaper",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": "Keeping users from changing it needs device or profile owner"
+        },
+        {
+          "type": "freebsd.sysctl@1",
+          "title": "kernel parameters",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "✓",
+            "android": "—"
+          },
+          "notes": "Loaded again at boot by the agent's rc.d script"
+        },
+        {
+          "type": "freebsd.rc_conf@1",
+          "title": "rc.conf and services",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "✓",
+            "android": "—"
+          },
+          "notes": "`sysrc`; services started, stopped or restarted to match"
+        }
+      ]
+    },
+    {
+      "group": "Apps",
+      "types": [
+        {
+          "type": "desktop.applications@1",
+          "title": "application",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "—",
+            "yocto": "◐",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "MSI and silent EXE on Windows; .deb with apt, .rpm with dnf, yum or zypper. Yocto: only images with dpkg or rpm (not ipk). Alpine uses `linux.apk_package@1`"
+        },
+        {
+          "type": "desktop.store_app@1",
+          "title": "app store app",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "—",
+            "yocto": "◐",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Same packages as above, installed when a user asks. Store window: WinUI 3 on Windows 10 1809 and later, the tray's web store elsewhere"
+        },
+        {
+          "type": "desktop.app_upgrade@1",
+          "title": "upgrade where installed",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "—",
+            "yocto": "◐",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Same packages as above; never installs fresh"
+        },
+        {
+          "type": "desktop.web_app@1",
+          "title": "web app",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "—",
+            "debian": "◐",
+            "rhel": "◐",
+            "suse": "◐",
+            "alpine": "◐",
+            "yocto": "◐",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "A web site as an app: Start menu shortcut and Installed apps entry on Windows, `.desktop` file and icons on Linux; needs Edge, Chrome or Chromium (Firefox opens a normal window). Required apps only so far; available ones aren't in the store yet"
+        },
+        {
+          "type": "linux.apk_package@1",
+          "title": "Alpine package",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "✓",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "`apk add` of a package from an Alpine feed"
+        },
+        {
+          "type": "desktop.app_control@1",
+          "title": "allow and block lists",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "◐",
+            "alpine": "◐",
+            "yocto": "◐",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Windows: App Control for Business (several policies need 10 1903), or AppLocker (Enterprise, Education, Server and every Windows 11 edition). Linux: fanotify everywhere; package pins only with apt or dnf"
+        },
+        {
+          "type": "windows.remove_apps@1",
+          "title": "remove apps",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Store apps and desktop programs"
+        },
+        {
+          "type": "windows.pinned_apps@1",
+          "title": "taskbar pins",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": ""
+        },
+        {
+          "type": "android.applications@1",
+          "title": "managed app (APK)",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "◐"
+          },
+          "notes": "Silent installs need device owner"
+        },
+        {
+          "type": "android.play_app@1",
+          "title": "app from Google Play",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "◐"
+          },
+          "notes": "Needs device owner"
+        },
+        {
+          "type": "android.web_app@1",
+          "title": "web app",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "◐"
+          },
+          "notes": "Home screen shortcut with the web app's icon, opening in a tab of the default browser or MyDM's web view; Android asks the person to confirm the shortcut, and kiosks have none. Offline mode only so far"
+        },
+        {
+          "type": "android.app_control@1",
+          "title": "allow and block lists",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": "Suspends, hides or removes apps"
+        },
+        {
+          "type": "freebsd.pkg_package@1",
+          "title": "FreeBSD package",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "✓",
+            "android": "—"
+          },
+          "notes": "`pkg add` of a package from the content store, locked against `pkg upgrade`"
+        }
+      ]
+    },
+    {
+      "group": "Updates",
+      "types": [
+        {
+          "type": "windows.updates@1",
+          "title": "Windows updates",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Offline scan against wsusscn2.cab, approved updates installed through Windows Update"
+        },
+        {
+          "type": "windows.update_source@1",
+          "title": "WSUS channel",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Points Windows Update at the built-in WSUS endpoint"
+        },
+        {
+          "type": "windows.driver_updates@1",
+          "title": "driver updates",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Managed by the server (`Drivers: <group>` policy)"
+        },
+        {
+          "type": "mdm.update_schedule@1",
+          "title": "business hours and update timing",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "◐",
+            "yocto": "◐",
+            "freebsd": "—",
+            "android": "◐"
+          },
+          "notes": "Holds app, OS, driver and agent updates and restarts during business hours or while the user is busy, up to a deadline. Windows: idle time, full screen and calls through the tray. Linux: logind idle and inhibitors. Android: app updates only (screen, calls, battery)"
+        },
+        {
+          "type": "mdm.install_plan@1",
+          "title": "install plan check before new versions",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "◐",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "✓",
+            "freebsd": "◐",
+            "android": "✓"
+          },
+          "notes": "The device asks the server before installing a new app, OS update, driver or agent version and installs only what a signed approval allows; `prefer` installs anyway while the server can't be reached. Lab-run on Rocky 9 and the Android emulator; Windows 7 to 8.1 and FreeBSD not lab-run"
+        },
+        {
+          "type": "windows.service@1",
+          "title": "one Windows service",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Start type, running or stopped, recovery, service SID and permissions; one setting per service. Services Windows protects change at the next restart; critical services are refused"
+        },
+        {
+          "type": "mdm.agent_protection@1",
+          "title": "protect the MyDM agent",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Service lock against administrators and a watchdog task; recovery, service SID and state folder permissions are always on"
+        },
+        {
+          "type": "android.system_update@1",
+          "title": "system updates",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": ""
+        },
+        {
+          "type": "freebsd.updates@1",
+          "title": "FreeBSD updates",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "✓",
+            "android": "—"
+          },
+          "notes": "`freebsd-update` (or pkgbase) and `pkg upgrade` in a maintenance window"
+        }
+      ]
+    },
+    {
+      "group": "Agent",
+      "types": [
+        {
+          "type": "mdm.agent_config@1",
+          "title": "agent timing",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "✓",
+            "freebsd": "✓",
+            "android": "✓"
+          },
+          "notes": "Managed by the server from the Settings page (`Settings: <group>` policy)"
+        },
+        {
+          "type": "mdm.agent_ui@1",
+          "title": "agent app on the device",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "✓",
+            "freebsd": "◐",
+            "android": "✓"
+          },
+          "notes": "Desktop: needs the tray (Linux add-on package `mydm-agent-desktop`); FreeBSD has no tray yet"
+        },
+        {
+          "type": "mdm.helpdesk@1",
+          "title": "helpdesk details",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "✓",
+            "freebsd": "◐",
+            "android": "✓"
+          },
+          "notes": "Desktop: tray menu and Device status; Android: the status screen's Help card (tap to call, email or open the site); FreeBSD has no tray yet"
+        },
+        {
+          "type": "mdm.content_sources@1",
+          "title": "branch edges",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "✓",
+            "freebsd": "—",
+            "android": "✓"
+          },
+          "notes": "Kept by the server from Sites (`Edges: <site>`); devices download content from their site's edges first, then the server; the hash still decides; not on FreeBSD yet"
+        }
+      ]
+    }
+  ],
+  "features": [
+    {
+      "section": "One container server",
+      "guides": [
+        "docs/FIRST-RUN.md"
+      ]
+    },
+    {
+      "section": "Updates from the console",
+      "guides": [
+        "docs/UPDATES.md"
+      ],
+      "images": [
+        "docs/images/console-updates.png"
+      ]
+    },
+    {
+      "section": "Branch sites and edges",
+      "types": [
+        "mdm.content_sources@1"
+      ],
+      "guides": [
+        "docs/BRANCH-SITES.md"
+      ],
+      "images": [
+        "docs/images/console-sites.png"
+      ]
+    },
+    {
+      "section": "Versioned APIs",
+      "support": "✓"
+    },
+    {
+      "section": "MQTT push",
+      "support": "✓"
+    },
+    {
+      "section": "Languages"
+    },
+    {
+      "section": "One-line install for Windows and Linux",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "✓",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "✓",
+        "alpine": "✓",
+        "yocto": "—",
+        "freebsd": "✓",
+        "android": "—"
+      },
+      "guides": [
+        "docs/WINDOWS-LINUX.md"
+      ],
+      "images": [
+        "docs/images/console-enroll-oneliner.png"
+      ]
+    },
+    {
+      "section": "Android enrollment",
+      "support": {
+        "windows": "—",
+        "windows_legacy": "—",
+        "debian": "—",
+        "rhel": "—",
+        "suse": "—",
+        "alpine": "—",
+        "yocto": "—",
+        "freebsd": "—",
+        "android": "✓"
+      },
+      "guides": [
+        "docs/ANDROID-ENROLLMENT.md"
+      ],
+      "images": [
+        "docs/images/console-enroll-qr.png"
+      ]
+    },
+    {
+      "section": "Agent self-update",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "✓",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "✓",
+        "alpine": "✓",
+        "yocto": "—",
+        "freebsd": "✓",
+        "android": "✓"
+      },
+      "guides": [
+        "docs/UPDATES.md"
+      ]
+    },
+    {
+      "section": "Older Windows versions",
+      "support": {
+        "windows": "—",
+        "windows_legacy": "✓",
+        "debian": "—",
+        "rhel": "—",
+        "suse": "—",
+        "alpine": "—",
+        "yocto": "—",
+        "freebsd": "—",
+        "android": "—"
+      },
+      "guides": [
+        "docs/WINDOWS-LINUX.md"
+      ],
+      "images": [
+        "docs/images/windows-7-store.png"
+      ]
+    },
+    {
+      "section": "Unenroll keeping the hardening",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "✓",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "✓",
+        "alpine": "✓",
+        "yocto": "✓",
+        "freebsd": "✓",
+        "android": "—"
+      }
+    },
+    {
+      "section": "Sign in with a MyDM account",
+      "types": [
+        "desktop.user_signin@1",
+        "android.user_signin@1"
+      ],
+      "images": [
+        "docs/images/windows-11-signin-tile.png"
+      ]
+    },
+    {
+      "section": "Linux sign-in with directory accounts",
+      "types": [
+        "linux.directory_signin@1"
+      ],
+      "guides": [
+        "docs/LINUX-DIRECTORY-SIGNIN.md"
+      ]
+    },
+    {
+      "section": "Kiosks",
+      "types": [
+        "windows.kiosk@1",
+        "linux.kiosk@1",
+        "android.kiosk@1"
+      ],
+      "guides": [
+        "docs/KIOSK.md"
+      ],
+      "images": [
+        "docs/images/windows-11-kiosk-edge.png"
+      ]
+    },
+    {
+      "section": "Network boot installs",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "✓",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "—",
+        "alpine": "—",
+        "yocto": "—",
+        "freebsd": "—",
+        "android": "—"
+      },
+      "guides": [
+        "docs/NETBOOT.md"
+      ],
+      "images": [
+        "docs/images/console-netboot-profiles.png"
+      ]
+    },
+    {
+      "section": "Reinstall and recovery",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "✓",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "—",
+        "alpine": "—",
+        "yocto": "—",
+        "freebsd": "—",
+        "android": "—"
+      },
+      "guides": [
+        "docs/NETBOOT.md"
+      ],
+      "images": [
+        "docs/images/console-netboot-reinstall-armed.png"
+      ]
+    },
+    {
+      "section": "Replace device",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "✓",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "✓",
+        "alpine": "✓",
+        "yocto": "—",
+        "freebsd": "✓",
+        "android": "✓"
+      },
+      "guides": [
+        "docs/ANDROID-MANAGEMENT.md"
+      ]
+    },
+    {
+      "section": "Boot menu with IPv4 and IPv6",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "✓",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "—",
+        "alpine": "—",
+        "yocto": "—",
+        "freebsd": "—",
+        "android": "—"
+      },
+      "guides": [
+        "docs/NETBOOT.md"
+      ],
+      "images": [
+        "docs/images/netboot-menu-network.png"
+      ]
+    },
+    {
+      "section": "Policies and groups",
+      "images": [
+        "docs/images/console-policies.png"
+      ],
+      "guides": [
+        "docs/WEB-ADMIN.md"
+      ],
+      "support": "✓"
+    },
+    {
+      "section": "Windows and Linux settings",
+      "types": [
+        "desktop.password@1",
+        "desktop.screen_lock@1",
+        "desktop.firewall@1",
+        "windows.registry@1",
+        "linux.sysctl@1"
+      ],
+      "guides": [
+        "docs/WINDOWS-LINUX.md"
+      ],
+      "images": [
+        "docs/images/console-policy.png"
+      ]
+    },
+    {
+      "section": "Android settings and commands",
+      "types": [
+        "android.password@1",
+        "android.screen_lock@1",
+        "android.restrictions@1"
+      ],
+      "guides": [
+        "docs/ANDROID-MANAGEMENT.md"
+      ],
+      "images": [
+        "docs/images/android-status.png"
+      ]
+    },
+    {
+      "section": "Setting types by platform",
+      "no_block": true,
+      "hide_in_os": true
+    },
+    {
+      "section": "Policy templates",
+      "images": [
+        "docs/images/console-kiosk-templates.png"
+      ],
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "◐",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "◐",
+        "alpine": "◐",
+        "yocto": "◐",
+        "freebsd": "—",
+        "android": "✓"
+      }
+    },
+    {
+      "section": "CIS hardening templates",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "—",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "—",
+        "alpine": "—",
+        "yocto": "—",
+        "freebsd": "—",
+        "android": "✓"
+      },
+      "guides": [
+        "docs/CIS-HARDENING.md"
+      ],
+      "images": [
+        "docs/images/console-cis-templates.png"
+      ]
+    },
+    {
+      "section": "Administrative Templates",
+      "types": [
+        "windows.admin_templates@1"
+      ],
+      "images": [
+        "docs/images/console-admx-templates.png"
+      ]
+    },
+    {
+      "section": "Compare and merge policies",
+      "images": [
+        "docs/images/console-policy-merge.png"
+      ],
+      "support": "✓"
+    },
+    {
+      "section": "Effective policy",
+      "guides": [
+        "docs/WEB-ADMIN.md"
+      ],
+      "images": [
+        "docs/images/console-group-effective.png"
+      ],
+      "support": "✓"
+    },
+    {
+      "section": "Policy drafts",
+      "guides": [
+        "docs/WEB-ADMIN.md"
+      ],
+      "support": "✓"
+    },
+    {
+      "section": "Install plans",
+      "types": [
+        "mdm.install_plan@1"
+      ],
+      "guides": [
+        "docs/WEB-ADMIN.md"
+      ]
+    },
+    {
+      "section": "Readiness report",
+      "support": "✓",
+      "guides": [
+        "docs/WEB-ADMIN.md"
+      ]
+    },
+    {
+      "section": "Branding images",
+      "types": [
+        "desktop.branding@1",
+        "android.branding@1"
+      ],
+      "images": [
+        "docs/images/windows-11-branding-desktop.png"
+      ]
+    },
+    {
+      "section": "Icon styles"
+    },
+    {
+      "section": "App store and install progress",
+      "types": [
+        "desktop.store_app@1",
+        "android.applications@1"
+      ],
+      "guides": [
+        "docs/APP-STORE.md"
+      ],
+      "images": [
+        "docs/images/windows-11-store.png"
+      ]
+    },
+    {
+      "section": "Desktop applications",
+      "types": [
+        "desktop.applications@1",
+        "linux.apk_package@1",
+        "freebsd.pkg_package@1"
+      ],
+      "guides": [
+        "docs/APP-STORE.md"
+      ],
+      "images": [
+        "docs/images/console-apps.png"
+      ]
+    },
+    {
+      "section": "Web apps",
+      "types": [
+        "desktop.web_app@1",
+        "android.web_app@1"
+      ],
+      "guides": [
+        "docs/WEB-APPS.md"
+      ],
+      "images": [
+        "docs/images/console-web-apps.png"
+      ]
+    },
+    {
+      "section": "Upstream app updates",
+      "guides": [
+        "docs/APP-STORE.md"
+      ],
+      "images": [
+        "docs/images/console-app-updates.png"
+      ]
+    },
+    {
+      "section": "Application templates",
+      "guides": [
+        "docs/APP-STORE.md"
+      ]
+    },
+    {
+      "section": "Package browser",
+      "guides": [
+        "docs/APP-STORE.md"
+      ],
+      "images": [
+        "docs/images/console-package-browser.png"
+      ]
+    },
+    {
+      "section": "F-Droid and Google Play apps",
+      "types": [
+        "android.applications@1",
+        "android.play_app@1"
+      ],
+      "guides": [
+        "docs/APP-STORE.md"
+      ],
+      "images": [
+        "docs/images/console-package-browser-search-fdroid.png"
+      ]
+    },
+    {
+      "section": "Windows updates from the offline catalog",
+      "types": [
+        "windows.updates@1"
+      ]
+    },
+    {
+      "section": "Built-in WSUS endpoint",
+      "types": [
+        "windows.update_source@1"
+      ]
+    },
+    {
+      "section": "Driver updates",
+      "types": [
+        "windows.driver_updates@1"
+      ],
+      "guides": [
+        "docs/DRIVER-UPDATES.md"
+      ],
+      "images": [
+        "docs/images/console-drivers.png"
+      ]
+    },
+    {
+      "section": "Business hours and update timing",
+      "types": [
+        "mdm.update_schedule@1"
+      ]
+    },
+    {
+      "section": "Nightly cleanup"
+    },
+    {
+      "section": "Storage budget"
+    },
+    {
+      "section": "Signing and key rotation",
+      "support": "✓",
+      "images": [
+        "docs/images/console-keys.png"
+      ]
+    },
+    {
+      "section": "Certificates and mutual TLS",
+      "support": "✓"
+    },
+    {
+      "section": "Wrong device clocks",
+      "types": [
+        "mdm.signed_time@1"
+      ]
+    },
+    {
+      "section": "Credential vault",
+      "types": [
+        "desktop.credential_rotation@1"
+      ],
+      "guides": [
+        "docs/WINDOWS-LINUX.md"
+      ]
+    },
+    {
+      "section": "Remote password reset",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "◐",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "✓",
+        "alpine": "◐",
+        "yocto": "◐",
+        "freebsd": "—",
+        "android": "◐"
+      },
+      "guides": [
+        "docs/WEB-ADMIN.md"
+      ]
+    },
+    {
+      "section": "BitLocker recovery keys",
+      "types": [
+        "windows.bitlocker@1"
+      ],
+      "images": [
+        "docs/images/console-bitlocker-device.png"
+      ]
+    },
+    {
+      "section": "Disk encryption and startup PIN",
+      "types": [
+        "mdm.disk_encryption@1"
+      ],
+      "images": [
+        "docs/images/windows-11-bitlocker-preboot-pin.png"
+      ]
+    },
+    {
+      "section": "Offline codes and break-glass codes",
+      "types": [
+        "mdm.offline_codes@1",
+        "mdm.kiosk_unlock@1"
+      ],
+      "guides": [
+        "docs/OFFLINE-CODES.md"
+      ],
+      "images": [
+        "docs/images/android-unlock-breakglass.png"
+      ]
+    },
+    {
+      "section": "Settings sync",
+      "types": [
+        "desktop.user_sync@1",
+        "android.user_sync@1"
+      ],
+      "guides": [
+        "docs/USER-SYNC.md"
+      ],
+      "images": [
+        "docs/images/console-user-sync.png"
+      ]
+    },
+    {
+      "section": "Temporary admin rights",
+      "types": [
+        "desktop.temporary_admin@1"
+      ],
+      "images": [
+        "docs/images/windows-11-uac-ask-it.png"
+      ]
+    },
+    {
+      "section": "App allow and block lists",
+      "types": [
+        "desktop.app_control@1",
+        "android.app_control@1"
+      ],
+      "guides": [
+        "docs/APP-CONTROL.md"
+      ],
+      "images": [
+        "docs/images/console-app-control-list.png"
+      ]
+    },
+    {
+      "section": "Windows service hardening",
+      "types": [
+        "windows.service@1",
+        "mdm.agent_protection@1"
+      ],
+      "guides": [
+        "docs/SERVICE-HARDENING.md"
+      ],
+      "images": [
+        "docs/images/console-policy-services.png"
+      ]
+    },
+    {
+      "section": "Access control and sign-in",
+      "guides": [
+        "docs/WEB-ADMIN.md"
+      ],
+      "images": [
+        "docs/images/console-access.png"
+      ]
+    },
+    {
+      "section": "Single sign-on for web apps",
+      "guides": [
+        "docs/WEB-ADMIN.md"
+      ]
+    },
+    {
+      "section": "Silent sign-in to web apps on managed devices",
+      "types": [
+        "desktop.device_sso@1"
+      ],
+      "guides": [
+        "docs/WEB-ADMIN.md"
+      ]
+    },
+    {
+      "section": "Quiet to strangers and bans",
+      "images": [
+        "docs/images/console-settings-banned.png"
+      ]
+    },
+    {
+      "section": "Audit log",
+      "images": [
+        "docs/images/console-audit.png"
+      ]
+    },
+    {
+      "section": "Device inventory",
+      "support": "✓",
+      "images": [
+        "docs/images/console-device-inventory.png"
+      ]
+    },
+    {
+      "section": "Security tools inventory",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "✓",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "✓",
+        "alpine": "◐",
+        "yocto": "◐",
+        "freebsd": "✓",
+        "android": "✓"
+      },
+      "images": [
+        "docs/images/console-security-tools.png"
+      ]
+    },
+    {
+      "section": "Container inventory",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "—",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "✓",
+        "alpine": "✓",
+        "yocto": "◐",
+        "freebsd": "◐",
+        "android": "—"
+      }
+    },
+    {
+      "section": "Compliance profiles",
+      "types": [
+        "desktop.compliance_profile@1"
+      ],
+      "images": [
+        "docs/images/console-compliance.png"
+      ]
+    },
+    {
+      "section": "Admin command line",
+      "guides": [
+        "docs/ADMIN-CLI.md"
+      ]
+    },
+    {
+      "section": "Web console",
+      "guides": [
+        "docs/WEB-ADMIN.md"
+      ],
+      "images": [
+        "docs/images/console-devices.png"
+      ]
+    },
+    {
+      "section": "Scripts and commands",
+      "types": [
+        "mdm.script@1"
+      ],
+      "guides": [
+        "docs/SCRIPTS.md"
+      ],
+      "images": [
+        "docs/images/console-scripts.png"
+      ]
+    },
+    {
+      "section": "Settings page",
+      "images": [
+        "docs/images/console-settings-sizing.png"
+      ]
+    },
+    {
+      "section": "System status page",
+      "guides": [
+        "docs/FIRST-RUN.md"
+      ]
+    },
+    {
+      "section": "Device users",
+      "images": [
+        "docs/images/console-device-users.png"
+      ]
+    },
+    {
+      "section": "Desktop tray app",
+      "support": {
+        "windows": "✓",
+        "windows_legacy": "✓",
+        "debian": "✓",
+        "rhel": "✓",
+        "suse": "✓",
+        "alpine": "◐",
+        "yocto": "—",
+        "freebsd": "—",
+        "android": "—"
+      },
+      "guides": [
+        "docs/WINDOWS-LINUX.md"
+      ],
+      "images": [
+        "docs/images/windows-11-tray-menu.png"
+      ]
+    }
+  ]
+}

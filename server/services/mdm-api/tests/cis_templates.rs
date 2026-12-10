@@ -14,7 +14,9 @@
 //!
 //! The last two checks also run over the Microsoft security baseline templates
 //! (schema/templates/ms-baseline-*.json, built by `cargo run -p mdm-admx --example msbaseline --
-//! build`; docs/design/compliance-configuration.md, Microsoft security baselines).
+//! build`; docs/design/compliance-configuration.md, Microsoft security baselines) and the NIST, PCI
+//! DSS and DISA STIG templates (nist-800-53r5-*.json, pci-dss-4-*.json, stig-*.json, built by
+//! schema/templates/frameworks/build.mjs), whose rules must each name a control of their framework.
 //!
 //! Every template also goes through the publish validation in `policy::schema_tests`.
 
@@ -34,14 +36,41 @@ fn cis_templates() -> Vec<(&'static str, Value)> {
         .filter(|(id, _)| id.starts_with("cis-"))
         .map(|(id, text)| (*id, serde_json::from_str::<Value>(text).expect(id)))
         .collect();
-    assert!(out.len() >= 14, "CIS templates missing: {}", out.len());
+    assert!(out.len() >= 26, "CIS templates missing: {}", out.len());
     out
 }
 
-/// CIS and Microsoft security baseline templates: everything a check against enforced values
-/// applies to.
+/// NIST SP 800-53, PCI DSS and DISA STIG templates, with the framework their rules cite.
+fn framework_templates() -> Vec<(&'static str, &'static str, Value)> {
+    let out: Vec<_> = POLICY_TEMPLATES
+        .iter()
+        .filter_map(|(id, text)| {
+            let framework = if id.starts_with("nist-800-53r5-") {
+                "nist_800_53r5"
+            } else if id.starts_with("pci-dss-4-") {
+                "pci_dss_4"
+            } else if id.starts_with("stig-") {
+                "stig"
+            } else {
+                return None;
+            };
+            let t = serde_json::from_str::<Value>(text).expect(id);
+            Some((*id, framework, t))
+        })
+        .collect();
+    assert!(
+        out.len() >= 17,
+        "NIST, PCI DSS and STIG templates missing: {}",
+        out.len()
+    );
+    out
+}
+
+/// CIS, NIST, PCI DSS, DISA STIG and Microsoft security baseline templates: everything a check against
+/// enforced values applies to.
 fn hardening_templates() -> Vec<(&'static str, Value)> {
     let mut out = cis_templates();
+    out.extend(framework_templates().into_iter().map(|(id, _, t)| (id, t)));
     let ms: Vec<_> = POLICY_TEMPLATES
         .iter()
         .filter(|(id, _)| id.starts_with("ms-baseline-"))
@@ -104,6 +133,55 @@ fn rules_name_their_recommendation_and_level() {
 }
 
 #[test]
+fn framework_rules_name_their_controls() {
+    for (id, framework, t) in framework_templates() {
+        let Some(p) = profile(&t) else {
+            assert_eq!(
+                t["platforms"][0], "android",
+                "{id}: desktop templates carry a profile"
+            );
+            continue;
+        };
+        p.validate().unwrap_or_else(|e| panic!("{id}: {e}"));
+        assert_eq!(p.id, id);
+        for r in &p.rules {
+            assert!(
+                r.references.iter().any(|x| x.framework == framework),
+                "{id}/{}: names no {framework} control",
+                r.id
+            );
+            for x in r.references.iter().filter(|x| x.framework == framework) {
+                let ok = if framework == "pci_dss_4" {
+                    x.id.split('.').all(|n| n.parse::<u32>().is_ok())
+                } else if framework == "stig" {
+                    // WN11-CC-000038, RHEL-09-255040
+                    let prefix = match id {
+                        "stig-windows11" => "WN11-",
+                        "stig-rhel9" => "RHEL-09-",
+                        "stig-rhel10" => "RHEL-10-",
+                        _ => panic!("{id}: which STIG IDs does it use?"),
+                    };
+                    x.id.strip_prefix(prefix).is_some_and(|rest| {
+                        let n = rest.rsplit('-').next().unwrap_or_default();
+                        n.len() == 6 && n.chars().all(|c| c.is_ascii_digit())
+                    })
+                } else {
+                    // AC-7, IA-5(1)
+                    x.id.split_once('-').is_some_and(|(family, n)| {
+                        family.len() == 2
+                            && family.chars().all(|c| c.is_ascii_uppercase())
+                            && n.trim_end_matches(')')
+                                .split('(')
+                                .all(|n| n.parse::<u32>().is_ok())
+                    })
+                };
+                assert!(ok, "{id}/{}: `{}` is not a control number", r.id, x.id);
+            }
+        }
+    }
+}
+
+#[test]
 fn level_2_contains_level_1() {
     let all: BTreeMap<_, _> = cis_templates().into_iter().collect();
     let mut pairs = 0;
@@ -130,7 +208,7 @@ fn level_2_contains_level_1() {
             );
         }
     }
-    assert_eq!(pairs, 7);
+    assert_eq!(pairs, 13);
 }
 
 /// `small` is contained in `big`: objects key by key, arrays element by element.

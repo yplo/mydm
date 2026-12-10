@@ -22,8 +22,9 @@ use mdm_db::{apps, audit, boot, devices, groups};
 use mdm_http::{check_len, ApiError, ApiResult};
 use mdm_netboot::render::{self, ProfileSettings};
 use rand::Rng;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 /// `fedora`: a Fedora netinstall ISO, the installer for container images (bootc, e.g. Bazzite).
@@ -141,6 +142,12 @@ pub async fn create_image(
     State(st): State<AppState>,
     Json(b): Json<NewImage>,
 ) -> ApiResult<(StatusCode, Json<boot::Image>)> {
+    let img = add_image(&st, b).await?;
+    Ok((StatusCode::CREATED, Json(img)))
+}
+
+/// Checks the ISO and records it as a boot image (the upload endpoint and staging's downloads).
+async fn add_image(st: &AppState, b: NewImage) -> ApiResult<boot::Image> {
     let name = b.name.trim();
     if name.is_empty() {
         return Err(ApiError::BadRequest("`name` is required".into()));
@@ -237,7 +244,7 @@ pub async fn create_image(
     )
     .await?;
     tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(img)))
+    Ok(img)
 }
 
 #[derive(Deserialize)]
@@ -457,8 +464,37 @@ pub async fn retire_profile(
 
 // ---- hosts -------------------------------------------------------------------------------------
 
-pub async fn list_hosts(State(st): State<AppState>) -> ApiResult<Json<Vec<boot::Host>>> {
-    Ok(Json(boot::hosts(&st.pool, st.tenant_id).await?))
+/// A machine with what MyDM knows about it.
+#[derive(Serialize)]
+pub struct HostView {
+    #[serde(flatten)]
+    host: boot::Host,
+    /// The active device this machine is: installed from the network, or enrolled by itself and
+    /// recognised by its serial number. Its name is left out for callers who can't see its group.
+    device: Option<boot::HostDevice>,
+    /// The boot profile of its latest network install.
+    last_profile_id: Option<Uuid>,
+}
+
+/// Every machine that booted from the network or was registered, with its device and profiles.
+pub async fn list_hosts(State(st): State<AppState>) -> ApiResult<Json<Vec<HostView>>> {
+    let hosts = boot::hosts(&st.pool, st.tenant_id).await?;
+    let mut devices = boot::host_devices(&st.pool, st.tenant_id).await?;
+    let last = boot::last_profiles(&st.pool, st.tenant_id).await?;
+    let out = hosts.into_iter().map(|host| {
+        let mut device = devices.remove(&host.id);
+        if let Some(d) = device.as_mut() {
+            if in_scope(d.device_group_id).is_err() {
+                d.hostname = None;
+            }
+        }
+        HostView {
+            device,
+            last_profile_id: last.get(&host.id).copied(),
+            host,
+        }
+    });
+    Ok(Json(out.collect()))
 }
 
 #[derive(Deserialize)]
@@ -603,6 +639,141 @@ pub async fn update_host(
     Ok(Json(h))
 }
 
+#[derive(Deserialize)]
+pub struct Assign {
+    /// The boot profile; null takes the assigned one away.
+    #[serde(default)]
+    profile_id: Option<Uuid>,
+    /// Machines from the hardware list.
+    #[serde(default)]
+    host_ids: Vec<Uuid>,
+    /// Enrolled devices, also ones that never booted from the network.
+    #[serde(default)]
+    device_ids: Vec<Uuid>,
+}
+
+/// A machine or device the profile was not assigned to.
+#[derive(Serialize)]
+pub struct Refused {
+    /// The ID as given in `host_ids` or `device_ids`.
+    id: Uuid,
+    reason: String,
+}
+
+#[derive(Serialize)]
+pub struct Assigned {
+    assigned: Vec<boot::Host>,
+    refused: Vec<Refused>,
+}
+
+/// Assign a boot profile to machines that are already known. A machine without an enrolled device
+/// installs with it at its next network boot (its disk is erased); an enrolled device keeps
+/// running and is only reinstalled with it once someone arms a reinstall.
+pub async fn assign_profile(
+    State(st): State<AppState>,
+    Json(b): Json<Assign>,
+) -> ApiResult<Json<Assigned>> {
+    let n = b.host_ids.len() + b.device_ids.len();
+    if n == 0 || n > 500 {
+        return Err(ApiError::BadRequest(
+            "give 1 to 500 machines in `host_ids` and `device_ids`".into(),
+        ));
+    }
+    check_host_profile(&st, b.profile_id, &None, None).await?;
+    let mut out = Assigned {
+        assigned: vec![],
+        refused: vec![],
+    };
+    let ids =
+        (b.host_ids.iter().map(|i| (*i, false))).chain(b.device_ids.iter().map(|i| (*i, true)));
+    for (id, is_device) in ids {
+        // One transaction per machine, so a refused one leaves nothing behind.
+        let mut tx = st.pool.begin().await?;
+        match assign_one(&st, &mut tx, id, is_device, b.profile_id).await {
+            Ok(h) => {
+                tx.commit().await?;
+                out.assigned.push(h);
+            }
+            Err(ApiError::BadRequest(reason)) => out.refused.push(Refused { id, reason }),
+            Err(ApiError::NotFound) => out.refused.push(Refused {
+                id,
+                reason: "not found".into(),
+            }),
+            Err(ApiError::Forbidden { message, .. }) => out.refused.push(Refused {
+                id,
+                reason: message.into(),
+            }),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(Json(out))
+}
+
+async fn assign_one(
+    st: &AppState,
+    conn: &mut PgConnection,
+    id: Uuid,
+    is_device: bool,
+    profile_id: Option<Uuid>,
+) -> ApiResult<boot::Host> {
+    let (host, device) = if is_device {
+        let dev = installable_device(st, id).await?;
+        let host = host_of_device(conn, st.tenant_id, &dev).await?;
+        let d = boot::HostDevice {
+            id,
+            hostname: dev.hostname,
+            platform: dev.platform,
+            device_group_id: dev.device_group_id,
+        };
+        (host, Some(d))
+    } else {
+        let host = boot::host(&st.pool, st.tenant_id, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        let device = boot::host_device(conn, st.tenant_id, id).await?;
+        (host, device)
+    };
+    if let Some(d) = &device {
+        in_scope(d.device_group_id)?;
+        // A device that enrolled by itself: from now on the boot menu knows the machine as it.
+        if host.device_id != Some(d.id) {
+            boot::link_device(conn, host.id, d.id).await?;
+        }
+    }
+    if let Some(pid) = profile_id {
+        let p = boot::profile(&st.pool, st.tenant_id, pid)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        check_arch(st, &host, &p).await?;
+        if let Some(d) = &device {
+            check_same_os(st, &p, &d.platform).await?;
+        }
+    }
+    // `registered` makes a machine without a device install by itself. An enrolled device doesn't
+    // get it here: retiring the device later must not make its next network boot erase the disk.
+    let registered = profile_id.is_some() && device.is_none();
+    let h = boot::update_host(
+        conn,
+        st.tenant_id,
+        host.id,
+        registered,
+        profile_id,
+        host.hostname.as_deref(),
+    )
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    audit::append(
+        conn,
+        st.tenant_id,
+        &rbac::actor(),
+        "boot.host.assign",
+        &format!("boot_host:{}", h.id),
+        json!({"profile_id": profile_id, "device_id": h.device_id, "registered": h.registered}),
+    )
+    .await?;
+    Ok(h)
+}
+
 pub async fn delete_host(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
@@ -626,19 +797,25 @@ pub async fn delete_host(
 
 // ---- pairings ----------------------------------------------------------------------------------
 
-pub async fn list_pairings(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+#[derive(Serialize)]
+pub struct PairingView {
+    #[serde(flatten)]
+    pairing: boot::Pairing,
+    /// The machine that shows the pairing code.
+    host: Option<boot::Host>,
+}
+
+pub async fn list_pairings(State(st): State<AppState>) -> ApiResult<Json<Vec<PairingView>>> {
     let pairings = boot::pairings(&st.pool, st.tenant_id).await?;
     let hosts = boot::hosts(&st.pool, st.tenant_id).await?;
-    let out: Vec<Value> = pairings
+    let out = pairings
         .into_iter()
-        .map(|p| {
-            let h = hosts.iter().find(|h| h.id == p.host_id);
-            let mut v = serde_json::to_value(&p).unwrap_or(Value::Null);
-            v["host"] = serde_json::to_value(h).unwrap_or(Value::Null);
-            v
+        .map(|p| PairingView {
+            host: hosts.iter().find(|h| h.id == p.host_id).cloned(),
+            pairing: p,
         })
         .collect();
-    Ok(Json(Value::Array(out)))
+    Ok(Json(out))
 }
 
 #[derive(Deserialize)]
@@ -771,10 +948,18 @@ fn new_code() -> String {
     format!("{}-{}-{}", &s[0..4], &s[4..8], &s[8..10])
 }
 
+#[derive(Serialize)]
+pub struct NewCodeOut {
+    #[serde(flatten)]
+    row: boot::Code,
+    /// The code itself, in this answer only.
+    code: String,
+}
+
 pub async fn create_code(
     State(st): State<AppState>,
     Json(b): Json<NewCode>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<NewCodeOut>)> {
     check_len("description", b.description.as_deref(), 200)?;
     let uses = b.max_uses.unwrap_or(1);
     let hours = b.hours.unwrap_or(1);
@@ -809,10 +994,7 @@ pub async fn create_code(
     )
     .await?;
     tx.commit().await?;
-    // The code is shown once.
-    let mut v = serde_json::to_value(&row).map_err(|e| ApiError::Internal(e.into()))?;
-    v["code"] = json!(code);
-    Ok((StatusCode::CREATED, Json(v)))
+    Ok((StatusCode::CREATED, Json(NewCodeOut { row, code })))
 }
 
 pub async fn revoke_code(
@@ -842,15 +1024,21 @@ pub async fn list_sessions(State(st): State<AppState>) -> ApiResult<Json<Vec<boo
     Ok(Json(boot::sessions(&st.pool, st.tenant_id).await?))
 }
 
+#[derive(Serialize)]
+pub struct SessionDetail {
+    session: boot::Session,
+    events: Vec<boot::Event>,
+}
+
 pub async fn get_session(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<SessionDetail>> {
     let s = boot::session(&st.pool, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
     let events = boot::events(&st.pool, id).await?;
-    Ok(Json(json!({"session": s, "events": events})))
+    Ok(Json(SessionDetail { session: s, events }))
 }
 
 pub async fn cancel_session(
@@ -885,6 +1073,74 @@ pub async fn cancel_session(
 
 // ---- reinstall a device ------------------------------------------------------------------------
 
+/// An enrolled device that can be installed over the network.
+async fn installable_device(st: &AppState, id: Uuid) -> ApiResult<devices::Device> {
+    let dev = devices::get(&st.pool, st.tenant_id, id)
+        .await?
+        .filter(|d| d.status != "retired")
+        .ok_or(ApiError::NotFound)?;
+    if dev.platform == "android" {
+        return Err(ApiError::BadRequest(
+            "Android devices are not installed over the network".into(),
+        ));
+    }
+    Ok(dev)
+}
+
+/// The machine of a device: the one it was installed from, one that booted from the network with
+/// its serial number, or a new entry made from that serial.
+async fn host_of_device(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    dev: &devices::Device,
+) -> ApiResult<boot::Host> {
+    if let Some(h) = boot::host_for_device(conn, tenant_id, dev.id).await? {
+        return Ok(h);
+    }
+    let serial = dev
+        .serial
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| devices::meaningful_serial(s))
+        .ok_or_else(|| {
+            ApiError::BadRequest(
+                "this device has no usable serial number to recognise it at boot; register its MAC address under Network boot".into(),
+            )
+        })?;
+    if let Some(mut h) = boot::unlinked_host_by_serial(conn, tenant_id, serial).await? {
+        boot::link_device(conn, h.id, dev.id).await?;
+        h.device_id = Some(dev.id);
+        return Ok(h);
+    }
+    let hostname = dev.hostname.as_deref();
+    Ok(boot::register_host(
+        conn,
+        tenant_id,
+        None,
+        Some(serial),
+        &[],
+        None,
+        hostname.filter(|h| render::valid_hostname(h)),
+        Some(dev.id),
+    )
+    .await?)
+}
+
+/// A device keeps its record when it is reinstalled, so its profile must be for its own OS family.
+async fn check_same_os(st: &AppState, p: &boot::Profile, platform: &str) -> ApiResult<()> {
+    let os = boot::image(&st.pool, st.tenant_id, p.image_id)
+        .await?
+        .map(|i| i.os_family)
+        .unwrap_or_default();
+    if (os == "windows") != (platform == "windows") {
+        return Err(ApiError::BadRequest(format!(
+            "profile `{}` installs {os}, but this is a {platform} device",
+            p.name
+        )));
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 pub struct Reinstall {
     /// Default: the profile the device was last installed with.
@@ -902,49 +1158,14 @@ pub async fn arm_reinstall(
     Path(id): Path<Uuid>,
     Json(b): Json<Reinstall>,
 ) -> ApiResult<Json<boot::Host>> {
-    let dev = devices::get(&st.pool, st.tenant_id, id)
-        .await?
-        .filter(|d| d.status != "retired")
-        .ok_or(ApiError::NotFound)?;
-    if dev.platform == "android" {
-        return Err(ApiError::BadRequest(
-            "Android devices are not installed over the network".into(),
-        ));
-    }
+    let dev = installable_device(&st, id).await?;
     in_scope(dev.device_group_id)?;
     let hours = b.hours.unwrap_or(24);
     if !(1..=168).contains(&hours) {
         return Err(ApiError::BadRequest("`hours` must be 1-168".into()));
     }
     let mut tx = st.pool.begin().await?;
-    // The boot host of this device: the one it was installed from, or one made from its serial.
-    let host = match boot::host_for_device(&mut tx, st.tenant_id, id).await? {
-        Some(h) => h,
-        None => {
-            let serial = dev
-                .serial
-                .clone()
-                .filter(|s| devices::meaningful_serial(s))
-                .ok_or_else(|| {
-                    ApiError::BadRequest(
-                        "this device has no usable serial number to recognise it at boot; register its MAC address under Network boot".into(),
-                    )
-                })?;
-            boot::register_host(
-                &mut tx,
-                st.tenant_id,
-                None,
-                Some(&serial),
-                &[],
-                None,
-                dev.hostname
-                    .as_deref()
-                    .filter(|h| render::valid_hostname(h)),
-                Some(id),
-            )
-            .await?
-        }
-    };
+    let host = host_of_device(&mut tx, st.tenant_id, &dev).await?;
     let profile_id = b
         .profile_id
         .or(host.profile_id)
@@ -964,16 +1185,7 @@ pub async fn arm_reinstall(
         .filter(|p| p.retired_at.is_none())
         .ok_or_else(|| ApiError::BadRequest("unknown boot profile".into()))?;
     check_arch(&st, &host, &p).await?;
-    let os = boot::image(&st.pool, st.tenant_id, p.image_id)
-        .await?
-        .map(|i| i.os_family)
-        .unwrap_or_default();
-    if (os == "windows") != (dev.platform == "windows") {
-        return Err(ApiError::BadRequest(format!(
-            "profile `{}` installs {os}, but this is a {} device",
-            p.name, dev.platform
-        )));
-    }
+    check_same_os(&st, &p, &dev.platform).await?;
     let actor = rbac::actor();
     let until = Utc::now() + Duration::hours(hours);
     let h = boot::set_reinstall(
@@ -1022,6 +1234,223 @@ pub async fn disarm_reinstall(
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---- downloaded boot images ---------------------------------------------------------------------
+
+#[derive(Serialize)]
+pub struct PresetView {
+    id: String,
+    name: String,
+    os_family: String,
+    arch: String,
+    approx_mb: u64,
+    base_url: String,
+    /// Its latest download, if any.
+    download: Option<mdm_db::boot_downloads::Download>,
+}
+
+#[derive(Serialize)]
+pub struct PresetList {
+    presets: Vec<PresetView>,
+}
+
+/// `GET /api/v1/boot/image-presets`: the bundled Linux boot images (schema/boot-images), each with
+/// its latest download.
+pub async fn list_image_presets(State(st): State<AppState>) -> ApiResult<Json<PresetList>> {
+    let downloads = mdm_db::boot_downloads::list(&st.pool, st.tenant_id).await?;
+    let presets = mdm_feeds::boot_images::all()
+        .into_iter()
+        .map(|p| {
+            let last = downloads
+                .iter()
+                .find(|d| d.preset_id.as_deref() == Some(p.id.as_str()));
+            PresetView {
+                download: last.cloned(),
+                id: p.id,
+                name: p.name,
+                os_family: p.os_family,
+                arch: p.arch,
+                approx_mb: p.approx_mb,
+                base_url: p.base_url,
+            }
+        })
+        .collect();
+    Ok(Json(PresetList { presets }))
+}
+
+#[derive(Serialize)]
+pub struct DownloadList {
+    downloads: Vec<mdm_db::boot_downloads::Download>,
+}
+
+/// `GET /api/v1/boot/downloads`: boot images staging downloads or has downloaded.
+pub async fn list_downloads(State(st): State<AppState>) -> ApiResult<Json<DownloadList>> {
+    let downloads = mdm_db::boot_downloads::list(&st.pool, st.tenant_id).await?;
+    Ok(Json(DownloadList { downloads }))
+}
+
+#[derive(Deserialize)]
+pub struct DownloadBody {
+    /// A bundled preset's id (`GET /api/v1/boot/image-presets`).
+    #[serde(default)]
+    preset_id: Option<String>,
+    /// Or an extra image: `ubuntu`, `debian`, `rocky` or `fedora` (never Windows) …
+    #[serde(default)]
+    os_family: Option<String>,
+    /// … its `https://` ISO URL …
+    #[serde(default)]
+    url: Option<String>,
+    /// … and its SHA-256, or the `https://` URL of a checksum list signed by a bundled key.
+    #[serde(default)]
+    check: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// `POST /api/v1/boot/downloads`: has staging download a boot image, check it and add it.
+pub async fn queue_download(
+    State(st): State<AppState>,
+    Json(b): Json<DownloadBody>,
+) -> ApiResult<(StatusCode, Json<mdm_db::boot_downloads::Download>)> {
+    check_len("name", b.name.as_deref(), 100)?;
+    let actor = rbac::actor();
+    let mut tx = st.pool.begin().await?;
+    let d = queue_one(&mut tx, &st, &b, &actor)
+        .await?
+        .ok_or_else(|| ApiError::Conflict("that image is already being downloaded".into()))?;
+    tx.commit().await?;
+    Ok((StatusCode::ACCEPTED, Json(d)))
+}
+
+/// Queues one download inside `tx` (also the demo's first start). `None`: already queued.
+pub(crate) async fn queue_one(
+    tx: &mut sqlx::PgConnection,
+    st: &AppState,
+    b: &DownloadBody,
+    actor: &str,
+) -> ApiResult<Option<mdm_db::boot_downloads::Download>> {
+    let (preset, extra) = match (&b.preset_id, &b.url) {
+        (Some(id), None) => {
+            let p = mdm_feeds::boot_images::all()
+                .into_iter()
+                .find(|p| &p.id == id)
+                .ok_or_else(|| ApiError::BadRequest(format!("no bundled boot image `{id}`")))?;
+            (Some(p), None)
+        }
+        (None, Some(url)) => {
+            let spec = format!(
+                "{}|{}|{}",
+                b.os_family.as_deref().unwrap_or_default(),
+                url,
+                b.check.as_deref().unwrap_or_default()
+            );
+            let mut e = mdm_feeds::boot_images::parse_extra(&spec)
+                .map_err(|e| ApiError::BadRequest(e.replace("MDM_DEMO_BOOT_IMAGES: ", "")))?;
+            (None, e.pop())
+        }
+        _ => {
+            return Err(ApiError::BadRequest(
+                "give either `preset_id`, or `os_family`, `url` and `check`".into(),
+            ))
+        }
+    };
+    let (name, family) = match (&preset, &extra) {
+        (Some(p), _) => (
+            b.name.clone().unwrap_or_else(|| p.name.clone()),
+            p.os_family.clone(),
+        ),
+        (None, Some(e)) => (
+            b.name
+                .clone()
+                .unwrap_or_else(|| e.url.rsplit('/').next().unwrap_or("ISO").to_string()),
+            e.os_family.clone(),
+        ),
+        _ => return Err(ApiError::BadRequest("nothing to download".into())),
+    };
+    let d = mdm_db::boot_downloads::queue(
+        &mut *tx,
+        st.tenant_id,
+        &mdm_db::boot_downloads::NewDownload {
+            preset_id: preset.as_ref().map(|p| p.id.as_str()),
+            name: &name,
+            os_family: &family,
+            source_url: extra.as_ref().map(|e| e.url.as_str()),
+            source_check: extra.as_ref().map(|e| e.check.as_str()),
+            requested_by: actor,
+        },
+    )
+    .await?;
+    if let Some(d) = &d {
+        audit::append(
+            &mut *tx,
+            st.tenant_id,
+            actor,
+            "boot.image.download",
+            &format!("boot_download:{}", d.id),
+            json!({"name": d.name, "preset": d.preset_id, "url": d.source_url}),
+        )
+        .await?;
+    }
+    Ok(d)
+}
+
+/// Body for a demo or wizard download of a preset.
+pub(crate) fn preset_body(id: &str) -> DownloadBody {
+    DownloadBody {
+        preset_id: Some(id.into()),
+        os_family: None,
+        url: None,
+        check: None,
+        name: None,
+    }
+}
+
+/// Body for an extra image (`MDM_DEMO_BOOT_IMAGES`).
+pub(crate) fn extra_body(e: &mdm_feeds::boot_images::Extra) -> DownloadBody {
+    DownloadBody {
+        preset_id: None,
+        os_family: Some(e.os_family.clone()),
+        url: Some(e.url.clone()),
+        check: Some(e.check.clone()),
+        name: None,
+    }
+}
+
+/// Adds the ISOs staging stored as boot images (checked like an upload). Returns how many.
+pub async fn add_downloaded(st: &AppState) -> anyhow::Result<usize> {
+    let mut added = 0;
+    for d in mdm_db::boot_downloads::stored(&st.pool, st.tenant_id).await? {
+        let Some(sha256) = d.sha256.clone() else {
+            continue;
+        };
+        let body = NewImage {
+            name: d.name.clone(),
+            os_family: d.os_family.clone(),
+            version: None,
+            sha256,
+            kernel_path: None,
+            initrd_path: None,
+            arch: None,
+        };
+        match add_image(st, body).await {
+            Ok(img) => {
+                let mut conn = st.pool.acquire().await?;
+                mdm_db::boot_downloads::set_added(&mut conn, st.tenant_id, d.id, img.id).await?;
+                tracing::info!(image = %img.name, "downloaded boot image added");
+                added += 1;
+            }
+            Err(e) => {
+                let msg = match e {
+                    ApiError::BadRequest(m) => m,
+                    e => format!("{e:?}"),
+                };
+                tracing::warn!(image = %d.name, error = %msg, "downloaded boot image refused");
+                mdm_db::boot_downloads::set_failed(&st.pool, st.tenant_id, d.id, &msg).await?;
+            }
+        }
+    }
+    Ok(added)
 }
 
 #[cfg(test)]

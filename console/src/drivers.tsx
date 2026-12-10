@@ -8,8 +8,9 @@
 // Microsoft.
 
 import { useEffect, useMemo, useState } from "react";
-import { Check, Cpu, HardDrive, Plus, RotateCcw, Search, Store } from "lucide-react";
+import { Check, Cpu, HardDrive, Plus, RotateCcw, Search, Store, Trash2 } from "lucide-react";
 import { api } from "./api";
+import { AddDriver } from "./driverAdd";
 import { formatBytes, usePaged } from "./readable";
 import { Empty, Note, Section, Stat, Status } from "./ui";
 import { t, tn } from "./i18n";
@@ -31,6 +32,8 @@ interface Driver {
   signer?: string | null;
   signed_at?: string | null;
   signature_error?: string | null;
+  /** The hardware ID that found it, or "manual" when an admin added it. */
+  found_for?: string;
 }
 interface Approval {
   id: string;
@@ -76,6 +79,7 @@ export function DriverUpdates() {
   const [target, setTarget] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false);
   const load = () =>
     api
       .get<List>(`/drivers${needed ? "?needed=true" : ""}`)
@@ -118,6 +122,28 @@ export function DriverUpdates() {
     }
     setBusy(false);
   };
+  const remove = async (r: Row) => {
+    if (!window.confirm(t("Remove {driver}? It was added by hand; to get it back, add its file again.", { driver: r.driver.title }))) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api.del(`/drivers/${r.driver.update_id}`);
+      setMsg({ ok: true, text: t("Driver removed.") });
+      setQ("");
+      load();
+    } catch (x) {
+      setMsg({ ok: false, text: (x as Error).message });
+    }
+    setBusy(false);
+  };
+  /** Show the new driver, also when no device needs it. */
+  const added = (title: string) => {
+    setAdding(false);
+    setQ(title);
+    setMsg({ ok: true, text: t("{driver} added. Approve or offer it in the list below.", { driver: title }) });
+    if (needed) setNeeded(false);
+    else load();
+  };
   if (!data) return msg ? <Note tone="bad">{msg.text}</Note> : <p className="hint">{t("Loading…")}</p>;
   const used = data.cache.max_bytes > 0 ? Math.round((100 * data.cache.bytes) / data.cache.max_bytes) : 0;
   return (
@@ -138,8 +164,9 @@ export function DriverUpdates() {
         <Note>{tn(data.devices.windows - data.devices.reporting, "{n} Windows device doesn't report its hardware yet (older agent): it isn't counted.", "{n} Windows devices don't report their hardware yet (older agents): they aren't counted.")}</Note>
       )}
       {msg && <Note tone={msg.ok ? "ok" : "bad"}>{msg.text}</Note>}
+      {adding && <AddDriver maxFile={data.cache.max_file_bytes} onAdded={added} onClose={() => setAdding(false)} />}
       <Section
-        title={t("Drivers from the Microsoft Update Catalog")}
+        title={t("Drivers")}
         icon={Cpu}
         actions={
           <>
@@ -156,11 +183,21 @@ export function DriverUpdates() {
                 </option>
               ))}
             </select>
+            {!adding && (
+              <button
+                onClick={() => {
+                  setMsg(null);
+                  setAdding(true);
+                }}
+              >
+                <Plus size={16} aria-hidden="true" /> {t("Add by hand")}
+              </button>
+            )}
           </>
         }
       >
         {rows.length === 0 ? (
-          <Empty icon={Cpu}>{t("No drivers yet. Staging looks up the hardware Windows devices report; new results show here after its next round.")}</Empty>
+          <Empty icon={Cpu}>{q.trim() ? t("No driver matches the search.") : t("No drivers yet. Staging looks up the hardware Windows devices report; new results show here after its next round.")}</Empty>
         ) : (
           <>
             <table>
@@ -185,6 +222,7 @@ export function DriverUpdates() {
                         <div className="hint">
                           {[d.driver_class, d.provider, d.company && d.company !== d.provider ? t("submitted by {company}", { company: d.company }) : null].filter(Boolean).join(" · ")}
                         </div>
+                        {d.found_for === "manual" && <div className="hint">{t("Added by hand")}</div>}
                         {d.products.length > 0 && <div className="hint">{d.products.join(", ")}</div>}
                       </td>
                       <td>
@@ -220,6 +258,11 @@ export function DriverUpdates() {
                             <RotateCcw size={16} aria-hidden="true" /> {t("Roll back")}
                           </button>
                         )}
+                        {d.found_for === "manual" && r.approvals.length === 0 && (
+                          <button className="danger" disabled={busy} onClick={() => remove(r)}>
+                            <Trash2 size={16} aria-hidden="true" /> {t("Remove")}
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -230,79 +273,6 @@ export function DriverUpdates() {
           </>
         )}
       </Section>
-      <AddByHand onAdded={load} />
     </>
-  );
-}
-
-/** Add a driver from a .cab the admin downloaded (air-gapped sites, or while lookups can't run). */
-function AddByHand({ onAdded }: { onAdded: () => void }) {
-  const [file, setFile] = useState<File | null>(null);
-  const [title, setTitle] = useState("");
-  const [version, setVersion] = useState("");
-  const [ids, setIds] = useState("");
-  const [provider, setProvider] = useState("");
-  const [cls, setCls] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const add = async () => {
-    if (!file) return;
-    setBusy(true);
-    setMsg(null);
-    try {
-      const b = await api.upload<{ sha256: string }>("/content", file);
-      await api.post("/drivers/manual", {
-        sha256: b.sha256,
-        title: title.trim(),
-        version: version.trim(),
-        hardware_ids: ids.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean),
-        provider: provider.trim() || null,
-        driver_class: cls.trim() || null,
-      });
-      setMsg({ ok: true, text: t("Driver added. Approve it for a group above.") });
-      setFile(null);
-      setTitle("");
-      setVersion("");
-      setIds("");
-      onAdded();
-    } catch (x) {
-      setMsg({ ok: false, text: (x as Error).message });
-    }
-    setBusy(false);
-  };
-  return (
-    <Section title={t("Add a driver by hand")} icon={Plus}>
-      <p className="hint">{t("For a driver package (.cab) downloaded from the Microsoft Update Catalog or the hardware maker. Devices install it only where its hardware IDs fit, after checking it is signed by Microsoft.")}</p>
-      <div className="form">
-        <label>
-          {t("Driver package (.cab)")}
-          <input type="file" accept=".cab" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-        </label>
-        <label>
-          {t("Name")}
-          <input value={title} onChange={(e) => setTitle(e.target.value)} />
-        </label>
-        <label>
-          {t("Version")}
-          <input value={version} placeholder="12.19.2.68" onChange={(e) => setVersion(e.target.value)} />
-        </label>
-        <label>
-          {t("Hardware IDs, one per line")}
-          <textarea rows={3} value={ids} placeholder={"PCI\\VEN_8086&DEV_15BB"} onChange={(e) => setIds(e.target.value)} /> {/* i18n-ignore */}
-        </label>
-        <label>
-          {t("Provider")}
-          <input value={provider} onChange={(e) => setProvider(e.target.value)} />
-        </label>
-        <label>
-          {t("Driver class")}
-          <input value={cls} onChange={(e) => setCls(e.target.value)} />
-        </label>
-        <button disabled={busy || !file || !title.trim() || !version.trim() || !ids.trim()} onClick={add}>
-          <Plus size={16} aria-hidden="true" /> {t("Add driver")}
-        </button>
-      </div>
-      {msg && <Note tone={msg.ok ? "ok" : "bad"}>{msg.text}</Note>}
-    </Section>
   );
 }

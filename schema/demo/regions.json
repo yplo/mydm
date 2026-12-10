@@ -1,0 +1,182 @@
+{
+  "format": 1,
+  "fallback": "US",
+  "regions": {
+    "US": {
+      "helpdesk": "IT Service Desk",
+      "phone": "+1 312 555 0142",
+      "hours": "Mon-Fri 8:00-18:00",
+      "companies": ["Brightwater Logistics", "Cedar Hollow Insurance", "Ridgeline Medical Group", "Harborview Credit Union", "Prairie Lantern Foods", "Copperfield Engineering"],
+      "people": [
+        ["olivia.bennett", "Olivia Bennett"], ["marcus.reed", "Marcus Reed"], ["sophia.alvarez", "Sophia Alvarez"], ["ethan.brooks", "Ethan Brooks"],
+        ["maya.patel", "Maya Patel"], ["jordan.hayes", "Jordan Hayes"], ["grace.kim", "Grace Kim"], ["tyler.morgan", "Tyler Morgan"],
+        ["ava.collins", "Ava Collins"], ["daniel.price", "Daniel Price"], ["chloe.foster", "Chloe Foster"], ["noah.ramirez", "Noah Ramirez"]
+      ]
+    },
+    "CA": {
+      "helpdesk": "IT Service Desk",
+      "phone": "+1 416 555 0142",
+      "hours": "Mon-Fri 8:00-17:00",
+      "companies": ["Maple Shore Holdings", "Northern Birch Freight", "Lakehead Credit Union", "Rideau Valley Health", "Saint-Laurent Composites", "Aurora Peak Software"],
+      "people": [
+        ["liam.tremblay", "Liam Tremblay"], ["emma.gagnon", "Emma Gagnon"], ["noah.roy", "Noah Roy"], ["olivia.macdonald", "Olivia MacDonald"],
+        ["william.wong", "William Wong"], ["charlotte.cote", "Charlotte Côté"], ["benjamin.singh", "Benjamin Singh"], ["amelia.lavoie", "Amelia Lavoie"],
+        ["lucas.martin", "Lucas Martin"], ["zoe.campbell", "Zoe Campbell"], ["jacob.leblanc", "Jacob LeBlanc"], ["hannah.chen", "Hannah Chen"]
+      ]
+    },
+    "GB": {
+      "helpdesk": "IT Service Desk",
+      "phone": "+44 20 7946 0123",
+      "hours": "Mon-Fri 8:30-17:30",
+      "companies": ["Ashcombe & Pryce Insurance", "Thamesmead Logistics Ltd", "Pennine Water Services", "Kingsbridge Building Society", "Harrowgate Engineering Ltd", "Wrenfield Retail Group"],
+      "people": [
+        ["oliver.hughes", "Oliver Hughes"], ["amelia.clarke", "Amelia Clarke"], ["harry.walsh", "Harry Walsh"], ["isla.patterson", "Isla Patterson"],
+        ["george.ahmed", "George Ahmed"], ["freya.davies", "Freya Davies"], ["jack.thornton", "Jack Thornton"], ["poppy.evans", "Poppy Evans"],
+        ["arjun.shah", "Arjun Shah"], ["lily.harrison", "Lily Harrison"], ["thomas.reid", "Thomas Reid"], ["sophie.ward", "Sophie Ward"]
+      ]
+    },
+    "IE": {
+      "helpdesk": "IT Service Desk",
+      "phone": "+353 20 910 1234",
+      "hours": "Mon-Fri 9:00-17:30",
+      "companies": ["Liffeyside Analytics", "Shannon Mill Foods", "Wicklow Ridge Pharma", "Corrib Bay Software", "Mournefield Credit Union", "Boyne Valley Logistics"],
+      "people": [
+        ["sean.murphy", "Seán Murphy"], ["aoife.kelly", "Aoife Kelly"], ["conor.byrne", "Conor Byrne"], ["niamh.walsh", "Niamh Walsh"],
+        ["cian.oconnor", "Cian O'Connor"], ["siobhan.ryan", "Siobhán Ryan"], ["darragh.doyle", "Darragh Doyle"], ["ciara.mccarthy", "Ciara McCarthy"],
+        ["eoin.gallagher", "Eoin Gallagher"], ["roisin.quinn", "Róisín Quinn"], ["padraig.nolan", "Pádraig Nolan"], ["orla.brennan", "Orla Brennan"]
+      ]
+    },
+    "AU": {
+      "helpdesk": "IT Service Desk",
+      "phone": "+61 2 5550 1234",
+      "hours": "Mon-Fri 8:30-17:00",
+      "companies": ["Wattle Creek Mining", "Coral Bay Insurance", "Kookaburra Lane Software", "Red Gum Health Partners", "Bluestone Harbour Logistics", "Ironbark Engineering"],
+      "people": [
+        ["jack.mitchell", "Jack Mitchell"], ["charlotte.nguyen", "Charlotte Nguyen"], ["lachlan.ryan", "Lachlan Ryan"], ["matilda.cooper", "Matilda Cooper"],
+        ["william.tran", "William Tran"], ["isla.robinson", "Isla Robinson"], ["cooper.kelly", "Cooper Kelly"], ["ruby.anderson", "Ruby Anderson"],
+        ["harrison.lee", "Harrison Lee"], ["zara.thompson", "Zara Thompson"], ["riley.wilson", "Riley Wilson"], ["sienna.edwards", "Sienna Edwards"]
+      ]
+    },
+    "DE": {
+      "helpdesk": "IT-Servicedesk",
+      "phone": "+49 30 23125 512",
+      "hours": "Mo-Fr 8:00-17:00",
+      "companies": ["Rheinfeld Maschinenbau GmbH", "Lindenhof Logistik AG", "Altmark Versicherungen AG", "Elbtal Lebensmittel GmbH", "Taunusblick Software GmbH", "Weserbrück Energie GmbH"],
+      "people": [
+        ["lukas.becker", "Lukas Becker"], ["anna.schneider", "Anna Schneider"], ["jonas.wagner", "Jonas Wagner"], ["lea.hoffmann", "Lea Hoffmann"],
+        ["felix.schulz", "Felix Schulz"], ["marie.koch", "Marie Koch"], ["paul.richter", "Paul Richter"], ["sophie.wolf", "Sophie Wolf"],
+        ["leon.schaefer", "Leon Schäfer"], ["hannah.mueller", "Hannah Müller"], ["tim.krueger", "Tim Krüger"], ["julia.weber", "Julia Weber"]
+      ]
+    },
+    "FR": {
+      "helpdesk": "Service desk informatique",
+      "phone": "+33 1 99 00 12 34",
+      "hours": "lun.-ven. 9h00-18h00",
+      "companies": ["Vallée-Verte Assurances", "Ateliers Brissac SA", "Loirebois Logistique", "Calanques Numérique", "Maison Ferrand Distribution", "Sablons Énergie SAS"],
+      "people": [
+        ["lucas.martin", "Lucas Martin"], ["chloe.bernard", "Chloé Bernard"], ["hugo.dubois", "Hugo Dubois"], ["lea.moreau", "Léa Moreau"],
+        ["louis.laurent", "Louis Laurent"], ["manon.lefebvre", "Manon Lefebvre"], ["gabriel.fournier", "Gabriel Fournier"], ["camille.girard", "Camille Girard"],
+        ["arthur.roux", "Arthur Roux"], ["ines.bonnet", "Inès Bonnet"], ["jules.mercier", "Jules Mercier"], ["sarah.benali", "Sarah Benali"]
+      ]
+    },
+    "SE": {
+      "helpdesk": "IT-support",
+      "phone": "+46 31 390 0612",
+      "hours": "mån-fre 8:00-17:00",
+      "companies": ["Norrvik Industri AB", "Fjällbacka Logistik AB", "Ekholmen Försäkring AB", "Vänerstrand Energi AB", "Skärgård Mjukvara AB", "Björkdal Livsmedel AB"],
+      "people": [
+        ["erik.lindqvist", "Erik Lindqvist"], ["anna.johansson", "Anna Johansson"], ["oskar.nilsson", "Oskar Nilsson"], ["elsa.karlsson", "Elsa Karlsson"],
+        ["lucas.berg", "Lucas Berg"], ["maja.andersson", "Maja Andersson"], ["william.holm", "William Holm"], ["alice.sjoberg", "Alice Sjöberg"],
+        ["hugo.eklund", "Hugo Eklund"], ["ebba.lundgren", "Ebba Lundgren"], ["liam.ahmadi", "Liam Ahmadi"], ["saga.nystrom", "Saga Nyström"]
+      ]
+    },
+    "SG": {
+      "helpdesk": "IT Service Desk",
+      "phone": "4357",
+      "hours": "Mon-Fri 8:30-18:00",
+      "companies": ["Tanjong Rhu Analytics Pte Ltd", "Bukit Serene Holdings Pte Ltd", "Kallang Harbour Shipping Pte Ltd", "Orchid Lane Healthcare Pte Ltd", "Telok Ayer Capital Pte Ltd", "Changi Crest Engineering Pte Ltd"],
+      "people": [
+        ["weiling.tan", "Tan Wei Ling"], ["junjie.lim", "Lim Jun Jie"], ["priya.nair", "Priya Nair"], ["muhammad.hafiz", "Muhammad Hafiz"],
+        ["rachel.goh", "Rachel Goh"], ["darren.ong", "Darren Ong"], ["nurul.aisyah", "Nurul Aisyah"], ["rajan.kumar", "Rajan Kumar"],
+        ["jasmine.teo", "Jasmine Teo"], ["marcus.chua", "Marcus Chua"], ["huimin.koh", "Koh Hui Min"], ["arjun.pillai", "Arjun Pillai"]
+      ]
+    },
+    "MY": {
+      "helpdesk": "Meja Bantuan IT",
+      "phone": "4357",
+      "hours": "Isnin-Jumaat 8:30-17:30",
+      "companies": ["Teratai Jaya Logistik Sdn Bhd", "Bukit Damai Plantations Berhad", "Seri Mutiara Insurans Berhad", "Langkawi Pearl Technologies Sdn Bhd", "Sungai Emas Engineering Sdn Bhd", "Cahaya Timur Retail Sdn Bhd"],
+      "people": [
+        ["ahmad.faizal", "Ahmad Faizal"], ["nur.aina", "Nur Aina"], ["kevin.lim", "Kevin Lim"], ["siti.aminah", "Siti Aminah"],
+        ["ravi.subramaniam", "Ravi Subramaniam"], ["meiling.wong", "Wong Mei Ling"], ["hafiz.rahman", "Hafiz Rahman"], ["deepa.krishnan", "Deepa Krishnan"],
+        ["azlan.ismail", "Azlan Ismail"], ["jessica.tan", "Jessica Tan"], ["farid.osman", "Farid Osman"], ["aisyah.hamid", "Aisyah Hamid"]
+      ]
+    },
+    "ID": {
+      "helpdesk": "Layanan TI",
+      "phone": "4357",
+      "hours": "Senin-Jumat 08.00-17.00",
+      "companies": ["PT Nusantara Cahaya Logistik", "PT Sinar Rinjani Agro", "PT Samudra Biru Teknologi", "PT Merapi Jaya Konstruksi", "PT Kencana Laut Asuransi", "PT Pelangi Timur Retail"],
+      "people": [
+        ["budi.santoso", "Budi Santoso"], ["siti.rahayu", "Siti Rahayu"], ["agus.setiawan", "Agus Setiawan"], ["dewi.anggraini", "Dewi Anggraini"],
+        ["rizky.pratama", "Rizky Pratama"], ["putri.wulandari", "Putri Wulandari"], ["andi.wijaya", "Andi Wijaya"], ["maya.sari", "Maya Sari"],
+        ["fajar.nugroho", "Fajar Nugroho"], ["intan.permata", "Intan Permata"], ["hendra.gunawan", "Hendra Gunawan"], ["nadia.putri", "Nadia Putri"]
+      ]
+    },
+    "CN": {
+      "helpdesk": "IT 服务台",
+      "phone": "4357",
+      "hours": "周一至周五 9:00-18:00",
+      "companies": ["上海云溪数据科技有限公司", "杭州青禾物流有限公司", "深圳澄湾电子有限公司", "苏州松岚精密机械有限公司", "成都锦岚食品有限公司", "北京远舟软件有限公司"],
+      "people": [
+        ["wei.zhang", "张伟"], ["fang.wang", "王芳"], ["jie.li", "李杰"], ["min.liu", "刘敏"],
+        ["yang.chen", "陈阳"], ["jing.zhao", "赵静"], ["lei.zhou", "周磊"], ["xiulan.wu", "吴秀兰"],
+        ["tao.xu", "徐涛"], ["na.sun", "孙娜"], ["qiang.ma", "马强"], ["yan.zhu", "朱燕"]
+      ]
+    },
+    "TW": {
+      "helpdesk": "IT 服務台",
+      "phone": "4357",
+      "hours": "週一至週五 9:00-18:00",
+      "companies": ["青嵐科技股份有限公司", "澄峰物流股份有限公司", "晴川電子股份有限公司", "松湖食品股份有限公司", "遠帆軟體股份有限公司", "翠谷醫療股份有限公司"],
+      "people": [
+        ["chihming.chen", "陳志明"], ["yating.lin", "林雅婷"], ["chiahao.huang", "黃家豪"], ["shuhui.chang", "張淑惠"],
+        ["kuanyu.lee", "李冠宇"], ["peiyu.wang", "王佩瑜"], ["weichen.wu", "吳偉宸"], ["yichun.liu", "劉怡君"],
+        ["tsunghsien.tsai", "蔡宗憲"], ["hsinyi.yang", "楊欣怡"], ["tingwei.hsu", "許庭瑋"], ["meiling.cheng", "鄭美玲"]
+      ]
+    },
+    "HK": {
+      "helpdesk": "IT 支援中心",
+      "phone": "4357",
+      "hours": "星期一至五 9:00-18:00",
+      "companies": ["海晴貿易有限公司", "翠嶺物業管理有限公司", "銀灣金融服務有限公司", "維港數碼科技有限公司", "柏峰醫療有限公司", "嶺南食品有限公司"],
+      "people": [
+        ["kaming.chan", "陳家明"], ["wingyan.wong", "黃詠欣"], ["chunho.leung", "梁俊豪"], ["hoiyee.cheung", "張凱儀"],
+        ["kwokwai.lau", "劉國偉"], ["mansze.ho", "何敏思"], ["tszhin.lam", "林子軒"], ["wailam.yip", "葉慧琳"],
+        ["kinfung.tsang", "曾健峰"], ["sukyee.ng", "吳淑儀"], ["chiyung.kwok", "郭志勇"], ["kayi.lee", "李嘉怡"]
+      ]
+    },
+    "JP": {
+      "helpdesk": "ITサービスデスク",
+      "phone": "4357",
+      "hours": "平日 9:00-18:00",
+      "companies": ["株式会社青葉ロジスティクス", "株式会社みなと精機", "東雲ソフトウェア株式会社", "さくら台食品株式会社", "株式会社朝凪システム", "瑞穂川エネルギー株式会社"],
+      "people": [
+        ["haruto.sato", "佐藤 陽翔"], ["yui.suzuki", "鈴木 結衣"], ["sota.takahashi", "高橋 蒼太"], ["mio.tanaka", "田中 美桜"],
+        ["ren.watanabe", "渡辺 蓮"], ["hina.ito", "伊藤 陽菜"], ["daiki.yamamoto", "山本 大輝"], ["sakura.nakamura", "中村 さくら"],
+        ["kenta.kobayashi", "小林 健太"], ["aoi.kato", "加藤 葵"], ["takumi.yoshida", "吉田 拓海"], ["rina.yamada", "山田 莉奈"]
+      ]
+    },
+    "KR": {
+      "helpdesk": "IT 서비스 데스크",
+      "phone": "4357",
+      "hours": "평일 09:00-18:00",
+      "companies": ["주식회사 늘봄테크", "청솔물산 주식회사", "주식회사 바다숲에너지", "새솔정밀 주식회사", "주식회사 은하수식품", "가람소프트 주식회사"],
+      "people": [
+        ["minjun.kim", "김민준"], ["seoyeon.lee", "이서연"], ["jihoon.park", "박지훈"], ["jiwoo.jung", "정지우"],
+        ["hyunwoo.kang", "강현우"], ["soyeon.yoon", "윤소연"], ["dohyun.jang", "장도현"], ["yuna.lim", "임유나"],
+        ["seojun.han", "한서준"], ["eunji.oh", "오은지"], ["jaewon.shin", "신재원"], ["hayoon.seo", "서하윤"]
+      ]
+    }
+  }
+}

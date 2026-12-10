@@ -78,6 +78,9 @@ public class ManagementModeTest {
         assertEquals("factory_reset", ManagementMode.command(ManagementMode.COPE, "wipe"));
         assertEquals("remove_profile", ManagementMode.command(ManagementMode.COPE, "remove_work_profile"));
         assertEquals("not_allowed", ManagementMode.command(ManagementMode.COPE, "reboot"));
+        assertEquals("not_allowed", ManagementMode.command(ManagementMode.COPE, "reset_password"));
+        assertEquals("not_allowed", ManagementMode.command(ManagementMode.BYOD, "reset_password"));
+        assertEquals("run", ManagementMode.command(ManagementMode.FULLY_MANAGED, "reset_password"));
         assertEquals("run", ManagementMode.command(ManagementMode.BYOD, "lock"));
     }
 

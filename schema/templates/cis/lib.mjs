@@ -79,12 +79,16 @@ export function assemble({ id, name, intro, platform, category = "Security", ben
     rule.references = [{ framework: "cis", id: cis }];
     rules.push(rule);
   }
+  // A type that also works on other platforms (desktop.*) is limited to the template's own, or the
+  // policy made from it would be sent to, and shown for, platforms its checks aren't written for.
+  const only = (type) => (type.startsWith(`${platform}.`) ? {} : { platforms: [platform] });
   const settings = [...extra];
-  for (const f of fixes.values()) settings.push({ type: f.type, id: f.id, value: f.value });
+  for (const f of fixes.values()) settings.push({ type: f.type, id: f.id, ...only(f.type), value: f.value });
   if (rules.length) {
     settings.push({
       type: "desktop.compliance_profile@1",
       id: "cis",
+      ...only("desktop.compliance_profile@1"),
       value: {
         mode: "audit",
         check_interval_hours: 24,

@@ -31,7 +31,7 @@ pub struct SupportQuery {
 }
 
 /// Platforms each setting type is for (`x-platforms`; empty = every platform).
-fn platforms() -> &'static BTreeMap<String, Vec<String>> {
+pub(crate) fn platforms() -> &'static BTreeMap<String, Vec<String>> {
     static P: OnceLock<BTreeMap<String, Vec<String>>> = OnceLock::new();
     P.get_or_init(|| {
         SETTING_SCHEMAS

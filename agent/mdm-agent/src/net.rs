@@ -178,6 +178,35 @@ pub struct Resp {
     pub status: StatusCode,
     pub etag: Option<String>,
     pub body: Vec<u8>,
+    /// `Retry-After` in seconds, when the server sent one (contract §37).
+    pub retry_after: Option<u64>,
+    /// `Mdm-Next-Check-In`: the server is crowded and suggests the next round no sooner.
+    pub next_check_in: Option<u64>,
+}
+
+/// The server answered `503` or `429` with `Retry-After` (contract §37): it is busy, nothing is
+/// wrong with the device. The run loop waits at least `secs` before the next round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Busy {
+    pub status: u16,
+    pub secs: u64,
+}
+
+impl std::fmt::Display for Busy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the server is busy ({}); trying again in {} seconds",
+            self.status, self.secs
+        )
+    }
+}
+
+impl std::error::Error for Busy {}
+
+/// The `Busy` answer somewhere in an error's chain.
+pub fn busy_in(e: &anyhow::Error) -> Option<Busy> {
+    e.chain().find_map(|c| c.downcast_ref::<Busy>().copied())
 }
 
 impl Resp {
@@ -189,6 +218,15 @@ impl Resp {
     pub fn ok(self) -> Result<Self> {
         if self.status.is_success() {
             return Ok(self);
+        }
+        if let (StatusCode::SERVICE_UNAVAILABLE | StatusCode::TOO_MANY_REQUESTS, Some(secs)) =
+            (self.status, self.retry_after)
+        {
+            return Err(Busy {
+                status: self.status.as_u16(),
+                secs,
+            }
+            .into());
         }
         let msg = serde_json::from_slice::<serde_json::Value>(&self.body)
             .ok()
@@ -276,13 +314,26 @@ impl Client {
             .await
             .with_context(|| format!("cannot reach {}", self.base))?;
         let status = resp.status();
-        let etag = resp
-            .headers()
+        let h = resp.headers();
+        let etag = h
             .get(header::ETAG)
             .and_then(|v| v.to_str().ok())
             .map(String::from);
+        let secs = |name: &str| {
+            h.get(name)
+                .and_then(|v| v.to_str().ok())
+                .and_then(mdm_core::backoff::parse_retry_after)
+        };
+        let retry_after = secs(header::RETRY_AFTER.as_str());
+        let next_check_in = secs("mdm-next-check-in");
         let body = resp.bytes().await?.to_vec();
-        Ok(Resp { status, etag, body })
+        Ok(Resp {
+            status,
+            etag,
+            body,
+            retry_after,
+            next_check_in,
+        })
     }
 
     /// Download a large body in pieces, telling `progress` (bytes so far, size when the server
@@ -318,6 +369,8 @@ impl Client {
                 status,
                 etag: None,
                 body,
+                retry_after: None,
+                next_check_in: None,
             }
             .ok()
             .map(|r| r.body);
@@ -372,6 +425,8 @@ impl Client {
                 status,
                 etag: None,
                 body,
+                retry_after: None,
+                next_check_in: None,
             }
             .ok()
             .map(|_| (String::new(), 0));

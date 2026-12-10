@@ -27,5 +27,6 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | File | What it holds |
 | --- | --- |
 | `build.rs` | Small but valid packages for tests and lab tools: a `.deb` with only its control file, an `.rpm` with only its lead and headers, and an MSI with only its Property table and summary information. |
+| `inf.rs` | What a Windows driver package says about itself: the INF files of a driver `.cab` read for provider, class, version, date, processors and hardware IDs, so an admin adding a driver by hand never types them … |
 | `lib.rs` | Read what the console needs from a desktop package when it is uploaded, so an admin never types a product code or package name by hand (PLAN.md, App catalog; README phase 5): the MSI Property table (ProductCode, ProductName, … |
 <!-- modules:end -->

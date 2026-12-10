@@ -68,7 +68,7 @@
     <h2>Recent steps</h2>
     <ol id="log"></ol>
   </section>
-  <p class="foot" id="foot">Version <span id="version">…</span> · checking for updates…</p>
+  <p class="foot" id="foot">Checking for updates…</p>
   <p class="foot"><a href="https://github.com/yplo/mydm" target="_blank" rel="noopener noreferrer">MyDM</a> · © 2026 MyDM contributors · LGPL-3.0-only</p>
 </main>
 <script>
@@ -87,8 +87,7 @@
     $("title").textContent = title;
     $("sub").textContent = sub;
     $("dot").className = "dot " + (TITLES[s.state] ? s.state : "starting");
-    $("version").textContent = s.version;
-    $("foot").innerHTML = "Version " + esc(s.version) + " · updated " + new Date().toLocaleTimeString();
+    $("foot").textContent = "Updated " + new Date().toLocaleTimeString();
     if (s.step) {
       $("stepcard").hidden = false;
       $("step").textContent = s.step.name;

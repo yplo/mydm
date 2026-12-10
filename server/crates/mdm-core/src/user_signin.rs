@@ -23,6 +23,10 @@ pub const SETTING_ANDROID: &str = "android.user_signin@1";
 /// Device API paths (additive in `/device/v1`).
 pub const SIGNIN_PATH: &str = "/user-signin";
 pub const PASSWORD_PATH: &str = "/user-password";
+/// Sign-in with the work account through the sign-in broker (contract §23.8, added 6 Dec 2026):
+/// the agent hands in the ticket of its own `bind_user` request (`crate::api::SigninTicketUse`)
+/// and gets a [`SigninResponse`] like a password sign-in. Older servers answer `404`.
+pub const TICKET_PATH: &str = "/user-signin/ticket";
 /// Longest password accepted anywhere (bytes), so hashing can't be used to load the server.
 pub const MAX_PASSWORD: usize = 256;
 /// Longest MyDM username.
@@ -212,6 +216,15 @@ pub struct Setting {
     pub remove_on_unassign: Removal,
     #[serde(default)]
     pub offer: Offer,
+    /// People may also sign in with their work account at the identity provider through the
+    /// sign-in broker (QR code and code on the sign-in screen, approved on a phone; contract
+    /// §23.8, added 6 Dec 2026). Agents and servers that don't know the field ignore it.
+    #[serde(default)]
+    pub work_account: bool,
+    /// People may sign in with a MyDM username and password (the original way). Off leaves only
+    /// the work account. Agents that don't know the field keep offering the password.
+    #[serde(default = "yes")]
+    pub mydm_password: bool,
 }
 
 fn yes() -> bool {
@@ -359,6 +372,20 @@ pub enum LocalOp {
     /// when given. Answers like `factor_check`, or `key_problem` with `key_problem` set. Older
     /// agents answer `unknown`.
     FactorKey,
+    /// Work account (contract §23.8, added 6 Dec 2026): the agent asks the server for a sign-in
+    /// request of the broker and answers `waiting` with `broker` (code, page, expiry) for the
+    /// surface to show as a QR code and a code. Older agents answer `unknown`.
+    #[serde(rename = "signin_request")]
+    BrokerRequest,
+    /// Work account: how `request_id` stands. `waiting`, `approved` (the server accepted the
+    /// person: `account`, `display_name`, `password_min_length`; the surface asks for the
+    /// password the account gets), `denied`, `expired`, or a problem.
+    #[serde(rename = "signin_poll")]
+    BrokerPoll,
+    /// Work account: set the device up and create the approved person's account with
+    /// `new_password`. Answers like `signin`.
+    #[serde(rename = "signin_complete")]
+    BrokerComplete,
     #[serde(other)]
     Unknown,
 }
@@ -390,6 +417,9 @@ pub struct LocalRequest {
     /// logged or stored (left out of `Debug`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
+    /// `signin_poll`, `signin_complete`: the work-account request the agent answered with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<Uuid>,
 }
 
 impl std::fmt::Debug for LocalRequest {
@@ -429,8 +459,29 @@ pub enum LocalResult {
     WrongCode,
     /// `factor_key`: the key couldn't be used (`key_problem` says why). Not a failed attempt.
     KeyProblem,
+    /// Work account: the request waits for the person (`broker` while it is shown).
+    Waiting,
+    /// Work account: the person signed in and the server accepted them; ask for the password.
+    Approved,
+    /// Work account: the person turned the request down at the page.
+    Denied,
+    /// Work account: the request or its approval ran out; start again.
+    Expired,
     #[serde(other)]
     Unknown,
+}
+
+/// What a work-account surface shows (contract §23.8): a QR code of `url` (dark modules on white
+/// with a quiet zone) and `code` as `ABCD-EFGH`, which the page shows too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrokerShown {
+    pub request_id: Uuid,
+    pub code: String,
+    pub url: String,
+    pub expires_at: chrono::DateTime<chrono::Utc>,
+    /// How often to ask `signin_poll`.
+    #[serde(default)]
+    pub interval_secs: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -482,6 +533,13 @@ pub struct LocalResponse {
     /// `factor_key`: why the key couldn't be used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_problem: Option<crate::signin_factor::KeyProblem>,
+    /// `status`: the work account is offered (contract §23.8). `enabled` then says whether the
+    /// MyDM password is offered too. Missing from older agents: no work account.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub work_account: bool,
+    /// `signin_request`: what to show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub broker: Option<BrokerShown>,
 }
 
 impl LocalResponse {
@@ -505,6 +563,8 @@ impl LocalResponse {
             factor_kinds: vec![],
             key_pin: false,
             key_problem: None,
+            work_account: false,
+            broker: None,
         }
     }
     pub fn message(mut self, m: impl Into<String>) -> Self {

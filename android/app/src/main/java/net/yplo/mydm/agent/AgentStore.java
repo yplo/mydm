@@ -153,6 +153,16 @@ public final class AgentStore {
         writeAtomic("status.json", s.toString().getBytes(StandardCharsets.UTF_8));
     }
 
+    /** What the last look at the installed apps found (core {@code Provenance}); empty before it. */
+    public synchronized JSONObject provenance() {
+        JSONObject s = readJson("app-provenance.json");
+        return s == null ? new JSONObject() : s;
+    }
+
+    public synchronized void saveProvenance(JSONObject s) {
+        writeAtomic("app-provenance.json", s.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
     /** After an offline code was used the secret must be rotated (PLAN.md key inventory). */
     public synchronized void markOfflineSecretUsed() {
         JSONObject c = config();
@@ -162,7 +172,7 @@ public final class AgentStore {
 
     /** Forget everything (after unenroll). */
     public synchronized void clear() {
-        for (String n : new String[]{"config.json", "state.json", "backend.json", "credential.bin", "offline_secret.bin", "breakglass.bin", "pending_enroll.json", "pending_token.bin", "events.json", "status.json"}) {
+        for (String n : new String[]{"config.json", "state.json", "backend.json", "credential.bin", "offline_secret.bin", "breakglass.bin", "pending_enroll.json", "pending_token.bin", "events.json", "status.json", "app-provenance.json"}) {
             //noinspection ResultOfMethodCallIgnored
             new File(dir, n).delete();
         }

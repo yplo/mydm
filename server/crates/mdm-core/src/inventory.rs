@@ -34,6 +34,9 @@ pub const SECTIONS: &[&str] = &[
     JAILS_SECTION,
     crate::services::SECTION,
     crate::services::PROTECTION_SECTION,
+    crate::directory_signin::SECTION,
+    crate::password_reset::SECTION,
+    crate::provenance::SECTION,
 ];
 
 /// Upper bounds that keep a single report from flooding the database.
@@ -57,9 +60,23 @@ pub struct AppEntry {
     /// e.g. `catalog`, `user`, `os`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// How it got onto the device, where the agent knows (docs/design/app-provenance-tracing.md,
+    /// "Step 1"); absent = not reported. A value this server can't read counts as absent.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_origin"
+    )]
+    pub origin: Option<crate::app_control::Origin>,
     /// Anything else the platform reports (install date, size, …).
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+fn lenient_origin<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<crate::app_control::Origin>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(d)?).ok())
 }
 
 /// Recursively sort object keys so hashing does not depend on key order.
@@ -128,6 +145,12 @@ pub fn normalize_section(name: &str, value: &Value) -> Result<Value, String> {
         let c = crate::containers::parse(value)?;
         return Ok(canonicalize(
             &serde_json::to_value(c).expect("containers serialise"),
+        ));
+    }
+    if name == crate::provenance::SECTION {
+        let p = crate::provenance::parse(value)?;
+        return Ok(canonicalize(
+            &serde_json::to_value(p).expect("traces serialise"),
         ));
     }
     if !value.is_object() {

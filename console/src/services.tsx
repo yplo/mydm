@@ -4,12 +4,13 @@
 // Windows service hardening in the console (contract §26, docs/design/windows-service-hardening.md):
 // the picker that adds one `windows.service@1` setting per service (x-editor "services"), what
 // the catalogue says about the service a setting changes, a device's services from its inventory
-// with the setting that manages each, and the fleet view with its tile on the Compliance page.
-import { Fragment, useMemo, useState } from "react";
-import { AlertTriangle, Cog, Laptop, Lock, Plus, RotateCcw, Search, ShieldAlert, ShieldCheck, TimerReset, X } from "lucide-react";
-import { useLoad } from "./pages";
-import { type Report, type Setting } from "./api";
-import { Empty, nice, Note, Section, Stat, Status } from "./ui";
+// with the setting that manages each, and the fleet view with its tile on the Compliance page, with
+// links to the devices and groups that have a service and Add to policy.
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Boxes, ChevronDown, ChevronRight, Cog, FileSliders, Laptop, Lock, Plus, RotateCcw, Search, ShieldAlert, ShieldCheck, TimerReset, X } from "lucide-react";
+import { fail, Msg, useLoad, type Flash } from "./pages";
+import { api, ApiError, type PolicyDraft, type Report, type Setting } from "./api";
+import { Empty, nice, Note, Platforms, Section, Stat, Status } from "./ui";
 import { t, tn } from "./i18n";
 
 /** One entry of `GET /api/v1/service-catalog`. */
@@ -22,6 +23,13 @@ export interface CatalogEntry {
   max_build?: number;
   cis?: string;
   what_breaks: string;
+}
+
+/** A device group with PCs that have a service. */
+interface ServiceGroup {
+  id: string;
+  name: string;
+  devices: number;
 }
 
 /** One service of `GET /api/v1/services` (contract §26.4 plus the flat counts). */
@@ -37,6 +45,7 @@ interface FleetItem {
   unquoted_path: number;
   writable: number;
   managed_by: { policy_id: string; name: string }[];
+  groups?: ServiceGroup[];
 }
 
 interface Fleet {
@@ -337,18 +346,270 @@ function findingLabel(f: string): string {
   }
 }
 
-/** One service's devices (`GET /api/v1/services/{name}/devices`). */
+/** What Add to policy sets on a service; "" leaves that part as it is on each PC. */
+export interface ServiceChange {
+  startup: string;
+  state: string;
+  permissions: string;
+}
+
+/** What a policy's settings already say about a service, or undefined when they don't name it. */
+export function serviceChangeOf(settings: Setting[], name: string): ServiceChange | undefined {
+  const s = settings.find((x) => isServiceSetting(x.type) && serviceSettingId(x.value) === name.toLowerCase());
+  if (!s) return undefined;
+  const v = s.value as { startup?: string; state?: string; permissions?: { preset?: string } };
+  return { startup: v.startup ?? "", state: v.state ?? "", permissions: v.permissions?.preset ?? "" };
+}
+
+/** The settings with the service in them: its one `windows.service@1` setting changed (recovery, limits
+ * and custom permissions kept), or a new one, for Windows only. */
+export function withService(settings: Setting[], name: string, c: ServiceChange): Setting[] {
+  const apply = (old: Record<string, unknown>) => {
+    const v: Record<string, unknown> = { ...old };
+    for (const k of ["startup", "state"] as const) {
+      if (c[k]) v[k] = c[k];
+      else delete v[k];
+    }
+    if (!c.permissions) delete v.permissions;
+    else if (c.permissions !== (old.permissions as { preset?: string } | undefined)?.preset) v.permissions = { preset: c.permissions };
+    return v;
+  };
+  const id = name.toLowerCase();
+  const at = settings.findIndex((x) => isServiceSetting(x.type) && serviceSettingId(x.value) === id);
+  if (at >= 0) return settings.map((s, i) => (i === at ? { ...s, value: apply(s.value as Record<string, unknown>) } : s));
+  return [...settings, { type: SERVICE_TYPE, id, platforms: ["windows"], value: apply({ name }) }];
+}
+
+interface PolicyBase {
+  settings: Setting[];
+  base_version: number | null;
+  etag?: string;
+}
+
+/** What the policy editor would open: the policy's draft, else its latest version. Only a missing draft
+ * counts as none; any other error stops, so someone's draft is never overwritten. */
+async function policyBase(id: string): Promise<PolicyBase> {
+  try {
+    return await api.get<PolicyDraft>(`/policies/${id}/draft`);
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 404) throw e;
+  }
+  const p = await api.get<{ latest_version?: number | null }>(`/policies/${id}`);
+  if (!p.latest_version) return { settings: [], base_version: null };
+  const v = await api.get<{ policy: { settings: Setting[] } }>(`/policies/${id}/versions/${p.latest_version}`);
+  return { settings: v.policy.settings, base_version: p.latest_version };
+}
+
+const NEW_POLICY = "new"; // i18n-ignore
+const NO_CHANGE: ServiceChange = { startup: "", state: "", permissions: "" };
+
+/** Put a service into a policy's draft with its start type, state and permissions; the policy page has
+ * the rest of the setting, Publish and the device groups. Nothing reaches a PC before that. */
+export function AddServiceToPolicy({ service, go, onClose }: { service: { name: string; display_name?: string; managed_by: { policy_id: string }[] }; go: (route: string) => void; onClose: () => void }) {
+  const label = service.display_name ?? service.name;
+  const [policies, err, reload] = useLoad<{ id: string; name: string; managed_group_id?: string | null }[]>("/policies");
+  const [cat] = useLoad<{ services: CatalogEntry[] }>("/service-catalog");
+  const entry = cat?.services.find((s) => s.name.toLowerCase() === service.name.toLowerCase());
+  const critical = !!entry?.flags.includes("critical");
+  const [policy, setPolicy] = useState("");
+  const [newName, setNewName] = useState("");
+  const [change, setChange] = useState<ServiceChange>(NO_CHANGE);
+  const [had, setHad] = useState<ServiceChange | undefined>();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<Flash>(null);
+  const [problems, setProblems] = useState<string[]>([]);
+  const [added, setAdded] = useState<{ id: string; name: string } | null>(null);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose(); // i18n-ignore
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
+  // A policy that names the service already: start from what it says.
+  const choose = async (id: string) => {
+    setPolicy(id);
+    setMsg(null);
+    setProblems([]);
+    setAdded(null);
+    setHad(undefined);
+    if (!id || id === NEW_POLICY) return;
+    setBusy(true);
+    try {
+      const now = serviceChangeOf((await policyBase(id)).settings, service.name);
+      setHad(now);
+      if (now) setChange(now);
+    } catch (e) {
+      setMsg(fail(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      let target = { id: policy, name: policies?.find((p) => p.id === policy)?.name ?? policy };
+      if (policy === NEW_POLICY) {
+        const p = await api.post<{ id: string }>("/policies", { name: newName.trim() });
+        target = { id: p.id, name: newName.trim() };
+        setPolicy(p.id);
+        reload();
+      }
+      const base = await policyBase(target.id);
+      const d = await api.putWith<PolicyDraft>(
+        `/policies/${target.id}/draft`,
+        { settings: withService(base.settings, service.name, change), base_version: base.base_version },
+        base.etag ? { "If-Match": `"${base.etag}"` } : {},
+      );
+      setAdded(target);
+      setHad(change);
+      setProblems(d.problems);
+      setMsg(t("{name} is in the draft of {policy}. Open the policy to check it, publish it and assign it to groups; PCs get nothing until then.", { name: label, policy: target.name }));
+    } catch (e) {
+      setMsg(e instanceof ApiError && e.status === 412 ? { error: t("Someone else saved this policy's draft just now. Try again.") } : fail(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const used = new Set(service.managed_by.map((m) => m.policy_id));
+  const set = (k: keyof ServiceChange) => (e: { target: { value: string } }) => setChange({ ...change, [k]: e.target.value });
+  const refused = critical && (change.startup === "disabled" || change.state === "stopped");
+  const nothing = !change.startup && !change.state && !change.permissions;
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={t("Add {name} to a policy", { name: label })} onClick={(e) => e.stopPropagation()}>
+        <header className="row">
+          <h2>{t("Add {name} to a policy", { name: label })}</h2>
+          <button className="icon-only" aria-label={t("Close")} onClick={onClose}>
+            <X size={16} aria-hidden="true" />
+          </button>
+        </header>
+        <p>
+          <Platforms list={["windows"]} /> <span className="mono">{service.name}</span> {entry && <Flags flags={entry.flags} />}
+        </p>
+        {entry ? (
+          <p className="hint">
+            {t("Without it:")} {entry.what_breaks}
+          </p>
+        ) : (
+          cat && <p className="hint">{t("Not in MyDM's service catalogue: check what depends on it before you turn it off.")}</p>
+        )}
+        {err && <Note tone="bad">{err}</Note>}
+        <label className="field">
+          <span className="label">{t("Policy")}</span>
+          <select value={policy} disabled={busy} onChange={(e) => void choose(e.target.value)} autoFocus>
+            <option value="">{t("Choose a policy…")}</option>
+            <option value={NEW_POLICY}>{t("New policy…")}</option>
+            {(policies ?? [])
+              .filter((p) => !p.managed_group_id)
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                  {used.has(p.id) ? ` (${t("has it already")})` : ""}
+                </option>
+              ))}
+          </select>
+        </label>
+        {policy === NEW_POLICY && (
+          <label className="field">
+            <span className="label">{t("Name")}</span>
+            <input value={newName} maxLength={200} onChange={(e) => setNewName(e.target.value)} />
+          </label>
+        )}
+        {had && !added && <Note>{t("This policy has the service already: this changes its setting.")}</Note>}
+        <label className="field">
+          <span className="label">{t("Start type")}</span>
+          <select value={change.startup} onChange={set("startup")}>
+            <option value="">{t("Leave as it is")}</option>
+            <option value="automatic">{t("Automatic: starts with Windows")}</option>
+            <option value="automatic_delayed">{t("Automatic (delayed start)")}</option>
+            <option value="manual">{t("Manual: starts only when something asks for it")}</option>
+            <option value="disabled" disabled={critical}>
+              {t("Disabled: never starts")}
+            </option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="label">{t("Keep it")}</span>
+          <select value={change.state} onChange={set("state")}>
+            <option value="">{t("Leave as it is")}</option>
+            <option value="running">{t("Running")}</option>
+            <option value="stopped" disabled={critical}>
+              {t("Stopped")}
+            </option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="label">{t("Permissions")}</span>
+          <select value={change.permissions} onChange={set("permissions")}>
+            <option value="">{t("Leave as it is")}</option>
+            <option value="default">{t("Windows' default: administrators may stop and change it")}</option>
+            <option value="locked">{t("Locked: only SYSTEM may stop or change it")}</option>
+            {had?.permissions === "custom" && <option value="custom">{t("Custom, as in the policy")}</option>}
+          </select>
+        </label>
+        {refused && <Note tone="bad">{t("This service is critical: the server refuses to publish a policy that turns it off.")}</Note>}
+        <p className="hint">{t("Recovery after a failure, Windows versions and the other options are on the policy's page.")}</p>
+        <div className="row">
+          <button className="primary" disabled={busy || refused || nothing || !policy || (policy === NEW_POLICY && !newName.trim())} onClick={() => void save()}>
+            <Plus size={16} aria-hidden="true" /> {had ? t("Change in policy") : t("Add to policy")}
+          </button>
+          {added && (
+            <button onClick={() => go(`policy/${added.id}`)}>
+              <FileSliders size={16} aria-hidden="true" /> {t("Open {policy}", { policy: added.name })}
+            </button>
+          )}
+        </div>
+        <Msg msg={msg} />
+        {problems.length > 0 && (
+          <Note tone="bad">
+            {t("The draft can't be published yet:")} {problems.join(" ")}
+          </Note>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The device groups whose PCs have a service, each a link to the group. `max`: show only the first. */
+function ServiceGroups({ groups, max }: { groups: ServiceGroup[]; max?: number }) {
+  const shown = max ? groups.slice(0, max) : groups;
+  if (groups.length === 0) return <span className="muted">—</span>;
+  return (
+    <>
+      {shown.map((g) => (
+        <a key={g.id} className="tag" href={`#/groups/${g.id}`} title={tn(g.devices, "{n} PC in this group has it", "{n} PCs in this group have it")} onClick={(e) => e.stopPropagation()}>
+          <Boxes size={12} aria-hidden="true" /> {g.name} ({g.devices})
+        </a>
+      ))}
+      {groups.length > shown.length && <span className="muted">{t("and {n} more", { n: String(groups.length - shown.length) })}</span>}
+    </>
+  );
+}
+
+/** One service's devices (`GET /api/v1/services/{name}/devices`), each linking to its services and group. */
 function ServiceDevices({ name }: { name: string }) {
-  const [rows] = useLoad<{ device_id: string; hostname?: string; startup?: string; state?: string; account?: string; findings: string[] }[]>(`/services/${encodeURIComponent(name)}/devices`);
+  const [rows, err] = useLoad<{ device_id: string; hostname?: string; group_id?: string | null; group_name?: string | null; startup?: string; state?: string; account?: string; findings: string[] }[]>(`/services/${encodeURIComponent(name)}/devices`);
+  if (err) return <Note tone="bad">{err}</Note>;
   if (!rows) return <p className="muted">…</p>;
   return (
     <table>
+      <thead>
+        <tr>
+          <th>{t("Device")}</th>
+          <th>{t("Group")}</th>
+          <th>{t("Start type")}</th>
+          <th>{t("State")}</th>
+          <th>{t("Account")}</th>
+          <th>{t("Findings")}</th>
+        </tr>
+      </thead>
       <tbody>
         {rows.map((r) => (
           <tr key={r.device_id}>
             <td>
-              <a href={`#/device/${r.device_id}`}>{r.hostname ?? r.device_id}</a>
+              <a href={`#/device/${r.device_id}/services`}>{r.hostname ?? r.device_id}</a>
             </td>
+            <td>{r.group_id && r.group_name ? <a href={`#/groups/${r.group_id}`}>{r.group_name}</a> : <span className="muted">—</span>}</td>
             <td>{r.startup ? nice(r.startup) : "—"}</td>
             <td>{r.state ? nice(r.state) : "—"}</td>
             <td className="small-text">{r.account ?? "—"}</td>
@@ -370,10 +631,11 @@ function ServiceDevices({ name }: { name: string }) {
  * Compliance page, tab Services: the tile (devices with failed, rolled-back or waiting service
  * settings and with privilege-escalation findings) and the fleet's services.
  */
-export function ServicesFleet() {
+export function ServicesFleet({ go, canEdit }: { go: (route: string) => void; canEdit: boolean }) {
   const [q, setQ] = useState("");
   const [finding, setFinding] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const [adding, setAdding] = useState<FleetItem | null>(null);
   const qs = new URLSearchParams({ limit: "200" });
   if (q.trim()) qs.set("q", q.trim());
   if (finding) qs.set("finding", finding);
@@ -413,8 +675,9 @@ export function ServicesFleet() {
                 <th>{t("Manual")}</th>
                 <th>{t("Disabled")}</th>
                 <th>{t("Running")}</th>
-                <th>{t("Findings")}</th>
+                <th>{t("Groups")}</th>
                 <th>{t("Managed by")}</th>
+                {canEdit && <th />}
               </tr>
             </thead>
             <tbody>
@@ -422,16 +685,30 @@ export function ServicesFleet() {
                 <Fragment key={r.name}>
                   <tr className="clickable" onClick={() => setOpen(open === r.name ? null : r.name)}>
                     <td>
-                      <strong>{r.display_name ?? r.name}</strong> <span className="mono muted">{r.name}</span>
+                      <strong>{r.display_name ?? r.name}</strong>
+                      <div className="mono muted small-text">{r.name}</div>
+                      {r.unquoted_path > 0 && <span className="tag tag-warn">{tn(r.unquoted_path, "{n} unquoted path", "{n} unquoted paths")}</span>}
+                      {r.writable > 0 && <span className="tag tag-warn">{tn(r.writable, "{n} writable", "{n} writable")}</span>}
                     </td>
-                    <td>{r.devices}</td>
+                    <td className="nowrap">
+                      <button
+                        className="link"
+                        aria-expanded={open === r.name}
+                        title={t("Show the PCs that have it")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpen(open === r.name ? null : r.name);
+                        }}
+                      >
+                        {open === r.name ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />} {r.devices}
+                      </button>
+                    </td>
                     <td>{r.automatic}</td>
                     <td>{r.manual}</td>
                     <td>{r.disabled}</td>
                     <td>{r.running}</td>
                     <td>
-                      {r.unquoted_path > 0 && <span className="tag tag-warn">{tn(r.unquoted_path, "{n} unquoted path", "{n} unquoted paths")}</span>}
-                      {r.writable > 0 && <span className="tag tag-warn">{tn(r.writable, "{n} writable", "{n} writable")}</span>}
+                      <ServiceGroups groups={r.groups ?? []} max={2} />
                     </td>
                     <td>
                       {r.managed_by.length === 0 ? (
@@ -444,10 +721,28 @@ export function ServicesFleet() {
                         ))
                       )}
                     </td>
+                    {canEdit && (
+                      <td className="nowrap">
+                        <button
+                          title={t("Set its start type and state in a policy")}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setAdding(r);
+                          }}
+                        >
+                          <Plus size={16} aria-hidden="true" /> {t("Add to policy")}
+                        </button>
+                      </td>
+                    )}
                   </tr>
                   {open === r.name && (
                     <tr>
-                      <td colSpan={8}>
+                      <td colSpan={canEdit ? 9 : 8}>
+                        {(r.groups?.length ?? 0) > 2 && (
+                          <p>
+                            {t("Groups")}: <ServiceGroups groups={r.groups!} />
+                          </p>
+                        )}
                         <ServiceDevices name={r.name} />
                       </td>
                     </tr>
@@ -459,6 +754,7 @@ export function ServicesFleet() {
         )}
         {fleet && fleet.total > fleet.items.length && <p className="muted">{t("Showing the first {n} services: narrow the search to see others.", { n: String(fleet.items.length) })}</p>}
       </Section>
+      {adding && <AddServiceToPolicy service={adding} go={go} onClose={() => setAdding(null)} />}
     </>
   );
 }

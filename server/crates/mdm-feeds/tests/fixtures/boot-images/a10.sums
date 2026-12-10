@@ -1,0 +1,31 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA256
+
+# AlmaLinux-10.3-x86_64-boot.iso: 953014272 bytes
+SHA256 (AlmaLinux-10.3-x86_64-boot.iso) = d842df0dca98a3bf79c84cfcce49505ba7a7f56f03dcb02639b8377410154f4d
+# AlmaLinux-10-latest-x86_64-boot.iso: 953014272 bytes
+SHA256 (AlmaLinux-10-latest-x86_64-boot.iso) = d842df0dca98a3bf79c84cfcce49505ba7a7f56f03dcb02639b8377410154f4d
+# AlmaLinux-10.3-x86_64-dvd.iso: 10824908800 bytes
+SHA256 (AlmaLinux-10.3-x86_64-dvd.iso) = f74ae9c4a8e7e3e70147534856ea276f71649d16c70b7d3ec80d0905a7b93982
+# AlmaLinux-10-latest-x86_64-dvd.iso: 10824908800 bytes
+SHA256 (AlmaLinux-10-latest-x86_64-dvd.iso) = f74ae9c4a8e7e3e70147534856ea276f71649d16c70b7d3ec80d0905a7b93982
+# AlmaLinux-10.3-x86_64-minimal.iso: 1567490048 bytes
+SHA256 (AlmaLinux-10.3-x86_64-minimal.iso) = 3fa350594c8b3d8200b5bb4c7bda23a8e05607ea482a06f9cc862f6f477c4965
+# AlmaLinux-10-latest-x86_64-minimal.iso: 1567490048 bytes
+SHA256 (AlmaLinux-10-latest-x86_64-minimal.iso) = 3fa350594c8b3d8200b5bb4c7bda23a8e05607ea482a06f9cc862f6f477c4965
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCAAdFiEE7m23uY9b9e3Z2g3l3uXBHMKh5XIFAmr3OCcACgkQ3uXBHMKh
+5XLwBxAAoF3E2aGeJN2TTfOhWs7sjn8Lr2hCxA13FY/MS45JSXPNUDxmOgNVssdT
+CnMbmz1A2g5LMwTfnKq7q0qaZtLGye1JZRq3O75gQTloZWGnWr7FStGKz7DYiQc7
+TRIoGvQasC7eDiZrMY4/lMxv3VV00p56uoYU8HrcqMpz4oiZ2lbRpUYlXKtMajCL
+JpRg9zS8wz/BViYNbJNEN/aFtgi68hocpDGBCDxIeGpZBNk+fcBfR6Ae8UVBc6YD
+WAzsE6tj2R7TvWU8+v2vqeM4BVoPVSboMnPF3Uz30jmVpzT7M0ixgrxK8wI2TPoL
+6dIle5ntPgtyyoYzD53i8MMjbWQarCsbawNyV1LYkp80rOn2cZyHeYqcudvliIx9
+ZFzyzeWcRbcBFo3t54YBgIoL4bWo01ugRhvEj2QgQ9dzu/r27ztYH+9Ahcoqy62E
+8wXWdeaGFw1JYDyRH2WrMdAPIQqv+WImD+7YsKrfDJG+4cNDptLs8cR6qHuqITtW
+kwk9j8q8SLNvIBx661tQaXA/mRjTmr7jGR2SXVHs7uCAn85J/ySuUsS0z1FVwvV2
+A9LsrlifLK6F0Xvmycxe8jih8okzGFexi18NUwtFUwOy6EhsiDxAh+8IstvCm/Tj
+PnfCoGwi1EgXehQb5s29u+V0S143g5msmDbP7dYc3b0YAMx8cFo=
+=uwkS
+-----END PGP SIGNATURE-----

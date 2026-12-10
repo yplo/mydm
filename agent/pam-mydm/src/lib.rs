@@ -103,6 +103,11 @@ pub fn decide(r: &LocalResponse) -> Action {
         | LocalResult::Unlocked
         | LocalResult::WrongCode
         | LocalResult::KeyProblem
+        // The work account's answers (contract §23.8) never come to a password sign-in.
+        | LocalResult::Waiting
+        | LocalResult::Approved
+        | LocalResult::Denied
+        | LocalResult::Expired
         | LocalResult::Unknown => Action::Ignore { account: None },
         LocalResult::BadCredentials => Action::Refuse {
             code: PAM_AUTH_ERR,
@@ -139,6 +144,7 @@ pub fn request(op: LocalOp, user: &str, password: &str, new_password: Option<&st
         action: None,
         surface: None,
         pin: None,
+        request_id: None,
     };
     let mut s = serde_json::to_string(&r).unwrap_or_default();
     s.push('\n');
@@ -193,6 +199,7 @@ pub fn factor_request(
         action: bypass.then(|| BYPASS_ACTION.to_string()),
         surface: Some(surface),
         pin: None,
+        request_id: None,
     };
     let mut s = serde_json::to_string(&r).unwrap_or_default();
     s.push('\n');
@@ -212,6 +219,7 @@ pub fn key_request(user: &str, surface: Surface, pin: Option<&str>) -> String {
         action: None,
         surface: Some(surface),
         pin: pin.map(str::to_string),
+        request_id: None,
     };
     let mut s = serde_json::to_string(&r).unwrap_or_default();
     s.push('\n');

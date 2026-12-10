@@ -19,6 +19,9 @@
 //!    current, assigned or recent, no active approval, no app version still in play, no catalog,
 //!    agent release or other table naming them) and older than `cleanup.content_grace_days` are
 //!    listed, and deleted only when `cleanup.delete_files` is on (Owner-only setting).
+//! 5. **Past inventories:** full copies of inventory sections received more than
+//!    `inventory.retention_days` ago are dropped, keeping the newest one of each section before
+//!    the limit (the as-of view, `docs/contracts/v1.md` §44). The change log is append-only and kept.
 //!
 //! 5. **Script output:** the output kept for script runs is deleted after
 //!    `scripts.output_retention_days` (the run records, with exit code and summary, stay).
@@ -26,6 +29,7 @@
 //! Revocations and retirements are reversible (approve again) and audited with the actor
 //! `system` for the nightly run, or the admin who asked. Deletions are not reversible.
 
+use crate::answers::Items;
 use crate::AppState;
 use axum::{extract::State, Json};
 use chrono::{DateTime, Duration, Utc};
@@ -72,7 +76,14 @@ fn hashes_in(v: &Value, out: &mut BTreeSet<String>) {
 /// payloads of policy versions that are current, assigned or published after `recent`. Also used
 /// by the storage budget (`crate::storage`).
 pub async fn in_use(st: &AppState, recent: DateTime<Utc>) -> ApiResult<BTreeSet<String>> {
-    let mut used = db::referenced_blobs(&st.pool, st.tenant_id).await?;
+    let mut used = policy_hashes(st, recent).await?;
+    used.extend(db::referenced_blobs(&st.pool, st.tenant_id).await?);
+    Ok(used)
+}
+
+/// Hashes inside the payloads of policy versions that are current, assigned or recent.
+async fn policy_hashes(st: &AppState, recent: DateTime<Utc>) -> ApiResult<BTreeSet<String>> {
+    let mut used = BTreeSet::new();
     for env in db::live_policy_envelopes(&st.pool, st.tenant_id, recent).await? {
         let payload = serde_json::from_value::<mdm_core::envelope::Envelope>(env)
             .ok()
@@ -147,7 +158,7 @@ pub async fn plan(st: &AppState, now: DateTime<Utc>) -> ApiResult<Plan> {
     } else {
         vec![]
     };
-    let retire = db::old_app_versions(
+    let mut retire = db::old_app_versions(
         &st.pool,
         st.tenant_id,
         s.int("updates.keep_previous_approved"),
@@ -155,6 +166,14 @@ pub async fn plan(st: &AppState, now: DateTime<Utc>) -> ApiResult<Plan> {
     .await?;
     let grace = now - Duration::days(s.int("cleanup.content_grace_days").max(1));
     let used = in_use(st, grace).await?;
+    // Apps no longer tracked keep only the versions a policy still installs.
+    let in_policies = policy_hashes(st, grace).await?;
+    for v in db::untracked_versions(&st.pool, st.tenant_id).await? {
+        retire.retain(|r| (r.source_id, &r.version) != (v.source_id, &v.version));
+        if !v.sha256.as_ref().is_some_and(|h| in_policies.contains(h)) {
+            retire.push(v);
+        }
+    }
     let drivers = mdm_db::drivers::unneeded_files(&st.pool, st.tenant_id, grace).await?;
     // Versions about to be retired no longer keep their installer, nor unneeded drivers their file.
     let retiring: BTreeSet<&str> = retire
@@ -209,7 +228,7 @@ pub async fn run(st: &AppState, actor: &str, now: DateTime<Utc>) -> ApiResult<Va
     let mut retired = 0usize;
     for v in &p.retire {
         let mut tx = st.pool.begin().await?;
-        if db::retire_version(&mut tx, st.tenant_id, v.source_id, &v.version).await? {
+        if db::retire_version(&mut tx, st.tenant_id, v.source_id, &v.version, &v.reason).await? {
             let item = format!("{}/{}", v.source_id, v.version);
             for g in update_approvals::list(
                 &st.pool,
@@ -230,7 +249,7 @@ pub async fn run(st: &AppState, actor: &str, now: DateTime<Utc>) -> ApiResult<Va
                 actor,
                 "app_update.retired",
                 &format!("app_source:{}", v.source_id),
-                json!({"version": v.version, "reason": "replaced by newer approved versions", "cleanup_run": run_id}),
+                json!({"version": v.version, "reason": v.reason, "cleanup_run": run_id}),
             )
             .await?;
             retired += 1;
@@ -288,8 +307,21 @@ pub async fn run(st: &AppState, actor: &str, now: DateTime<Utc>) -> ApiResult<Va
         .await?
         .int("user_sync.tombstone_days");
     let tombstones = mdm_db::user_sync::purge_tombstones(&st.pool, st.tenant_id, days).await?;
+    // Past inventories (docs/contracts/v1.md §44.2): full section copies older than the limit.
+    let inventory_days = st
+        .settings
+        .get(&st.pool, st.tenant_id)
+        .await?
+        .int("inventory.retention_days");
+    let inventory_pruned = mdm_db::inventory::prune_versions(
+        &st.pool,
+        st.tenant_id,
+        now - Duration::days(inventory_days),
+    )
+    .await?;
     let summary = json!({
         "script_output_pruned": script_output_pruned,
+        "inventory_versions_pruned": inventory_pruned,
         "revoked": revoked,
         "user_sync_tombstones": tombstones,
         "retired": retired,
@@ -309,10 +341,10 @@ pub async fn run(st: &AppState, actor: &str, now: DateTime<Utc>) -> ApiResult<Va
 }
 
 /// `GET /api/v1/cleanup`: recent runs.
-pub async fn runs(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    Ok(Json(
-        json!({"items": db::runs(&st.pool, st.tenant_id, 30).await?}),
-    ))
+pub async fn runs(State(st): State<AppState>) -> ApiResult<Json<Items<db::Run>>> {
+    Ok(Json(Items {
+        items: db::runs(&st.pool, st.tenant_id, 30).await?,
+    }))
 }
 
 /// `GET /api/v1/cleanup/preview`: what a run would do now.

@@ -2,11 +2,13 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 # SPDX-License-Identifier: LGPL-3.0-only
 # Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-# Tiny UI helpers for lab scripts: tap a view by its visible text on $SERIAL.
+# Tiny UI helpers for lab scripts: tap a view by its visible text on $SERIAL. The dump goes to
+# /data/local/tmp, which adb can read even when a policy turns USB file transfer off (/sdcard then
+# looks empty to adb).
 #   . android/scripts/ui.sh; ui_tap "App store"; ui_has "Install"
 ui_dump() {
-  MSYS_NO_PATHCONV=1 "$ADB" -s "$SERIAL" shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-  MSYS_NO_PATHCONV=1 "$ADB" -s "$SERIAL" shell cat /sdcard/ui.xml > "${TMPDIR:-/tmp}/mdm-ui.xml"
+  MSYS_NO_PATHCONV=1 "$ADB" -s "$SERIAL" shell uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1
+  MSYS_NO_PATHCONV=1 "$ADB" -s "$SERIAL" shell cat /data/local/tmp/ui.xml > "${TMPDIR:-/tmp}/mdm-ui.xml"
 }
 # uiautomator writes & as &amp; in the XML.
 ui_xml() { printf '%s' "$1" | sed 's/&/\&amp;/g'; }

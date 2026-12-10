@@ -37,15 +37,15 @@ public class AppControlTest {
         AppControl.Effective e = AppControl.merge(Arrays.asList(allow, block), 0);
         assertEquals("enforce", e.mode);
         assertTrue(e.allowList);
-        assertFalse(AppControl.decide(e, "com.mail", certs(CERT), false, false, false).block);
-        assertTrue("another signer isn't the listed app", AppControl.decide(e, "com.mail", certs("cd".repeat(32)), false, false, false).block);
-        AppControl.Verdict g = AppControl.decide(e, "com.game", certs(CERT), false, false, false);
+        assertFalse(AppControl.decide(e, "com.mail", certs(CERT), null, false, false, false).block);
+        assertTrue("another signer isn't the listed app", AppControl.decide(e, "com.mail", certs("cd".repeat(32)), null, false, false, false).block);
+        AppControl.Verdict g = AppControl.decide(e, "com.game", certs(CERT), null, false, false, false);
         assertTrue(g.block);
         assertEquals("blocked", g.reason);
-        assertEquals("not_listed", AppControl.decide(e, "com.other", certs(CERT), false, false, false).reason);
-        assertEquals("built_in", AppControl.decide(e, "com.android.settings", certs(), true, false, false).reason);
-        assertFalse(AppControl.decide(e, "net.yplo.mydm.agent", certs(), false, true, false).block);
-        assertEquals("exception", AppControl.decide(e, "com.other", certs(), false, false, true).reason);
+        assertEquals("not_listed", AppControl.decide(e, "com.other", certs(CERT), null, false, false, false).reason);
+        assertEquals("built_in", AppControl.decide(e, "com.android.settings", certs(), null, true, false, false).reason);
+        assertFalse(AppControl.decide(e, "net.yplo.mydm.agent", certs(), null, false, true, false).block);
+        assertEquals("exception", AppControl.decide(e, "com.other", certs(), null, false, false, true).reason);
     }
 
     @Test
@@ -54,7 +54,7 @@ public class AppControlTest {
         assertEquals("off", e.mode);
         assertFalse(e.allowList);
         e = AppControl.merge(Collections.singletonList(setting("{\"mode\":\"enforce\",\"list_kind\":\"block\"}")), 0);
-        assertEquals("unrestricted", AppControl.decide(e, "com.x", certs(), false, false, false).reason);
+        assertEquals("unrestricted", AppControl.decide(e, "com.x", certs(), null, false, false, false).reason);
     }
 
     @Test
@@ -76,5 +76,28 @@ public class AppControlTest {
         assertTrue(e.durations.contains(60) && e.durations.contains(10080));
         assertEquals(AppControl.MINUTES_TRAIN_MIN, AppControl.clampTrainMinutes(5));
         assertEquals(0, AppControl.clampTrainMinutes(0));
+    }
+
+    @Test
+    public void appsMayBeAllowedByWhoInstalledThem() {
+        String app = "6f1c1c8e-0000-4000-8000-000000000001";
+        JSONObject allow = setting("{\"mode\":\"enforce\",\"list_kind\":\"allow\",\"entries\":["
+                + "{\"id\":\"p\",\"name\":\"Play\",\"match\":{\"kind\":\"origin\",\"app_id\":\"" + app + "\",\"channel\":\"store\",\"package\":\"com.play\"}},"
+                + "{\"id\":\"m\",\"name\":\"Own\",\"match\":{\"kind\":\"origin\",\"app_id\":\"" + app + "\"}},"
+                + "{\"id\":\"x\",\"name\":\"Any\",\"match\":{\"kind\":\"origin\",\"app_id\":\"" + app + "\",\"channel\":\"store\"}},"
+                + "{\"id\":\"b\",\"name\":\"No\",\"action\":\"block\",\"match\":{\"kind\":\"origin\",\"app_id\":\"" + app + "\"}}]}");
+        AppControl.Effective e = AppControl.merge(Collections.singletonList(allow), 0);
+        assertEquals("store without a package and block entries mean nothing", 2, e.allow.size());
+        assertTrue(e.block.isEmpty());
+        AppControl.Origin play = AppControl.Origin.of("com.android.vending", "us", "com.android.vending", app);
+        AppControl.Origin mdm = AppControl.Origin.of("us", "us", "com.android.vending", app);
+        AppControl.Origin shell = AppControl.Origin.of("com.android.shell", "us", "com.android.vending", app);
+        assertEquals("p", AppControl.decide(e, "com.play", certs(CERT), play, false, false, false).entry);
+        assertTrue("another Play app", AppControl.decide(e, "com.other", certs(CERT), play, false, false, false).block);
+        assertTrue("the same name from elsewhere", AppControl.decide(e, "com.play", certs(CERT), shell, false, false, false).block);
+        assertTrue("not known", AppControl.decide(e, "com.play", certs(CERT), null, false, false, false).block);
+        assertEquals("m", AppControl.decide(e, "com.own", certs(CERT), mdm, false, false, false).entry);
+        assertTrue(AppControl.decide(e, "com.own", certs(CERT), AppControl.Origin.of("us", "us", null, null), false, false, false).block);
+        assertEquals("other", AppControl.Origin.of("com.android.vending", "us", null, null).channel);
     }
 }

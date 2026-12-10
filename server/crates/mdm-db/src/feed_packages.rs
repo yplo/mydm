@@ -26,10 +26,16 @@ pub struct IndexState {
     pub refreshed_at: Option<DateTime<Utc>>,
     pub error: Option<String>,
     pub requested_at: Option<DateTime<Utc>>,
+    /// When the refresh now running started (`None` = none runs).
+    pub started_at: Option<DateTime<Utc>>,
+    /// How far it got: `{"phase": "download"|"store", "bytes", "expected", "files", "stored",
+    /// "total"}` (written by staging every second or so).
+    pub progress: Option<serde_json::Value>,
 }
 
 const STATE_COLS: &str =
-    "feed_id, release_sha256, release_date, signed, packages, refreshed_at, error, requested_at";
+    "feed_id, release_sha256, release_date, signed, packages, refreshed_at, error, requested_at,
+    started_at, progress";
 
 pub async fn states(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<IndexState>> {
     sqlx::query_as(&format!(
@@ -75,6 +81,39 @@ pub async fn request_refresh(
     Ok(())
 }
 
+/// A refresh of the feed's index or catalog has started (staging).
+pub async fn start(pool: &PgPool, tenant_id: Uuid, feed_id: Uuid) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO feed_indexes (tenant_id, feed_id, started_at, progress)
+         VALUES ($1, $2, now(), '{\"phase\": \"download\"}')
+         ON CONFLICT (tenant_id, feed_id) DO UPDATE SET started_at = now(), progress = EXCLUDED.progress",
+    )
+    .bind(tenant_id)
+    .bind(feed_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// How far the running refresh got (staging; only while one runs).
+pub async fn set_progress(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    feed_id: Uuid,
+    progress: &serde_json::Value,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE feed_indexes SET progress = $3
+          WHERE tenant_id = $1 AND feed_id = $2 AND started_at IS NOT NULL",
+    )
+    .bind(tenant_id)
+    .bind(feed_id)
+    .bind(progress)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// One package as staging stores it.
 pub struct NewPackage<'a> {
     pub package_id: &'a str,
@@ -98,6 +137,31 @@ pub async fn replace(
     release_date: Option<DateTime<Utc>>,
     signed: bool,
     packages: &[NewPackage<'_>],
+) -> sqlx::Result<()> {
+    replace_counted(
+        conn,
+        tenant_id,
+        feed_id,
+        release_sha256,
+        release_date,
+        signed,
+        packages,
+        None,
+    )
+    .await
+}
+
+/// [`replace`], adding the packages written so far to `stored` (refresh progress).
+#[allow(clippy::too_many_arguments)]
+pub async fn replace_counted(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    feed_id: Uuid,
+    release_sha256: &str,
+    release_date: Option<DateTime<Utc>>,
+    signed: bool,
+    packages: &[NewPackage<'_>],
+    stored: Option<&std::sync::atomic::AtomicU64>,
 ) -> sqlx::Result<()> {
     sqlx::query("DELETE FROM feed_packages WHERE tenant_id = $1 AND feed_id = $2")
         .bind(tenant_id)
@@ -131,12 +195,15 @@ pub async fn replace(
         )
         .execute(&mut *conn)
         .await?;
+        if let Some(n) = stored {
+            n.fetch_add(chunk.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        }
     }
     sqlx::query(
         "INSERT INTO feed_indexes (tenant_id, feed_id, release_sha256, release_date, signed, packages, refreshed_at, error)
          VALUES ($1, $2, $3, $4, $5, $6, now(), NULL)
          ON CONFLICT (tenant_id, feed_id) DO UPDATE SET release_sha256 = $3, release_date = $4, signed = $5,
-                packages = $6, refreshed_at = now(), error = NULL",
+                packages = $6, refreshed_at = now(), error = NULL, started_at = NULL, progress = NULL",
     )
     .bind(tenant_id)
     .bind(feed_id)
@@ -227,7 +294,8 @@ pub async fn mark_checked(
 ) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO feed_indexes (tenant_id, feed_id, refreshed_at, error) VALUES ($1, $2, now(), $3)
-         ON CONFLICT (tenant_id, feed_id) DO UPDATE SET refreshed_at = now(), error = $3",
+         ON CONFLICT (tenant_id, feed_id) DO UPDATE SET refreshed_at = now(), error = $3,
+                started_at = NULL, progress = NULL",
     )
     .bind(tenant_id)
     .bind(feed_id)
@@ -265,6 +333,68 @@ pub fn like_escape(s: &str) -> String {
 /// The text substring and fuzzy matching run on (indexed by `feed_packages_trgm`).
 const MATCH_TEXT: &str =
     "lower(package_id || ' ' || coalesce(name, '') || ' ' || coalesce(keywords, ''))";
+
+/// A package that may be the same app as another ([`candidates`]).
+#[derive(Debug, Clone, FromRow)]
+pub struct Candidate {
+    pub feed_id: Uuid,
+    pub feed_name: String,
+    pub feed_kind: String,
+    pub package_id: String,
+    pub name: Option<String>,
+    pub version: Option<String>,
+    pub publisher: Option<String>,
+}
+
+/// Packages of the enabled feeds with one of these ids (lower case), or whose id, name or keywords
+/// contain `word`: the ids first, then the shortest names, at most `limit`. The caller decides
+/// which are the same app (`mdm-api` `app_family`).
+pub async fn candidates(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    ids: &[String],
+    word: &str,
+    limit: i64,
+) -> sqlx::Result<Vec<Candidate>> {
+    sqlx::query_as(&format!(
+        "SELECT p.feed_id, f.name AS feed_name, f.kind AS feed_kind, p.package_id, p.name, p.version, p.publisher
+           FROM (SELECT feed_id, package_id, name, version, publisher, 0 AS o FROM feed_packages
+                  WHERE tenant_id = $1 AND lower(package_id) = ANY($2)
+                 UNION ALL
+                 SELECT feed_id, package_id, name, version, publisher, 1 FROM feed_packages
+                  WHERE tenant_id = $1 AND $3 <> '%%' AND {MATCH_TEXT} LIKE $3
+                    AND lower(package_id) <> ALL($2)) p
+           JOIN app_feeds f ON f.tenant_id = $1 AND f.id = p.feed_id AND f.enabled
+          ORDER BY p.o, length(coalesce(p.name, p.package_id)), p.package_id, f.name
+          LIMIT $4"
+    ))
+    .bind(tenant_id)
+    .bind(ids)
+    .bind(format!("%{}%", like_escape(word)))
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+/// One package as a feed's list holds it.
+pub async fn one(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    feed_id: Uuid,
+    package_id: &str,
+) -> sqlx::Result<Option<Candidate>> {
+    sqlx::query_as(
+        "SELECT p.feed_id, f.name AS feed_name, f.kind AS feed_kind, p.package_id, p.name, p.version, p.publisher
+           FROM feed_packages p JOIN app_feeds f ON f.tenant_id = p.tenant_id AND f.id = p.feed_id
+          WHERE p.tenant_id = $1 AND p.feed_id = $2 AND lower(p.package_id) = lower($3)
+          LIMIT 1",
+    )
+    .bind(tenant_id)
+    .bind(feed_id)
+    .bind(package_id)
+    .fetch_optional(pool)
+    .await
+}
 
 /// Packages of one feed (or all) that match `query`: every word in the id, name, keywords or
 /// synopsis, or the whole query as a near miss of the id, name or keywords. Exact and prefix
@@ -373,7 +503,7 @@ pub async fn suggest(
            SELECT 0 AS src, 'tracked' AS kind, s.feed_id, s.package_id, a.name, NULL::text AS version, NULL::text AS publisher,
                   0::real AS sim
              FROM app_sources s JOIN apps a ON a.tenant_id = s.tenant_id AND a.id = s.app_id
-            WHERE s.tenant_id = $1 AND (lower(s.package_id) LIKE $3 OR lower(a.name) LIKE $3)
+            WHERE s.tenant_id = $1 AND s.untracked_at IS NULL AND (lower(s.package_id) LIKE $3 OR lower(a.name) LIKE $3)
            UNION ALL
            SELECT 1, 'index', feed_id, package_id, coalesce(name, package_id), version, publisher,
                   word_similarity($5, lower(package_id || ' ' || coalesce(name, '') || ' ' || coalesce(keywords, '')))

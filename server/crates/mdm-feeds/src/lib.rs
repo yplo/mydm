@@ -20,6 +20,7 @@ pub mod adb;
 pub mod alpine;
 pub mod apt;
 pub mod authenticode;
+pub mod boot_images;
 pub mod cache;
 pub mod catalog;
 pub mod choco;
@@ -33,8 +34,10 @@ pub mod net;
 pub mod nuget_v2;
 pub mod nuget_v3;
 pub mod presets;
+pub mod progress;
 pub mod rpm;
 pub mod scan;
+pub mod site_icons;
 pub mod sqlite;
 pub mod version;
 pub mod winget;
@@ -917,11 +920,13 @@ pub(crate) async fn read_capped(mut resp: reqwest::Response, max: u64) -> Result
     if resp.content_length().is_some_and(|l| l > max) {
         return Err(FeedError::TooLarge(max));
     }
+    progress::started(resp.content_length());
     let mut out = Vec::new();
     while let Some(chunk) = resp.chunk().await? {
         if out.len() as u64 + chunk.len() as u64 > max {
             return Err(FeedError::TooLarge(max));
         }
+        progress::read(chunk.len());
         out.extend_from_slice(&chunk);
     }
     Ok(out)

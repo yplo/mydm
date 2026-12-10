@@ -35,3 +35,59 @@ Before any option is turned on, the MDM checks what it depends on, on the server
 **Turning an option off:** the agent removes what the MDM installed for it (tracked as installed-by-MDM), unless something else still needs it; anything that existed before is left alone.
 
 **Controls per group:** automatic setup on or off; approval required before installing packages or changing boot settings (useful on servers); whether restarts for setup are allowed; and a preflight-only mode that reports readiness without changing anything.
+
+## Build spec, step 1: declared requirements and the readiness report
+
+Status: proposed 6 Dec 2026, approved by the owner and merged 6 Dec 2026, built with the defaults below. Step 1 is server and console only: it predicts readiness from what agents already report, so it needs no agent release and no contract change. The device-side states (checking, setting up, waiting for restart) and automatic setup on the device are step 2, with their own contract section and approval.
+
+### Declared requirements
+
+Each setting schema may carry `x-requires`, a list of requirements. Like the other `x-` annotations it doesn't change validation, so it may be added to published schemas in place. A requirement is:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Stable slug, e.g. `tpm`, `windows-pro`, `vault-key` |
+| `title` | Short plain words for the console, e.g. "TPM 2.0" |
+| `where` | `server` or `device` |
+| `check` | What to look at (below) |
+| `platforms` | Optional: only on these platforms (e.g. a TPM on Windows and Linux, not Android) |
+| `when` | Optional: only for values matching this (e.g. `{"require_tpm": true}`; an array means any of its values), so a requirement can depend on an option. Missing keys take the schema's default |
+| `fix` | Plain words on how to meet it, e.g. "Turn on the TPM in the firmware settings" |
+| `setup` | `none` (default), `auto` (the agent or server sets it up itself, step 2) or `manual` |
+| `restart` | Whether setup needs a restart |
+
+Device checks read the inventory the device last sent, the same rows the device page shows:
+
+- `os_min`: a minimum OS version per platform (Windows build, Android API level `os.sdk`, a Linux family's release, FreeBSD version).
+- `edition`: Windows editions allowed or refused (e.g. not Home).
+- `fact`: a JSON pointer into an inventory section with `equals`, `in` or `present`, e.g. `/security/tpm/present` equals `true`, `/mdm/capabilities` contains `unenroll_keep_settings`.
+- `edition` reads the product name the agent reports (`/os/version`, e.g. "Windows 11 Pro") word by word.
+
+Every setting is also checked against the setting types the agent lists (`mdm.setting_types`, as `/setting-types/support` uses today): an agent that lists types without this one is blocked ("update the agent"); an agent that sends no list is not judged.
+
+Server checks are named checks in `mdm-api` (`readiness.rs`, names in `mdm_core::readiness::SERVER_CHECKS`), each answering ready or blocked with a reason and a fix: `signing_keys` (active policy and command keys; checked for every policy, since every setting is signed), `vault_key`, `kek`, `content_store`, `staging` (a feed was polled in the last day), `identity_provider`, `backups` (one finished in the last two days). New checks are added in code with the feature that needs them; the broker and network boot get theirs when a setting depends on them.
+
+### States and rule 5
+
+Per device and setting: `ready`, `setup` (will be set up automatically, with `restart`), `blocked` (reason and fix) or `not_reported` (the device sends no list or no such fact). A device that doesn't report a fact is never blocked: older agents, and the last agent of an older OS, stay out of the blocked count (AGENTS.md rule 5). Blocked is shown apart from non-compliant.
+
+### API
+
+- `POST /api/v1/readiness` with either `{"policy_id", "version"}`, `{"policy_id", "draft": true}` or `{"settings": [...]}`, plus optional `group_id` (default: every group the policy is assigned to; with neither, every device in the caller's scope). Answer: server checks first (`server: [{id, title, state, reason, fix}]`), then per setting type the counts (`ready`, `setup`, `blocked`, `not_reported`) and the blocked devices with the requirement that blocks them (paged, at most 200 per type; `?device_id=` for one device). Read-only; permission `policy.view`, device-group scopes apply.
+- `GET /api/v1/devices/{id}/readiness`: the same for the device's effective policy.
+- `mydmctl policies readiness <policy> [<version>] [--draft] [--group …]`.
+
+### Console
+
+A **Readiness** panel in the policy editor (shown before **Publish**, and on drafts): server gaps first, then each setting with its counts and a list of blocked devices with the fix. Publishing is not blocked by it: an admin may publish knowing some devices will report the setting `unsupported` or `failed`. The device page's Effective policy tab gets a Readiness column.
+
+### Failure cases
+
+- A schema with a malformed `x-requires` fails the `every_embedded_schema_compiles` test, so it can't ship.
+- A requirement naming an unknown server check is a test failure too.
+- Inventory older than 30 days is `not_reported`, not used.
+- A fleet too large to evaluate in one request (over 50,000 devices in scope) answers with counts only and asks for a group.
+
+### First requirements to declare
+
+`mdm.disk_encryption@1` (a TPM on Windows and Linux when `require_tpm`, not Windows Home, server `vault_key` when escrowing), `windows.bitlocker@1` (not Home, `vault_key`), `desktop.credential_rotation@1` (`vault_key`), `windows.kiosk@1` (Windows 10 build 17763 or later, not Home), `windows.updates@1` (server `content_store`) and `mdm.agent_ui@1` with unapproved apps in the store (server `staging`). More are added with their features (a new setting type with a prerequisite declares it in its schema).

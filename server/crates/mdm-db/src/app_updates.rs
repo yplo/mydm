@@ -172,6 +172,10 @@ pub struct Source {
     pub scan_mode: Option<String>,
     /// Versions waiting: quarantined, ready or needing review.
     pub pending: i64,
+    /// When an admin stopped tracking the app ([`untrack`]); such rows come only from
+    /// [`all_sources`] and [`any_source`].
+    pub untracked_at: Option<DateTime<Utc>>,
+    pub untracked_by: Option<String>,
 }
 
 const SRC_SELECT: &str = "SELECT s.id, s.feed_id, f.name AS feed_name, f.kind AS feed_kind, s.package_id, s.app_id,
@@ -179,7 +183,7 @@ const SRC_SELECT: &str = "SELECT s.id, s.feed_id, f.name AS feed_name, f.kind AS
     s.baseline_done, s.halted_reason, s.halted_at, s.last_poll_at, s.last_error, f.trust_dates, s.created_at,
     (SELECT v.version FROM app_upstream_versions v WHERE v.tenant_id = s.tenant_id AND v.source_id = s.id
        AND v.status = 'approved' ORDER BY v.approved_at DESC LIMIT 1) AS approved_version,
-    s.scan_mode,
+    s.scan_mode, s.untracked_at, s.untracked_by,
     (SELECT COUNT(*) FROM app_upstream_versions v WHERE v.tenant_id = s.tenant_id AND v.source_id = s.id
        AND v.status IN ('quarantined', 'ready', 'needs_review')) AS pending
     FROM app_sources s JOIN app_feeds f ON f.tenant_id = s.tenant_id AND f.id = s.feed_id
@@ -224,6 +228,114 @@ pub async fn create_source(
     Ok(id)
 }
 
+/// Why the nightly cleanup retired a version of an app nobody tracks any more; tracking the app
+/// again forgets such versions, so the feed can offer them as new.
+pub const UNTRACKED: &str = "the app is no longer tracked";
+
+/// What [`untrack`] did besides stopping the polls.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Untracked {
+    /// Versions still in quarantine, ready or in review, forgotten.
+    pub dropped_versions: u64,
+    /// Policies the app was waiting to go into.
+    pub cancelled_policy_adds: u64,
+    /// Application template entries that were waiting for a first approval.
+    pub cancelled_template_items: u64,
+    /// Installed apps that were linked to it.
+    pub removed_links: u64,
+}
+
+/// Stop tracking an app (docs/design/app-lifecycle-and-internal-app-store.md, "Untracking"). The
+/// row, the decided versions, the group rules and the rollout history stay. `None` when it isn't
+/// tracked.
+pub async fn untrack(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    actor: &str,
+) -> sqlx::Result<Option<Untracked>> {
+    // The engine holds this lock while it approves and rolls out, so neither happens half way.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('mdm.app_updates'))")
+        .execute(&mut *conn)
+        .await?;
+    let r = sqlx::query(
+        "UPDATE app_sources SET untracked_at = now(), untracked_by = $3
+          WHERE tenant_id = $1 AND id = $2 AND untracked_at IS NULL",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .bind(actor)
+    .execute(&mut *conn)
+    .await?;
+    if r.rows_affected() == 0 {
+        return Ok(None);
+    }
+    let mut done = [0u64; 4];
+    for (n, q) in done.iter_mut().zip([
+        "DELETE FROM app_upstream_versions WHERE tenant_id = $1 AND source_id = $2
+            AND status IN ('quarantined', 'ready', 'needs_review')",
+        "DELETE FROM app_policy_adds WHERE tenant_id = $1 AND source_id = $2 AND status = 'waiting'",
+        "DELETE FROM app_template_items WHERE tenant_id = $1 AND source_id = $2 AND status = 'waiting'",
+        "DELETE FROM app_inventory_links WHERE tenant_id = $1 AND source_id = $2",
+    ]) {
+        *n = sqlx::query(q)
+            .bind(tenant_id)
+            .bind(id)
+            .execute(&mut *conn)
+            .await?
+            .rows_affected();
+    }
+    Ok(Some(Untracked {
+        dropped_versions: done[0],
+        cancelled_policy_adds: done[1],
+        cancelled_template_items: done[2],
+        removed_links: done[3],
+    }))
+}
+
+/// Track an untracked app again with new choices, if `app_id` has one. The next poll records the
+/// newest version as a baseline, so it waits out the quarantine like any other; a halt, rejected
+/// versions and group rules from before still count.
+pub async fn track_again(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    s: &NewSource<'_>,
+) -> sqlx::Result<Option<Uuid>> {
+    let id: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE app_sources SET untracked_at = NULL, untracked_by = NULL, package_id = $4, approval = $5,
+            quarantine_days = $6, min_watch_hours = $7, include_prerelease = $8, prefs = $9,
+            baseline_done = false, last_poll_at = NULL, last_error = NULL
+          WHERE tenant_id = $1 AND app_id = $2 AND feed_id = $3 AND untracked_at IS NOT NULL
+          RETURNING id",
+    )
+    .bind(tenant_id)
+    .bind(s.app_id)
+    .bind(s.feed_id)
+    .bind(s.package_id)
+    .bind(s.approval)
+    .bind(s.quarantine_days)
+    .bind(s.min_watch_hours)
+    .bind(s.include_prerelease)
+    .bind(s.prefs)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some(id) = id {
+        // Versions a poll under way stored after the app was untracked, and those the cleanup
+        // retired only because nobody tracked it.
+        sqlx::query(
+            "DELETE FROM app_upstream_versions WHERE tenant_id = $1 AND source_id = $2
+                AND (status IN ('quarantined', 'ready', 'needs_review')
+                     OR (status = 'retired' AND status_reason = $3))",
+        )
+        .bind(tenant_id)
+        .bind(id)
+        .bind(UNTRACKED)
+        .execute(conn)
+        .await?;
+    }
+    Ok(id)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn update_source(
     conn: &mut PgConnection,
@@ -242,7 +354,7 @@ pub async fn update_source(
             prefs = COALESCE($7, prefs),
             halted_reason = CASE WHEN $8 THEN NULL ELSE halted_reason END,
             halted_at = CASE WHEN $8 THEN NULL ELSE halted_at END
-          WHERE tenant_id = $1 AND id = $2",
+          WHERE tenant_id = $1 AND id = $2 AND untracked_at IS NULL",
     )
     .bind(tenant_id)
     .bind(id)
@@ -310,6 +422,17 @@ pub async fn set_feed_visibility(
 
 pub async fn sources(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Source>> {
     sqlx::query_as(&format!(
+        "{SRC_SELECT} WHERE s.tenant_id = $1 AND s.untracked_at IS NULL ORDER BY a.name"
+    ))
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// Every source, untracked ones included: for what an app is (block list entries, the catalog),
+/// never for what the server does with it.
+pub async fn all_sources(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Source>> {
+    sqlx::query_as(&format!(
         "{SRC_SELECT} WHERE s.tenant_id = $1 ORDER BY a.name"
     ))
     .bind(tenant_id)
@@ -318,6 +441,13 @@ pub async fn sources(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Source>
 }
 
 pub async fn source(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> sqlx::Result<Option<Source>> {
+    Ok(any_source(pool, tenant_id, id)
+        .await?
+        .filter(|s| s.untracked_at.is_none()))
+}
+
+/// One source, untracked or not.
+pub async fn any_source(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> sqlx::Result<Option<Source>> {
     sqlx::query_as(&format!(
         "{SRC_SELECT} WHERE s.tenant_id = $1 AND s.id = $2"
     ))
@@ -333,7 +463,7 @@ pub async fn source_by_app(
     app_id: Uuid,
 ) -> sqlx::Result<Option<Source>> {
     sqlx::query_as(&format!(
-        "{SRC_SELECT} WHERE s.tenant_id = $1 AND s.app_id = $2"
+        "{SRC_SELECT} WHERE s.tenant_id = $1 AND s.app_id = $2 AND s.untracked_at IS NULL"
     ))
     .bind(tenant_id)
     .bind(app_id)
@@ -348,7 +478,7 @@ pub async fn due_sources(
     now: DateTime<Utc>,
 ) -> sqlx::Result<Vec<Source>> {
     sqlx::query_as(&format!(
-        "{SRC_SELECT} WHERE s.tenant_id = $1 AND f.enabled
+        "{SRC_SELECT} WHERE s.tenant_id = $1 AND s.untracked_at IS NULL AND f.enabled
            AND (s.last_poll_at IS NULL OR s.last_poll_at + make_interval(mins => f.poll_minutes) <= $2)
          ORDER BY s.last_poll_at NULLS FIRST"
     ))
@@ -1063,7 +1193,7 @@ pub async fn catalog(
            JOIN app_sources s ON s.tenant_id = v.tenant_id AND s.id = v.source_id
            JOIN app_feeds f ON f.tenant_id = s.tenant_id AND f.id = s.feed_id
            JOIN apps a ON a.tenant_id = s.tenant_id AND a.id = s.app_id
-          WHERE v.tenant_id = ",
+          WHERE s.untracked_at IS NULL AND v.tenant_id = ",
     );
     qb.push_bind(tenant_id);
     if let Some(st) = &f.statuses {
@@ -1224,7 +1354,9 @@ pub async fn set_sync_details(
     Ok(())
 }
 
-/// Copy the feed's description (and, when given, a stored icon) into the catalog app.
+/// Copy the feed's description (and, when given, a stored icon) into the catalog app, and fill a
+/// missing category and publisher from the feed's index. A description an admin edited
+/// (`details_edited_at`) is kept; the icon is still taken.
 pub async fn set_app_details(
     conn: &mut PgConnection,
     tenant_id: Uuid,
@@ -1233,9 +1365,21 @@ pub async fn set_app_details(
     icon: Option<(&str, &str, &str)>,
 ) -> sqlx::Result<()> {
     sqlx::query(
-        "UPDATE apps SET description = COALESCE($3, description),
+        "UPDATE apps SET description = CASE WHEN details_edited_at IS NULL
+                THEN COALESCE($3, description) ELSE description END,
             icon_sha256 = COALESCE($4, icon_sha256), icon_type = COALESCE($5, icon_type),
-            icon_url = COALESCE($6, icon_url), details_synced_at = now()
+            icon_url = COALESCE($6, icon_url), details_synced_at = now(),
+            category = CASE WHEN details_edited_at IS NULL THEN COALESCE(apps.category, f.category) ELSE apps.category END,
+            publisher = CASE WHEN details_edited_at IS NULL THEN COALESCE(apps.publisher, f.publisher) ELSE apps.publisher END
+          FROM (SELECT NULLIF(CASE p.category WHEN '' THEN NULL WHEN 'apps' THEN NULL
+                         WHEN 'ai' THEN 'AI' ELSE initcap(p.category) END, '') AS category,
+                       NULLIF(left(btrim(p.publisher), 100), '') AS publisher
+                  FROM app_sources s
+                  JOIN feed_packages p ON p.tenant_id = s.tenant_id AND p.feed_id = s.feed_id
+                                      AND p.package_id = s.package_id
+                 WHERE s.tenant_id = $1 AND s.app_id = $2
+                 UNION ALL SELECT NULL, NULL
+                 ORDER BY 1 NULLS LAST LIMIT 1) f
           WHERE tenant_id = $1 AND id = $2",
     )
     .bind(tenant_id)
@@ -1263,4 +1407,87 @@ pub async fn app_icon(
     .bind(app_id)
     .fetch_optional(pool)
     .await
+}
+
+// ---------- add to policy once approved ----------
+
+/// An app waiting to go into a policy until its first version is approved (`app_policy_adds`).
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct PolicyAdd {
+    pub source_id: Uuid,
+    pub policy_id: Uuid,
+    pub policy_name: String,
+    pub mode: String,
+    pub status: String,
+    pub error: Option<String>,
+    pub requested_by: String,
+    pub requested_at: DateTime<Utc>,
+}
+
+/// Queue (or queue again) an add; a waiting or failed one for the same policy is replaced.
+pub async fn queue_policy_add(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    source_id: Uuid,
+    policy_id: Uuid,
+    mode: &str,
+    actor: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO app_policy_adds (tenant_id, source_id, policy_id, mode, requested_by)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (tenant_id, source_id, policy_id) DO UPDATE
+            SET mode = EXCLUDED.mode, status = 'waiting', error = NULL, done_at = NULL,
+                requested_by = EXCLUDED.requested_by, requested_at = now()",
+    )
+    .bind(tenant_id)
+    .bind(source_id)
+    .bind(policy_id)
+    .bind(mode)
+    .bind(actor)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Adds still waiting (`status = 'waiting'`), or every one of a tracked app when `source` is given.
+pub async fn policy_adds(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    source: Option<Uuid>,
+) -> sqlx::Result<Vec<PolicyAdd>> {
+    sqlx::query_as(
+        "SELECT a.source_id, a.policy_id, p.name AS policy_name, a.mode, a.status, a.error,
+                a.requested_by, a.requested_at
+           FROM app_policy_adds a JOIN policies p ON p.tenant_id = a.tenant_id AND p.id = a.policy_id
+          WHERE a.tenant_id = $1 AND p.deleted_at IS NULL
+            AND (($2::uuid IS NULL AND a.status = 'waiting') OR a.source_id = $2)
+          ORDER BY a.requested_at",
+    )
+    .bind(tenant_id)
+    .bind(source)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn mark_policy_add(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    source_id: Uuid,
+    policy_id: Uuid,
+    status: &str,
+    error: Option<&str>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE app_policy_adds SET status = $4, error = $5, done_at = now()
+          WHERE tenant_id = $1 AND source_id = $2 AND policy_id = $3",
+    )
+    .bind(tenant_id)
+    .bind(source_id)
+    .bind(policy_id)
+    .bind(status)
+    .bind(error)
+    .execute(conn)
+    .await?;
+    Ok(())
 }

@@ -11,7 +11,8 @@ async fn main() -> anyhow::Result<()> {
     let db_url = std::env::var("MDM_DATABASE_URL").context("MDM_DATABASE_URL is not set")?;
     let listen = std::env::var("MDM_DEVICE_LISTEN").unwrap_or_else(|_| "127.0.0.1:8081".into());
 
-    let pool = mdm_db::connect(&db_url, 20)
+    const CONNECTIONS: u32 = 20;
+    let pool = mdm_db::connect(&db_url, CONNECTIONS)
         .await
         .context("connecting to PostgreSQL")?;
     // Safe to run from several services: sqlx serialises migrations with a lock.
@@ -104,26 +105,12 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!(%base, "network boot enabled");
         state = state.with_boot(cfg);
     }
+    // Reports taken while busy are applied here, on at most a quarter of the connections.
+    mdm_device::ingest::spawn(&state, CONNECTIONS / 4);
     // HTTPS with optional device client certificates (interim until mdm-gateway; see tls.rs).
     if let Some(tls_listen) = env("MDM_DEVICE_TLS_LISTEN") {
         let (chain, key) = match (env("MDM_TLS_CERT"), env("MDM_TLS_KEY")) {
-            (Some(c), Some(k)) => {
-                let chain = std::fs::read_to_string(&c)
-                    .with_context(|| format!("reading {c}"))?
-                    .split("-----END CERTIFICATE-----")
-                    .filter(|b| b.contains("BEGIN CERTIFICATE"))
-                    .map(|b| mdm_pki::pem_to_der(&format!("{b}-----END CERTIFICATE-----")))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let key_text =
-                    std::fs::read_to_string(&k).with_context(|| format!("reading {k}"))?;
-                let body: String = key_text
-                    .lines()
-                    .filter(|l| !l.starts_with("-----"))
-                    .collect();
-                let key = mdm_core::envelope::unb64(&body.replace('+', "-").replace('/', "_"))
-                    .context("MDM_TLS_KEY must be a PKCS#8 PEM key")?;
-                (chain, key)
-            }
+            (Some(c), Some(k)) => mdm_device::tls::from_files(&c, &k)?,
             _ => {
                 let names: Vec<String> = env("MDM_TLS_NAMES")
                     .context("set MDM_TLS_CERT and MDM_TLS_KEY, or MDM_TLS_NAMES to issue from the server TLS CA")?

@@ -6,6 +6,7 @@
 // (PLAN.md, Network boot installs and recovery (PXE)). Everything goes through /api/v1/boot.
 
 import {
+  useEffect,
   useRef,
   useState,
   type ClipboardEvent,
@@ -92,6 +93,10 @@ interface Host {
   arch?: string;
   /** pcbios or efi. */
   platform?: string;
+  /** The active device this machine is (linked, or recognised by its serial number). */
+  device?: { id: string; hostname?: string; platform: string };
+  /** The boot profile of its latest network install. */
+  last_profile_id?: string;
 }
 /** IP configuration a machine reported at its last network boot. */
 export interface Network {
@@ -467,6 +472,323 @@ export function NetworkLines({ n, mac }: { n?: Network; mac?: string }) {
   );
 }
 
+/** The boot profile a machine has: the assigned one, else the one it was last installed with. */
+export function knownProfile(h?: {
+  profile_id?: string;
+  last_profile_id?: string;
+}): string | undefined {
+  return h?.profile_id ?? h?.last_profile_id ?? undefined;
+}
+
+/**
+ * Whether a profile can be assigned to a machine: its image fits the processor, and an enrolled
+ * device keeps its OS family (the server checks the same).
+ */
+export function canAssign(
+  image: { arch?: string; os_family: string } | undefined,
+  h: { arch?: string; platform?: string; device?: { platform: string } },
+): boolean {
+  return (
+    archFits(image, h) &&
+    (!h.device ||
+      (image?.os_family === "windows") === (h.device.platform === "windows"))
+  );
+}
+
+interface AssignResult {
+  assigned: Host[];
+  refused: { id: string; reason: string }[];
+}
+
+/** Picks a boot profile for one or more known machines, or takes theirs away. */
+function AssignPanel({
+  l,
+  hosts,
+  close,
+  done,
+}: {
+  l: Lookup;
+  hosts: Host[];
+  close: () => void;
+  done: (msg: Flash) => void;
+}) {
+  const only = hosts.length === 1 ? hosts[0] : undefined;
+  const [profile, setProfile] = useState(only?.profile_id ?? "");
+  const [busy, setBusy] = useState(false);
+  const fits = (p?: Profile) =>
+    !!p && hosts.every((h) => canAssign(imageOf(l, p), h));
+  const fresh = hosts.filter((h) => !h.device).length;
+  const enrolled = hosts.length - fresh;
+  // The choice may stop fitting when more machines are ticked.
+  const chosen = l.profiles.find((p) => p.id === profile && !p.retired_at);
+  const save = async (id: string | null) => {
+    if (
+      id &&
+      fresh > 0 &&
+      !confirm(
+        tn(
+          fresh,
+          "{n} machine has no enrolled device. Its next network boot erases its disk and installs the profile, with nobody at the keyboard. Continue?",
+          "{n} machines have no enrolled device. Their next network boot erases their disks and installs the profile, with nobody at the keyboard. Continue?",
+        ),
+      )
+    )
+      return;
+    setBusy(true);
+    try {
+      const r = await api.post<AssignResult>("/boot/hosts/assign", {
+        profile_id: id,
+        host_ids: hosts.map((h) => h.id),
+      });
+      if (r.refused.length > 0)
+        done(
+          fail(
+            new Error(
+              r.refused
+                .map(
+                  (x) =>
+                    `${machine(hosts.find((h) => h.id === x.id))}: ${x.reason}`,
+                )
+                .join("; "),
+            ),
+          ),
+        );
+      else
+        done(
+          id
+            ? tn(
+                r.assigned.length,
+                "Boot profile assigned to {n} machine.",
+                "Boot profile assigned to {n} machines.",
+              )
+            : t("Boot profile removed."),
+        );
+    } catch (e) {
+      done(fail(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  // The panel sits above the table: bring it into view when its button is far down the list.
+  const card = useRef<HTMLDivElement>(null);
+  // Braces matter: browsers may return a promise here, which React would take for a cleanup.
+  useEffect(() => {
+    card.current?.scrollIntoView({ block: "nearest" });
+  }, []);
+  return (
+    <div className="waiting-card" ref={card}>
+      <div className="field-label">
+        {only
+          ? t("Boot profile for {machine}", {
+              machine: only.device?.hostname ?? machine(only),
+            })
+          : tn(
+              hosts.length,
+              "Boot profile for {n} machine",
+              "Boot profile for {n} machines",
+            )}
+      </div>
+      <ProfileTiles
+        l={l}
+        value={profile}
+        onChange={setProfile}
+        // For one machine, ProfileTiles itself leaves out other processors and says so.
+        only={(p) =>
+          hosts.every((h) =>
+            canAssign(imageOf(l, p), only ? { device: h.device } : h),
+          )
+        }
+        host={only}
+      />
+      {enrolled > 0 && (
+        <p className="hint">
+          {t(
+            "Enrolled devices keep running. The profile is used when you choose Reinstall on the device page, and only profiles of the device's own OS family are offered.",
+          )}
+        </p>
+      )}
+      <div className="waiting-foot">
+        {fresh > 0 ? (
+          <span className="warn-text">
+            <TriangleAlert size={16} aria-hidden="true" />
+            {t(
+              "Machines without an enrolled device are erased and installed at their next network boot.",
+            )}
+          </span>
+        ) : (
+          <span />
+        )}
+        <span className="row">
+          <button disabled={busy} onClick={close}>
+            {t("Cancel")}
+          </button>
+          {hosts.some((h) => h.profile_id) && (
+            <button disabled={busy} onClick={() => save(null)}>
+              <X aria-hidden="true" />
+              {t("Remove the profile")}
+            </button>
+          )}
+          <button
+            className="primary"
+            disabled={busy || !fits(chosen)}
+            onClick={() => save(profile)}
+          >
+            <Check aria-hidden="true" />
+            {t("Assign boot profile")}
+          </button>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** Ticking machines in a table and assigning them a boot profile, one or several at once. */
+function useAssign(l: Lookup, hosts: Host[], reload: () => void) {
+  const [ticked, setTicked] = useState<string[]>([]);
+  const [open, setOpen] = useState<string[]>([]);
+  const [msg, setMsg] = useState<Flash>(null);
+  const picked = hosts.filter((h) => ticked.includes(h.id));
+  const editing = hosts.filter((h) => open.includes(h.id));
+  const all = hosts.length > 0 && picked.length === hosts.length;
+  return {
+    tickAll: (
+      <input
+        type="checkbox"
+        aria-label={t("Select all machines")}
+        checked={all}
+        onChange={() => setTicked(all ? [] : hosts.map((h) => h.id))}
+      />
+    ),
+    tick: (h: Host) => (
+      <input
+        type="checkbox"
+        aria-label={t("Select {machine}", { machine: machine(h) })}
+        checked={ticked.includes(h.id)}
+        onChange={() =>
+          setTicked(
+            ticked.includes(h.id)
+              ? ticked.filter((x) => x !== h.id)
+              : [...ticked, h.id],
+          )
+        }
+      />
+    ),
+    button: (h: Host, short = false) => (
+      <button
+        onClick={() => {
+          setMsg(null);
+          setOpen([h.id]);
+        }}
+      >
+        {h.profile_id
+          ? t("Change")
+          : short
+            ? t("Assign")
+            : t("Assign boot profile")}
+      </button>
+    ),
+    panel: (
+      <>
+        {picked.length > 0 && (
+          <div className="row">
+            <button
+              onClick={() => {
+                setMsg(null);
+                setOpen(picked.map((h) => h.id));
+              }}
+            >
+              <Cpu aria-hidden="true" />
+              {tn(
+                picked.length,
+                "Assign a boot profile to {n} selected machine",
+                "Assign a boot profile to {n} selected machines",
+              )}
+            </button>
+          </div>
+        )}
+        {editing.length > 0 && (
+          <AssignPanel
+            key={open.join()}
+            l={l}
+            hosts={editing}
+            close={() => setOpen([])}
+            done={(m) => {
+              setMsg(m);
+              setOpen([]);
+              setTicked([]);
+              reload();
+            }}
+          />
+        )}
+        <Msg msg={msg} />
+      </>
+    ),
+  };
+}
+
+/** The device a machine is, as a link. */
+function DeviceLink({ h }: { h: Host }) {
+  const id = h.device?.id ?? h.device_id;
+  if (!id) return <>—</>;
+  return (
+    <a href={`#/device/${id}`}>
+      {h.device?.hostname ?? h.hostname ?? t("open")}
+    </a>
+  );
+}
+
+/** Machines that reached the boot menu and have no boot profile yet, on the Machines page. */
+function WithoutProfile({ l }: { l: Lookup }) {
+  const [hosts, err, reload] = useLoad<Host[]>("/boot/hosts");
+  const list = (hosts ?? []).filter((h) => h.last_boot_at && !knownProfile(h));
+  const assign = useAssign(l, list, reload);
+  return (
+    <Section
+      title={t("Machines without a boot profile")}
+      icon={HardDrive}
+      actions={<button onClick={reload}>{t("Refresh")}</button>}
+    >
+      {err && <Note tone="bad">{err}</Note>}
+      {assign.panel}
+      {list.length === 0 ? (
+        <Empty icon={HardDrive}>
+          {t("Every machine that booted from the network has a boot profile.")}
+        </Empty>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>{assign.tickAll}</th>
+              <th>{t("Machine")}</th>
+              <th>{t("Device")}</th>
+              <th>{t("Last boot")}</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((h) => (
+              <tr key={h.id}>
+                <td>{assign.tick(h)}</td>
+                <td>
+                  <MachineCell h={h} />
+                </td>
+                <td>
+                  <DeviceLink h={h} />
+                </td>
+                <td>
+                  {when(h.last_boot_at)}{" "}
+                  {h.last_ip && <span className="hint">{h.last_ip}</span>}
+                </td>
+                <td>{assign.button(h)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Section>
+  );
+}
+
 function machine(h?: Host): string {
   if (!h) return "—";
   const model = [h.manufacturer, h.product].filter(Boolean).join(" ");
@@ -751,70 +1073,46 @@ function Installs({ l }: { l: Lookup }) {
 
 // ---- the page ----
 
-type Tab = "machines" | "profiles" | "codes" | "images" | "hardware";
-
-export function NetBoot() {
+/** Network boot, at `#/netboot/<part>`; the sidebar lists the parts (navTree.ts). */
+export function NetBoot({
+  part = "machines",
+  canManage,
+}: {
+  part?: string;
+  canManage: boolean;
+}) {
   const [profiles, , reloadProfiles] = useLoad<Profile[]>("/boot/profiles");
   const [images, , reloadImages] = useLoad<Image[]>("/boot/images");
   const [groups] = useLoad<Group[]>("/device-groups");
-  const [pairings] = useLoad<Pairing[]>("/boot/pairings");
-  const [tab, setTab] = useState<Tab>(
-    () =>
-      (new URLSearchParams(location.hash.split("?")[1] ?? "").get(
-        "tab",
-      ) as Tab) || "machines",
-  );
   const l: Lookup = {
     profiles: profiles ?? [],
     images: images ?? [],
     groups: groups ?? [],
   };
-  const waiting = (pairings ?? []).filter((p) => p.status === "waiting").length;
-  const tabs: [Tab, string, typeof Cpu][] = [
-    ["machines", t("Machines"), Hourglass],
-    ["profiles", t("Boot profiles"), Cpu],
-    ["codes", t("Enrollment codes"), KeyRound],
-    ["images", t("Boot images"), Disc3],
-    ["hardware", t("Hardware"), HardDrive],
-  ];
-  return (
-    <>
-      <Note>
-        {tj(
-          "Machines start from the network through netboot.xyz, which reads its menu from the MDM. Known devices boot their own disk unless you choose {reinstall} on the device page. New machines show a pairing number to approve here, or take an enrollment code. Apps and settings come from the device group's policies once the agent enrolls; user files are not restored.",
-          { reinstall: <b>{t("Reinstall")}</b> },
-        )}
-      </Note>
-      <div className="tabs page-tabs" role="tablist">
-        {tabs.map(([id, label, I]) => (
-          <button
-            key={id}
-            role="tab"
-            aria-selected={tab === id}
-            className={tab === id ? "tab active" : "tab"}
-            onClick={() => setTab(id)}
-          >
-            <I size={16} aria-hidden="true" /> {label}
-            {id === "machines" && waiting > 0 && (
-              <span className="tab-count">
-                {tn(waiting, "{n} waiting", "{n} waiting")}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-      {tab === "machines" && (
+  switch (part) {
+    case "profiles":
+      return <Profiles l={l} reload={reloadProfiles} />;
+    case "codes":
+      return <Codes l={l} />;
+    case "images":
+      return <Images images={l.images} reload={reloadImages} />;
+    case "hardware":
+      return <Hardware l={l} canManage={canManage} />;
+    default:
+      return (
         <>
+          <Note>
+            {tj(
+              "Machines start from the network through netboot.xyz, which reads its menu from the MDM. Known devices boot their own disk unless you choose {reinstall} on the device page. New machines show a pairing number to approve here, or take an enrollment code. Apps and settings come from the device group's policies once the agent enrolls; user files are not restored.",
+              { reinstall: <b>{t("Reinstall")}</b> },
+            )}
+          </Note>
           <Waiting l={l} />
+          {canManage && <WithoutProfile l={l} />}
           <Installs l={l} />
         </>
-      )}
-      {tab === "profiles" && <Profiles l={l} reload={reloadProfiles} />}
-      {tab === "codes" && <Codes l={l} />}
-      {tab === "images" && <Images images={l.images} reload={reloadImages} />}
-      {tab === "hardware" && <Hardware l={l} />}
-    </>
-  );
+      );
+  }
 }
 
 // ---- boot profiles ----
@@ -1494,8 +1792,9 @@ function Images({ images, reload }: { images: Image[]; reload: () => void }) {
 
 // ---- hardware ----
 
-function Hardware({ l }: { l: Lookup }) {
+function Hardware({ l, canManage }: { l: Lookup; canManage: boolean }) {
   const [hosts, err, reload] = useLoad<Host[]>("/boot/hosts");
+  const assign = useAssign(l, hosts ?? [], reload);
   const [f, setF] = useState({
     serial: "",
     mac: "",
@@ -1526,6 +1825,7 @@ function Hardware({ l }: { l: Lookup }) {
   return (
     <Section title={t("Hardware")} icon={HardDrive}>
       {err && <Note tone="bad">{err}</Note>}
+      {canManage && assign.panel}
       {!hosts || hosts.length === 0 ? (
         <Empty icon={HardDrive}>
           {t("No machine has booted from the network yet.")}
@@ -1534,10 +1834,11 @@ function Hardware({ l }: { l: Lookup }) {
         <table>
           <thead>
             <tr>
+              {canManage && <th>{assign.tickAll}</th>}
               <th>{t("Machine")}</th>
               <th>{t("Network")}</th>
               <th>{t("Device")}</th>
-              <th>{t("Registered boot profile")}</th>
+              <th>{t("Boot profile")}</th>
               <th>{t("Reinstall armed")}</th>
               <th>{t("Last boot")}</th>
               <th />
@@ -1546,6 +1847,7 @@ function Hardware({ l }: { l: Lookup }) {
           <tbody>
             {hosts.map((h) => (
               <tr key={h.id}>
+                {canManage && <td>{assign.tick(h)}</td>}
                 <td>
                   <MachineCell h={h} />
                 </td>
@@ -1553,16 +1855,24 @@ function Hardware({ l }: { l: Lookup }) {
                   <NetworkLines n={h.network} />
                 </td>
                 <td>
-                  {h.device_id ? (
-                    <a href={`#/device/${h.device_id}`}>
-                      {h.hostname ?? t("open")}
-                    </a>
-                  ) : (
-                    "—"
-                  )}
+                  <DeviceLink h={h} />
                 </td>
                 <td>
-                  {h.registered ? <ProfileName l={l} id={h.profile_id} /> : "—"}
+                  {knownProfile(h) && (
+                    <div>
+                      <ProfileName l={l} id={knownProfile(h)} />
+                      <div className="hint">
+                        {!h.profile_id
+                          ? t("from its last install")
+                          : h.registered && !h.device
+                            ? t("installs at its next network boot")
+                            : t("used when you reinstall it")}
+                      </div>
+                    </div>
+                  )}
+                  {canManage
+                    ? assign.button(h, true)
+                    : !knownProfile(h) && "—"}
                 </td>
                 <td>
                   {h.reinstall_until && new Date(h.reinstall_until) > new Date()
@@ -1949,9 +2259,11 @@ function Codes({ l }: { l: Lookup }) {
 export function DeviceReinstall({
   deviceId,
   platform,
+  canManage,
 }: {
   deviceId: string;
   platform: string;
+  canManage: boolean;
 }) {
   const [profiles] = useLoad<Profile[]>("/boot/profiles");
   const [images] = useLoad<Image[]>("/boot/images");
@@ -1964,10 +2276,33 @@ export function DeviceReinstall({
     images: images ?? [],
     groups: groups ?? [],
   };
-  const host = hosts?.find((h) => h.device_id === deviceId);
+  const host = hosts?.find(
+    (h) => (h.device?.id ?? h.device_id) === deviceId,
+  );
   const armed =
     host?.reinstall_until && new Date(host.reinstall_until) > new Date();
-  const last = l.profiles.find((p) => p.id === host?.profile_id);
+  const last = l.profiles.find(
+    (p) => p.id === knownProfile(host) && !p.retired_at,
+  );
+  const choice = profile || (last?.id ?? "");
+  const assign = async () => {
+    try {
+      const r = await api.post<AssignResult>("/boot/hosts/assign", {
+        profile_id: choice,
+        device_ids: [deviceId],
+      });
+      setMsg(
+        r.refused.length > 0
+          ? fail(new Error(r.refused[0].reason))
+          : t(
+              "Boot profile assigned. Nothing is installed until you choose Reinstall.",
+            ),
+      );
+      reloadHosts();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
   const arm = async () => {
     if (
       !confirm(
@@ -1979,7 +2314,7 @@ export function DeviceReinstall({
       return;
     try {
       await api.post(`/devices/${deviceId}/reinstall`, {
-        profile_id: profile || undefined,
+        profile_id: choice || undefined,
       });
       setMsg(
         t(
@@ -2023,16 +2358,20 @@ export function DeviceReinstall({
       ) : (
         <>
           <div className="field-label">
-            {last
-              ? t("Boot profile (last time: {name})", {
-                  name: profileOption(l, last),
-                })
-              : t("Boot profile")}
+            {!last
+              ? t("Boot profile")
+              : host?.profile_id
+                ? t("Boot profile (assigned: {name})", {
+                    name: profileOption(l, last),
+                  })
+                : t("Boot profile (last time: {name})", {
+                    name: profileOption(l, last),
+                  })}
           </div>
           {/* Same OS family only: the device keeps its record, so it can't change platform. */}
           <ProfileTiles
             l={l}
-            value={profile || (last?.id ?? "")}
+            value={choice}
             onChange={setProfile}
             host={host}
             only={(p) =>
@@ -2041,6 +2380,15 @@ export function DeviceReinstall({
             }
           />
           <div className="row">
+            {canManage && (
+              <button
+                disabled={!choice || choice === host?.profile_id}
+                onClick={assign}
+              >
+                <Check aria-hidden="true" />
+                {t("Assign without reinstalling")}
+              </button>
+            )}
             <button className="danger" onClick={arm}>
               <RotateCcw aria-hidden="true" />
               {t("Reinstall at next network boot")}

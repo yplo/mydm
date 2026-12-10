@@ -14,20 +14,27 @@ use axum::{
 use mdm_db::{audit, pki};
 use mdm_http::{ApiError, ApiResult};
 use mdm_pki::CaRole;
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use uuid::Uuid;
 
 fn bad(e: impl std::fmt::Display) -> ApiError {
     ApiError::BadRequest(e.to_string())
 }
 
-pub async fn overview(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+#[derive(Serialize)]
+pub struct PkiOverview {
+    authorities: Vec<pki::Ca>,
+    live_issued_certificates: i64,
+}
+
+pub async fn overview(State(st): State<AppState>) -> ApiResult<Json<PkiOverview>> {
     let cas = pki::list(&st.pool, st.tenant_id).await?;
     let issued = pki::issued_count(&st.pool, st.tenant_id).await?;
-    Ok(Json(
-        json!({"authorities": cas, "live_issued_certificates": issued}),
-    ))
+    Ok(Json(PkiOverview {
+        authorities: cas,
+        live_issued_certificates: issued,
+    }))
 }
 
 #[derive(Deserialize)]

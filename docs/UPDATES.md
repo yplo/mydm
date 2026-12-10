@@ -1,0 +1,101 @@
+# Agent and server updates
+
+How MyDM's own software is kept up to date from the console: the agents on your devices and the server container itself. Updates of the apps you deploy are in [APP-STORE.md](APP-STORE.md), Windows updates in [WINDOWS-LINUX.md](WINDOWS-LINUX.md), drivers in [DRIVER-UPDATES.md](DRIVER-UPDATES.md). Feature summary: [FEATURES.md](../FEATURES.md#updates-from-the-console); design: [agent and server updates from the console](design/agent-and-server-updates-from-the-console.md); upgrading an existing installation by hand: [UPGRADING.md](UPGRADING.md).
+
+**Contents**
+
+- [Two signatures](#two-signatures)
+- [Where agent packages come from](#where-agent-packages-come-from)
+- [Releasing an agent version to devices](#releasing-an-agent-version-to-devices)
+- [Rollout of agent releases](#rollout-of-agent-releases)
+  - [Rollout per group, Update now and Halt](#rollout-per-group-update-now-and-halt)
+  - [Trial group, A/B test, Promote and stages](#trial-group-ab-test-promote-and-stages)
+- [The same phases for apps and Windows updates](#the-same-phases-for-apps-and-windows-updates)
+- [Server updates](#server-updates)
+- [What a device does](#what-a-device-does)
+<!-- toc:begin -->
+**Contents**
+
+- [Two signatures](#two-signatures)
+- [Where agent packages come from](#where-agent-packages-come-from)
+- [Releasing an agent version to devices](#releasing-an-agent-version-to-devices)
+- [Rollout of agent releases](#rollout-of-agent-releases)
+  - [Rollout per group, Update now and Halt](#rollout-per-group-update-now-and-halt)
+  - [Trial group, A/B test, Promote and stages](#trial-group-ab-test-promote-and-stages)
+- [The same phases for apps and Windows updates](#the-same-phases-for-apps-and-windows-updates)
+- [Server updates](#server-updates)
+- [What a device does](#what-a-device-does)
+<!-- toc:end -->
+
+## Two signatures
+
+- The **publisher's agent index** (`agent-index.json` with its signature, published with every MyDM release) tells your server which agent packages exist and their hashes. Your server accepts a downloaded package only when its SHA-256 and size match the index, and the index is signed by a key pinned in **Settings → Agent packages → Publisher keys**.
+- Your devices don't trust the index. They install only an **agent release** (`agent_release@1`) signed offline with your own release key (`mydmctl keytool release-sign`, see [ADMIN-CLI.md](ADMIN-CLI.md)). The server never holds that key.
+
+## Where agent packages come from
+
+Open **Settings → MyDM updates**. **Agent packages from the publisher** lists the versions the index offers and where each package is: **Listed**, **Downloading**, **Stored**, **Download failed**, or **Bundled in the server image**.
+
+![The Updates page](images/console-updates.png)
+
+- With internet access, staging reads the index every 6 hours (**Check now** to read it at once) and downloads a package the first time something needs it: a device, an install script, a signed release, or **Fetch** on this page. **Download new versions at once** under Settings downloads every new version straight away.
+- Without internet access, run the `-agents` image, which carries every package and its signed index, or **Upload offline bundle** (the `mydm-agents-<version>-<arch>.tar.gz` from the release page). Desktop machines get the agent and its desktop add-on together.
+
+## Releasing an agent version to devices
+
+1. Sign the release offline: `mydmctl keytool release-sign --from-index …` (or with explicit packages and `--os` limits for releases that drop an older OS).
+2. Open **Apps → Agent packages** and choose **Add a signed release**. The server checks it as devices will and downloads the packages it names.
+3. It rolls out by the rules below. To send it at once, pick the version and a group (or **Every group**) under **Update agents** on the same page and choose **Update now**. Its state is under **Agent releases** on the Updates page.
+
+**Update agents** shows which agent versions are in use and how many Windows, Linux and FreeBSD devices are behind. While the newest listed version has no signed release, it shows the signing command with your tenant ID filled in. **Agent packages** below it lists what is on the server and what the publisher's index offers but nobody has needed yet (**Listed**, with **Fetch**), so a new server's list isn't empty.
+
+![Agent packages and Update agents](images/console-agent-packages.png)
+
+The first time, you also need a release key: make it offline with `mydmctl keytool release-key-new --version 1 --out release-1.json`, paste the line it prints (the public half) under **Settings → Signing keys → Register release key**, then download the draft key manifest, sign it offline, upload it and **Activate** the key. The console refuses the key file itself, which holds the private half.
+
+## Rollout of agent releases
+
+**Settings → Agent updates** sets the default: **Automatic** (with **Wait before the first devices update** and **Spread the rollout over** a number of days, the same devices first every time), **Manual (Update now only)**, or **Paused**. A device is never offered a version older than the one it runs.
+
+### Rollout per group, Update now and Halt
+
+- **Rollout per group** overrides the default for one group: its own mode, an **Extra wait (hours)**, or **Stay at or below version** (a pin).
+- **Update now** sends a version to a group at once with the `update_agent` command; the group's devices update in their next round.
+- **Halt** stops a release everywhere (**Resume** starts it again). A release is also halted by itself when more than **Halt when failures exceed** of the devices that tried it rolled back.
+
+### Trial group, A/B test, Promote and stages
+
+Optional phases under **Settings → Agent updates**, shown per release in the **Rollout** column:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Waiting: published (wait before the first devices)
+    Waiting --> Trial: trial group set
+    Waiting --> Gradual: no trial
+    Trial --> AB: trial passed (time and devices)
+    AB --> Promote: Promote by hand
+    AB --> Gradual: A/B time over
+    Promote --> Gradual: an admin presses Promote
+    Gradual --> Everyone: last stage or spread over
+    Trial --> Halted: too many rollbacks
+    AB --> Halted: too many rollbacks
+    Gradual --> Halted: too many rollbacks or Halt
+    Halted --> Gradual: Resume
+```
+
+- **Trial group**: a device group that gets every release first, for **Trial lasts** hours on at least **Trial devices needed** devices.
+- **A/B test**: a share of the fleet (B) gets the release while the rest (A) stays, for **A/B test lasts** hours.
+- **Promote by hand**: after the trial and the A/B test, nothing moves until you press **Promote** (or **Roll out now** to skip the rest).
+- **Gradual stages**: shares of the fleet in steps (e.g. `5,25,50,100`) over the spread days; empty means a share that grows every hour.
+
+## The same phases for apps and Windows updates
+
+**App and Windows update deployment** on the same page applies the trial, A/B test, Promote and stages to approved app versions (per device group, **Settings → App deployment**) and to approved Windows updates (per device, **Settings → Windows update deployment**). With no option set, an approval goes to everyone at once, as before. The automatic halt compares the compliant share of B with A, or (Windows updates) counts failed installs.
+
+## Server updates
+
+The server can't replace its own container. When the index lists a newer server image, **Server** on the Updates page shows it; an Owner approves it (or **Settings → Server updates** approves automatically at a set hour). A small updater on the container host, [`deploy/mdm-host-update.sh`](../deploy/mdm-host-update.sh), notices the approval within a few minutes, backs up the database, pulls the approved image by its digest, restarts the server, and goes back to the previous image if the new one doesn't start. Install it on the host as its README section says; without it, update by hand as [UPGRADING.md](UPGRADING.md) describes.
+
+## What a device does
+
+At each sync the agent asks which release is offered to it (`/device/v1/agent-release`), checks the release's signature with your release key and the package's hash, installs it, and keeps a rollback watchdog: if the new agent can't sync within its time, the previous one is put back and the device reports the rollback, which counts towards the automatic halt. Installs follow the group's [business hours](WINDOWS-LINUX.md) where a policy sets them. Agents built into a Yocto image never update themselves ([yocto/README.md](../yocto/README.md)).

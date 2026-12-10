@@ -255,7 +255,7 @@ async fn looks_up_fleet_hardware_and_keeps_approved_drivers(pool: PgPool) {
     let sha = hex::encode(sha2::Sha256::digest(&cab));
     assert_eq!(d.file_sha256.as_deref(), Some(sha.as_str()));
     assert_eq!(d.file_size, Some(cab.len() as i64));
-    assert_eq!(d.signer.as_deref(), Some("MyDM Test Hardware Publisher"));
+    assert_eq!(d.signer.as_deref(), Some("MyDM Hardware Publisher"));
     assert!(d.signature_checked_at.is_some() && d.signature_error.is_none());
     assert!(staging.store.path(&sha).unwrap().exists());
     assert_eq!(

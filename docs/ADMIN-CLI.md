@@ -47,7 +47,7 @@ Other ways in:
 
 | Way | Command | When |
 | --- | --- | --- |
-| API token | `mydmctl login --server … --token-stdin` and paste the `mdmapi_…` token | Scripts and CI; accounts that sign in only with a security key (mydmctl can't use one). Create the token on the console's **Access → API tokens** page or with `mydmctl tokens create` |
+| API token | `mydmctl login --server … --token-stdin` and paste the `mdmapi_…` token | Scripts and CI; accounts that sign in only with a security key (mydmctl can't use one). Create the token on the console's **Settings → API tokens** page or with `mydmctl tokens create` |
 | Environment | `MYDMCTL_SERVER=… MYDMCTL_TOKEN=… mydmctl devices list` | One-off scripts; nothing is saved |
 | Token file | `mydmctl --token-file /run/secrets/mdm devices list` | Containers and services (`-` reads stdin) |
 | Single sign-on | not yet: sign in to the console and create an API token | |
@@ -101,23 +101,27 @@ device users take a username or ID.
 
 | Area | Commands |
 | --- | --- |
-| Devices | `devices list` (`-q` search, `--platform`, `--status`, `--group`, `--user`, `--unassigned`, `--hide-retired`), `get`, `inventory <id> [section]`, `changes`, `apps`, `reports`, `commands`, `credentials`, `set <id> --asset-tag … --user …/--no-user`, `unlock-code` |
-| Remote actions | `devices sync`, `lock`, `reboot [--when-allowed]` (wait for the device's update schedule), `message <id> "text"`, `wipe --yes`, `unenroll [--keep-settings] --yes`, and any command type with `devices command <id> <type> --params '{…}'` |
+| Devices | `devices list` (`-q` search, `--platform`, `--status`, `--group`, `--user`, `--unassigned`, `--hide-retired`), `get`, `inventory <id> [section]`, `changes`, `apps`, `app-origins` (how each app got onto the device: feed, policy, installer, programs), `reports`, `commands`, `credentials`, `password-resets` (their state; resetting needs the console's second factor), `set <id> --asset-tag … --user …/--no-user`, `unlock-code` |
+| Remote actions | `devices sync`, `lock`, `reboot [--when-allowed]` (wait for the device's update schedule), `message <id> "text"`, `wipe --yes`, `unenroll [--keep-settings] --yes`, `replace <id> [--serial …] [--retire-old wipe_on_contact|wipe_now|overlap|retire] [--overlap-days n] [--yes]` (new hardware takes over the device's group, user and mode), `replace-preview`, `replacements [--status …]`, `replace-cancel <replacement>`, and any command type with `devices command <id> <type> --params '{…}'` |
 | Groups | `groups list`, `create`, `delete`, `policies <group>`, `assign <group> --policy Baseline --policy "Wi-Fi@3:10"` (policy, optional version, optional priority; replaces the group's list), `unassign`, `settings` |
 | Policies | `policies list`, `get`, `version <policy> [n]`, `create`, `update`, `publish <policy> -f settings.json`, `draft <policy> [-f settings.json]` (show or save the unpublished draft), `draft-publish`, `draft-discard`, `templates`, `from-template <id>`, `setting-types` |
 | Sites and edges | `sites list`, `create <name> --group …`, `groups <site> --group …` (replaces the list; a group moves from another site), `rename`, `delete --yes` (revokes its edges), `edges`, `add-edge <site> <name> --url http://edge1.branch.lan:8081` (prints the one-time join token), `join-token <edge>`, `revoke-edge <edge> --yes` |
 | Enrollment | `enroll tokens`, `create-token`, `revoke-token`, `one-liner` (Linux and Windows install commands), `android-qr [--svg qr.svg] [--wifi-ssid …] [--mode cope_work_profile]`, `android-byod [--svg qr.svg]` (link and QR code for personal phones with a work profile) |
-| Apps | `apps list`, `get`, `upload-android <apk>`, `upload-desktop <msi/exe/deb/rpm>`, `upload <file>` (content store), `content`, `installed`, `releases`, `feeds`, `sources`, `versions`, `approve`/`reject <source> <version>` |
-| Windows updates | `updates list`, `get`, `catalogs`, `approvals`, `approve <update> --group … [--action optional] [--deadline …]`, `revoke` |
-| Network boot | `boot images`, `add-image`, `retire-image`, `profiles`, `add-profile -f`, `update-profile`, `retire-profile`, `hosts`, `add-host`, `delete-host`, `pairings`, `approve <id> --number …`, `reject`, `codes`, `add-code`, `revoke-code`, `sessions`, `session`, `cancel-session`; arm a reinstall with `devices reinstall <id>` |
+| Apps | `apps list`, `get`, `origins <app>` (how the app got onto each device), `upload-android <apk>`, `upload-desktop <msi/exe/deb/rpm>`, `upload <file>` (content store), `content`, `installed [--not-in-catalog]`, `add-from-device <platform> <app key>` (an app devices report, into the catalog without a feed), `releases`, `feeds` (with each list's app count and refresh state), `refresh-feed <feed>`, `packages [--feed <feed>] [-q …]` (every feed's packages), `add-to-policy <app> <policy> [--mode install\|upgrade\|store] [--when-approved]`, `block <app> [--list <id>]` and `unblock <app>`, `allow <app> [--list <id>]` and `unallow <app> [--list <id>]` (the app's approval on allow lists), `edit <app> [--name …] [--category …] [--publisher …] [--description …]` (the app's details; policies take them at their next publish), `sources`, `matches <feed> <package>` (the same app in your other feeds), `untrack <source>` (stop tracking; devices and policies keep what they have), `group <app> [--with <app>] [--separate]` (which apps the catalog shows as one), `versions`, `approve`/`reject <source> <version>` |
+| Windows updates | `updates list`, `get`, `catalogs`, `import <wsusscn2.cab>`, `approvals`, `approve <update> --group … [--action optional] [--deadline …]`, `revoke` |
+| Driver updates | `drivers list [--group …] [--needed]`, `add <file.cab> [--title …] [--version …] [--hardware-id …] [--dry-run]` (name, version and hardware IDs are read from the package), `approve <update ID> --group … [--action optional]`, `remove` |
+| Network boot | `boot images`, `add-image`, `retire-image`, `profiles`, `add-profile -f`, `update-profile`, `retire-profile`, `hosts`, `add-host`, `assign-profile --profile <p> --host <id> --device <id>` (`--clear` takes it away), `delete-host`, `pairings`, `approve <id> --number …`, `reject`, `codes`, `add-code`, `revoke-code`, `sessions`, `session`, `cancel-session`; arm a reinstall with `devices reinstall <id>` |
 | Device users | `users list`, `get`, `create --username …`, `update`, `delete`, `import users.csv` |
 | Hardware tokens | `signin-tokens list [--q …] [--retired]`, `import <file.xml or .csv> [--dry-run] [--preshared-key \| --password]` (the key or password is asked for, or read from standard input), `assign <serial> <user>`, `unassign <serial>`, `retire <serial> --reason …` |
 | Settings sync | `user-sync list`, `get <user>`, `limit <user> --mb n`/`--clear`, `group-limit <group> --mb n`/`--clear`, `link-code <user>`, `links <device>`, `link <device> --account … --user …`, `unlink <device> --account …`, `reset <user> --yes`, `apps`, `app <id>`, `app-upload <file>`, `app-remove <id>` (names and sizes only: the data is encrypted; [guide](USER-SYNC.md)) |
 | Administrators | `admins list`, `create <name> --role admin`, `reset <id> --password/--disabled true` |
+| Roles | `roles list`, `show <key>`, `create <name> [--copy helpdesk] [--add …] [--remove …]`, `edit <key> --add …/--remove …`, `delete <key>`, `history <key>`; `permissions` lists every permission. Give a custom role with `--role custom:<key>` |
 | API tokens | `tokens list`, `create <name> --role helpdesk [--group …] [--ttl-days …]`, `revoke` |
 | Admin rights | `admin-access list`, `approve`, `deny`, `revoke`, `grant <device> --account … --minutes 30` |
 | Server settings | `settings list [--category …]`, `get <key>`, `set key=value …`, `reset <key>`, `history`, `export`, `import <file>`, `requests` |
+| Waiting reports | `ingest show` (device reports that arrived while the server was busy: how many wait, since when, and the ones that could not be applied), `ingest retry <id>` |
 | Storage | `storage show` (content store against its budget, unused files, the database's largest tables), `storage check` (check now; deletes unused files when `storage.mode` is `prune`) |
+| Emergency account | `break-glass show` (its password's age and the sign-ins with it), `break-glass confirm <id> --reason "…"` (signed in with your own Owner account, not a token). It is made and its password replaced only in the console |
 | Banned clients | `bans list [--limit n]`, `bans unban <address>` (addresses banned for failed sign-ins or enrollments, or probing) |
 | Compliance and audit | `compliance summary`, `results`, `failing-rules`; `compliance import-baseline <zip>` (a Microsoft security baseline into a policy: preview, `--gpo`, `--release`, `--out`, `--create-policy`); `compliance frameworks [framework] [--release] [--device] [--all]` (devices passing, failing and not reporting per framework, failing controls); `compliance evidence -f report.zip [--group ID] [--profile ID] [--framework cis]` (a signed evidence report for auditors) and `compliance verify-evidence report.zip --root <kid>:<public key>` (checks one offline, needs no server or sign-in); `compliance actions`, `run-actions`, `plan <group> [-d plan.json | --remove]`, `quarantine <device> [--vlan] [--reason]`, `release <device>`, `nac-lookup --mac|--cert-sha256|--serial` (compliance actions and network quarantine); `audit [--limit n]` (warns if the hash chain is broken) |
 | Offline keys | `keytool root-new`, `manifest-show`, `manifest-sign`, `release-key-new`, `release-sign` (from package files or `--from-index`), `index-key-new`, `index-make`, `index-sign`, `ca-root-new`, `ca-sign-intermediate` (see below) |
@@ -185,12 +189,20 @@ add a `desktop.web_app@1` or `android.web_app@1` setting with `mdm.app_id` set t
 ```sh
 mydmctl web-apps create Intranet --url https://intra.example.com/ --theme-color "#0a7d5c"
 mydmctl web-apps icon Intranet -f intranet.svg
+mydmctl web-apps detect-icon Intranet
 mydmctl web-apps manifest Intranet
 ```
 
 Malware scan results of an upstream version of a tracked app:
 
 ```sh
+mydmctl apps refresh-feed "Debian 12"           # read the list again; `apps feeds` shows the progress
+mydmctl apps packages -q htop                   # every feed's list
+mydmctl apps add-to-policy <app id> Workstations --mode store
+mydmctl apps block <app id>                     # stop it running on its devices; `unblock` undoes it
+mydmctl apps edit <app id> --category Utilities --publisher "Igor Pavlov"
+mydmctl apps matches "Debian 12" firefox-esr     # the same app for other platforms
+mydmctl apps untrack <source id>                # no new versions; nothing is uninstalled
 mydmctl apps scans <source id> 1.2.0
 mydmctl apps rescan <source id> 1.1.0 1.2.0   # again, with the current signatures
 mydmctl apps urgent <source id> 1.2.1 --reason "fixes an exploited flaw"   # approve and roll out now
@@ -213,6 +225,14 @@ Import device users and assign a device:
 ```sh
 mydmctl users import people.csv           # header: username,display_name,email,department,employee_id
 mydmctl devices set 0193… --user alice
+```
+
+A device's history: what changed, its hardware, and its inventory on a past date:
+
+```sh
+mdmctl devices timeline 0193… --kinds apps,hardware
+mdmctl devices hardware 0193… --removed
+mdmctl devices inventory 0193… hardware --as-of 2026-11-01T00:00:00Z
 ```
 
 Upload an app and use the setting it returns:
@@ -251,6 +271,10 @@ mydmctl app-lists add-from-inventory <list> --app <app key>
 mydmctl app-lists add <list> --match '{"kind":"path","path":"C:\\Tools\\"}'
 mydmctl app-control suggest <list> --days 14                       # what training saw
 mydmctl app-lists decide <list> --state approved <key> <key>
+mydmctl app-lists learn <list> --devices 5 --percent 80 --days 3   # learn app updates from devices
+mydmctl app-lists learn <list> --platform-percent 10               # 10 % of all the platform's devices instead of a number
+mydmctl app-lists learnt <list>                                    # learned versions, and why one waits
+mydmctl app-lists learnt-decide <list> <version id> --state approved
 mydmctl app-lists publish <list> --note "first version"
 mydmctl app-control replay <list> --days 14                        # what it would block
 mydmctl app-control train <device> --for 7d                        # one device, a while

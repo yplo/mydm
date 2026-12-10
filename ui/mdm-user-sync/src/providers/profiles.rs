@@ -183,9 +183,22 @@ fn on(setting: &Value, local: &BTreeMap<String, BTreeMap<String, Value>>, dir: &
     }
 }
 
+/// Whether a browser takes part: the policy's `browsers` (narrowed by the person's choices,
+/// `crate::choices`); a setting without the list means every browser. A browser left out has
+/// no place for its items, so they wait.
+pub fn browser_on(setting: &Value, browser: &str) -> bool {
+    match setting["browsers"].as_array() {
+        Some(list) => list.iter().any(|b| b.as_str() == Some(browser)),
+        None => true,
+    }
+}
+
 /// The folder a profile key (`default` or a sync profile ID) stands for on this device, when
 /// that profile syncs here.
 pub fn dir_of(env: &Env, cx: &Context, browser: &str, key: &str) -> Option<PathBuf> {
+    if !browser_on(cx.setting, browser) {
+        return None;
+    }
     if key == "default" {
         return default_dir(env, browser);
     }
@@ -210,6 +223,9 @@ pub fn default_dir(env: &Env, browser: &str) -> Option<PathBuf> {
 /// The profiles of one browser that sync here: (`default` or sync profile ID, folder).
 pub fn synced(env: &Env, cx: &Context, browser: &str) -> Vec<(String, PathBuf)> {
     let mut out = vec![];
+    if !browser_on(cx.setting, browser) {
+        return out;
+    }
     if let Some(d) = default_dir(env, browser) {
         out.push(("default".to_string(), d));
     }

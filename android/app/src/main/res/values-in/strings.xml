@@ -95,6 +95,7 @@
     <string name="unlock_use_breakglass">Gunakan kode darurat</string>
     <string name="unlock_breakglass_hint">Kode darurat 20 karakter</string>
     <string name="unlock_reason_wrong_breakglass">kode darurat salah</string>
+    <string name="passcode_reset_title">TI telah menyetel ulang kode sandi Anda</string>
     <string name="unlock_passcode_removed">Kode sandi telah dihapus. Atur yang baru di Setelan.</string>
     <string name="unlock_passcode_no_token">Kode sandi belum dapat disetel ulang di perangkat ini (tidak ada token setel ulang yang aktif).</string>
     <string name="unlock_not_available">%s belum tersedia di versi agen ini.</string>
@@ -118,6 +119,13 @@
     <string name="play_required_title">Aplikasi diperlukan</string>
     <string name="play_required_text">Organisasi Anda mewajibkan %s. Ketuk untuk memasangnya dari Google Play.</string>
     <string name="play_update_text">Organisasi Anda mewajibkan versi %s yang lebih baru. Ketuk untuk memperbaruinya di Google Play.</string>
+    <string name="web_app_add_title">Aplikasi web diperlukan</string>
+    <string name="web_app_add_text">Organisasi Anda ingin %s ada di layar utama Anda. Ketuk untuk menambahkannya.</string>
+    <string name="web_app_add">Tambahkan ke layar utama</string>
+    <string name="web_app_not_added">Layar utama tidak menerima pintasan tersebut.</string>
+    <string name="web_app_removed">Organisasi Anda tidak lagi menyediakan aplikasi web ini.</string>
+    <string name="web_app_no_browser">Tidak ada aplikasi di perangkat ini yang dapat membuka alamat ini.</string>
+    <string name="web_app_reload">Muat ulang</string>
     <string name="signin_title">Masuk ke perangkat ini</string>
     <string name="signin_intro">Gunakan nama pengguna dan kata sandi kerja Anda. Perangkat menyiapkan dirinya untuk Anda sebelum Anda mulai.</string>
     <string name="signin_username">Nama pengguna</string>
@@ -253,5 +261,12 @@
     <string name="usersync_env">Variabel lingkungan</string>
     <string name="usersync_copy">Salin</string>
     <string name="usersync_copy_of">Salin rahasia %1$s</string>
+    <string name="usersync_bookmarks_folder">Bookmark saya</string>
+    <string name="usersync_bookmarks_other">Bookmark lainnya</string>
+    <string name="usersync_bookmarks_mobile">Bookmark seluler</string>
+    <string name="usersync_bookmarks_menu">Menu bookmark</string>
+    <plurals name="usersync_bookmarks_done">
+        <item quantity="other">%1$d bookmark dari komputer Anda ada di Chrome, dalam folder hanya-baca %2$s. Bookmark diperbarui setiap kali Anda membuka Pengaturan saya.</item>
+    </plurals>
     <string name="usersync_copied">Disalin. Akan dihapus dari papan klip dalam 60 detik.</string>
 </resources>

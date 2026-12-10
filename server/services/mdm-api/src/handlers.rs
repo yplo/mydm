@@ -419,33 +419,80 @@ pub async fn list_devices(
     }))
 }
 
-async fn load_device(st: &AppState, id: Uuid) -> ApiResult<devices::Device> {
+pub(crate) async fn load_device(st: &AppState, id: Uuid) -> ApiResult<devices::Device> {
     devices::get(&st.pool, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)
 }
 
+/// One device.
+#[derive(Serialize)]
+pub struct DeviceView {
+    #[serde(flatten)]
+    device: devices::Device,
+    /// Reports of this device that arrived while the server was busy and wait to be applied.
+    waiting_reports: i64,
+}
+
 pub async fn get_device(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
-) -> ApiResult<Json<devices::Device>> {
-    Ok(Json(load_device(&st, id).await?))
+) -> ApiResult<Json<DeviceView>> {
+    Ok(Json(DeviceView {
+        device: load_device(&st, id).await?,
+        waiting_reports: mdm_db::ingest::waiting_of_device(&st.pool, st.tenant_id, id).await?,
+    }))
 }
 
 #[derive(Serialize)]
 pub struct InventoryView {
     device_id: Uuid,
     sections: BTreeMap<String, Value>,
+    /// Set when the answer is the inventory as it was at that time (§44.3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    as_of: Option<chrono::DateTime<Utc>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    reconstructed: bool,
 }
 
+#[derive(Deserialize)]
+pub struct InventoryQuery {
+    as_of: Option<chrono::DateTime<Utc>>,
+}
+
+/// `GET /api/v1/devices/{id}/inventory[?as_of=<RFC 3339>]`: the current copy, or with `as_of`
+/// the inventory as the server held it then (docs/contracts/v1.md §44.3). Sections the device
+/// hadn't reported by then are absent; nothing reported yet gives no sections.
 pub async fn get_inventory(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
+    Query(q): Query<InventoryQuery>,
 ) -> ApiResult<Json<InventoryView>> {
     load_device(&st, id).await?;
+    if let Some(at) = q.as_of {
+        let sections = inventory::as_of(&st.pool, id, at)
+            .await?
+            .into_iter()
+            .map(|v| {
+                (
+                    v.section.clone(),
+                    json!({"section": v.section, "data": v.data, "sha256": v.sha256,
+                           "observed_at": v.observed_at, "updated_at": v.received_at}),
+                )
+            })
+            .collect();
+        return Ok(Json(InventoryView {
+            device_id: id,
+            sections,
+            as_of: Some(at),
+            reconstructed: true,
+        }));
+    }
     let sections = inventory::current(&st.pool, id)
         .await?
         .into_iter()
+        // Has account names, and its own endpoint (crate::provenance).
+        .filter(|s| s.section != mdm_core::provenance::SECTION)
         .map(|s| {
             let section = s.section.clone();
             (section, serde_json::to_value(s).expect("row serialises"))
@@ -454,7 +501,123 @@ pub async fn get_inventory(
     Ok(Json(InventoryView {
         device_id: id,
         sections,
+        as_of: None,
+        reconstructed: false,
     }))
+}
+
+#[derive(Deserialize)]
+pub struct HardwareQuery {
+    #[serde(default)]
+    removed: bool,
+}
+
+/// `GET /api/v1/devices/{id}/hardware[?removed=true]`: the device's hardware components
+/// (§44.1); with `removed`, also the ones that left.
+pub async fn list_hardware(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+    Query(q): Query<HardwareQuery>,
+) -> ApiResult<Json<Vec<inventory::HardwareComponent>>> {
+    load_device(&st, id).await?;
+    Ok(Json(inventory::hardware(&st.pool, id, q.removed).await?))
+}
+
+#[derive(Deserialize)]
+pub struct TimelineQuery {
+    before: Option<chrono::DateTime<Utc>>,
+    limit: Option<i64>,
+    /// Comma-separated: apps, hardware, security, inventory, management. Default all.
+    kinds: Option<String>,
+}
+
+/// `GET /api/v1/devices/{id}/timeline`: inventory changes, hardware and management events for
+/// one device, newest first (§44.4). `next_cursor` is the `before` of the next page.
+pub async fn timeline(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+    Query(q): Query<TimelineQuery>,
+) -> ApiResult<Json<Page<inventory::TimelineRow>>> {
+    load_device(&st, id).await?;
+    let kinds: Vec<String> = match q.kinds.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        None => inventory::TIMELINE_KINDS
+            .iter()
+            .map(|k| k.to_string())
+            .collect(),
+        Some(list) => {
+            let mut out = Vec::new();
+            for k in list.split(',').map(str::trim) {
+                if !inventory::TIMELINE_KINDS.contains(&k) {
+                    return Err(ApiError::BadRequest(format!(
+                        "unknown kind `{}`; use {}",
+                        k.chars().take(32).collect::<String>(),
+                        inventory::TIMELINE_KINDS.join(", ")
+                    )));
+                }
+                out.push(k.to_string());
+            }
+            out
+        }
+    };
+    let limit = page_limit(q.limit);
+    let items = inventory::timeline(&st.pool, st.tenant_id, id, q.before, limit, &kinds).await?;
+    let next_cursor = (items.len() as i64 >= limit)
+        .then(|| {
+            items
+                .last()
+                .map(|r| r.at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
+        })
+        .flatten();
+    Ok(Json(Page { items, next_cursor }))
+}
+
+#[derive(Deserialize)]
+pub struct FleetChangesQuery {
+    section: Option<String>,
+    item: Option<String>,
+    from: Option<chrono::DateTime<Utc>>,
+    to: Option<chrono::DateTime<Utc>>,
+    group_id: Option<Uuid>,
+    cursor: Option<i64>,
+    limit: Option<i64>,
+}
+
+/// `GET /api/v1/inventory/changes?section=&item=&from=&to=&group_id=`: which devices changed
+/// something between two dates (§44.4), newest first. Scoped callers see their groups only.
+pub async fn fleet_changes(
+    State(st): State<AppState>,
+    Query(q): Query<FleetChangesQuery>,
+) -> ApiResult<Json<Page<Value>>> {
+    let section = q
+        .section
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| ApiError::BadRequest("`section` is required".into()))?;
+    check_len("section", Some(&section), 64)?;
+    check_len("item", q.item.as_deref(), 300)?;
+    let groups: Option<Vec<Uuid>> = crate::rbac::scope().map(|s| s.into_iter().collect());
+    let limit = page_limit(q.limit);
+    let items = inventory::fleet_changes(
+        &st.pool,
+        st.tenant_id,
+        groups.as_deref(),
+        &section,
+        q.item.as_deref(),
+        q.from,
+        q.to,
+        q.group_id,
+        q.cursor,
+        limit,
+    )
+    .await?;
+    let next_cursor = (items.len() as i64 == limit)
+        .then(|| {
+            items
+                .last()
+                .and_then(|c| c["id"].as_i64())
+                .map(|i| i.to_string())
+        })
+        .flatten();
+    Ok(Json(Page { items, next_cursor }))
 }
 
 pub async fn list_apps(

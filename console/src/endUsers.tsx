@@ -4,6 +4,7 @@
 // Device users (PLAN.md, Device users): the people who use the devices, not console accounts.
 // Devices enroll without one; here an admin creates users (or imports a CSV) and assigns devices.
 import { useEffect, useState } from "react";
+import { SsoSessions } from "./ssoApps";
 import { EndUserSync } from "./userSync";
 import { Ban, CircleCheck, Contact, FileUp, KeyRound, Laptop, Link2, LogIn, RotateCcw, Save, Search, ShieldCheck, Trash2, Unlink, UserPlus, Users as UsersIcon } from "lucide-react";
 import { api, type Device, type EndUser } from "./api";
@@ -285,7 +286,7 @@ function DevicePicker({ onPick }: { onPick: (d: Device) => void }) {
   );
 }
 
-export function EndUserDetail({ id, go, canManage, canResetFactors = false, canSeeSync = false, canManageSync = false }: { id: string; go: Go; canManage: boolean; canResetFactors?: boolean; canSeeSync?: boolean; canManageSync?: boolean }) {
+export function EndUserDetail({ id, go, canManage, canResetFactors = false, canSeeSso = false, canEndSso = false, canSeeSync = false, canManageSync = false }: { id: string; go: Go; canManage: boolean; canResetFactors?: boolean; canSeeSso?: boolean; canEndSso?: boolean; canSeeSync?: boolean; canManageSync?: boolean }) {
   const [u, err, reload] = useLoad<EndUser>(`/end-users/${id}`);
   const [devs, , reloadDevs] = useLoad<{ items: Device[] }>(`/devices?limit=200&hide_retired=true&primary_user_id=${id}`);
   const [form, setForm] = useState<UserRow | null>(null);
@@ -388,6 +389,7 @@ export function EndUserDetail({ id, go, canManage, canResetFactors = false, canS
       </Section>
       <SigninPassword id={id} canManage={canManage} />
       <SigninFactors id={id} canReset={canResetFactors} />
+      {canSeeSso && <SsoSessions userId={id} canEnd={canEndSso} />}
       {canSeeSync && <EndUserSync id={id} canManage={canManageSync} />}
       <Section title={t("Details")} icon={Contact}>
         {canManage ? (
@@ -721,16 +723,16 @@ function SigninFactors({ id, canReset }: { id: string; canReset: boolean }) {
 type DeviceHolder = { holder_id: string; end_user_id?: string | null; accounts: string[]; grace_from?: string | null; factors: Factor[]; recovery_codes_left: number };
 
 /** Device page: the sign-in factors of every account on this device, also local accounts no
- * device user is known for, with the same reset (docs/contracts/v1.md §35.5). Shown only where
- * someone registered a factor. */
+ * device user is known for, with the same reset (docs/contracts/v1.md §35.5). */
 export function DeviceSigninFactors({ deviceId, canReset }: { deviceId: string; canReset: boolean }) {
   const [d, err, reload] = useLoad<{ holders: DeviceHolder[] }>(`/devices/${deviceId}/signin-factors`);
   const [resetting, setResetting] = useState<{ holder_id: string; factor_id?: string } | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
-  if (err || !d || d.holders.length === 0) return null;
+  if (err || !d) return null;
   return (
     <Section title={t("Sign-in factors")} icon={ShieldCheck}>
       <p className="muted">{t("Second factors registered for the accounts on this device. A person's factors work on every device they use; those of a local account only here.")}</p>
+      {d.holders.length === 0 && <Empty icon={ShieldCheck}>{t("No account on this device has a sign-in factor yet.")}</Empty>}
       <Msg msg={msg} />
       {d.holders.map((h) => {
         const active = h.factors.filter((f) => f.status === "active");
@@ -781,9 +783,10 @@ type DeviceSigninData = {
 export function DeviceSignin({ deviceId }: { deviceId: string }) {
   const [d, err] = useLoad<DeviceSigninData>(`/devices/${deviceId}/user-signin`);
   if (err) return null;
-  if (!d || (d.accounts.length === 0 && d.events.length === 0)) return null;
+  if (!d) return null;
   return (
     <Section title={t("User sign-in")} icon={LogIn}>
+      {d.accounts.length === 0 && d.events.length === 0 && <Empty icon={LogIn}>{t("Nobody has signed in on this device with a MyDM account yet.")}</Empty>}
       {d.accounts.length > 0 && (
         <table>
           <thead>

@@ -48,7 +48,7 @@ def ok(cond, what):
 
 
 def wsl(cmd, timeout=900):
-    r = subprocess.run(["wsl", "-d", "podman-machine-default", "-u", "root", "--", "sh", "-c", cmd],
+    r = subprocess.run(["wsl", "-d", os.environ.get("MYDM_WSL", "podman-machine-default"), "-u", "root", "--", "sh", "-c", cmd],
                        capture_output=True, text=True, timeout=timeout)
     return (r.stdout + r.stderr).strip()
 
@@ -165,7 +165,7 @@ try:
        "mkdir -p /opt/oc && cp /opt/bin/* /opt/oc/ && chmod +x /opt/oc/* && cp /src/.lab-offcodes/call.py /opt/oc/", timeout=1200)
     ok("libfaketime" in ct(f"ls {FT}"), "libfaketime in the container")
     kek = "kek-1:" + __import__("base64").urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
-    env = (f"MDM_DATABASE_URL=postgres://mdm:mdm@127.0.0.1:5432/{DB} MDM_KEK={kek} MDM_CONTENT_DIR=/tmp/content "
+    env = (f"MDM_DATABASE_URL=postgres://mdm:mdm@127.0.0.1:{os.environ.get('MYDM_DB_PORT', '5432')}/{DB} MDM_KEK={kek} MDM_CONTENT_DIR=/tmp/content "
            f"RUST_LOG=info")
     ct(f"mkdir -p /tmp/content && {env} MDM_API_LISTEN=127.0.0.1:18870 MDM_ADMIN_TOKENS={admin} MDM_APP_UPDATES_TICK_SECS=0 "
        f"MDM_PUBLIC_URL=http://127.0.0.1:18871 nohup /opt/oc/mdm-api > /tmp/api.log 2>&1 &")

@@ -19,6 +19,7 @@
 //! or NAC asks. Notify and lock are the ordinary signed `message` and `lock` commands, so older
 //! agents need nothing new. Devices that report no compliance are never acted on (rule 5).
 
+use crate::answers::Items;
 use crate::AppState;
 use axum::{
     extract::{Path, Query, State},
@@ -289,8 +290,15 @@ fn in_scope(group: Option<Uuid>) -> bool {
     }
 }
 
+#[derive(Serialize)]
+pub struct ActionsOverview {
+    plans: Vec<db::Plan>,
+    /// Devices that are non-compliant or quarantined.
+    devices: Vec<db::State>,
+}
+
 /// `GET /api/v1/compliance/actions`
-pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+pub async fn list(State(st): State<AppState>) -> ApiResult<Json<ActionsOverview>> {
     let scope = crate::rbac::scope();
     let plans: Vec<db::Plan> = db::plans(&st.pool, st.tenant_id)
         .await?
@@ -298,7 +306,7 @@ pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Value>> {
         .filter(|p| in_scope(Some(p.device_group_id)))
         .collect();
     let devices = db::states(&st.pool, st.tenant_id, scope.as_deref(), false).await?;
-    Ok(Json(json!({"plans": plans, "devices": devices})))
+    Ok(Json(ActionsOverview { plans, devices }))
 }
 
 /// `POST /api/v1/compliance/actions/run`
@@ -486,13 +494,35 @@ pub struct LookupQuery {
     serial: Option<String>,
 }
 
+/// What a RADIUS server or NAC needs to know; only the first two fields for an unknown device.
+#[derive(Default, Serialize)]
+pub struct NacAnswer {
+    found: bool,
+    /// `allow`, `quarantine` or `unknown`.
+    access: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hostname: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    platform: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compliance: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    non_compliant_since: Option<Option<DateTime<Utc>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quarantined: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vlan: Option<Option<String>>,
+}
+
 /// `GET /api/v1/nac/lookup`: what a RADIUS server or NAC should do with a device. `access` is
 /// `quarantine` (with `vlan` when the plan names one), `allow` (known, not quarantined, also
 /// when it reports no compliance) or `unknown` (not a managed device: the NAC's own rule).
 pub async fn lookup(
     State(st): State<AppState>,
     Query(q): Query<LookupQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<NacAnswer>> {
     let mac = match q.mac.as_deref() {
         Some(m) => Some(
             db::normalise_mac(m)
@@ -535,26 +565,45 @@ pub async fn lookup(
         }
     }
     let Some((d, compliance)) = hit else {
-        return Ok(Json(json!({"found": false, "access": "unknown"})));
+        return Ok(Json(NacAnswer {
+            found: false,
+            access: "unknown",
+            ..Default::default()
+        }));
     };
     let state = db::state(&st.pool, st.tenant_id, d.id).await?;
     let quarantined = state.as_ref().is_some_and(|s| s.quarantined_at.is_some());
-    Ok(Json(json!({
-        "found": true,
-        "access": if quarantined { "quarantine" } else { "allow" },
-        "device_id": d.id,
-        "hostname": d.hostname,
-        "platform": d.platform,
-        "compliance": compliance.unwrap_or_else(|| "unknown".into()),
-        "non_compliant_since": state.as_ref().and_then(|s| s.since),
-        "quarantined": quarantined,
-        "vlan": state.as_ref().and_then(|s| s.quarantine_vlan.clone()),
-    })))
+    Ok(Json(NacAnswer {
+        found: true,
+        access: if quarantined { "quarantine" } else { "allow" },
+        device_id: Some(d.id),
+        hostname: Some(d.hostname),
+        platform: Some(d.platform),
+        compliance: Some(compliance.unwrap_or_else(|| "unknown".into())),
+        non_compliant_since: Some(state.as_ref().and_then(|s| s.since)),
+        quarantined: Some(quarantined),
+        vlan: Some(state.and_then(|s| s.quarantine_vlan)),
+    }))
+}
+
+#[derive(Serialize)]
+pub struct QuarantinedDevice {
+    device_id: Uuid,
+    hostname: Option<String>,
+    serial: Option<String>,
+    platform: String,
+    quarantined_at: Option<DateTime<Utc>>,
+    vlan: Option<String>,
+    source: Option<String>,
+    /// Its network cards' addresses, as `aa:bb:cc:dd:ee:ff`.
+    macs: Vec<String>,
+    /// SHA-256 of its valid certificates.
+    cert_sha256: Vec<String>,
 }
 
 /// `GET /api/v1/nac/quarantined`: every quarantined device with the MAC addresses its inventory
 /// lists (normalised `aa:bb:cc:dd:ee:ff`) and its live certificates' SHA-256.
-pub async fn quarantined(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+pub async fn quarantined(State(st): State<AppState>) -> ApiResult<Json<Items<QuarantinedDevice>>> {
     let scope = crate::rbac::scope();
     let states = db::states(&st.pool, st.tenant_id, scope.as_deref(), true).await?;
     let mut items = vec![];
@@ -586,14 +635,19 @@ pub async fn quarantined(State(st): State<AppState>) -> ApiResult<Json<Value>> {
         .bind(s.device_id)
         .fetch_all(&st.pool)
         .await?;
-        items.push(json!({
-            "device_id": s.device_id, "hostname": s.hostname, "serial": s.serial,
-            "platform": s.platform, "quarantined_at": s.quarantined_at,
-            "vlan": s.quarantine_vlan, "source": s.quarantine_source,
-            "macs": macs, "cert_sha256": certs,
-        }));
+        items.push(QuarantinedDevice {
+            device_id: s.device_id,
+            hostname: s.hostname,
+            serial: s.serial,
+            platform: s.platform,
+            quarantined_at: s.quarantined_at,
+            vlan: s.quarantine_vlan,
+            source: s.quarantine_source,
+            macs,
+            cert_sha256: certs,
+        });
     }
-    Ok(Json(json!({"items": items})))
+    Ok(Json(Items { items }))
 }
 
 #[cfg(test)]

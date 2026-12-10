@@ -41,8 +41,9 @@ GLOBAL = (
 
 # schema/ folders and the packages that embed or test them (the rest of schema/ runs everything).
 SCHEMA = {
-    "settings": ["mdm-core", "mdm-api"],
+    "settings": ["mdm-core", "mdm-api", "mdm-device"],
     "templates": ["mdm-api", "mdm-admx"],
+    "app-families": ["mdm-api"],
     "app-templates": ["mdm-api"],
     "test-vectors": ["mdm-core"],
     "inventory": ["mdm-core"],
@@ -51,6 +52,7 @@ SCHEMA = {
     "drivers": ["mdm-feeds"],
     "openapi": ["mdm-api"],
     "user-sync": ["mdm-core", "mdm-api"],
+    "demo": ["mdm-api"],
 }
 
 # Files outside the workspace that packages embed (include_str!), and the packages that do.

@@ -64,6 +64,8 @@ device in the group, kiosk or not.
    mode** or **Unenroll this device**.
 3. **Read the device ID and the challenge to IT.** IT opens the device's page, chooses the same
    action under **Offline unlock code**, types the challenge and presses **Get code**.
+
+   ![Offline unlock code on the device's page](images/console-device-offline-code.png)
 4. **Type the 8-digit code.** The kiosk pauses, or the device unenrolls
    ([below](#unenrolling-with-no-network)).
 

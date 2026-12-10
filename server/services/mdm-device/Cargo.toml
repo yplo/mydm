@@ -20,6 +20,7 @@ mdm-netboot.workspace = true
 mdm-pkginfo.workspace = true
 mdm-wsus.workspace = true
 base64.workspace = true
+reqwest.workspace = true
 mdm-pki.workspace = true
 tokio-rustls.workspace = true
 rustls.workspace = true
@@ -41,6 +42,10 @@ sha2.workspace = true
 hex.workspace = true
 
 [dev-dependencies]
+mdm-saml = { workspace = true, features = ["test-idp"] }
+flate2.workspace = true
+url.workspace = true
+rsa.workspace = true
 zip.workspace = true
 mdm-pkginfo.workspace = true
 rcgen.workspace = true
@@ -53,6 +58,8 @@ uuid.workspace = true
 mdm-signer.workspace = true
 ed25519-dalek.workspace = true
 mdm-api.workspace = true
+jsonschema.workspace = true
 tower.workspace = true
 jsonwebtoken.workspace = true
 base64.workspace = true
+reqwest.workspace = true

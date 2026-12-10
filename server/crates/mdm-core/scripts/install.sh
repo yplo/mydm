@@ -149,8 +149,8 @@ log "agent package $want verified ($sha)"
 
 # The desktop add-on (mydm-agent-desktop: tray, status window) only where people sign in to a
 # graphical desktop, so servers stay headless and small. --desktop yes|no overrides the guess.
+# systemd's default target says nothing here: Ubuntu Server boots to graphical.target too.
 has_desktop() {
-  [ "$(systemctl get-default 2>/dev/null)" = graphical.target ] && return 0
   [ -e /etc/systemd/system/display-manager.service ] && return 0
   for d in /usr/share/xsessions /usr/share/wayland-sessions; do
     [ -n "$(ls -A "$d" 2>/dev/null)" ] && return 0

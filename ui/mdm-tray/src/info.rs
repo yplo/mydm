@@ -36,6 +36,36 @@ pub fn sync_now() {
     std::thread::spawn(crate::sync_runner::check);
 }
 
+/// A switch of the settings sync tab (`choose:<part>:on|off[:here]`): runs
+/// `mydm-sync choose <part> on|off [--here]` as the person, which checks the part against the
+/// policy, saves the choice and runs a round. `false` when the action isn't one or it failed.
+pub fn choose(action: &str) -> bool {
+    let Some((part, on, here)) = mdm_ui_core::info::parse_choose(action) else {
+        return false;
+    };
+    if !mdm_user_sync::choices::known(&part) {
+        return false;
+    }
+    let Some(p) = crate::sync_runner::program() else {
+        return false;
+    };
+    let mut cmd = std::process::Command::new(p);
+    cmd.args(["choose", &part, if on { "on" } else { "off" }]);
+    if here {
+        cmd.arg("--here");
+    }
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.status().is_ok_and(|s| s.success())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

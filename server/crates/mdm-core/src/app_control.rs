@@ -406,6 +406,10 @@ pub enum RuleKind {
     Package,
     /// Android: package name + signing certificate.
     AndroidPackage,
+    /// Where the program came from: installed by the MDM for a catalog app (`app_id`), or on
+    /// Android a named package from the store (`channel`). Allow entries only; older agents read
+    /// it as `Unknown` and skip the entry.
+    Origin,
     #[serde(other)]
     Unknown,
 }
@@ -419,6 +423,7 @@ impl RuleKind {
             RuleKind::Path => "path",
             RuleKind::Package => "package",
             RuleKind::AndroidPackage => "android_package",
+            RuleKind::Origin => "origin",
             RuleKind::Unknown => "unknown",
         }
     }
@@ -457,6 +462,51 @@ pub struct Rule {
     /// Android: SHA-256 of the signing certificate, lower-case hex.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signing_cert_sha256: Option<String>,
+    /// The catalog app. Origin: what the program must have been installed for. Other kinds: only
+    /// says which app the entry was made for, and is not compared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<Uuid>,
+    /// Origin: how the program must have got onto the device; absent = `mdm`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<InstallChannel>,
+}
+
+/// How a program got onto the device, as far as the agent can tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallChannel {
+    /// This agent installed it from the MDM's content store.
+    Mdm,
+    /// Linux: the package comes from a repository configured on the device (or is signed, rpm).
+    Repository,
+    /// Android: the Google Play Store.
+    Store,
+    /// Something else: an installer a person ran, a local package file, a sideloaded app.
+    Other,
+    #[serde(other)]
+    Unknown,
+}
+
+impl InstallChannel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            InstallChannel::Mdm => "mdm",
+            InstallChannel::Repository => "repository",
+            InstallChannel::Store => "store",
+            InstallChannel::Other => "other",
+            InstallChannel::Unknown => "unknown",
+        }
+    }
+}
+
+/// Where a program came from (docs/design/app-provenance-tracing.md, "Step 1"). Absent on a
+/// [`ProgramIdentity`]: not reported (an older agent) or not known.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Origin {
+    pub channel: InstallChannel,
+    /// The catalog app the agent installed it for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<Uuid>,
 }
 
 impl Rule {
@@ -473,6 +523,8 @@ impl Rule {
             package: None,
             repo_key: None,
             signing_cert_sha256: None,
+            app_id: None,
+            channel: None,
         }
     }
     pub fn publisher(publisher: &str, product: Option<&str>) -> Rule {
@@ -512,6 +564,21 @@ impl Rule {
             package: Some(package.into()),
             signing_cert_sha256: Some(cert.to_ascii_lowercase()),
             ..Rule::empty(RuleKind::AndroidPackage)
+        }
+    }
+    /// Whatever the MDM itself installed for this catalog app.
+    pub fn origin(app_id: Uuid) -> Rule {
+        Rule {
+            app_id: Some(app_id),
+            ..Rule::empty(RuleKind::Origin)
+        }
+    }
+    /// Android: this package as long as the Play Store installed it.
+    pub fn store_app(app_id: Uuid, package: &str) -> Rule {
+        Rule {
+            package: Some(package.into()),
+            channel: Some(InstallChannel::Store),
+            ..Rule::origin(app_id)
         }
     }
 
@@ -563,6 +630,20 @@ impl Rule {
                     }
                 }
                 Ok(())
+            }
+            RuleKind::Origin => {
+                if !for_allow {
+                    return Err("an origin rule only allows programs, it can't block them".into());
+                }
+                if self.app_id.is_none() {
+                    return Err("origin rule needs app_id".into());
+                }
+                match self.channel {
+                    None | Some(InstallChannel::Mdm) => Ok(()),
+                    // Every Play app has this channel, so the package must be named.
+                    Some(InstallChannel::Store) => need(&self.package, "package"),
+                    Some(_) => Err("an origin rule's channel is mdm or store".into()),
+                }
             }
             RuleKind::Unknown => Err("unknown rule kind".into()),
         }
@@ -642,6 +723,22 @@ impl Rule {
                         .is_some_and(|x| x.eq_ignore_ascii_case(c)),
                 }
             }
+            RuleKind::Origin => {
+                let (Some(want), Some(o)) = (self.app_id, &p.origin) else {
+                    return false;
+                };
+                match self.channel.unwrap_or(InstallChannel::Mdm) {
+                    InstallChannel::Mdm => {
+                        o.channel == InstallChannel::Mdm && o.app_id == Some(want)
+                    }
+                    InstallChannel::Store => {
+                        o.channel == InstallChannel::Store
+                            && self.package.is_some()
+                            && self.package == p.package
+                    }
+                    _ => false,
+                }
+            }
             RuleKind::Unknown => false,
         }
     }
@@ -662,6 +759,10 @@ impl Rule {
             RuleKind::Path => format!("path {}", o(&self.path)),
             RuleKind::Package => format!("package {}", o(&self.package)),
             RuleKind::AndroidPackage => format!("app {}", o(&self.package)),
+            RuleKind::Origin => match &self.package {
+                Some(p) => format!("{p} installed by the Play Store"),
+                None => "installed by MyDM from the app catalog".into(),
+            },
             RuleKind::Unknown => "unknown rule".into(),
         }
     }
@@ -739,6 +840,9 @@ pub struct ProgramIdentity {
     /// For scripts: the interpreter that ran it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpreter: Option<String>,
+    /// Where it came from; absent = not reported or not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -1505,6 +1609,9 @@ pub enum Flag {
     SingleDevice,
     RemoteAccess,
     BlockedElsewhere,
+    /// Its name is in the catalog, but a device got it from somewhere else than the MDM, a
+    /// repository or the store.
+    InstalledElsewhere,
     #[serde(other)]
     Unknown,
 }
@@ -1581,6 +1688,25 @@ pub struct Suggestion {
     pub sample: ProgramIdentity,
     /// Paths seen (up to 5).
     pub paths: Vec<String>,
+    /// How devices got it (empty: no device reported an origin).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<InstallChannel>,
+    /// Some device didn't report an origin (an older agent, or not known there).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub origin_missing: bool,
+}
+
+impl Suggestion {
+    /// Some device got it outside the MDM, a repository and the store.
+    pub fn installed_elsewhere(&self) -> bool {
+        self.channels
+            .iter()
+            .any(|c| matches!(c, InstallChannel::Other | InstallChannel::Unknown))
+    }
+    /// Every device got it from the MDM: the catalog app's own origin entry covers it.
+    pub fn only_from_mdm(&self) -> bool {
+        !self.origin_missing && self.channels == [InstallChannel::Mdm]
+    }
 }
 
 /// Groups what training saw into the fewest, strongest rules. Built-in programs are left out.
@@ -1595,6 +1721,8 @@ pub fn suggest(seen: &[Seen]) -> Vec<Suggestion> {
         flags: BTreeSet<Flag>,
         sample: ProgramIdentity,
         paths: BTreeSet<String>,
+        channels: BTreeSet<InstallChannel>,
+        origin_missing: bool,
     }
     let mut groups: BTreeMap<String, Acc> = BTreeMap::new();
     for s in seen {
@@ -1616,7 +1744,15 @@ pub fn suggest(seen: &[Seen]) -> Vec<Suggestion> {
             flags: BTreeSet::new(),
             sample: p.clone(),
             paths: BTreeSet::new(),
+            channels: BTreeSet::new(),
+            origin_missing: false,
         });
+        match &p.origin {
+            Some(o) => {
+                acc.channels.insert(o.channel);
+            }
+            None => acc.origin_missing = true,
+        }
         acc.devices.insert(s.device);
         acc.runs += s.runs;
         acc.first = acc.first.min(s.first_seen);
@@ -1657,6 +1793,8 @@ pub fn suggest(seen: &[Seen]) -> Vec<Suggestion> {
                 flags: a.flags.into_iter().collect(),
                 sample: a.sample,
                 paths: a.paths.into_iter().collect(),
+                channels: a.channels.into_iter().collect(),
+                origin_missing: a.origin_missing,
             }
         })
         .collect();
@@ -1673,7 +1811,9 @@ pub fn suggest(seen: &[Seen]) -> Vec<Suggestion> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum AutoRule {
-    /// Anything installed from the MDM's catalog or a tracked feed package.
+    /// Apps of the MDM's catalog and tracked feed packages. Each gets an entry when it is added
+    /// (`mdm_api::app_approve`); beyond that, a program seen with a catalog app's name is approved
+    /// unless a device reports that it was installed some other way.
     Catalog,
     /// Signed by one of these publishers (optionally only these products).
     Publisher {
@@ -1683,8 +1823,14 @@ pub enum AutoRule {
     },
     /// Linux packages from repositories signed by these keys.
     Repository { keys: Vec<String> },
-    /// Android apps signed by these certificates.
-    AndroidSigner { certificates: Vec<String> },
+    /// Android apps signed by these certificates, or (`installed_by_agent`) installed by the
+    /// agent whatever their certificate.
+    AndroidSigner {
+        #[serde(default)]
+        certificates: Vec<String>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        installed_by_agent: bool,
+    },
     /// Seen on at least `min_devices` devices (or `min_percent` of the training devices) for at
     /// least `min_days`, signed or packaged, without warning flags.
     Spread {
@@ -1695,8 +1841,35 @@ pub enum AutoRule {
         #[serde(default)]
         min_days: u32,
     },
+    /// New versions of the list's catalog apps, from the install traces of devices
+    /// (`mdm_api::trace_learning`): at least `min_devices` devices report the same programs,
+    /// `min_percent` of those with the version agree, and the first report is `min_days` old.
+    /// `platform_percent` instead of `min_devices`: that share of all devices of the platform.
+    /// `update_policies`: the server publishes the list and signs the policies that use it.
+    Trace {
+        #[serde(default = "trace_devices")]
+        min_devices: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        platform_percent: Option<u32>,
+        #[serde(default = "trace_percent")]
+        min_percent: u32,
+        #[serde(default = "trace_days")]
+        min_days: u32,
+        #[serde(default, skip_serializing_if = "is_false")]
+        update_policies: bool,
+    },
     #[serde(other)]
     Unknown,
+}
+
+fn trace_devices() -> u32 {
+    5
+}
+fn trace_percent() -> u32 {
+    80
+}
+fn trace_days() -> u32 {
+    3
 }
 
 impl AutoRule {
@@ -1707,6 +1880,7 @@ impl AutoRule {
             AutoRule::Repository { .. } => "repository",
             AutoRule::AndroidSigner { .. } => "android_signer",
             AutoRule::Spread { .. } => "spread",
+            AutoRule::Trace { .. } => "trace",
             AutoRule::Unknown => "unknown",
         }
     }
@@ -1738,7 +1912,7 @@ pub fn auto_approve<'a>(
     }
     let p = &s.sample;
     rules.iter().find(|r| match r {
-        AutoRule::Catalog => ctx.in_catalog,
+        AutoRule::Catalog => ctx.in_catalog && !s.installed_elsewhere() && !s.only_from_mdm(),
         AutoRule::Publisher {
             publishers,
             products,
@@ -1758,10 +1932,13 @@ pub fn auto_approve<'a>(
                     .as_deref()
                     .is_some_and(|x| keys.iter().any(|k| eq_ci(k, x)))
         }
-        AutoRule::AndroidSigner { certificates } => p
-            .signing_cert_sha256
-            .as_deref()
-            .is_some_and(|x| certificates.iter().any(|c| c.eq_ignore_ascii_case(x))),
+        AutoRule::AndroidSigner {
+            certificates,
+            installed_by_agent,
+        } => p.signing_cert_sha256.as_deref().is_some_and(|x| {
+            certificates.iter().any(|c| c.eq_ignore_ascii_case(x))
+                || (*installed_by_agent && s.only_from_mdm())
+        }),
         AutoRule::Spread {
             min_devices,
             min_percent,
@@ -1777,7 +1954,8 @@ pub fn auto_approve<'a>(
             let days = (s.last_seen - s.first_seen).num_days();
             enough_devices && days >= *min_days as i64
         }
-        AutoRule::Unknown => false,
+        // Learnt from traces, not from what programs were seen running.
+        AutoRule::Trace { .. } | AutoRule::Unknown => false,
     })
 }
 
@@ -1831,6 +2009,82 @@ mod tests {
         assert!(
             !Rule::publisher("Mozilla Corporation", None).matches(&unsigned),
             "a signer name alone is not proof"
+        );
+    }
+
+    #[test]
+    fn origin_rules_match_only_what_the_mdm_installed_for_that_app() {
+        let app = Uuid::from_u128(7);
+        let from = |channel, app_id| ProgramIdentity {
+            origin: Some(Origin { channel, app_id }),
+            ..firefox()
+        };
+        let r = Rule::origin(app);
+        assert!(r.matches(&from(InstallChannel::Mdm, Some(app))));
+        assert!(!r.matches(&from(InstallChannel::Mdm, Some(Uuid::from_u128(8)))));
+        assert!(!r.matches(&from(InstallChannel::Mdm, None)));
+        assert!(!r.matches(&from(InstallChannel::Other, Some(app))));
+        assert!(!r.matches(&firefox()), "no origin reported");
+        assert!(r.validate(true).is_ok());
+        assert!(r.validate(false).is_err(), "never a block rule");
+        let mut no_app = r.clone();
+        no_app.app_id = None;
+        assert!(no_app.validate(true).is_err());
+
+        let play = Rule::store_app(app, "com.example");
+        assert!(play.validate(true).is_ok());
+        let mut p = from(InstallChannel::Store, None);
+        p.package = Some("com.example".into());
+        assert!(play.matches(&p));
+        p.package = Some("com.other".into());
+        assert!(!play.matches(&p));
+        let mut any = play.clone();
+        any.package = None;
+        assert!(any.validate(true).is_err(), "not the whole store");
+        assert!(!any.matches(&p));
+        // An older agent reads the kind as unknown and the merge skips the entry.
+        let old: RuleKind = serde_json::from_str("\"some_later_kind\"").unwrap();
+        assert_eq!(old, RuleKind::Unknown);
+    }
+
+    #[test]
+    fn the_catalog_rule_looks_at_where_a_program_came_from() {
+        let seen = |n: u128, channel: Option<InstallChannel>| Seen {
+            program: ProgramIdentity {
+                origin: channel.map(|channel| Origin {
+                    channel,
+                    app_id: None,
+                }),
+                ..firefox()
+            },
+            device: Uuid::from_u128(n),
+            runs: 1,
+            first_seen: t(1),
+            last_seen: t(2),
+        };
+        let approves = |seen: &[Seen]| {
+            let s = suggest(seen);
+            assert_eq!(s.len(), 1, "one program whatever its origin");
+            auto_approve(
+                &[AutoRule::Catalog],
+                &s[0],
+                ApproveContext {
+                    in_catalog: true,
+                    ..Default::default()
+                },
+            )
+            .is_some()
+        };
+        assert!(approves(&[seen(1, None)]), "older agents: by name");
+        assert!(approves(&[seen(1, Some(InstallChannel::Repository))]));
+        assert!(!approves(&[seen(1, Some(InstallChannel::Other))]));
+        assert!(!approves(&[
+            seen(1, None),
+            seen(2, Some(InstallChannel::Other))
+        ]));
+        assert!(
+            !approves(&[seen(1, Some(InstallChannel::Mdm))]),
+            "the app's origin entry covers it: no wider signer rule"
         );
     }
 

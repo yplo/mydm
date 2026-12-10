@@ -51,3 +51,25 @@ pub fn tile_bitmap() -> Option<HBITMAP> {
     unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits as *mut u8, size) };
     Some(bmp)
 }
+
+/// The work-account tile's QR code (contract §23.8) as a new top-down 32-bit bitmap from
+/// [`crate::signin_text::qr_pixels`]: dark modules on white with the quiet zone.
+pub fn qr_bitmap(side: usize, pixels: &[u32]) -> Option<HBITMAP> {
+    if side == 0 || pixels.len() != side * side {
+        return None;
+    }
+    let mut info: BITMAPINFO = unsafe { std::mem::zeroed() };
+    info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+    info.bmiHeader.biWidth = side as i32;
+    // Negative: rows from the top.
+    info.bmiHeader.biHeight = -(side as i32);
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+    let bmp = unsafe { CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0) }.ok()?;
+    if bits.is_null() {
+        return None;
+    }
+    unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits as *mut u32, pixels.len()) };
+    Some(bmp)
+}

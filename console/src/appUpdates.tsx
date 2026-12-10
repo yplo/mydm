@@ -4,16 +4,14 @@
 // App updates: feeds (Chocolatey/NuGet, winget, apt repositories), tracked apps, versions in quarantine, approval and
 // rollout per group (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval").
 import { DurationInput } from "./duration";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Ban, ClipboardList, CircleAlert, FileCode2, Gavel, Trash2, Hourglass, ListFilter, Plus, RefreshCw, Rss, Save, Send, ShieldCheck, Undo2, Users, Zap } from "lucide-react";
 import { api } from "./api";
 import { AppIcon } from "./appIcon";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { Empty, Note, Section, Stat, Status } from "./ui";
 import { t, tj, tn } from "./i18n";
-import { JsonToggle, Paged, usePaged } from "./readable";
-import { StoreRequests } from "./storeRequests";
-import { AppTemplates } from "./appTemplates";
+import { JsonToggle, PAGE_SIZES, Paged } from "./readable";
 
 export interface Feed {
   id: string;
@@ -27,9 +25,78 @@ export interface Feed {
   enabled: boolean;
   /** Malware scan: what may go to VirusTotal beyond the hash; null = worked out from the feed. */
   visibility?: "public" | "private" | null;
+  /** The feed publishes a list staging reads whole (an index or catalog), so it can be refreshed. */
+  refreshable?: boolean;
+  /** What staging read of that list, and a refresh queued or running. */
+  index?: FeedIndex | null;
 }
 
-interface Source {
+export interface FeedIndex {
+  packages: number;
+  refreshed_at?: string | null;
+  requested_at?: string | null;
+  started_at?: string | null;
+  error?: string | null;
+  progress?: RefreshProgress | null;
+}
+
+export interface RefreshProgress {
+  phase: "download" | "store";
+  bytes?: number;
+  expected?: number;
+  files?: number;
+  stored?: number;
+  total?: number;
+}
+
+/** Where a feed's refresh stands: `running` (with a share done, if known), `queued` (asked for,
+ * staging hasn't started), else `idle`. */
+export function refreshState(i?: FeedIndex | null): { state: "running" | "queued" | "idle"; percent?: number } {
+  if (!i) return { state: "idle" };
+  if (i.started_at && (!i.refreshed_at || i.started_at > i.refreshed_at)) {
+    const p = i.progress;
+    if (p?.phase === "store" && p.total) return { state: "running", percent: 50 + Math.round((50 * (p.stored ?? 0)) / p.total) };
+    if (p?.expected && p.bytes !== undefined) return { state: "running", percent: Math.min(50, Math.round((50 * p.bytes) / p.expected)) };
+    return { state: "running" };
+  }
+  if (i.requested_at && (!i.refreshed_at || i.requested_at > i.refreshed_at)) return { state: "queued" };
+  return { state: "idle" };
+}
+
+/** Bytes as KB/MB/GB. */
+export function bytesLabel(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
+/** A feed's package count and refresh progress, as the feed list shows it. */
+function FeedListState({ f }: { f: Feed }) {
+  if (!f.refreshable) return <span className="muted small-text">{t("Searched, no list")}</span>;
+  const r = refreshState(f.index);
+  const p = f.index?.progress;
+  return (
+    <div className="small-text">
+      {f.index?.refreshed_at ? <strong>{tn(f.index.packages, "{n} app", "{n} apps")}</strong> : <span className="muted">{t("Not read yet")}</span>}
+      {r.state === "running" && (
+        <div className="refresh-progress">
+          <progress max={100} value={r.percent} aria-label={t("Refresh progress")} />
+          <span className="muted">
+            {p?.phase === "store"
+              ? t("Storing {stored} of {total}", { stored: p.stored ?? 0, total: p.total ?? 0 })
+              : t("Downloading {size}", { size: bytesLabel(p?.bytes ?? 0) })}
+          </span>
+        </div>
+      )}
+      {r.state === "queued" && <div className="muted">{t("Refresh queued…")}</div>}
+      {r.state === "idle" && f.index?.refreshed_at && <div className="muted">{t("Read {when}", { when: when(f.index.refreshed_at) })}</div>}
+      {f.index?.error && <div className="bad-text">{f.index.error}</div>}
+    </div>
+  );
+}
+
+export interface Source {
   id: string;
   feed_id: string;
   feed_name: string;
@@ -175,7 +242,9 @@ const STATUS_LABEL: Record<string, string> = {
   needs_review: t("Needs review"),
 };
 
-function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) {
+/** Settings > App feeds: where apps and their new versions come from, each with how many apps it
+ * provides and a Refresh that reads its list again in the background. */
+export function Feeds({ feeds, reload, go }: { feeds: Feed[] | null; reload: () => void; go?: (r: string) => void }) {
   const [form, setForm] = useState({ name: t("Chocolatey community"), kind: "nuget_v2", url: KINDS[0][2], credential: "", poll_minutes: 360, proxy: "" });
   const [apt, setApt] = useState({ suite: "bookworm", components: "main", architecture: "amd64", signed_by: "", trusted: false });
   const [rpm, setRpm] = useState({ architecture: "x86_64", signed_by: "", trusted: false, package_signatures: false });
@@ -227,7 +296,8 @@ function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) 
         });
       }
       if (form.kind === "fdroid") options.fingerprint = fingerprint.trim();
-      await api.post("/app-feeds", { ...rest, credential: form.credential || undefined, options: Object.keys(options).length ? options : undefined });
+      // A preset is a public repository (the malware scan may send its files).
+      await api.post("/app-feeds", { ...rest, credential: form.credential || undefined, options: Object.keys(options).length ? options : undefined, visibility: preset && !form.credential ? "public" : undefined });
       setMsg(t("Feed {name} added.", { name: form.name }));
       setForm({ ...form, credential: "" });
       reload();
@@ -243,6 +313,22 @@ function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) 
       setMsg(fail(e));
     }
   };
+  const busy = feeds?.some((f) => refreshState(f.index).state !== "idle") ?? false;
+  // While a refresh is queued or running, ask again every 2 seconds.
+  useEffect(() => {
+    if (!busy) return;
+    const timer = setInterval(reload, 2000);
+    return () => clearInterval(timer);
+  }, [busy, reload]);
+  const refresh = async (f: Feed) => {
+    try {
+      await api.post(`/app-feeds/${f.id}/refresh`);
+      setMsg(t("Refreshing {name} in the background.", { name: f.name }));
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
   const toggle = async (f: Feed) => {
     try {
       await api.patch(`/app-feeds/${f.id}`, { enabled: !f.enabled });
@@ -252,9 +338,19 @@ function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) 
     }
   };
   return (
-    <Section title={t("Feeds")} icon={Rss}>
+    <Section
+      title={t("App feeds")}
+      icon={Rss}
+      actions={
+        go && (
+          <button onClick={() => go("apps/add")}>
+            <Plus size={16} aria-hidden="true" /> {t("Add apps from feeds")}
+          </button>
+        )
+      }
+    >
       <p className="hint">
-        {t("Where new versions come from. Only the staging service talks to feeds; devices never see Chocolatey or winget. Credentials are encrypted and never shown again.")}
+        {t("Where apps and their new versions come from. Only the staging service talks to feeds; devices never see Chocolatey or winget. Refresh reads a feed's list again in the background; its apps then show under Apps, Add apps. Credentials are encrypted and never shown again.")}
       </p>
       {feeds && feeds.length > 0 && (
         <table>
@@ -263,6 +359,7 @@ function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) 
               <th>{t("Feed")}</th>
               <th>{t("Type")}</th>
               <th>{t("Address")}</th>
+              <th>{t("Apps")}</th>
               <th>{t("Checked every")}</th>
               <th>{t("Malware scan")}</th>
               <th />
@@ -276,7 +373,7 @@ function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) 
                   {f.has_credential && <div className="muted small-text">{t("with credential")}</div>}
                 </td>
                 <td>{kindLabel(f.kind)}</td>
-                <td className="mono small-text">
+                <td className="mono small-text feed-address">
                   {f.url}
                   {f.kind === "apt" && f.options?.suite && (
                     <div className="muted">
@@ -293,9 +390,13 @@ function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) 
                   )}
                   {typeof f.options?.proxy === "string" && <div className="muted">{t("Proxy: {proxy}", { proxy: f.options.proxy })}</div>}
                 </td>
+                <td>
+                  <FeedListState f={f} />
+                </td>
                 <td>{f.poll_minutes >= 60 ? `${Math.round(f.poll_minutes / 60)} h` : `${f.poll_minutes} min`}</td>
                 <td>
                   <select
+                    className="cell-select"
                     aria-label={t("What the malware scan may send VirusTotal")}
                     title={t("What the malware scan may send VirusTotal: private feeds only ever send a file's hash")}
                     value={f.visibility ?? "auto"}
@@ -307,7 +408,14 @@ function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) 
                   </select>
                 </td>
                 <td>
-                  <button onClick={() => toggle(f)}>{f.enabled ? t("Pause") : t("Resume")}</button>
+                  <div className="row">
+                    {f.refreshable && f.enabled && (
+                      <button disabled={refreshState(f.index).state !== "idle"} onClick={() => refresh(f)}>
+                        <RefreshCw size={16} aria-hidden="true" /> {t("Refresh")}
+                      </button>
+                    )}
+                    <button onClick={() => toggle(f)}>{f.enabled ? t("Pause") : t("Resume")}</button>
+                  </div>
                 </td>
               </tr>
             ))}
@@ -512,25 +620,13 @@ function Feeds({ feeds, reload }: { feeds: Feed[] | null; reload: () => void }) 
   );
 }
 
-export function AppUpdates({ go }: { go: (r: string) => void }) {
-  const [feeds, ferr, reloadFeeds] = useLoad<Feed[]>("/app-feeds");
+/** Apps > Updates: what waits for a decision across every tracked app, and the rules that apply to
+ * all of them (approval rules, blocklist, pasted lists). Each app's own versions, approval and
+ * rollout are on its page (Apps > the app). */
+export function AppUpdatesTab() {
+  const [feeds] = useLoad<Feed[]>("/app-feeds");
   const [sources, serr, reload] = useLoad<Source[]>("/app-updates/sources");
-  const pagedSources = usePaged(sources, "appSources");
-  const [form, setForm] = useState({ feed_id: "", package_id: "", name: "", approval: "manual", quarantine_days: 7 });
   const [msg, setMsg] = useState<Flash>(null);
-  const track = async () => {
-    try {
-      const s = await api.post<Source>("/app-updates/sources", {
-        ...form,
-        feed_id: form.feed_id || feeds?.[0]?.id,
-        name: form.name || undefined,
-      });
-      setMsg(t("Tracking {name}. The newest version is fetched on the next feed check.", { name: s.name }));
-      reload();
-    } catch (e) {
-      setMsg(fail(e));
-    }
-  };
   const run = async () => {
     try {
       const r = await api.post<Record<string, number>>("/app-updates/run");
@@ -549,127 +645,85 @@ export function AppUpdates({ go }: { go: (r: string) => void }) {
         <Stat icon={Hourglass} label={t("Versions waiting")} value={waiting} tone={waiting ? "warn" : undefined} />
         <Stat icon={CircleAlert} label={t("Rollouts halted")} value={halted} tone={halted ? "bad" : "ok"} />
       </div>
-      <StoreRequests go={go} />
-      <AppTemplates onApplied={reload} />
-      <Section
-        title={t("Tracked apps")}
-        icon={RefreshCw}
-        actions={
-          <button onClick={run}>
-            <RefreshCw size={16} aria-hidden="true" /> {t("Check now")}
-          </button>
-        }
-      >
-        {(ferr || serr) && <Note tone="bad">{ferr || serr}</Note>}
-        <p className="hint">
-          {tj(
-            "New versions wait out a quarantine after their upstream release, while staging keeps checking that the feed still offers them. Then they are approved automatically or by you, and each device group moves to them automatically or when you roll them out. Put the app in a policy as a {type} setting with its {field} (the value of an approved version below) to have it kept up to date.",
-            { type: <span className="mono">desktop.applications@1</span>, field: <span className="mono">mdm.app_id</span> },
-          )}
-        </p>
-        {sources && sources.length > 0 ? (
-          <>
-          <table>
-            <thead>
-              <tr>
-                <th>{t("App")}</th>
-                <th>{t("Feed")}</th>
-                <th>{t("Approval")}</th>
-                <th>{t("Quarantine")}</th>
-                <th>{t("Approved")}</th>
-                <th>{t("Waiting")}</th>
-                <th>{t("Last check")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pagedSources.page.map((s) => (
-                <tr key={s.id} className="click" onClick={() => go(`app-update/${s.id}`)}>
-                  <td>
-                    <div className="device-cell">
-                      <span className="row-icon">
-                        <AppIcon appId={s.app_id} sha={s.icon_sha256} size={20} />
-                      </span>
-                      <strong>{s.name}</strong>
-                    </div>
-                    <div className="mono small-text">{s.package_id}</div>
-                    {s.halted_reason && <Status value="failed" label={t("Rollout halted")} />}
-                  </td>
-                  <td>{s.feed_name}</td>
-                  <td>
-                    {s.approval === "automatic" ? (
-                      <Status value="active" label={t("Automatic")} />
-                    ) : s.approval === "after_history" ? (
-                      <Status value="active" label={t("After {history_min_approvals} approvals", { history_min_approvals: s.history_min_approvals })} />
-                    ) : (
-                      t("Manual")
-                    )}
-                  </td>
-                  <td>{tn(s.quarantine_days, "{n} day", "{n} days")}</td>
-                  <td>{s.approved_version ?? "—"}</td>
-                  <td>{s.pending || "—"}</td>
-                  <td>
-                    {when(s.last_poll_at)}
-                    {s.last_error && <div className="small-text bad-text">{s.last_error}</div>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {pagedSources.pager}
-          </>
-        ) : (
-          sources && <Empty icon={RefreshCw}>{t("No tracked apps yet. Add a feed, then track a package from it.")}</Empty>
-        )}
-        {feeds && feeds.length > 0 && (
-          <>
-            <h3>{t("Track a package")}</h3>
-            <div className="row">
-              <label className="field">
-                <span className="label">{t("Feed")}</span>
-                <select value={form.feed_id || feeds[0].id} onChange={(e) => setForm({ ...form, feed_id: e.target.value })}>
-                  {feeds.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span className="label">{t("Package ID")}</span>
-                <input value={form.package_id} placeholder={t("7zip.install or 7zip.7zip")} onChange={(e) => setForm({ ...form, package_id: e.target.value })} />
-              </label>
-              <label className="field">
-                <span className="label">{t("Name in the console")}</span>
-                <input value={form.name} placeholder={t("7-Zip")} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-              </label>
-            </div>
-            <div className="row">
-              <label className="field">
-                <span className="label">{t("Approval of new versions")}</span>
-                <select value={form.approval} onChange={(e) => setForm({ ...form, approval: e.target.value })}>
-                  <option value="manual">{t("Manual: wait for an admin after the quarantine")}</option>
-                  <option value="automatic">{t("Automatic: approve when the quarantine ends")}</option>
-                  <option value="after_history">{t("Automatic once I have approved 3 versions and none was rejected or pulled")}</option>
-                </select>
-              </label>
-              <label className="field">
-                <span className="label">{t("Quarantine (after release)")}</span>
-                <DurationInput base="days" min={0} max={90} value={form.quarantine_days} aria-label={t("Quarantine after release")} onChange={(v) => setForm({ ...form, quarantine_days: v ?? 0 })} />
-              </label>
-            </div>
-            <button className="primary" onClick={track} disabled={!form.package_id.trim()}>
-              <Plus size={16} aria-hidden="true" /> {t("Track")}
-            </button>
-          </>
-        )}
-        <Msg msg={msg} />
-      </Section>
+      {serr && <Note tone="bad">{serr}</Note>}
+      <p className="hint">
+        {t("New versions wait out a quarantine after their upstream release, while staging keeps checking that the feed still offers them. Then they are approved automatically or by you, and each device group moves to them automatically or when you roll them out. Open an app in the catalog for its own versions, rules and rollout.")}
+      </p>
+      <div className="row">
+        <button onClick={run}>
+          <RefreshCw size={16} aria-hidden="true" /> {t("Check now")}
+        </button>
+      </div>
+      <Msg msg={msg} />
       <VersionList sources={sources} feeds={feeds} onChanged={reload} />
-      <ImportList feeds={feeds} onDone={reload} />
-      <Blocklist feeds={feeds} />
       <ApprovalRules />
-      <Feeds feeds={feeds} reload={reloadFeeds} />
+      <Blocklist feeds={feeds} />
+      <ImportList feeds={feeds} onDone={reload} />
     </>
+  );
+}
+
+/** Track a package by its ID, for feeds that can only be searched (NuGet v3, winget REST) or a
+ * package the lists don't show. */
+export function TrackById({ feeds, go }: { feeds: Feed[] | null; go: (r: string) => void }) {
+  const [form, setForm] = useState({ feed_id: "", package_id: "", name: "", approval: "manual", quarantine_days: 7 });
+  const [msg, setMsg] = useState<Flash>(null);
+  const enabled = feeds?.filter((f) => f.enabled) ?? [];
+  if (!enabled.length) return null;
+  const track = async () => {
+    try {
+      const s = await api.post<Source>("/app-updates/sources", {
+        ...form,
+        feed_id: form.feed_id || enabled[0].id,
+        name: form.name || undefined,
+      });
+      go(`app/${s.app_id}`);
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  return (
+    <Section title={t("Add by package ID")} icon={Plus}>
+      <p className="hint">{t("For feeds that can only be searched, or a package you know the ID of. The newest version is fetched on the next feed check.")}</p>
+      <div className="row">
+        <label className="field">
+          <span className="label">{t("Feed")}</span>
+          <select value={form.feed_id || enabled[0].id} onChange={(e) => setForm({ ...form, feed_id: e.target.value })}>
+            {enabled.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span className="label">{t("Package ID")}</span>
+          <input value={form.package_id} placeholder={t("7zip.install or 7zip.7zip")} onChange={(e) => setForm({ ...form, package_id: e.target.value })} />
+        </label>
+        <label className="field">
+          <span className="label">{t("Name in the console")}</span>
+          <input value={form.name} placeholder={t("7-Zip")} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        </label>
+      </div>
+      <div className="row">
+        <label className="field">
+          <span className="label">{t("Approval of new versions")}</span>
+          <select value={form.approval} onChange={(e) => setForm({ ...form, approval: e.target.value })}>
+            <option value="manual">{t("Manual: wait for an admin after the quarantine")}</option>
+            <option value="automatic">{t("Automatic: approve when the quarantine ends")}</option>
+            <option value="after_history">{t("Automatic once I have approved 3 versions and none was rejected or pulled")}</option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="label">{t("Quarantine (after release)")}</span>
+          <DurationInput base="days" min={0} max={90} value={form.quarantine_days} aria-label={t("Quarantine after release")} onChange={(v) => setForm({ ...form, quarantine_days: v ?? 0 })} />
+        </label>
+      </div>
+      <button className="primary" onClick={track} disabled={!form.package_id.trim()}>
+        <Plus size={16} aria-hidden="true" /> {t("Add to tracked apps")}
+      </button>
+      <Msg msg={msg} />
+    </Section>
   );
 }
 
@@ -921,7 +975,7 @@ function GroupRow({ sid, g, approved, onDone }: { sid: string; g: GroupState; ap
   );
 }
 
-export function AppUpdateDetail({ id }: { id: string }) {
+export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: boolean; go?: (r: string) => void }) {
   const [d, err, reload] = useLoad<{ source: Source; versions: Upstream[]; groups: GroupState[]; rollouts: Rollout[]; installed?: { version: string; devices: number }[] }>(`/app-updates/sources/${id}`);
   const [msg, setMsg] = useState<Flash>(null);
   const [edit, setEdit] = useState<Partial<Source> & { display_name?: string; version_source?: string; abis?: string[] } | null>(null);
@@ -963,6 +1017,11 @@ export function AppUpdateDetail({ id }: { id: string }) {
   const groupName = (g: string) => d.groups.find((x) => x.group_id === g)?.group_name ?? g.slice(0, 8);
   return (
     <>
+      {embedded ? (
+        <h2 className="source-head">
+          <Rss size={18} aria-hidden="true" /> {t("Kept up to date from {feed}", { feed: s.feed_name })}
+        </h2>
+      ) : (
       <header className="page-head">
         <span className="page-icon">
           {s.icon_sha256 ? <AppIcon appId={s.app_id} sha={s.icon_sha256} size={32} /> : <RefreshCw size={22} aria-hidden="true" />}
@@ -980,6 +1039,7 @@ export function AppUpdateDetail({ id }: { id: string }) {
           </p>
         </div>
       </header>
+      )}
       {!s.halted_reason && (
         <div className="row">
           <button
@@ -1018,7 +1078,7 @@ export function AppUpdateDetail({ id }: { id: string }) {
         </Note>
       )}
       <Msg msg={msg} />
-      <AddToPolicy sourceId={s.id} name={s.name} onDone={done} installOnly={s.feed_kind === "alpine"} />
+      <AddToPolicy sourceId={s.id} name={s.name} onDone={done} installOnly={s.feed_kind === "alpine"} go={go} />
       <Section title={t("Rules")} icon={ShieldCheck}>
         <div className="row">
           <label className="field">
@@ -1234,8 +1294,6 @@ export function needsRescan<T extends { source_id: string; version: string; form
     })
     .map((r) => `${r.source_id} ${r.version}`);
 }
-
-const PAGE_SIZES = [10, 25, 50, 100];
 
 /** Every version of every tracked app, filtered and paged, with bulk approve and reject. */
 function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; feeds: Feed[] | null; onChanged: () => void }) {
@@ -1874,7 +1932,7 @@ function Blocklist({ feeds }: { feeds: Feed[] | null }) {
       setMsg(fail(e));
     }
   };
-  const feedName = (id?: string | null) => (id ? (feeds?.find((x) => x.id === id)?.name ?? id.slice(0, 8)) : t("Every feed"));
+  const feedName = (id?: string | null) => (id ? (feeds?.find((x) => x.id === id)?.name ?? "—") : t("Every feed"));
   return (
     <Section title={t("Blocklist")} icon={Ban}>
       <p className="muted">{t("Packages that are never tracked, linked or imported. Use a package ID, or * for any characters:")} <span className="mono">*.portable</span>, <span className="mono">utorrent</span>, <span className="mono">*toolbar*</span>.</p> {/* i18n-ignore */}
@@ -1932,15 +1990,17 @@ function Blocklist({ feeds }: { feeds: Feed[] | null }) {
 }
 
 /** Put a tracked app in a policy: on every device, only where installed, or in the app store. */
-function AddToPolicy({ sourceId, name, onDone, installOnly }: { sourceId: string; name: string; onDone: (m: Flash) => void; installOnly?: boolean }) {
+function AddToPolicy({ sourceId, name, onDone, installOnly, go }: { sourceId: string; name: string; onDone: (m: Flash) => void; installOnly?: boolean; go?: (r: string) => void }) {
   const [policies] = useLoad<{ id: string; name: string }[]>("/policies");
   const [policy, setPolicy] = useState("");
   const [mode, setMode] = useState(installOnly ? "install" : "upgrade");
+  const [added, setAdded] = useState<{ id: string; name: string } | null>(null);
   const add = async () => {
     try {
       const r = await api.post<{ version: number; package_version: string }>(`/app-updates/sources/${sourceId}/add-to-policy`, { policy_id: policy, mode });
-      const p = policies?.find((x) => x.id === policy)?.name ?? "the policy";
-      onDone(`${name} ${r.package_version} added to ${p} as version ${r.version}. Groups that have that version assigned get it; later approved versions follow by your rollout rules.`);
+      const p = policies?.find((x) => x.id === policy)?.name ?? policy;
+      setAdded({ id: policy, name: p });
+      onDone(t("{name} {version} added to {policy} as version {policy_version}. Groups that have that version assigned get it; later approved versions follow by your rollout rules.", { name, version: r.package_version, policy: p, policy_version: r.version }));
     } catch (e) {
       onDone(fail(e));
     }
@@ -1971,6 +2031,11 @@ function AddToPolicy({ sourceId, name, onDone, installOnly }: { sourceId: string
       <button className="primary" disabled={!policy} onClick={add}>
         <Plus size={16} aria-hidden="true" /> {t("Add the newest approved version")}
       </button>
+      {added && go && (
+        <button onClick={() => go(`policy/${added.id}`)}>
+          <Send size={16} aria-hidden="true" /> {t("Open {policy} to assign it to groups", { policy: added.name })}
+        </button>
+      )}
     </Section>
   );
 }

@@ -70,12 +70,14 @@ async fn collect(mut resp: reqwest::Response, max: u64) -> Result<Downloaded> {
     if resp.content_length().is_some_and(|l| l > max) {
         return Err(FeedError::TooLarge(max));
     }
+    crate::progress::started(resp.content_length());
     let mut bytes = Vec::new();
     let mut h = sha2::Sha256::new();
     while let Some(chunk) = resp.chunk().await? {
         if bytes.len() as u64 + chunk.len() as u64 > max {
             return Err(FeedError::TooLarge(max));
         }
+        crate::progress::read(chunk.len());
         h.update(&chunk);
         bytes.extend_from_slice(&chunk);
     }

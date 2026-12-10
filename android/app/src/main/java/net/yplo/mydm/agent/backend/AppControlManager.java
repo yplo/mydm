@@ -140,13 +140,15 @@ public final class AppControlManager {
         List<String> wouldBlock = new ArrayList<>();
         Set<String> hadHidden = set(s, "hidden"), hadSuspended = set(s, "suspended");
         Map<String, PackageInfo> recordable = new HashMap<>();
+        InstallSource source = new InstallSource(ctx);
         if (!values.isEmpty() || override) {
             for (PackageInfo p : installed()) {
                 ApplicationInfo ai = p.applicationInfo;
                 boolean system = ai != null && (ai.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
                 boolean ours = own.equals(p.packageName);
                 Set<String> certs = certsOf(p);
-                AppControl.Verdict v = AppControl.decide(e, p.packageName, certs, system, ours, exception(s, p.packageName, certs, now));
+                AppControl.Origin origin = source.of(p.packageName);
+                AppControl.Verdict v = AppControl.decide(e, p.packageName, certs, origin, system, ours, exception(s, p.packageName, certs, now));
                 // An allow list only hides apps a person can open; services and libraries stay. An app
                 // this class hid has no launcher entry any more, so it still counts (found on the
                 // emulator: it was unhidden the next round).
@@ -162,7 +164,7 @@ public final class AppControlManager {
                     }
                 }
                 if (record && !system && !ours) {
-                    observe(s, today, p, certs, v.block && AppControl.rank(mode) >= 2);
+                    observe(s, today, p, certs, origin, v.block && AppControl.rank(mode) >= 2);
                     recordable.put(p.packageName, p);
                 }
             }
@@ -338,7 +340,7 @@ public final class AppControlManager {
                 PackageInfo p = apps.get(pkg);
                 o = new JSONObject();
                 o.put("day", day);
-                o.put("program", program(p, certsOf(p)));
+                o.put("program", program(p, certsOf(p), new InstallSource(ctx).of(p.packageName)));
                 o.put("runs", 0);
                 o.put("blocked", 0);
                 o.put("first_seen", Instant.ofEpochMilli(r.getValue()[1]).toString());
@@ -351,15 +353,16 @@ public final class AppControlManager {
         return true;
     }
 
-    static JSONObject program(PackageInfo p, Set<String> certs) {
+    static JSONObject program(PackageInfo p, Set<String> certs, AppControl.Origin origin) {
         JSONObject o = new JSONObject();
         o.put("package", p.packageName);
         if (p.versionName != null) o.put("version", p.versionName);
         if (!certs.isEmpty()) o.put("signing_cert_sha256", certs.iterator().next());
+        if (origin != null) o.put("origin", origin.json());
         return o;
     }
 
-    private static void observe(JSONObject s, String day, PackageInfo p, Set<String> certs, boolean blocked) {
+    private static void observe(JSONObject s, String day, PackageInfo p, Set<String> certs, AppControl.Origin origin, boolean blocked) {
         JSONObject obs = s.optJSONObject("obs");
         if (obs == null) {
             obs = new JSONObject();
@@ -370,7 +373,7 @@ public final class AppControlManager {
         if (obs.has(key) || (sent != null && sent.has(key)) || obs.length() >= MAX_OBS) return;
         JSONObject o = new JSONObject();
         o.put("day", day);
-        o.put("program", program(p, certs));
+        o.put("program", program(p, certs, origin));
         o.put("runs", 0);
         o.put("blocked", blocked ? 1 : 0);
         o.put("installed_only", true);

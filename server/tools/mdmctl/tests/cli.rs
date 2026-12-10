@@ -456,6 +456,80 @@ async fn manages_a_server_end_to_end(opts: PgPoolOptions, connect: PgConnectOpti
         .await;
     assert_eq!(denied.code, 3, "{}", denied.stderr);
 
+    // A custom role: copied, trimmed, given to a token, changed, kept while in use.
+    let role = lab
+        .admin(&[
+            "-o",
+            "json",
+            "roles",
+            "create",
+            "Viewers plus",
+            "--copy",
+            "read_only",
+            "--add",
+            "audit.view",
+            "--remove",
+            "script.view",
+        ])
+        .await
+        .json();
+    assert_eq!(role["key"], "custom:viewers-plus");
+    let perms = role["permissions"].to_string();
+    assert!(
+        perms.contains("audit.view") && !perms.contains("script.view"),
+        "{perms}"
+    );
+    let plus = lab
+        .admin(&[
+            "-o",
+            "json",
+            "tokens",
+            "create",
+            "plus",
+            "--role",
+            "custom:viewers-plus",
+        ])
+        .await
+        .json();
+    let plus = plus["token"].as_str().unwrap().to_string();
+    lab.run(Some(&plus), &["audit"], None).await.ok();
+    // The emergency account: Owners see it, nobody else, and a token can't confirm a use.
+    lab.admin(&["break-glass", "show"]).await;
+    assert_eq!(
+        lab.run(Some(&plus), &["break-glass", "show"], None)
+            .await
+            .code,
+        3
+    );
+    let refused = [
+        "break-glass",
+        "confirm",
+        "0197a000-0000-7000-8000-000000000001",
+        "--reason",
+        "test",
+    ];
+    assert_eq!(lab.run(Some(ADMIN), &refused, None).await.code, 3);
+    lab.admin(&[
+        "roles",
+        "edit",
+        "custom:viewers-plus",
+        "--remove",
+        "audit.view",
+    ])
+    .await;
+    assert_eq!(lab.run(Some(&plus), &["audit"], None).await.code, 3);
+    let in_use = lab
+        .run(
+            Some(ADMIN),
+            &["roles", "delete", "custom:viewers-plus", "--yes"],
+            None,
+        )
+        .await;
+    assert_ne!(in_use.code, 0);
+    assert!(in_use.stderr.contains("plus"), "{}", in_use.stderr);
+    let listed = lab.admin(&["permissions"]).await;
+    assert!(listed.stdout.contains("role.manage"), "{}", listed.stdout);
+
     // Not found is exit code 4.
     let missing = lab
         .run(
@@ -664,6 +738,11 @@ async fn manages_web_apps(opts: PgPoolOptions, connect: PgConnectOptions) {
         .await
         .json();
     assert!(w["icon_source_sha256"].is_string(), "{w}");
+    let w = lab
+        .admin(&["-o", "json", "web-apps", "detect-icon", "Intranet"])
+        .await
+        .json();
+    assert_eq!(w["icon_lookup"]["status"], "queued", "{w}");
     let m = lab.admin(&["web-apps", "manifest", "Intranet"]).await;
     assert!(m.stdout.contains("\"short_name\""), "{}", m.stdout);
     // A plain http address is refused (exit code non-zero).
@@ -685,6 +764,120 @@ async fn manages_web_apps(opts: PgPoolOptions, connect: PgConnectOptions) {
     assert_ne!(r.code, 0);
     std::fs::remove_file(&config).ok();
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// App feeds (docs/design/app-lifecycle-and-internal-app-store.md, "Feed refresh"): the feed list
+/// with its refresh state, Refresh by name, every feed's packages, and Add to policy refusing an
+/// unknown app.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn manages_app_feeds(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let api = serve(mdm_api::router(mdm_api::AppState::new(
+        pool.clone(),
+        DEFAULT_TENANT_ID,
+        &[ADMIN.to_string()],
+    )))
+    .await;
+    let config = std::env::temp_dir().join(format!("mdmctl-test-{}.json", uuid::Uuid::new_v4()));
+    let lab = Lab {
+        server: api,
+        config: config.clone(),
+    };
+    let f = lab
+        .admin(&[
+            "-o",
+            "json",
+            "api",
+            "POST",
+            "app-feeds",
+            "-d",
+            &json!({"name": "F-Droid", "kind": "fdroid", "url": "https://f-droid.org/repo",
+                    "options": {"fingerprint": "43238d512c1e5eb2d6569f4a3afbf5523418b82e0a3ed1552770abb9a9c9ccab"}})
+                .to_string(),
+        ])
+        .await
+        .json();
+    assert!(f["id"].is_string(), "{f}");
+    let t = lab.admin(&["apps", "feeds"]).await;
+    assert!(
+        t.stdout.contains("F-Droid") && t.stdout.contains("REFRESH"),
+        "{}",
+        t.stdout
+    );
+    lab.admin(&["apps", "refresh-feed", "f-droid"]).await;
+    let t = lab.admin(&["apps", "feeds"]).await;
+    assert!(t.stdout.contains("queued"), "{}", t.stdout);
+    let p = lab
+        .admin(&["-o", "json", "apps", "packages", "-q", "x"])
+        .await
+        .json();
+    assert_eq!(p["total"], 0, "{p}");
+    let p = lab
+        .admin(&["-o", "json", "apps", "packages", "--feed", "F-Droid"])
+        .await
+        .json();
+    assert_eq!(p["total"], 0, "{p}");
+    // The same app in the feeds, tracked, grouped by hand and untracked again.
+    let feed = f["id"].as_str().unwrap();
+    sqlx::query("INSERT INTO feed_packages (tenant_id, feed_id, package_id, name, version) VALUES ($1, $2::uuid, 'org.mozilla.fennec_fdroid', 'Fennec F-Droid', '1.0')")
+        .bind(DEFAULT_TENANT_ID)
+        .bind(feed)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let find = ["apps", "matches", "F-Droid", "org.mozilla.fennec_fdroid"];
+    let t = lab.admin(&find).await.ok();
+    assert!(t.stdout.contains("asked"), "{}", t.stdout);
+    let body = json!({"feed_id": feed, "package_id": "org.mozilla.fennec_fdroid"}).to_string();
+    let s = lab
+        .admin(&[
+            "-o",
+            "json",
+            "api",
+            "POST",
+            "app-updates/sources",
+            "-d",
+            &body,
+        ])
+        .await
+        .json();
+    let (source, app) = (s["id"].as_str().unwrap(), s["app_id"].as_str().unwrap());
+    let g = lab
+        .admin(&["-o", "json", "apps", "group", app, "--separate"])
+        .await
+        .json();
+    assert_eq!(g["custom"], true, "{g}");
+    let g = lab
+        .admin(&["-o", "json", "apps", "group", app])
+        .await
+        .json();
+    assert_eq!(
+        (g["custom"].as_bool(), g["key"].as_str()),
+        (Some(false), Some("known:firefox")),
+        "{g}"
+    );
+    lab.admin(&["apps", "untrack", source]).await.ok();
+    let l = lab.admin(&["-o", "json", "apps", "sources"]).await.json();
+    assert_eq!(l.as_array().map(Vec::len), Some(0), "{l}");
+    lab.admin(&["policies", "create", "Phones"]).await;
+    let r = lab
+        .run(
+            Some(ADMIN),
+            &[
+                "apps",
+                "add-to-policy",
+                &uuid::Uuid::new_v4().to_string(),
+                "Phones",
+            ],
+            None,
+        )
+        .await;
+    assert_ne!(r.code, 0);
+    std::fs::remove_file(&config).ok();
 }
 
 /// Scripts (docs/contracts/v1.md §32): a library script created from `-c`, a new version from

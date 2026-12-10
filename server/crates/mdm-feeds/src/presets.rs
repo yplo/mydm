@@ -94,6 +94,11 @@ pub const KEYS: &[(&str, &str, &[&str])] = &[
         &["BC528686B50D79E339D3721CEB3E94ADBE1229CF"],
     ),
     (
+        "microsoft-2025.asc",
+        include_str!("../../../../schema/feeds/keys/microsoft-2025.asc"),
+        &["AA86F75E427A19DD33346403EE4D7792F748182B"],
+    ),
+    (
         "docker.asc",
         include_str!("../../../../schema/feeds/keys/docker.asc"),
         &["9DC858229FC7DD38854AE2D88D81803C0EBFCD88"],

@@ -205,7 +205,7 @@ pub(crate) fn signer_err(e: SignerError) -> ApiError {
 }
 
 /// Platforms a setting type's schema declares in `x-platforms`, if any.
-fn schema_platforms(setting_type: &str) -> Option<Vec<Platform>> {
+pub(crate) fn schema_platforms(setting_type: &str) -> Option<Vec<Platform>> {
     static P: OnceLock<BTreeMap<&'static str, Vec<Platform>>> = OnceLock::new();
     P.get_or_init(|| {
         SETTING_SCHEMAS
@@ -661,7 +661,7 @@ pub fn image_refs(s: &Setting) -> Vec<String> {
     out
 }
 
-/// The server-filled fields of a policy's settings (templates, approvals, architectures, icons,
+/// The server-filled fields of a policy's settings (templates, approvals, app details, architectures, icons,
 /// scripts), then every problem that would stop a publish, in order. Publishing refuses on the
 /// first; a draft is saved with all of them listed (docs/design/policy-drafts-and-install-plans.md).
 pub async fn check_settings(
@@ -673,12 +673,13 @@ pub async fn check_settings(
     crate::admx::expand(st, &mut settings).await?;
     crate::app_control::expand(st, id, &mut settings).await?;
     crate::updates::stamp_approvals(st, id, &mut settings).await?;
+    crate::app_details::stamp(st, &mut settings).await?;
     crate::app_arch::stamp(st, &mut settings).await?;
     crate::store_requests::stamp(st, &mut settings).await?;
     crate::web_apps::stamp(st, &mut settings).await?;
     crate::scripts::stamp(st, &mut settings).await?;
     crate::user_sync_apps::stamp(st, &mut settings).await?;
-    let mut problems = Vec::new();
+    let mut problems = crate::sso::device::stamp(st, &mut settings);
     if settings.len() > 500 {
         problems.push("at most 500 settings per policy".to_string());
     }
@@ -739,15 +740,24 @@ pub async fn sign_policy_version(
     settings: Vec<Setting>,
     actor: &str,
 ) -> ApiResult<PublishedVersion> {
-    let signer = signer(st)?;
+    signer(st)?;
     let (settings, problems) = check_settings(st, id, settings).await?;
     if let Some(p) = problems.into_iter().next() {
         return Err(ApiError::BadRequest(p));
     }
-    let body = PublishVersion {
-        settings,
-        confirm_warnings: true,
-    };
+    sign_settings(st, tx, id, settings, actor).await
+}
+
+/// The signing half of [`sign_policy_version`]: `settings` are signed exactly as given, without
+/// filling in what the catalogues say now. Only for settings taken from a published version.
+pub(crate) async fn sign_settings(
+    st: &AppState,
+    tx: &mut sqlx::PgConnection,
+    id: Uuid,
+    settings: Vec<Setting>,
+    actor: &str,
+) -> ApiResult<PublishedVersion> {
+    let signer = signer(st)?;
     let policy = policies::get(&st.pool, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -761,7 +771,7 @@ pub async fn sign_policy_version(
         version,
         name: policy.name.clone(),
         published_at: now_secs(),
-        settings: body.settings,
+        settings,
     };
     let env = signer
         .sign(st.tenant_id, PayloadType::PolicyVersion, &payload)
@@ -1042,6 +1052,11 @@ pub async fn create_command(
         return Err(ApiError::BadRequest(
             "scripts run through /api/v1/scripts/{id}/run and /api/v1/devices/{id}/run-command"
                 .into(),
+        ));
+    }
+    if ty == CommandType::ResetPassword {
+        return Err(ApiError::BadRequest(
+            "passwords are reset through /api/v1/devices/{id}/password-resets".into(),
         ));
     }
     if matches!(ty, CommandType::GrantAdmin | CommandType::RevokeAdmin) {
@@ -1790,6 +1805,9 @@ mod schema_tests {
             assert!(t["name"].as_str().is_some_and(|n| !n.is_empty()), "{id}");
             let settings = t["settings"].as_array().expect(id);
             assert!(!settings.is_empty(), "{id}");
+            let platforms: std::collections::BTreeSet<String> =
+                serde_json::from_value(t["platforms"].clone()).expect(id);
+            assert!(!platforms.is_empty(), "{id}");
             let mut seen = std::collections::BTreeSet::new();
             for s in settings {
                 let s: Setting = serde_json::from_value(s.clone()).expect(id);
@@ -1801,6 +1819,38 @@ mod schema_tests {
                 );
                 super::validate_setting(&s)
                     .unwrap_or_else(|e| panic!("{id}: {}: {e}", s.setting_type));
+                // The policy made from it goes to the template's platforms and no others, and
+                // each of them can run every setting and every compliance check.
+                let runs_on = super::schema_platforms(&s.setting_type).expect(id);
+                let mut sent = s.clone();
+                super::default_platforms(&mut sent);
+                let reach: std::collections::BTreeSet<String> = sent
+                    .platforms
+                    .iter()
+                    .map(|p| p.as_str().to_string())
+                    .collect();
+                assert_eq!(
+                    reach, platforms,
+                    "{id}: {} needs `platforms` like the template's",
+                    s.setting_type
+                );
+                assert!(
+                    sent.platforms.iter().all(|p| runs_on.contains(p)),
+                    "{id}: {} doesn't run on {platforms:?}",
+                    s.setting_type
+                );
+                if s.setting_type == mdm_core::compliance::setting::SETTING_TYPE {
+                    let c: mdm_core::compliance::setting::ComplianceSetting =
+                        serde_json::from_value(s.value.clone()).expect(id);
+                    for r in &c.profile.rules {
+                        assert!(
+                            sent.platforms.iter().all(|p| r.check.supported_on(*p)),
+                            "{id}: rule {} ({}) can't run on {platforms:?}",
+                            r.id,
+                            r.check.kind()
+                        );
+                    }
+                }
             }
         }
     }

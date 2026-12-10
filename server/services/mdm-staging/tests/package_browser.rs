@@ -199,6 +199,51 @@ async fn apt_feed_browse_import_and_convert(pool: PgPool) {
             .contains("not signed by a configured key"),
         "{page}"
     );
+    // The feed list carries each feed's list state (docs/design/app-lifecycle-and-internal-
+    // app-store.md, "Feed refresh"): the count, and no refresh running.
+    let feed_of = |feeds: &Value, id: &str| -> Value {
+        feeds
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == id)
+            .unwrap_or_else(|| panic!("{feeds}"))
+            .clone()
+    };
+    let (_, feeds) = admin(&app, Method::GET, "/api/v1/app-feeds", None).await;
+    let f = feed_of(&feeds, &apt_id);
+    assert_eq!(f["refreshable"], true, "{f}");
+    assert_eq!(f["index"]["packages"], 1, "{f}");
+    assert!(
+        f["index"]["started_at"].is_null() && f["index"]["progress"].is_null(),
+        "{f}"
+    );
+    assert!(feed_of(&feeds, &wrong_id)["index"]["error"].is_string());
+    // Every feed's packages at once (All feeds), each naming its feed.
+    let (s, all) = admin(&app, Method::GET, "/api/v1/feed-packages?q=hel", None).await;
+    assert_eq!(s, StatusCode::OK, "{all}");
+    assert_eq!(all["total"], 1, "{all}");
+    assert_eq!(all["packages"][0]["feed_id"], apt_id.as_str());
+    assert_eq!(all["packages"][0]["feed_name"], "test repo");
+    assert_eq!(all["packages"][0]["feed_kind"], "apt");
+    assert!(all["packages"][0]["tracked"].is_null(), "{all}");
+    // Progress is recorded while a read runs and cleared when it ends.
+    mdm_db::feed_packages::start(&pool, DEFAULT_TENANT_ID, apt_id.parse().unwrap())
+        .await
+        .unwrap();
+    mdm_db::feed_packages::set_progress(
+        &pool,
+        DEFAULT_TENANT_ID,
+        apt_id.parse().unwrap(),
+        &json!({"phase": "download", "bytes": 10, "expected": 20}),
+    )
+    .await
+    .unwrap();
+    let (_, feeds) = admin(&app, Method::GET, "/api/v1/app-feeds", None).await;
+    let f = feed_of(&feeds, &apt_id);
+    assert!(f["index"]["started_at"].is_string(), "{f}");
+    assert_eq!(f["index"]["progress"]["bytes"], 10, "{f}");
+
     // Nothing is due again until an admin asks; the unchanged Release is not stored again.
     assert_eq!(staging.refresh_indexes(Utc::now()).await.unwrap(), 0);
     let (s, _) = admin(
@@ -209,7 +254,43 @@ async fn apt_feed_browse_import_and_convert(pool: PgPool) {
     )
     .await;
     assert_eq!(s, StatusCode::ACCEPTED);
+    let (_, feeds) = admin(&app, Method::GET, "/api/v1/app-feeds", None).await;
+    let f = feed_of(&feeds, &apt_id);
+    assert!(f["index"]["requested_at"].is_string(), "{f}");
     assert_eq!(staging.refresh_indexes(Utc::now()).await.unwrap(), 0);
+    // An unchanged list ends the refresh too: nothing left queued or running.
+    let (_, feeds) = admin(&app, Method::GET, "/api/v1/app-feeds", None).await;
+    let i = feed_of(&feeds, &apt_id)["index"].clone();
+    assert!(i["started_at"].is_null() && i["progress"].is_null(), "{i}");
+    assert!(
+        i["refreshed_at"].as_str().unwrap() >= i["requested_at"].as_str().unwrap(),
+        "{i}"
+    );
+    assert_eq!(i["packages"], 1, "{i}");
+    // A paused feed isn't refreshed; a search-only feed has nothing to refresh.
+    let (s, _) = admin(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/app-feeds/{apt_id}"),
+        Some(json!({"enabled": false})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/app-feeds/{apt_id}/refresh"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    admin(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/app-feeds/{apt_id}"),
+        Some(json!({"enabled": true})),
+    )
+    .await;
 
     // The browser asks staging for a page of one feed (here the apt feed, from its index).
     let (s, l) = admin(

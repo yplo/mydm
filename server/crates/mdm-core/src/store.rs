@@ -297,9 +297,99 @@ pub fn page(
     }
 }
 
+/// The package format a Linux distribution installs natively, from its os-release `ID` (the
+/// agents' inventory `os.distribution`): `deb`, `rpm` or `apk`; `None` when unknown. An Ubuntu
+/// PC with the `rpm` tool installed still takes `.deb` packages, so this goes by distribution,
+/// not by which tools are present. Used to offer Linux devices only the feeds and packages they
+/// can install (the store's unapproved apps on the server, offered apps on the agent).
+pub fn linux_package_format(distribution: &str) -> Option<&'static str> {
+    let id = distribution.trim().trim_matches('"').to_ascii_lowercase();
+    let deb = [
+        "debian",
+        "ubuntu",
+        "linuxmint",
+        "pop",
+        "elementary",
+        "kali",
+        "raspbian",
+        "zorin",
+        "neon",
+        "devuan",
+        "mx",
+        "deepin",
+        "pureos",
+        "parrot",
+        "tails",
+        "kubuntu",
+        "xubuntu",
+        "lubuntu",
+        "ubuntu-core",
+    ];
+    let rpm = [
+        "rhel",
+        "rocky",
+        "almalinux",
+        "centos",
+        "fedora",
+        "ol",
+        "amzn",
+        "opensuse",
+        "opensuse-leap",
+        "opensuse-tumbleweed",
+        "opensuse-microos",
+        "sles",
+        "sled",
+        "suse",
+        "nobara",
+        "bazzite",
+        "aurora",
+        "bluefin",
+        "eurolinux",
+        "scientific",
+        "mageia",
+        "openmandriva",
+        "centos-stream",
+        "circle",
+        "navy",
+        "cloudlinux",
+    ];
+    if deb.contains(&id.as_str()) {
+        Some("deb")
+    } else if rpm.contains(&id.as_str()) {
+        Some("rpm")
+    } else if id == "alpine" || id == "postmarketos" {
+        Some("apk")
+    } else {
+        None
+    }
+}
+
+/// Whether a Linux package of `format` installs on a device of that native format. Formats
+/// that aren't Linux packages (MSI, EXE, …) and devices of unknown format always fit.
+pub fn linux_format_fits(package_format: &str, native: Option<&str>) -> bool {
+    match (package_format, native) {
+        ("deb" | "rpm" | "apk", Some(n)) => package_format == n,
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linux_package_formats_by_distribution() {
+        assert_eq!(linux_package_format("ubuntu"), Some("deb"));
+        assert_eq!(linux_package_format("\"Debian\""), Some("deb"));
+        assert_eq!(linux_package_format("rocky"), Some("rpm"));
+        assert_eq!(linux_package_format("fedora"), Some("rpm"));
+        assert_eq!(linux_package_format("alpine"), Some("apk"));
+        assert_eq!(linux_package_format("gentoo"), None);
+        assert!(!linux_format_fits("rpm", Some("deb")));
+        assert!(linux_format_fits("deb", Some("deb")));
+        assert!(linux_format_fits("rpm", None));
+        assert!(linux_format_fits("msi", Some("deb")));
+    }
     use crate::local::{StoreApp, StoreState};
 
     fn app(name: &str, cat: Option<&str>, state: StoreState) -> StoreApp {

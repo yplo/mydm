@@ -1,0 +1,60 @@
+{
+  "template_format": 1,
+  "id": "nist-800-53r5-android",
+  "name": "Android (NIST SP 800-53 Rev. 5 aligned)",
+  "description": "For fully managed Android devices: a strong passcode of at least 8 characters and a wipe after 10 failed unlocks (IA-5(1), AC-7, AC-19); a lock after 15 minutes without notification content or Smart Lock (AC-11, AC-11(1)); developer options, safe boot, USB file transfer and external storage off (CM-7, MP-7); automatic system updates (SI-2); storage encryption checked (SC-28, SC-28(1)). The Android agent enforces and reports each setting; Android devices have no compliance checks, so they don't appear in Compliance by framework. Passing doesn't make you compliant: most of the standard is about processes, people and networks. Not produced, certified or endorsed by NIST. Try it on a test group first.",
+  "category": "Security",
+  "platforms": [
+    "android"
+  ],
+  "settings": [
+    {
+      "type": "android.password@1",
+      "id": "nist-passcode",
+      "value": {
+        "passwordQuality": "COMPLEXITY_HIGH",
+        "passwordMinimumLength": 8,
+        "passwordHistoryLength": 10,
+        "maximumFailedPasswordsForWipe": 10
+      }
+    },
+    {
+      "type": "android.screen_lock@1",
+      "id": "nist-screen-lock",
+      "value": {
+        "maximumTimeToLock": "900000",
+        "keyguardDisabledFeatures": [
+          "UNREDACTED_NOTIFICATIONS",
+          "TRUST_AGENTS"
+        ]
+      }
+    },
+    {
+      "type": "android.restrictions@1",
+      "id": "nist-restrictions",
+      "value": {
+        "debuggingFeaturesAllowed": false,
+        "safeBootDisabled": true,
+        "usbFileTransferDisabled": true,
+        "mountPhysicalMediaDisabled": true
+      }
+    },
+    {
+      "type": "android.system_update@1",
+      "id": "nist-updates",
+      "value": {
+        "type": "AUTOMATIC"
+      }
+    },
+    {
+      "type": "mdm.disk_encryption@1",
+      "id": "nist-encryption",
+      "platforms": [
+        "android"
+      ],
+      "value": {
+        "require_encryption": true
+      }
+    }
+  ]
+}

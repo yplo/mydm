@@ -1,6 +1,6 @@
 # Identity, single sign-on and sign-in security
 
-Design of identity in MyDM: the identity providers people sign in with (OIDC and SAML, with Microsoft 365 / Entra ID as the main example), MyDM as a single sign-on provider for web apps, and second factors at the OS sign-in. Added 5 Dec 2026 (renamed from "SAML, Microsoft 365 sign-in and second factors" the same day at the owner's request), asked for by the owner: "for various OS, how to integrate SAML auth, i.e. for M365"; "optional 2FA directly on the login screen of the OS, i.e. U2F, TOTP or HOTP"; "QR registration of TOTP or HOTP token"; "this should be able to register via the MDM tray"; "enrol and unenrol of 2FA"; "reset of the 2FA by admin"; "any web apps can sign in via the MDM SSO"; "the SSO can be configured on or off, with type of SSO offering"; "leverage on the initial SSO during the user login"). The order in which work is done is in [`PLAN.md`](../../PLAN.md); the open work items, with checkboxes, are in [`TODO.md`](../../TODO.md). **Status: proposal; build step 1 (Entra-ready OIDC for the console, `identity_providers`) built on branch `feature/identity-providers`, the rest not built.** The recommended answer to each decision is in bold; the owner may change any.
+Design of identity in MyDM: the identity providers people sign in with (OIDC and SAML, with Microsoft 365 / Entra ID as the main example), MyDM as a single sign-on provider for web apps, and second factors at the OS sign-in. Added 5 Dec 2026 (renamed from "SAML, Microsoft 365 sign-in and second factors" the same day at the owner's request), asked for by the owner: "for various OS, how to integrate SAML auth, i.e. for M365"; "optional 2FA directly on the login screen of the OS, i.e. U2F, TOTP or HOTP"; "QR registration of TOTP or HOTP token"; "this should be able to register via the MDM tray"; "enrol and unenrol of 2FA"; "reset of the 2FA by admin"; "any web apps can sign in via the MDM SSO"; "the SSO can be configured on or off, with type of SSO offering"; "leverage on the initial SSO during the user login"). The order in which work is done is in [`PLAN.md`](../../PLAN.md); the open work items, with checkboxes, are in [`TODO.md`](../../TODO.md). **Status: steps 1 to 6 of the build order are built and on main (6 Dec 2026), the rest not built.** The recommended answer to each decision is in bold; the owner may change any.
 
 <!-- toc:begin -->
 **Contents**
@@ -10,6 +10,7 @@ Design of identity in MyDM: the identity providers people sign in with (OIDC and
 - [SAML or OIDC: where each fits](#saml-or-oidc-where-each-fits)
 - [One web sign-in for every device flow (the sign-in broker)](#one-web-sign-in-for-every-device-flow-the-sign-in-broker)
 - [Admin console](#admin-console)
+- [SAML 2.0](#saml-20)
 - [Device enrollment](#device-enrollment)
 - [Windows sign-in](#windows-sign-in)
 - [Linux sign-in](#linux-sign-in)
@@ -93,9 +94,45 @@ This is one code path for both protocols, it needs no browser on the device, and
   - Key users by **`tid` + `oid`** for Entra (Entra's `sub` differs per app, `oid` is the same in every app, so the console, enrollment and the Linux and Windows accounts all name the same person). Other providers keep `iss` + `sub`.
   - **App roles** (`roles` claim) as the recommended mapping for Entra: no group overage, names instead of object IDs. Group object IDs keep working.
   - **Group overage:** when Entra leaves groups out (`_claim_names` / `hasgroups`), read them from Microsoft Graph (`/users/{oid}/transitiveMemberOf`) with the optional Graph connector (client credentials, certificate preferred), or refuse the sign-in with a clear message if no connector is set.
-- **SAML 2.0 service provider** (new provider kind): SP-initiated sign-in only (no IdP-initiated, which can't be bound to a request), AuthnRequest by HTTP-Redirect, Response by HTTP-POST to `/api/v1/saml/acs`; metadata imported from URL or XML and refreshed daily; signed Response or Assertion required, encrypted assertions optional; attribute mapping for user ID (persistent NameID or a named attribute, for Entra `http://schemas.microsoft.com/identity/claims/objectidentifier`), email, display name and groups; groups map to roles exactly as OIDC groups do. Single logout is out of scope (sessions stay short, 12 hours, as today). The SP's signing key and the IdP's certificates go in the key inventory with expiry warnings and two certificates accepted during a change.
+- **SAML 2.0 service provider** (new provider kind): SP-initiated sign-in only (no IdP-initiated, which can't be bound to a request), AuthnRequest by HTTP-Redirect, Response by HTTP-POST to `/api/v1/saml/acs`; metadata imported from URL or XML and refreshed daily; signed Response or Assertion required, encrypted assertions not supported yet ([SAML 2.0](#saml-20)); attribute mapping for user ID (persistent NameID or a named attribute, for Entra `http://schemas.microsoft.com/identity/claims/objectidentifier`), email, display name and groups; groups map to roles exactly as OIDC groups do. Single logout is out of scope (sessions stay short, 12 hours, as today). The SP's signing key and the IdP's certificates go in the key inventory with expiry warnings and two certificates accepted during a change.
 - **Step-up** works with SAML through `ForceAuthn="true"` and a check of `AuthnInstant`.
 - Local accounts and the break-glass owner keep working beside both.
+
+## SAML 2.0
+
+Build spec for step 6 (branch `feature/saml-sp`, merged 6 Dec 2026; security path, approved by the owner 6 Dec 2026). MyDM is a SAML 2.0 **service provider** for the console sign-in, step-up and the sign-in broker page. Devices never see SAML.
+
+**Library choice.** The Rust SAML crates on crates.io (`samael`, `saml2`) either sign and verify through libxml2 and xmlsec1 (C, with its own history of signature-wrapping and entity bugs, and a build dependency the one-image, musl-friendly server avoids) or are unmaintained. MyDM therefore has its own small crate, `server/crates/mdm-saml`, in pure Rust on maintained building blocks (`quick-xml` for tokens, RustCrypto `rsa`, `p256` and `sha2`, `x509-parser`, `flate2`), and accepts only the one profile it needs: SP-initiated Web Browser SSO with HTTP-Redirect requests and HTTP-POST responses. Everything else is refused, which is what keeps the code small enough to review:
+
+- **Strict XML** (`xml.rs`): no DTD (so no entities of any kind), no processing instructions, only the five predefined entities and character references, undeclared prefixes refused, one root, at most 512 KB and 48 levels. Line ends and attribute whitespace are normalised as an XML processor must. Comments are dropped and the text around them joined, so a comment inside a signed value can't cut what MyDM reads short.
+- **Exclusive canonicalization without comments** only (`c14n.rs`, with the `InclusiveNamespaces` prefix list), checked against the W3C examples.
+- **Signatures** (`dsig.rs`): the `Signature` must be a direct child of the `Response` or `Assertion` it signs, with exactly one `Reference` to that element's `ID`, the transforms enveloped-signature then exclusive canonicalization, a SHA-256 or SHA-512 digest, and RSA-SHA256, RSA-SHA512 or ECDSA-P256-SHA256 (SHA-1 refused; RSA keys under 2048 bits refused). The key comes only from the identity provider's configured certificates, never from `KeyInfo`.
+- **Response rules** (`response.rs`): every `ID` in the document unique; exactly one `Assertion`, directly inside the `Response`; no `EncryptedAssertion`, `EncryptedID` or `EncryptedAttribute` (refused with a message to turn assertion encryption off: the browser carries the assertion over TLS either way); the response, the assertion or both signed, and every signature present must verify; values read only from the verified elements. `Destination` is the ACS URL, `InResponseTo` the request MyDM sent (on the response and on the bearer `SubjectConfirmationData`), `Recipient` the ACS URL, `Issuer` the identity provider's entity ID (response, when present, and assertion), every `AudienceRestriction` names MyDM's entity ID, `NotBefore` / `NotOnOrAfter` of the conditions and the confirmation with **2 minutes of skew**, status `Success` (otherwise the status code is shown). Step-up and the sign-in broker send `ForceAuthn="true"`, and the `AuthnInstant` must not be older than the request.
+- **Replay cache:** table `saml_assertions_seen` (tenant, issuer, assertion ID, expiry = the confirmation's `NotOnOrAfter`, at most the conditions'); an assertion seen before is refused. On top, each request ID is usable once (the login row is deleted when the response arrives).
+
+**Provider settings.** `identity_providers.kind = 'saml'` (one provider per tenant, as for OIDC; saving SAML replaces OIDC and back). Columns reused: `issuer` = the IdP's entity ID, `client_id` = MyDM's entity ID (default `<console>/api/v1/saml/metadata`), `redirect_uri` = the ACS URL (default `<console>/api/v1/saml/acs`), `groups_claim` and `roles_claim` = the attributes with groups and roles, `role_mappings` as for OIDC, `subject_mode` (`sub` = the user ID attribute or the `NameID`; `entra_oid` = `oid:<tenantid>:<objectidentifier>` from Entra's claims, the same key as OIDC sign-ins of the same person). New columns (migration `20261206001900`): `saml_metadata_url`, `saml_metadata_xml` (as last read), `saml_sso_url`, `saml_idp_certs` (each certificate with its SHA-256, subject, expiry and source `metadata` or `manual`), `saml_metadata_fetched_at`, `saml_metadata_error`, `user_id_attribute` (empty = `NameID`), `email_attribute`, `name_attribute`.
+
+**Metadata.** Entered as an HTTPS URL or pasted XML. A URL is fetched again **daily** by `mdm-api` (and on **Refresh now**): the certificates from metadata are replaced by the new list (manual ones stay), the change is audited (`saml.metadata_refreshed` with the fingerprints), and a failed fetch keeps the old values and records the error for the console. **Two certificates during a change:** every listed certificate verifies, so an IdP that publishes its next certificate beside the current one changes over without a gap; an admin can also paste a second certificate by hand.
+
+**MyDM's signing key.** AuthnRequests are signed (HTTP-Redirect binding, `SigAlg` RSA-SHA256) with an RSA-2048 key per tenant, kept in `secret_keys` (`purpose = 'saml_sp'`, PKCS #8 sealed under the KEK with the AAD `saml_sp:<tenant>:<kid>`, plus its self-signed certificate, 2 years, and `not_after`). Statuses `next → active → retiring → retired`: the first SAML configuration makes an `active` key `saml-sp-1`; **Prepare next key** makes a `next` one, which MyDM's metadata (`GET /api/v1/saml/metadata`, public) publishes beside the active one; **Activate** makes it active and the old one `retiring` (still published); **Retire** removes the old key's private half. Identity providers that check request signatures need the new certificate before activation; the console says so and warns 30 days before a certificate expires. Every step is audited (`saml.sp_key.created`, `.activated`, `.retired`).
+
+**Routes.**
+
+| Route | Who | What |
+| --- | --- | --- |
+| `GET /api/v1/auth/oidc` | public | Unchanged, plus `saml: true` and `kind` when SAML is configured, so the sign-in page shows its button |
+| `GET /api/v1/auth/saml/login` | public (rate limit "public") | Redirect to the identity provider with a signed AuthnRequest; `RelayState` names the login row (`oidc_logins`, `protocol = 'saml'`, the request ID in `nonce`) |
+| `POST /api/v1/saml/acs` | public (rate limit "sign-in": failures count) | The assertion consumer service: checks the response, then the same role mapping, session, step-up and sign-in broker code as OIDC |
+| `GET /api/v1/saml/metadata` | public (rate limit "public") | MyDM's SP metadata: entity ID, ACS, active and next signing certificates |
+| `GET`/`PUT /api/v1/saml` | `token.manage` (as `/api/v1/oidc`) | Read or save the SAML provider (metadata URL or XML, entity ID when the metadata lists several, attribute names, role mappings, extra certificates) |
+| `POST /api/v1/saml/refresh` | `token.manage` | Fetch the metadata again now |
+| `GET /api/v1/saml/sp-keys`, `POST /api/v1/saml/sp-keys/next`, `POST /api/v1/saml/sp-keys/{kid}/activate`, `POST /api/v1/saml/sp-keys/{kid}/retire` | `token.manage` | The SP key lifecycle above |
+
+The existing step-up (`accounts.rs`) and the sign-in broker page call the same entry points as before; they send the person to SAML when the tenant's provider is SAML. Audit as for OIDC (`admin.sign_in`, `admin.sign_in_denied`, `admin.step_up`, `admin.step_up_failed`, with `method: saml`), plus `saml.configure`, and `saml.response_refused` with the reason (never the assertion).
+
+**Not in this step:** IdP-initiated sign-in (can't be bound to a request), single logout, encrypted assertions, the artifact binding, signed metadata checks (the metadata comes over HTTPS from the address the admin entered), binding the ACS POST to the browser that started it (the same as the OIDC callback today; a follow-up for both).
+
+**Tests:** `mdm-saml` unit and `tests/response.rs` against its test identity provider (every refusal above, including the classic wrapping attacks and a comment inside the `NameID`); `mdm-api` flow tests with the test identity provider (console session, role mapping, step-up, sign-in broker, replay, key rotation, metadata refresh); and a lab run against **Keycloak in a container in SAML mode** with signed requests checked by Keycloak (`server/deploy/lab-saml-keycloak.sh`).
 
 ## Device enrollment
 
@@ -135,6 +172,8 @@ MyDM doesn't write its own Entra client for Linux; it **deploys and configures a
 | `mydm` | Any, including where none of the above is packaged | Broker QR and code (OIDC or SAML) | `pam_mydm` from the user-sign-in design; creates a local account |
 
 Setting fields: `provider`, `tenant` (domain or tenant ID) or `issuer`, `client_id` (app registration, created by the admin; a guide in `docs/`), `allowed_groups`, `admin_groups` (sudo rule written by the agent, the same way as temporary admin rights), `home_template`, `shell`, `offline_days`, `greeters` (GDM, SDDM, LightDM, console; **never `sshd` unless `ssh: true`**). The agent installs the package from the catalog or the distro, writes its config (`/etc/himmelblau/himmelblau.conf`, authd's broker file, `sssd.conf`), switches NSS and PAM through `authselect` or `pam-auth-update` (never by editing PAM files by hand where those tools exist), checks a test lookup, and undoes all of it when the setting leaves the policy. Inventory reports which local and directory accounts exist and which provider made them.
+
+**Built (6 Dec 2026, branch `feature/linux-directory-signin`, contract §39, guide `docs/LINUX-DIRECTORY-SIGNIN.md`):** the three providers above with the fields listed, plus `idp` (`entra` or `oidc`), `client_secret` (SSSD only, which needs one for lookups), `allowed_users` beside `allowed_groups` (authd allows people only), `hello_pin`, `verify_user`, `files` (Himmelblau's packages from the content store, since Debian and Ubuntu don't carry it) and `remove_packages`. Sign-in screens and SSH are limited with a `pam_localuser` block in the PAM files of the services left out, so the shared stacks stay the tool's. `mydm` as a provider is `desktop.user_signin@1`, not part of this setting. Not lab-run against a directory yet.
 
 ## FreeBSD sign-in
 
@@ -203,6 +242,8 @@ Optional, per policy, for **local accounts** (and accounts MyDM created). Direct
 ## MyDM as an identity provider (SSO for web apps)
 
 Owner, 5 Dec 2026: "User logs in, with optional 2FA. Any web apps can sign in via the MDM SSO"; "the SSO can be configured on or off, with type of SSO offering". So MyDM can also act as the **identity provider** for the organisation's web apps (Nextcloud, Grafana, GitLab, Jira, wikis, in-house apps): a person signs in to MyDM once, with an optional second factor, and every app registered in MyDM signs them in through it over **OIDC or SAML**. Everything in this section is off until an admin turns it on.
+
+**As built** (step 10, branch `feature/sso-provider`, 6 Dec 2026; `mdm-api/src/sso/`, `mdm_db::sso`, migration `20261206002000`; the owner's security review is still to come): the OIDC provider with MyDM password, second factors, browser passkeys and one upstream OIDC provider, the SSO apps page, consent, RP-initiated and back-channel logout, and key rotation. It differs from the text below in these points: there is no separate `sso.enabled` (the setting `sso.mode` is `off`, `upstream` or `mydm`, default `off`); the issuer is the console's address + `/sso`; refresh tokens last 14 days unused and 90 days at most by default, per app. Tested by `mdm-device/tests/sso_flow.rs` and against oauth2-proxy (`server/deploy/lab-sso-rp-test.py`, 9/9 on 6 Dec 2026, before main was merged into the branch). Not built: the OpenID conformance suite run, SAML (step 12), apps in the App Store. Silent sign-in on managed devices (step 13) is on its own branch, [below](#silent-sso-on-managed-devices-device-bound).
 
 ### On or off, and which protocols
 
@@ -274,6 +315,15 @@ Apps can also be created from templates for common apps (Grafana, Nextcloud, Git
 - Audit: `sso.signin` (method, factor, upstream, device), `sso.signin_failed`, `sso.token_issued` (app, scopes), `sso.consent`, `sso.signout`, `sso.app.*` (registration changes).
 
 ### Silent SSO on managed devices (device-bound)
+
+**As built** (step 13, branch `feature/device-sso`, 7 Dec 2026; contract §41 with the state and sequence diagrams, guide [Web console](../WEB-ADMIN.md#signing-in-silently-on-managed-devices); the owner's security review is still to come): Windows and Linux, for Edge, Chrome and Chromium. It differs from this section and the next one in these points:
+
+- The address `sso-device` only hands the sign-in page a one-time ticket; the session cookie stays on the console's address. The certificate doesn't say `hwk`: that is in `amr` only when a security key was used.
+- The certificate comes from the device identity CA and is kept apart from device certificates in its own table, so it opens nothing but this address.
+- Assignment alone doesn't make a local account somebody's: it must come from the MyDM sign-in, or be the assigned person's directory account.
+- An unlock with a factor makes the sign-in newer. `amr` for a factor only the device checked is an internal marker that becomes `mfa` per app.
+- A directory account gets `fed`; whether its provider asked for a second factor isn't read, so an app that always wants one asks in the browser.
+- On Linux the key is in software (no `tpm2-pkcs11`), and Firefox gets the normal page: no policy was found that picks a certificate for one address only. FreeBSD and Android aren't built.
 
 On a managed device where the person is already signed in to the OS, the browser should sign in to SSO apps without asking again. Proposed mechanism: a **per-user device certificate** (decision 15).
 

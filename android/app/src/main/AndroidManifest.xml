@@ -107,6 +107,14 @@
             android:name=".ui.StoreActivity"
             android:exported="false" />
 
+        <!-- A web app (android.web_app@1), each in its own task. Takes only the web app's id; the
+             address comes from the held policy. -->
+        <activity
+            android:name=".ui.WebAppActivity"
+            android:exported="false"
+            android:documentLaunchMode="intoExisting"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
+
         <!-- Work profile setup on a personal phone (contract §31). Exported for the enrollment link
              (mydm://enroll, from the /mdm/byod page) and the status screen. It takes a server
              address and token, but acts only after the person confirms on screen, so another app

@@ -9,7 +9,7 @@
 //! the device acknowledges a final result, so nothing is lost and the agent's
 //! de-duplication by command ID keeps anything from running twice.
 
-use crate::{AppState, AuthedDevice, DEFAULT_POLL_SECS};
+use crate::{ingest, AppState, AuthedDevice, DEFAULT_POLL_SECS};
 use axum::{
     extract::{Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -193,12 +193,25 @@ pub async fn acks(
             retire_if_final(&mut tx, &dev, r.command_id, r.status).await?;
             crate::admin_access::on_ack(&mut tx, &dev, r.command_id, r.status, r.detail.as_deref())
                 .await?;
+            crate::password_resets::on_ack(
+                &mut tx,
+                &dev,
+                r.command_id,
+                r.status,
+                r.detail.as_deref(),
+            )
+            .await?;
             crate::scripts::on_ack(&mut tx, r.command_id, r.status, r.detail.as_deref()).await?;
         }
     }
     devices::touch(&mut tx, dev.id).await?;
     tx.commit().await?;
     Ok(Json(AckResponse { accepted }))
+}
+
+/// Whether an event goes into the audit log: offline unlock, tamper.
+fn audited(e: &mdm_core::api::DeviceEvent) -> bool {
+    e.event_type.starts_with("offline_unlock") || e.event_type.starts_with("security.")
 }
 
 pub async fn reports(
@@ -219,6 +232,43 @@ pub async fn reports(
             "`merged_policy_sha256` must be 64 hex characters".into(),
         ));
     }
+    let bytes = serde_json::to_vec(&(&r.settings, &r.events))
+        .map_err(|e| ApiError::Internal(e.into()))?
+        .len();
+    if bytes > 1024 * 1024 {
+        return Err(ApiError::BadRequest("report is larger than 1 MiB".into()));
+    }
+    // Audited events, and the offline unenroll among them that retires the device, are done
+    // before the device gets its answer.
+    let urgent = r.events.iter().any(audited);
+    let kind = mdm_db::ingest::Kind::Report;
+    let report_id = match ingest::admit(&st, &dev, kind, None, &r, urgent).await? {
+        ingest::Admit::Now(mut tx) => {
+            let id = apply_report(&mut tx, dev.tenant_id, dev.id, &r, Utc::now(), true).await?;
+            devices::touch(&mut tx, dev.id).await?;
+            tx.commit().await?;
+            id
+        }
+        ingest::Admit::Queued(id) => id,
+    };
+    // TODO(phase 1, plan verification): compare with the cached expected
+    // merged hash per group set once the server computes it.
+    Ok(Json(ReportResponse {
+        report_id,
+        policy_in_sync: None,
+    }))
+}
+
+/// Store a checked report that arrived at `received_at`. `current`: no newer one was applied yet,
+/// so the device's state follows it.
+pub async fn apply_report(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: Uuid,
+    device_id: Uuid,
+    r: &ComplianceReport,
+    received_at: chrono::DateTime<Utc>,
+    current: bool,
+) -> ApiResult<i64> {
     let compliance = if r.settings.iter().any(|s| s.state == SettingState::Failed) {
         "non_compliant"
     } else if r.settings.iter().any(|s| s.state == SettingState::Pending) {
@@ -228,34 +278,31 @@ pub async fn reports(
     };
     let settings = serde_json::to_value(&r.settings).map_err(|e| ApiError::Internal(e.into()))?;
     let events = serde_json::to_value(&r.events).map_err(|e| ApiError::Internal(e.into()))?;
-    if settings.to_string().len() + events.to_string().len() > 1024 * 1024 {
-        return Err(ApiError::BadRequest("report is larger than 1 MiB".into()));
-    }
-    let mut tx = st.pool.begin().await?;
     let id = commands::insert_report(
-        &mut tx,
-        dev.tenant_id,
-        dev.id,
-        r.observed_at.unwrap_or_else(Utc::now),
+        conn,
+        tenant_id,
+        device_id,
+        r.observed_at.unwrap_or(received_at),
+        received_at,
+        current,
         r.merged_policy_sha256.as_deref(),
         &settings,
         &events,
         compliance,
     )
     .await?;
+    let actor = format!("device:{device_id}");
     // Security-relevant device events (offline unlock, tamper) go into the audit log too.
-    for e in r.events.iter().filter(|e| {
-        e.event_type.starts_with("offline_unlock") || e.event_type.starts_with("security.")
-    }) {
+    for e in r.events.iter().filter(|e| audited(e)) {
         audit::append(
-            &mut tx,
-            dev.tenant_id,
-            &format!("device:{}", dev.id),
+            conn,
+            tenant_id,
+            &actor,
             &format!(
                 "device.event.{}",
                 e.event_type.chars().take(64).collect::<String>()
             ),
-            &format!("device:{}", dev.id),
+            &actor,
             json!({"at": e.at, "data": e.data}),
         )
         .await?;
@@ -269,26 +316,19 @@ pub async fn reports(
         .find(|e| e.event_type == "offline_unlock.unenroll")
     {
         crate::retire(
-            &mut tx,
-            dev.tenant_id,
-            dev.id,
-            &format!("device:{}", dev.id),
+            conn,
+            tenant_id,
+            device_id,
+            &actor,
             json!({"reason": "offline_unenroll", "at": e.at, "data": e.data}),
         )
         .await?;
     }
-    if compliance == "compliant" {
+    if current && compliance == "compliant" {
         // A network install is finished at the first clean report (PLAN.md, Network boot installs).
-        mdm_db::boot::device_compliant(&mut tx, dev.id).await?;
+        mdm_db::boot::device_compliant(conn, device_id).await?;
     }
-    devices::touch(&mut tx, dev.id).await?;
-    tx.commit().await?;
-    // TODO(phase 1, plan verification): compare with the cached expected
-    // merged hash per group set once the server computes it.
-    Ok(Json(ReportResponse {
-        report_id: id,
-        policy_in_sync: None,
-    }))
+    Ok(id)
 }
 
 #[derive(serde::Deserialize)]

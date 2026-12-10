@@ -114,7 +114,7 @@ MDM_PUBLIC_URL=https://mdm.example:8443
 docker compose --env-file mdm.env up -d               # or: podman compose --env-file mdm.env up -d
 ```
 
-Then open `http://<host>:8080`, sign in with the admin token ([web admin guide](https://github.com/yplo/mydm/blob/main/docs/WEB-ADMIN.md)), then set up the offline trust root, signing keys and certificates ([server README, "Keys and secrets"](https://github.com/yplo/mydm/blob/main/server/README.md#keys-and-secrets)). The published image already carries the publisher's agent-index key, so the Updates page can fetch agent packages from GitHub releases when staging is connected; offline sites use the `-agents` image or upload a bundle from the release page.
+Then open `http://<host>:8080`, sign in with the admin token ([web admin guide](https://github.com/yplo/mydm/blob/main/docs/WEB-ADMIN.md)), then set up the offline trust root, signing keys and certificates ([server README, "Keys and secrets"](https://github.com/yplo/mydm/blob/main/server/README.md#keys-and-secrets)). The published image already carries the publisher's agent-index key, so **Settings → Agent and server updates** can fetch agent packages from GitHub releases when staging is connected; offline sites use the `-agents` image or upload a bundle from the release page.
 
 ## The -agents image for offline sites
 
@@ -123,7 +123,7 @@ Then open `http://<host>:8080`, sign in with the admin token ([web admin guide](
 | | Plain image (`latest`, `26.12.2`) | `-agents` image (`latest-agents`, `26.12.2-agents`) |
 | --- | --- | --- |
 | Server, console, device API | Same | Same |
-| Agent packages | Downloaded from GitHub releases when first needed (needs `MDM_STAGING=connected` and internet access), or uploaded as an offline bundle on the **Updates** page | Inside the image; checked against the signed index at start and copied into the content store when a device, an install script or a rollout first needs one |
+| Agent packages | Downloaded from GitHub releases when first needed (needs `MDM_STAGING=connected` and internet access), or uploaded as an offline bundle under **Settings → Agent and server updates** | Inside the image; checked against the signed index at start and copied into the content store when a device, an install script or a rollout first needs one |
 | Size | About 200 MB unpacked | About 120 MB more (the agent packages) |
 | Use it for | Servers that can reach github.com | Air-gapped or offline sites, labs without internet |
 

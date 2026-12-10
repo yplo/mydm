@@ -8,11 +8,13 @@
 //! The server keeps the latest per device and setting, and the per-rule history only when the
 //! results changed. Result rows are device data, not audit entries.
 
-use crate::{AppState, AuthedDevice};
+use crate::{ingest, AppState, AuthedDevice};
 use axum::{extract::State, Json};
 use mdm_core::compliance::setting::{trim_report, ResultsRequest, ResultsResponse, MAX_RULES};
 use mdm_http::{ApiError, ApiResult};
 use sha2::{Digest, Sha256};
+use sqlx::PgConnection;
+use uuid::Uuid;
 
 fn bad(m: &str) -> ApiError {
     ApiError::BadRequest(m.into())
@@ -45,6 +47,23 @@ pub async fn results(
         return Err(bad("`report.profile_version` is out of range"));
     }
     trim_report(&mut r.report);
+    let kind = mdm_db::ingest::Kind::ComplianceResults;
+    if let ingest::Admit::Now(mut tx) =
+        ingest::admit(&st, &dev, kind, Some(&r.setting_id), &r, false).await?
+    {
+        apply_results(&mut tx, dev.tenant_id, dev.id, &r).await?;
+        tx.commit().await?;
+    }
+    Ok(Json(ResultsResponse { accepted: true }))
+}
+
+/// Store checked and trimmed results.
+pub async fn apply_results(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    device_id: Uuid,
+    r: &ResultsRequest,
+) -> ApiResult<()> {
     // The per-rule results without the time, so an unchanged daily run writes no history.
     let mut h = Sha256::new();
     h.update(
@@ -56,16 +75,14 @@ pub async fn results(
         .map_err(|e| ApiError::Internal(e.into()))?,
     );
     let digest = hex::encode(h.finalize());
-    let mut tx = st.pool.begin().await?;
     mdm_db::compliance::store_report(
-        &mut tx,
-        dev.tenant_id,
-        dev.id,
+        conn,
+        tenant_id,
+        device_id,
         &r.setting_id,
         &r.report,
         &digest,
     )
     .await?;
-    tx.commit().await?;
-    Ok(Json(ResultsResponse { accepted: true }))
+    Ok(())
 }

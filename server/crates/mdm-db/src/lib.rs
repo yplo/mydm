@@ -20,12 +20,16 @@ pub mod audit;
 pub mod backups;
 pub mod bans;
 pub mod boot;
+pub mod boot_downloads;
+pub mod break_glass;
 pub mod cleanup;
 pub mod commands;
 pub mod compliance;
 pub mod compliance_actions;
 pub mod compliance_refs;
+pub mod custom_roles;
 pub mod deployments;
+pub mod device_sso;
 pub mod devices;
 pub mod drivers;
 pub mod edges;
@@ -33,18 +37,22 @@ pub mod end_users;
 pub mod envelope_signatures;
 pub mod feed_packages;
 pub mod groups;
+pub mod ingest;
 pub mod install_plans;
 pub mod inventory;
 pub mod keys;
 pub mod oidc;
 pub mod os_updates;
 pub mod pass_through;
+pub mod password_resets;
 pub mod passwords;
 pub mod pki;
 pub mod policies;
 pub mod preferences;
 pub mod releases;
+pub mod replacements;
 pub mod roles;
+pub mod saml;
 pub mod scans;
 pub mod scripts;
 pub mod security_tools;
@@ -53,9 +61,11 @@ pub mod settings;
 pub mod setup;
 pub mod signin;
 pub mod signin_factors;
+pub mod sso;
 pub mod store;
 pub mod tenant_scope;
 pub mod tokens;
+pub mod trace_learning;
 pub mod update_approvals;
 pub mod user_signin;
 pub mod user_sync;
@@ -76,6 +86,15 @@ pub fn report_progress(step: &str, done: u64, of: u64) {
     println!(
         "MDM-PROGRESS {}",
         serde_json::json!({ "step": step, "done": done, "of": of })
+    );
+}
+
+/// Tell `mdm-supervisor` that the host updater waits for this server's version (`true`) or has
+/// finished (`false`): `MDM-HOST-UPDATE waiting|finished` on standard output.
+pub fn report_host_update(waiting: bool) {
+    println!(
+        "MDM-HOST-UPDATE {}",
+        if waiting { "waiting" } else { "finished" }
     );
 }
 

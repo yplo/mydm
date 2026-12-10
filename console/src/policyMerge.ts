@@ -9,8 +9,8 @@ import type { Setting } from "./api";
 /** Where a setting stands between the two sides. */
 export type DiffStatus = "same" | "different" | "left_only" | "right_only";
 
-/** What goes into the merged result for one setting. */
-export type Choice = "left" | "right" | "omit";
+/** What goes into the merged result for one setting. `strict`: value by value (policyStrict.ts). */
+export type Choice = "left" | "right" | "strict" | "omit";
 
 /** One field (a leaf of the setting's value, or its platforms) and its value on each side. */
 export interface FieldDiff {
@@ -32,7 +32,7 @@ export interface DiffRow {
   fields: FieldDiff[];
 }
 
-const settingId = (s: Setting) => s.id || "default";
+export const settingId = (s: Setting) => s.id || "default";
 
 /** Keys a list of settings by type and id. A repeated pair (the server refuses one, but a template
  * file could hold it) gets a counter so nothing is lost. */
@@ -100,30 +100,33 @@ export function sameSetting(a: Setting, b: Setting): boolean {
   return canonical(a.value) === canonical(b.value) && canonical(plat(a)) === canonical(plat(b)) && (a.scope ?? "") === (b.scope ?? "");
 }
 
+/** One row: a setting as each side has it. */
+export function settingRow(key: string, a?: Setting, b?: Setting): DiffRow {
+  const s = (a ?? b)!;
+  const status: DiffStatus = !b ? "left_only" : !a ? "right_only" : sameSetting(a, b) ? "same" : "different";
+  const fa = settingFields(a);
+  const fb = settingFields(b);
+  const paths = [...fa.keys(), ...[...fb.keys()].filter((p) => !fa.has(p))];
+  const fields = paths.map((path) => ({ path, left: fa.get(path), right: fb.get(path), same: fa.get(path) === fb.get(path) }));
+  return { key, type: s.type, id: settingId(s), left: a, right: b, status, fields };
+}
+
 /** Compares two lists of settings. Rows come in the left side's order, then what only the right has. */
 export function diffSettings(left: Setting[], right: Setting[]): DiffRow[] {
   const l = keyed(left);
   const r = keyed(right);
   const keys = [...l.keys(), ...[...r.keys()].filter((k) => !l.has(k))];
-  return keys.map((key) => {
-    const a = l.get(key);
-    const b = r.get(key);
-    const s = (a ?? b)!;
-    const status: DiffStatus = !b ? "left_only" : !a ? "right_only" : sameSetting(a, b) ? "same" : "different";
-    const fa = settingFields(a);
-    const fb = settingFields(b);
-    const paths = [...fa.keys(), ...[...fb.keys()].filter((p) => !fa.has(p))];
-    const fields = paths.map((path) => ({ path, left: fa.get(path), right: fb.get(path), same: fa.get(path) === fb.get(path) }));
-    return { key, type: s.type, id: settingId(s), left: a, right: b, status, fields };
-  });
+  return keys.map((key) => settingRow(key, l.get(key), r.get(key)));
 }
 
 /** Ready-made ways to fill in every choice at once. */
-export type Preset = "union_left" | "union_right" | "left" | "right" | "common";
+export type Preset = "strict" | "union_left" | "union_right" | "left" | "right" | "common";
 
 /** The choice a preset makes for one row. */
 export function presetChoice(row: DiffRow, preset: Preset): Choice {
   switch (preset) {
+    case "strict":
+      return row.status === "different" ? "strict" : row.left ? "left" : "right";
     case "union_left":
       return row.left ? "left" : "right";
     case "union_right":
@@ -146,15 +149,17 @@ export function defaultChoices(rows: DiffRow[], preset: Preset = "union_left"): 
 export function effectiveChoice(row: DiffRow, choice: Choice | undefined): Choice {
   if (choice === "left" && row.left) return "left";
   if (choice === "right" && row.right) return "right";
+  if (choice === "strict" && row.left && row.right) return "strict";
   return "omit";
 }
 
-/** The merged settings, in row order. */
-export function mergeSettings(rows: DiffRow[], choices: Record<string, Choice>): Setting[] {
+/** The merged settings, in row order. `strict` gives a row's value-by-value result. */
+export function mergeSettings(rows: DiffRow[], choices: Record<string, Choice>, strict?: (row: DiffRow) => Setting): Setting[] {
   const out: Setting[] = [];
   for (const row of rows) {
     const c = effectiveChoice(row, choices[row.key]);
-    if (c !== "omit") out.push(structuredClone(c === "left" ? row.left! : row.right!));
+    if (c === "strict") out.push(strict ? strict(row) : structuredClone(row.left!));
+    else if (c !== "omit") out.push(structuredClone(c === "left" ? row.left! : row.right!));
   }
   return out;
 }

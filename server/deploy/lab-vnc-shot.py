@@ -57,7 +57,9 @@ NAMED = {"{down}": 0xFF54, "{up}": 0xFF52, "{enter}": 0xFF0D, "{esc}": 0xFF1B, "
 # Key combinations: modifiers held while the last key is pressed (Windows sign-in, Run box).
 COMBOS = {"{ctrlaltdel}": (0xFFE3, 0xFFE9, 0xFFFF), "{winr}": (0xFFEB, ord("r")), "{winb}": (0xFFEB, ord("b")),
           "{altf4}": (0xFFE9, 0xFFC1), "{alttab}": (0xFFE9, 0xFF09), "{shifttab}": (0xFFE1, 0xFF09),
-          "{ctrlb}": (0xFFE3, ord("b"))}  # tmux prefix (Anaconda's log panes)
+          "{ctrlb}": (0xFFE3, ord("b")),  # tmux prefix (Anaconda's log panes)
+          "{ctrlaltf3}": (0xFFE3, 0xFFE9, 0xFFC0), "{ctrlaltf1}": (0xFFE3, 0xFFE9, 0xFFBE),
+          "{ctrlaltf2}": (0xFFE3, 0xFFE9, 0xFFBF), "{super}": (0xFFEB,)}  # Linux text console and back
 
 
 def type_text(s, text):

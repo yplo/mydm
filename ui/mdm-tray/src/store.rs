@@ -573,6 +573,27 @@ impl Server {
                     return Ok(());
                 }
                 let body: Value = serde_json::from_slice(&r.body).unwrap_or(json!({}));
+                // A switch of the information page: one part on or off (`info::choose`).
+                if p == "/api/choose" {
+                    let ok = match (body["part"].as_str(), body["on"].as_bool()) {
+                        (Some(part), Some(on)) => {
+                            crate::info::choose(&mdm_ui_core::info::choose_action(
+                                part,
+                                on,
+                                body["here"].as_bool().unwrap_or(false),
+                            ))
+                        }
+                        _ => false,
+                    };
+                    respond(
+                        &mut c,
+                        if ok { "200 OK" } else { "400 Bad Request" },
+                        "application/json",
+                        &[],
+                        b"{}",
+                    );
+                    return Ok(());
+                }
                 let answer = self.api(&p["/api/".len()..], &body);
                 respond(
                     &mut c,

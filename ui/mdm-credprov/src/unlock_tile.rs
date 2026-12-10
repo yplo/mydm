@@ -101,6 +101,7 @@ fn ask(
         action,
         surface: None,
         pin: None,
+        request_id: None,
     })
     .ok()?;
     line.push('\n');

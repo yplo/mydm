@@ -278,6 +278,34 @@ pub async fn add_entry(
     Ok((id, true))
 }
 
+/// Adds an allow entry with several identities, whatever else is on the list; its ID.
+pub async fn add_with_links(
+    conn: &mut PgConnection,
+    list_id: Uuid,
+    name: &str,
+    rule: &Rule,
+    links: &[Rule],
+    source: &str,
+    actor: &str,
+) -> sqlx::Result<String> {
+    let id = short_id();
+    sqlx::query(
+        "INSERT INTO app_list_entries (list_id, id, name, action, rule, links, source, created_by)
+         VALUES ($1, $2, $3, 'allow', $4, $5, $6, $7)",
+    )
+    .bind(list_id)
+    .bind(&id)
+    .bind(name)
+    .bind(Json(rule))
+    .bind(Json(links))
+    .bind(source)
+    .bind(actor)
+    .execute(&mut *conn)
+    .await?;
+    touch(conn, list_id).await?;
+    Ok(id)
+}
+
 fn short_id() -> String {
     Uuid::new_v4().simple().to_string()[..12].to_string()
 }

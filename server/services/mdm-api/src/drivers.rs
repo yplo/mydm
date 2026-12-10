@@ -28,7 +28,7 @@ use axum::{
 use mdm_core::policy::Setting;
 use mdm_db::{audit, drivers as db, groups, policies, update_approvals};
 use mdm_http::{ApiError, ApiResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -72,12 +72,61 @@ fn scope_groups(q: Option<Uuid>) -> ApiResult<Option<Vec<Uuid>>> {
     }
 }
 
+#[derive(Serialize)]
+pub struct DriverRow {
+    driver: db::DriverUpdate,
+    /// Devices that have the hardware and run an older driver.
+    devices_needing: usize,
+    approvals: Vec<update_approvals::Approval>,
+}
+
+#[derive(Serialize)]
+pub struct ReportingDevices {
+    windows: i64,
+    /// Those whose agent reports its hardware.
+    reporting: usize,
+}
+
+#[derive(Serialize)]
+pub struct CacheUse {
+    bytes: i64,
+    max_bytes: i64,
+    max_file_bytes: i64,
+}
+
+#[derive(Serialize)]
+pub struct LookupSummary {
+    hardware_ids: usize,
+    checked: usize,
+    errors: usize,
+    last_checked: Option<chrono::DateTime<chrono::Utc>>,
+    discovery: bool,
+}
+
+/// Whether the Microsoft Update Catalog's pages can still be read.
+#[derive(Serialize)]
+pub struct CatalogState {
+    changed: bool,
+    ok_at: Option<chrono::DateTime<chrono::Utc>>,
+    changed_at: Option<chrono::DateTime<chrono::Utc>>,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct DriverList {
+    drivers: Vec<DriverRow>,
+    devices: ReportingDevices,
+    cache: CacheUse,
+    lookups: LookupSummary,
+    catalog: CatalogState,
+}
+
 /// `GET /api/v1/drivers`: candidates with how many devices each is an update for, their
 /// approvals, and the cache's use against its cap.
 pub async fn list(
     State(st): State<AppState>,
     Query(q): Query<ListQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<DriverList>> {
     let groups = scope_groups(q.group_id)?;
     let fleet = db::fleet_hardware(&st.pool, st.tenant_id, groups.as_deref()).await?;
     let windows: i64 = sqlx::query_scalar(
@@ -104,54 +153,89 @@ pub async fn list(
         if q.needed && needing.is_empty() {
             continue;
         }
-        let mine: Vec<&update_approvals::Approval> = approvals
-            .iter()
-            .filter(|a| a.item_id == d.update_id)
-            .collect();
-        out.push(json!({
-            "driver": d,
-            "devices_needing": needing.len(),
-            "approvals": mine,
-        }));
+        out.push(DriverRow {
+            approvals: approvals
+                .iter()
+                .filter(|a| a.item_id == d.update_id)
+                .cloned()
+                .collect(),
+            devices_needing: needing.len(),
+            driver: d,
+        });
     }
     let values = st.settings.get(&st.pool, st.tenant_id).await?;
     let lookups = db::lookups(&st.pool, st.tenant_id).await?;
     let catalog = db::catalog_status(&st.pool, st.tenant_id).await?;
-    Ok(Json(json!({
-        "drivers": out,
-        "devices": {"windows": windows, "reporting": fleet.len()},
-        "cache": {
-            "bytes": db::cache_bytes(&st.pool, st.tenant_id).await?,
-            "max_bytes": values.int("drivers.cache_max_gb") << 30,
-            "max_file_bytes": values.int("drivers.cache_max_file_mb") << 20,
+    Ok(Json(DriverList {
+        drivers: out,
+        devices: ReportingDevices {
+            windows,
+            reporting: fleet.len(),
         },
-        "lookups": {
-            "hardware_ids": lookups.len(),
-            "checked": lookups.iter().filter(|l| l.checked_at.is_some()).count(),
-            "errors": lookups.iter().filter(|l| l.error.is_some()).count(),
-            "last_checked": lookups.iter().filter_map(|l| l.checked_at).max(),
-            "discovery": values.bool("drivers.discovery"),
+        cache: CacheUse {
+            bytes: db::cache_bytes(&st.pool, st.tenant_id).await?,
+            max_bytes: values.int("drivers.cache_max_gb") << 30,
+            max_file_bytes: values.int("drivers.cache_max_file_mb") << 20,
+        },
+        lookups: LookupSummary {
+            hardware_ids: lookups.len(),
+            checked: lookups.iter().filter(|l| l.checked_at.is_some()).count(),
+            errors: lookups.iter().filter(|l| l.error.is_some()).count(),
+            last_checked: lookups.iter().filter_map(|l| l.checked_at).max(),
+            discovery: values.bool("drivers.discovery"),
         },
         // The catalog has no API: when its pages change, lookups stop and this says so (drivers
         // already kept still reach devices; drivers can be added by hand meanwhile).
-        "catalog": {
-            "changed": catalog.changed(),
-            "ok_at": catalog.ok_at,
-            "changed_at": catalog.changed_at,
-            "error": catalog.changed_error,
+        catalog: CatalogState {
+            changed: catalog.changed(),
+            ok_at: catalog.ok_at,
+            changed_at: catalog.changed_at,
+            error: catalog.changed_error,
         },
-    })))
+    }))
+}
+
+#[derive(Serialize)]
+pub struct LookupList {
+    lookups: Vec<db::Lookup>,
 }
 
 /// `GET /api/v1/drivers/lookups`: the hardware IDs staging searches and what each found.
-pub async fn lookups(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    Ok(Json(json!({
-        "lookups": db::lookups(&st.pool, st.tenant_id).await?,
-    })))
+pub async fn lookups(State(st): State<AppState>) -> ApiResult<Json<LookupList>> {
+    Ok(Json(LookupList {
+        lookups: db::lookups(&st.pool, st.tenant_id).await?,
+    }))
+}
+
+#[derive(Serialize)]
+pub struct NeedingHardware {
+    name: Option<String>,
+    instance_id: String,
+    driver: Option<mdm_core::drivers::DriverInUse>,
+    /// Windows' problem code; 0 means it works.
+    problem: Option<u32>,
+}
+
+#[derive(Serialize)]
+pub struct NeedingDevice {
+    device_id: Uuid,
+    device_group_id: Option<Uuid>,
+    hardware: Option<NeedingHardware>,
+}
+
+#[derive(Serialize)]
+pub struct DriverDetail {
+    driver: db::DriverUpdate,
+    /// Devices the driver is an update for.
+    devices: Vec<NeedingDevice>,
+    approvals: Vec<update_approvals::Approval>,
 }
 
 /// `GET /api/v1/drivers/{update_id}`: one driver, the devices it is an update for, its approvals.
-pub async fn get(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+pub async fn get(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<DriverDetail>> {
     let id = guid(&id)?;
     let d = db::get(&st.pool, st.tenant_id, &id)
         .await?
@@ -159,7 +243,7 @@ pub async fn get(State(st): State<AppState>, Path(id): Path<String>) -> ApiResul
     let groups = scope_groups(None)?;
     let fleet = db::fleet_hardware(&st.pool, st.tenant_id, groups.as_deref()).await?;
     let needing = db::devices_needing(&fleet, &d);
-    let devices: Vec<Value> = fleet
+    let devices = fleet
         .iter()
         .filter(|h| needing.contains(&h.device_id))
         .map(|h| {
@@ -170,12 +254,16 @@ pub async fn get(State(st): State<AppState>, Path(id): Path<String>) -> ApiResul
                     d.version.as_deref().unwrap_or_default(),
                 )
             });
-            json!({
-                "device_id": h.device_id,
-                "device_group_id": h.device_group_id,
-                "hardware": hit.map(|x| json!({"name": x.name, "instance_id": x.instance_id,
-                    "driver": x.driver, "problem": x.problem})),
-            })
+            NeedingDevice {
+                device_id: h.device_id,
+                device_group_id: h.device_group_id,
+                hardware: hit.map(|x| NeedingHardware {
+                    name: x.name.clone(),
+                    instance_id: x.instance_id.clone(),
+                    driver: x.driver.clone(),
+                    problem: x.problem,
+                }),
+            }
         })
         .collect();
     let approvals = update_approvals::list(
@@ -188,9 +276,11 @@ pub async fn get(State(st): State<AppState>, Path(id): Path<String>) -> ApiResul
         500,
     )
     .await?;
-    Ok(Json(
-        json!({"driver": d, "devices": devices, "approvals": approvals}),
-    ))
+    Ok(Json(DriverDetail {
+        driver: d,
+        devices,
+        approvals,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -206,7 +296,13 @@ pub struct Manual {
     provider: Option<String>,
     #[serde(default)]
     architectures: Vec<String>,
+    /// The driver's date (its INF's `DriverVer`).
+    #[serde(default)]
+    version_date: Option<chrono::NaiveDate>,
 }
+
+/// Most hardware IDs a driver carries (in the list and in the Drivers policy).
+const MAX_HARDWARE_IDS: usize = 2000;
 
 fn version_ok(v: &str) -> bool {
     let parts: Vec<&str> = v.split('.').collect();
@@ -214,6 +310,198 @@ fn version_ok(v: &str) -> bool {
         && parts
             .iter()
             .all(|p| !p.is_empty() && p.len() <= 10 && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn sha256(s: &str) -> ApiResult<String> {
+    let sha = s.trim().to_ascii_lowercase();
+    if sha.len() != 64 || !sha.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(ApiError::BadRequest(
+            "sha256 is the uploaded file's hash".into(),
+        ));
+    }
+    Ok(sha)
+}
+
+/// An uploaded `.cab`, its size and its signature. Only files signed by Microsoft pass (spec
+/// approved 2 Dec 2026), read from the store in pieces on a blocking thread.
+async fn verified_cab(
+    st: &AppState,
+    sha: &str,
+) -> ApiResult<(i64, std::path::PathBuf, mdm_feeds::authenticode::Verified)> {
+    let missing = || ApiError::BadRequest("upload the .cab to the content store first".into());
+    let blob = mdm_db::apps::blob(&st.pool, st.tenant_id, sha)
+        .await?
+        .ok_or_else(missing)?;
+    let path = st
+        .content
+        .as_ref()
+        .and_then(|c| c.path(sha))
+        .filter(|p| p.exists())
+        .ok_or_else(missing)?;
+    let (roots, file) = (st.driver_roots.clone(), path.clone());
+    let verified = tokio::task::spawn_blocking(move || {
+        mdm_feeds::authenticode::verify_cab_file(&file, &roots, chrono::Utc::now())
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.into()))?
+    .map_err(|e| ApiError::BadRequest(format!("driver file refused: {e}")))?;
+    Ok((blob.size, path, verified))
+}
+
+#[derive(Deserialize)]
+pub struct Inspect {
+    /// The `.cab` uploaded to the content store (`POST /api/v1/content`).
+    sha256: String,
+}
+
+/// What an uploaded driver `.cab` says about itself.
+#[derive(Serialize)]
+pub struct Inspected {
+    sha256: String,
+    size: i64,
+    signer: String,
+    signed_at: Option<chrono::DateTime<chrono::Utc>>,
+    package: mdm_pkginfo::inf::DriverPackage,
+    /// How many hardware IDs the package lists; `package` carries 2000 at most.
+    hardware_ids_total: usize,
+    devices: InspectedDevices,
+    /// Drivers in the list that already use this file.
+    existing: Vec<InspectedExisting>,
+}
+
+#[derive(Serialize)]
+pub struct InspectedDevices {
+    /// Devices with the hardware.
+    fitting: usize,
+    /// Those that run an older driver; absent when the package names no version.
+    needing: Option<usize>,
+}
+
+#[derive(Serialize)]
+pub struct InspectedExisting {
+    update_id: String,
+    title: String,
+    version: Option<String>,
+}
+
+/// `POST /api/v1/drivers/inspect`: what an uploaded driver `.cab` says about itself, to fill in
+/// `drivers/manual`: its signature is checked first, then its INF files are read for name,
+/// version, class, provider, processors and hardware IDs, with how many devices it fits and
+/// whether the file was added before. Changes nothing.
+pub async fn inspect(
+    State(st): State<AppState>,
+    Json(b): Json<Inspect>,
+) -> ApiResult<Json<Inspected>> {
+    let sha = sha256(&b.sha256)?;
+    let (size, path, verified) = verified_cab(&st, &sha).await?;
+    let package = tokio::task::spawn_blocking(move || -> std::io::Result<_> {
+        let file = std::io::BufReader::new(std::fs::File::open(path)?);
+        let infs = mdm_wsus::cabx::extract_any(file, |n| n.to_ascii_lowercase().ends_with(".inf"))?;
+        Ok(mdm_pkginfo::inf::package(
+            infs.iter().map(|(n, d)| (n.as_str(), d.as_slice())),
+        ))
+    })
+    .await
+    .map_err(|e| ApiError::Internal(e.into()))?
+    .map_err(|e| ApiError::BadRequest(format!("the .cab can't be read: {e}")))?;
+    let mut package = package.ok_or_else(|| {
+        ApiError::BadRequest("no INF file in the .cab: it isn't a driver package".into())
+    })?;
+    let groups = scope_groups(None)?;
+    let fleet = db::fleet_hardware(&st.pool, st.tenant_id, groups.as_deref()).await?;
+    let fits: std::collections::HashSet<Uuid> = fleet
+        .iter()
+        .filter(|h| db::arch_fits(h.arch.as_deref(), &package.architectures))
+        .filter(|h| {
+            h.devices
+                .iter()
+                .any(|d| mdm_core::drivers::match_rank(d, &package.hardware_ids).is_some())
+        })
+        .map(|h| h.device_id)
+        .collect();
+    let needing = package.version.as_deref().map(|v| {
+        fleet
+            .iter()
+            .filter(|h| fits.contains(&h.device_id))
+            .filter(|h| {
+                h.devices
+                    .iter()
+                    .any(|d| mdm_core::drivers::is_update_for(d, &package.hardware_ids, v))
+            })
+            .count()
+    });
+    // Display drivers can list more IDs than a driver may carry: keep the fleet's own first.
+    let total = package.hardware_ids.len();
+    if total > MAX_HARDWARE_IDS {
+        let own: std::collections::HashSet<String> = fleet
+            .iter()
+            .flat_map(|h| &h.devices)
+            .flat_map(|d| d.hardware_ids.iter().chain(&d.compatible_ids))
+            .map(|i| mdm_core::drivers::norm_id(i))
+            .collect();
+        package.hardware_ids.sort_by_key(|i| !own.contains(i));
+        package.hardware_ids.truncate(MAX_HARDWARE_IDS);
+    }
+    let existing = db::list(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .filter(|d| d.file_sha256.as_deref() == Some(&sha))
+        .map(|d| InspectedExisting {
+            update_id: d.update_id,
+            title: d.title,
+            version: d.version,
+        })
+        .collect();
+    Ok(Json(Inspected {
+        sha256: sha,
+        size,
+        signer: verified.signer,
+        signed_at: verified.signed_at,
+        package,
+        hardware_ids_total: total,
+        devices: InspectedDevices {
+            fitting: fits.len(),
+            needing,
+        },
+        existing,
+    }))
+}
+
+/// `DELETE /api/v1/drivers/{update_id}`: remove a driver that was added by hand and isn't
+/// approved, offered or being rolled back anywhere. Its file goes with the next cleanup.
+pub async fn remove(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    let id = guid(&id)?;
+    let d = db::get(&st.pool, st.tenant_id, &id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if d.found_for != db::MANUAL {
+        return Err(ApiError::Conflict(
+            "only drivers added by hand can be removed".into(),
+        ));
+    }
+    let mut tx = st.pool.begin().await?;
+    if !db::remove_manual(&mut tx, st.tenant_id, &id).await? {
+        return Err(ApiError::Conflict(
+            "the driver is approved, offered or being rolled back for a group: revoke that first"
+                .into(),
+        ));
+    }
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        &crate::rbac::actor(),
+        "driver.remove",
+        &format!("driver:{id}"),
+        json!({"title": d.title, "version": d.version, "sha256": d.file_sha256}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize)]
+pub struct AddedDriver {
+    driver: Option<db::DriverUpdate>,
 }
 
 /// `POST /api/v1/drivers/manual`: add a driver by hand from a `.cab` uploaded to the content store
@@ -224,13 +512,8 @@ fn version_ok(v: &str) -> bool {
 pub async fn manual(
     State(st): State<AppState>,
     Json(b): Json<Manual>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
-    let sha = b.sha256.trim().to_ascii_lowercase();
-    if sha.len() != 64 || !sha.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return Err(ApiError::BadRequest(
-            "sha256 is the uploaded file's hash".into(),
-        ));
-    }
+) -> ApiResult<(StatusCode, Json<AddedDriver>)> {
+    let sha = sha256(&b.sha256)?;
     let title = b.title.trim();
     if title.is_empty() || title.len() > 500 {
         return Err(ApiError::BadRequest("title is 1 to 500 characters".into()));
@@ -247,7 +530,7 @@ pub async fn manual(
         .filter(|h| !h.is_empty())
         .collect();
     if ids.is_empty()
-        || ids.len() > 2000
+        || ids.len() > MAX_HARDWARE_IDS
         || ids
             .iter()
             .any(|h| h.len() < 3 || h.len() > 400 || !h.contains('\\'))
@@ -263,24 +546,7 @@ pub async fn manual(
             )));
         }
     }
-    let blob = mdm_db::apps::blob(&st.pool, st.tenant_id, &sha)
-        .await?
-        .ok_or_else(|| ApiError::BadRequest("upload the .cab to the content store first".into()))?;
-    // Only files signed by Microsoft are kept (spec approved 2 Dec 2026), read from the store in
-    // pieces on a blocking thread.
-    let path = st
-        .content
-        .as_ref()
-        .and_then(|c| c.path(&sha))
-        .filter(|p| p.exists())
-        .ok_or_else(|| ApiError::BadRequest("upload the .cab to the content store first".into()))?;
-    let roots = st.driver_roots.clone();
-    let verified = tokio::task::spawn_blocking(move || {
-        mdm_feeds::authenticode::verify_cab_file(&path, &roots, chrono::Utc::now())
-    })
-    .await
-    .map_err(|e| ApiError::Internal(e.into()))?
-    .map_err(|e| ApiError::BadRequest(format!("driver file refused: {e}")))?;
+    let (size, _, verified) = verified_cab(&st, &sha).await?;
     let update_id = Uuid::new_v4().to_string();
     let actor = crate::rbac::actor();
     let mut tx = st.pool.begin().await?;
@@ -293,12 +559,13 @@ pub async fn manual(
             driver_class: b.driver_class.clone(),
             provider: b.provider.clone(),
             version: Some(b.version.trim().into()),
+            version_date: b.version_date,
             architectures: b.architectures.clone(),
             hardware_ids: ids,
-            size: Some(blob.size),
+            size: Some(size),
             ..Default::default()
         },
-        "manual",
+        db::MANUAL,
     )
     .await?;
     db::set_file(
@@ -308,7 +575,7 @@ pub async fn manual(
         "manual",
         None,
         &sha,
-        blob.size,
+        size,
     )
     .await?;
     db::set_signature(
@@ -330,7 +597,7 @@ pub async fn manual(
     .await?;
     tx.commit().await?;
     let d = db::get(&st.pool, st.tenant_id, &update_id).await?;
-    Ok((StatusCode::CREATED, Json(json!({"driver": d}))))
+    Ok((StatusCode::CREATED, Json(AddedDriver { driver: d })))
 }
 
 #[derive(Deserialize)]
@@ -355,7 +622,7 @@ pub async fn approve(
     State(st): State<AppState>,
     Path(id): Path<String>,
     Json(b): Json<Approve>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<update_approvals::Approval>)> {
     let id = guid(&id)?;
     may_approve_for(b.group_id)?;
     if !matches!(b.action.as_str(), "install" | "optional" | "uninstall") {
@@ -450,7 +717,7 @@ pub async fn approve(
     if let Err(e) = sync_all(&st, &actor).await {
         tracing::warn!(error = ?e, "driver policies not brought up to date");
     }
-    Ok((StatusCode::CREATED, Json(json!(row))))
+    Ok((StatusCode::CREATED, Json(row)))
 }
 
 /// The `windows.driver_updates@1` value for a group: its effective driver approvals, installs only

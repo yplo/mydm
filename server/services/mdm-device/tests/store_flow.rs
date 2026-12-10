@@ -186,6 +186,13 @@ async fn unapproved_apps_are_listed_requested_and_decided(
         ],
     )
     .await;
+    let rocky = feed(
+        &pool,
+        "rpm",
+        "Rocky 9",
+        &[("firefox", "Firefox", "web browser (el9)")],
+    )
+    .await;
     let choco = feed(
         &pool,
         "nuget_v2",
@@ -272,6 +279,27 @@ async fn unapproved_apps_are_listed_requested_and_decided(
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{v}");
+
+    // Until the agent reports its distribution, a Linux device sees apt and rpm packages; an
+    // Ubuntu PC then sees only .deb packages, and can't request an rpm.
+    let (_, c) = dev(Method::GET, "/device/v1/store/catalog?q=firefox", None).await;
+    assert_eq!(c["total"], 1, "{c}");
+    let (s, v) = dev(
+        Method::POST,
+        "/device/v1/inventory",
+        Some(json!({"sections": {"os": {"platform": "linux", "distribution": "ubuntu"}}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, c) = dev(Method::GET, "/device/v1/store/catalog?q=firefox", None).await;
+    assert_eq!(c["total"], 0, "{c}");
+    let (s, _) = dev(
+        Method::POST,
+        "/device/v1/store/requests",
+        Some(json!({"feed_id": rocky, "package_id": "firefox", "user": "alice"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
 
     // Linux packages only (not Chocolatey's), never the blocked one, by name.
     let (s, c) = dev(Method::GET, "/device/v1/store/catalog?q=", None).await;
@@ -463,6 +491,40 @@ async fn unapproved_apps_are_listed_requested_and_decided(
         .execute(&pool)
         .await
         .unwrap();
+    // The app's details belong to the app: an admin edits them, and a feed refresh then leaves
+    // them alone (docs/design/app-lifecycle-and-internal-app-store.md, "App details").
+    let (s, edited) = call(
+        &admin,
+        Method::PATCH,
+        &format!("/api/v1/apps/{app_id}"),
+        Some(ADMIN),
+        Some(json!({"name": " htop (process viewer) ", "category": "System", "publisher": "Hisham Muhammad"})),
+    )
+    .await;
+    assert!(s.is_success(), "{edited}");
+    assert_eq!(edited["app"]["name"], "htop (process viewer)");
+    assert!(edited["app"]["details_edited_at"].is_string());
+    let (s, _) = call(
+        &admin,
+        Method::PATCH,
+        &format!("/api/v1/apps/{app_id}"),
+        Some(ADMIN),
+        Some(json!({"name": ""})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    {
+        let mut conn = pool.acquire().await.unwrap();
+        mdm_db::app_updates::set_app_details(
+            &mut conn,
+            DEFAULT_TENANT_ID,
+            Uuid::parse_str(&app_id).unwrap(),
+            Some("Text from the feed"),
+            None,
+        )
+        .await
+        .unwrap();
+    }
     let pkg = upload(&admin, b"not really a deb".to_vec(), "htop.deb").await;
     let (_, p2) = call(
         &admin,
@@ -502,7 +564,20 @@ async fn unapproved_apps_are_listed_requested_and_decided(
     assert_eq!(htop["value"]["mdm"]["icon"]["sha256"], icon.as_str());
     assert_eq!(htop["value"]["mdm"]["icon"]["media_type"], "image/png");
     assert_eq!(htop["value"]["description"], "Process viewer");
+    // Name, category and publisher come from the app; the size from the stored file.
+    assert_eq!(htop["value"]["name"], "htop (process viewer)");
+    assert_eq!(htop["value"]["category"], "System");
+    assert_eq!(htop["value"]["publisher"], "Hisham Muhammad");
+    assert_eq!(htop["value"]["mdm"]["size"], 16);
     let other = settings.iter().find(|s| s["id"] == "other").unwrap();
     assert!(other["value"]["mdm"].get("icon").is_none());
+    assert_eq!(other["value"]["name"], "Other");
+    assert_eq!(other["value"]["mdm"]["size"], 16);
+    let n: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'app.details_changed'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(n, 1);
     let _ = std::fs::remove_dir_all(&dir);
 }

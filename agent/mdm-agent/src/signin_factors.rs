@@ -619,7 +619,8 @@ pub const TOUCH: std::time::Duration = std::time::Duration::from_secs(30);
 /// The outcome of a security key.
 #[derive(Debug)]
 pub enum KeyChecked {
-    Ok,
+    /// With the key's answer when the server gave the challenge (contract §41).
+    Ok(Option<mdm_core::device_sso::KeyProof>),
     /// The signature didn't verify or the counter went back (a cloned or broken key): counts as
     /// a wrong factor.
     Wrong,
@@ -666,6 +667,8 @@ fn key_credentials(b: &Book, account: &str) -> Vec<(Uuid, mdm_core::fido::client
 /// Check `account` with a security key among `devices`: a fresh challenge, the signature by one
 /// of its credentials checked here, the counter moving forward. Blocks until the key is touched
 /// or `touch` passes, so run it off the async threads. The file isn't held meanwhile.
+/// `challenge`: the server's, so it can check the same signature for single sign-on; without one
+/// the device makes its own.
 #[allow(clippy::too_many_arguments)]
 pub fn check_key(
     dir: &Path,
@@ -675,6 +678,7 @@ pub fn check_key(
     require_pin: bool,
     devices: Vec<Box<dyn mdm_core::fido::hid::HidDevice>>,
     touch: std::time::Duration,
+    challenge: Option<(Uuid, [u8; 32])>,
     now: DateTime<Utc>,
 ) -> KeyChecked {
     use mdm_core::fido::{client, Error as E};
@@ -698,7 +702,7 @@ pub fn check_key(
         touch,
     };
     let rp = mdm_core::fido::rp_id(&st.tenant_id);
-    let got = client::assert(devices, &rp, &list, &ask);
+    let got = client::assert(devices, &rp, &list, &ask, challenge.map(|c| c.1));
     let out = update(dir, |b| match &got {
         Ok(a) => {
             let id = creds[a.index].0;
@@ -719,7 +723,12 @@ pub fn check_key(
                 account: account.to_string(),
             });
             b.failures.remove(&k);
-            KeyChecked::Ok
+            KeyChecked::Ok(challenge.map(|(id, _)| mdm_core::device_sso::KeyProof {
+                challenge_id: id,
+                credential_id: b64e(&creds[a.index].1.id),
+                authenticator_data: b64e(&a.auth_data),
+                signature: b64e(&a.signature),
+            }))
         }
         Err(E::BadSignature | E::CounterBackwards) => {
             tracing::warn!(error = %got.as_ref().err().map(|e| e.to_string()).unwrap_or_default(),

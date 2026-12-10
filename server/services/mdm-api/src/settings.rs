@@ -352,6 +352,7 @@ pub async fn approve(
     State(st): State<AppState>,
     Path(id): Path<uuid::Uuid>,
 ) -> ApiResult<Json<Value>> {
+    crate::break_glass::refuse_as_second_admin(&st).await?;
     let actor = rbac::actor();
     let mut tx = st.pool.begin().await?;
     let r = open_request(&mut tx, &st, id).await?;

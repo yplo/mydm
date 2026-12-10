@@ -23,7 +23,7 @@ SERIAL=${SERIAL:-emulator-5554}
 API=${API:-http://127.0.0.1:8180}/api/v1
 DEVICE_URL=${DEVICE_URL:-http://10.0.2.2:8181}
 APK=${APK:-android/app/build/outputs/apk/offline/debug/mydm-agent-offline-debug.apk}
-: "${ADMIN:?set ADMIN to the test server's admin token}"
+: "${ADMIN:?set ADMIN to the admin token of the test server}"
 PKG=net.yplo.mydm.agent
 pass=0 fail=0
 ok() { pass=$((pass + 1)); echo "PASS: $*"; }

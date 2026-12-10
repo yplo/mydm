@@ -90,6 +90,12 @@ pub struct State {
     pub seen_commands: BTreeMap<Uuid, i64>,
     #[serde(default)]
     pub merged_sha256: Option<String>,
+    /// When the signed discovery document was last read and verified (contract §8), and the
+    /// device API majors it listed.
+    #[serde(default)]
+    pub discovery_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default)]
+    pub server_device_api: Vec<u32>,
     #[serde(default = "default_poll")]
     pub poll_interval_secs: u64,
     /// Push broker port from `mdm.agent_config@1` `mqtt_port` (`None`: 8883).
@@ -263,6 +269,7 @@ impl Store {
 
     /// Forget the enrollment (after unenroll).
     pub fn clear(&self) -> Result<()> {
+        crate::password_reset::clear(&self.dir);
         for p in [self.state_path(), self.key_path()] {
             match std::fs::remove_file(&p) {
                 Ok(()) => {}

@@ -16,7 +16,7 @@ use std::time::Duration;
 static CHILD: Mutex<Option<Child>> = Mutex::new(None);
 
 /// `mydm-sync` next to the tray (cargo's `mdm-sync` in a development build).
-fn program() -> Option<PathBuf> {
+pub(crate) fn program() -> Option<PathBuf> {
     let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
     let ext = std::env::consts::EXE_SUFFIX;
     ["mydm-sync", "mdm-sync"]

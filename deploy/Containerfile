@@ -18,7 +18,10 @@ COPY LICENSE LICENSE.GPL-3.0 NOTICE ./
 # CARGO_BUILD_JOBS (build arg, unset = every CPU) limits parallel rustc; lab-container.sh passes
 # MDM_BUILD_JOBS (default 4) so a lab build leaves the dev PC usable (AGENTS.md "Build limits").
 ARG CARGO_BUILD_JOBS
-RUN cd server && cargo build ${CARGO_BUILD_JOBS:+-j "$CARGO_BUILD_JOBS"} --release -p mdm-api -p mdm-device -p mdm-broker -p mdm-staging -p mdm-edge -p mdm-supervisor -p mdm-keytool
+# The release's version (CI passes it on tags): what the server reports as running and the host
+# updater waits for. Unset or empty: the workspace version.
+ARG MDM_AGENT_VERSION
+RUN if [ -z "${MDM_AGENT_VERSION:-}" ]; then unset MDM_AGENT_VERSION; fi; cd server && cargo build ${CARGO_BUILD_JOBS:+-j "$CARGO_BUILD_JOBS"} --release -p mdm-api -p mdm-device -p mdm-broker -p mdm-staging -p mdm-edge -p mdm-supervisor -p mdm-keytool
 
 FROM docker.io/library/node:lts-bookworm-slim AS console
 WORKDIR /src

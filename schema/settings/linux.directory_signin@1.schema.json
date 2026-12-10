@@ -1,0 +1,273 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/linux.directory_signin@1",
+  "title": "Sign in with directory accounts (Linux)",
+  "description": "People sign in to Linux with their Microsoft Entra ID or OpenID Connect account. MyDM installs and sets up a maintained sign-in client (Himmelblau, authd or SSSD), switches NSS and PAM with the distribution's own tool, gives admin groups sudo rights and keeps directory accounts out of SSH unless allowed. Local accounts keep working first, also when the directory can't be reached.",
+  "x-category": "Security",
+  "x-platforms": [
+    "linux"
+  ],
+  "x-impact": "Installs the provider's packages, writes its configuration and turns it on in NSS and PAM, so the sign-in screens and the console accept directory accounts. Members of the admin groups get sudo. SSH and greeters not listed refuse directory accounts. A provider that can't be set up is reported failed and local sign-in keeps working. Dropping the setting puts every file, PAM and NSS change back and removes the packages MyDM installed; directory accounts' home folders stay.",
+  "type": "object",
+  "properties": {
+    "provider": {
+      "type": "string",
+      "enum": [
+        "himmelblau",
+        "authd",
+        "sssd_idp"
+      ],
+      "default": "himmelblau",
+      "title": "Sign-in client",
+      "description": "Himmelblau runs on Debian, Ubuntu, Fedora, RHEL and its rebuilds and openSUSE. authd is for Ubuntu only. SSSD's idp provider needs RHEL 10, a recent Fedora or openSUSE, signs in with a device code and fails where the tenant blocks device code.",
+      "x-enum-descriptions": {
+        "himmelblau": "Himmelblau (recommended)",
+        "authd": "authd (Ubuntu)",
+        "sssd_idp": "SSSD idp provider"
+      }
+    },
+    "idp": {
+      "type": "string",
+      "enum": [
+        "entra",
+        "oidc"
+      ],
+      "default": "entra",
+      "title": "Directory",
+      "x-enum-descriptions": {
+        "entra": "Microsoft Entra ID",
+        "oidc": "Another OpenID Connect provider (with SSSD: Keycloak only)"
+      }
+    },
+    "tenant": {
+      "type": "string",
+      "title": "Entra tenant",
+      "description": "The tenant's domain (contoso.com) or tenant ID. For Microsoft Entra ID.",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "issuer": {
+      "type": "string",
+      "title": "Issuer URL",
+      "description": "The provider's issuer, exactly as it announces it (Keycloak: https://host/realms/<realm>). For another OpenID Connect provider.",
+      "pattern": "^https://",
+      "maxLength": 256
+    },
+    "client_id": {
+      "type": "string",
+      "title": "Client ID",
+      "description": "The app registration the client signs in with. Optional for Himmelblau with Entra ID, required otherwise.",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "client_secret": {
+      "type": "string",
+      "title": "Client secret (SSSD only)",
+      "description": "SSSD looks accounts up with it. It travels in the signed policy, so anyone who can read the policy sees it: use an app registration that may only read users and groups.",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "allowed_users": {
+      "type": "array",
+      "title": "People allowed to sign in",
+      "description": "User names (UPNs). With no people and no groups: everyone in the directory (Himmelblau, SSSD), or only the first person who signs in (authd).",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "maxItems": 200
+    },
+    "allowed_groups": {
+      "type": "array",
+      "title": "Groups allowed to sign in",
+      "description": "Entra ID: group object IDs. Not for authd.",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "maxItems": 200
+    },
+    "admin_groups": {
+      "type": "array",
+      "title": "Admin groups",
+      "description": "Members get sudo rights through a rule in /etc/sudoers.d, checked with visudo first. Give the group names as the device sees them (getent group).",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "maxItems": 200
+    },
+    "home_template": {
+      "type": "string",
+      "title": "Home folder",
+      "description": "A folder followed by /%u, where %u is the account name.",
+      "default": "/home/%u",
+      "pattern": "^/.+/%u$",
+      "maxLength": 256
+    },
+    "shell": {
+      "type": "string",
+      "title": "Shell",
+      "default": "/bin/bash",
+      "pattern": "^/",
+      "maxLength": 256
+    },
+    "offline_days": {
+      "type": "integer",
+      "title": "Sign in offline for",
+      "description": "How long people can sign in with their cached password while the directory can't be reached. 0 keeps the client's own default. SSSD and Himmelblau (offline break-glass) only.",
+      "minimum": 0,
+      "maximum": 365,
+      "default": 0,
+      "x-unit": "days"
+    },
+    "greeters": {
+      "type": "array",
+      "title": "Sign-in screens",
+      "description": "Where directory accounts may sign in. The others let only local accounts in.",
+      "items": {
+        "type": "string",
+        "enum": [
+          "gdm",
+          "sddm",
+          "lightdm",
+          "console"
+        ]
+      },
+      "uniqueItems": true,
+      "default": [
+        "gdm",
+        "sddm",
+        "lightdm",
+        "console"
+      ],
+      "x-enum-descriptions": {
+        "gdm": "GNOME (GDM)",
+        "sddm": "KDE (SDDM)",
+        "lightdm": "LightDM",
+        "console": "Text console"
+      }
+    },
+    "ssh": {
+      "type": "boolean",
+      "title": "Allow SSH",
+      "description": "Off: SSH lets only local accounts in.",
+      "default": false
+    },
+    "hello_pin": {
+      "type": "boolean",
+      "title": "PIN after the first sign-in (Himmelblau)",
+      "default": true
+    },
+    "verify_user": {
+      "type": "string",
+      "title": "Check with this account",
+      "description": "An account the device looks up after setting up (getent passwd), to check the client works. Optional.",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "files": {
+      "type": "array",
+      "title": "Packages from the content store",
+      "description": ".deb or .rpm packages installed before the distribution's own, for clients the distribution doesn't carry (Himmelblau on Debian and Ubuntu).",
+      "items": {
+        "type": "object",
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$",
+            "title": "SHA-256"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "title": "Size"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "\\.(deb|rpm)$",
+            "title": "File name"
+          }
+        },
+        "required": [
+          "sha256",
+          "name"
+        ]
+      },
+      "maxItems": 20
+    },
+    "remove_packages": {
+      "type": "boolean",
+      "title": "Remove the packages when the setting is dropped",
+      "description": "Only packages MyDM installed.",
+      "default": true
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "idp": {
+            "const": "oidc"
+          }
+        },
+        "required": [
+          "idp"
+        ]
+      },
+      "then": {
+        "required": [
+          "issuer"
+        ]
+      },
+      "else": {
+        "required": [
+          "tenant"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "provider": {
+            "const": "sssd_idp"
+          }
+        },
+        "required": [
+          "provider"
+        ]
+      },
+      "then": {
+        "required": [
+          "client_id",
+          "client_secret"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "provider": {
+            "const": "authd"
+          }
+        },
+        "required": [
+          "provider"
+        ]
+      },
+      "then": {
+        "required": [
+          "client_id"
+        ],
+        "properties": {
+          "allowed_groups": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ]
+}

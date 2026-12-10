@@ -103,7 +103,7 @@ Finish everything the Android MVP needs, then pilot it.
 
 **Done when:** a required app installs silently with no internet; a forced update reaches selected phones within one sync; a kiosk survives reboot; lost mode reports location; a replaced phone gets its predecessor's configuration.
 
-Progress: 2 of 11 work items done; see [`TODO.md`](TODO.md#phase-4--android-kiosk-location-and-app-distribution-weeks-1619-then-android-pilot-weeks-2021).
+Progress: 4 of 11 work items done; see [`TODO.md`](TODO.md#phase-4--android-kiosk-location-and-app-distribution-weeks-1619-then-android-pilot-weeks-2021).
 
 ### Phase 5 — Windows and Linux agent (weeks 22–26)
 
@@ -130,10 +130,12 @@ Progress: 3 of 8 work items done; see [`TODO.md`](TODO.md#phase-6--compliance-en
 
 Bring OS updates, desktop app sources and the desktop user apps online.
 
+Added 8 Dec 2026 (owner): firmware updates on Linux through fwupd (`fwupdmgr`), approved per device group and installed from MyDM ([design](docs/design/linux-firmware-updates-fwupd.md)).
+
 
 **Done when:** on the isolated network a Windows VM installs an approved cumulative update, a second Windows VM gets the same update and a catalog MSI through a lab WSUS server driven by the MDM, an Ubuntu VM patches from the mirror, a converted Chocolatey app installs with no trace of Chocolatey, a winget app and Microsoft 365 Apps install offline, and a user installs an app from the portal on GNOME, KDE and Windows.
 
-Progress: 3 of 13 work items done; see [`TODO.md`](TODO.md#phase-7--updates-app-feeds-mirrors-and-desktop-uis-weeks-3034).
+Progress: 4 of 15 work items done; see [`TODO.md`](TODO.md#phase-7--updates-app-feeds-mirrors-and-desktop-uis-weeks-3034).
 
 ### Phase 8 — Integrations, mesh, ACME and time service (weeks 35–37)
 
@@ -147,6 +149,8 @@ Progress: 0 of 8 work items done; see [`TODO.md`](TODO.md#phase-8--integrations-
 ### Phase 9 — Security review, drills, full pilot and go-live (weeks 38–40, then pilot weeks 41–42)
 
 Prove the system is safe and works on real hardware before it manages real devices.
+
+User guides must be complete before go-live: every console page and every feature has a guide section with current screenshots (whole menu visible, one image per screen), taken from a demo-mode server with real feed apps; work items in [`TODO.md`](TODO.md#4-backlog-asked-for-not-yet-in-a-phase), "Screenshots for every feature and complete user guides" (owner, 6 Dec 2026).
 
 
 **Exit (go-live gate):** no open high-severity findings, all drills passed, real-hardware gaps closed, pilot devices stayed compliant, owner sign-off.
@@ -205,7 +209,7 @@ Install Windows and Linux over the network with the agent, the device's accounts
 
 **Done when:** on the isolated lab network, an empty Rocky VM and an empty Windows 11 VM PXE-boot, are paired from the console and come up enrolled with their accounts and catalog app; a registered Ubuntu VM installs with nobody at the keyboard; an enrolled VM whose disk was wiped boots, is reinstalled after an admin arms it and is compliant again under the same name and group; an unarmed known device boots its local disk.
 
-Progress: 6 of 7 work items done; see [`TODO.md`](TODO.md#phase-15--network-boot-installs-and-recovery-about-3-weeks-after-phase-5).
+Progress: 7 of 8 work items done; see [`TODO.md`](TODO.md#phase-15--network-boot-installs-and-recovery-about-3-weeks-after-phase-5).
 
 ### Phase 16 — Remote assistance (about 6–9 weeks; after phase 7 desktop UIs, Android part after phase 4)
 
@@ -255,12 +259,14 @@ Because AI does the building, the schedule is limited by review, device testing 
 | Android | Android Emulator: Google APIs images at several API levels (oldest supported to latest), plus a Google Play image for BYOD | Headless emulator in CI, `adb`, UI Automator tests, snapshot reset before each test; `dpm set-device-owner` for fast setup; QR flow through the emulator's virtual camera scene |
 | Windows | VMware Workstation: Windows 11 with virtual TPM (needs VM encryption), Windows 10, Windows Server | `vmrun` to revert snapshots, start VMs, copy files and run PowerShell inside the guest |
 | Linux | VMware Workstation: Ubuntu LTS with GNOME, Ubuntu server, Rocky or AlmaLinux | `vmrun` or SSH; snapshot per test |
-| Server | Docker Compose on the host or in a Linux VM | `docker compose`, API test suite |
+| Server | The `mdm` image with PostgreSQL in containers (Podman machine), or in the Linux VM `mdm-labhost` where lab VMs must reach it directly (network boot); never as programs on the Windows host (owner, 8 Dec 2026) | `server/deploy/lab.sh` per branch, the shared lab server on 8080, API test suite |
 | Offline network | VMware host-only network with no internet; the emulator reaches the server through host port forwarding | Scripts switch the host firewall to simulate offline and flaky links |
 | 802.1X | FreeRADIUS container and `eapol_test` in a Linux VM | Checks EAP-TLS and PEAP sign-in without a radio |
 | Linux desktops | VMware: GNOME, KDE Plasma and Xfce VMs | UI automation through the accessibility bus; screenshots compared per desktop |
 | USB, location, clocks | VMware USB passthrough of test sticks; emulator GPS simulation; VM and emulator clock changes | Scripts attach and detach USB devices, replay GPS tracks and move clocks past certificate expiry |
 | Cluster and file shares | Three server VMs plus a witness; a Samba/NFS file server VM for user profile shares | Fault injection by stopping VMs and cutting virtual networks |
+
+The lab runs on one PC shared by several threads: lab VMs in `E:\VirtualMachines\mydm-lab`, one VM, emulator or heavy build at a time, one Podman machine for every container. How to set it up and the rules: [`docs/LAB-SETUP.md`](docs/LAB-SETUP.md) and `AGENTS.md` §5.
 
 **What the emulator and VMs can't prove** (checked on real hardware in the Android pilot and phase 8):
 

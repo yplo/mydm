@@ -34,11 +34,38 @@ public final class SyncEngine {
         public final int status;
         public final String body;
         public final String etag;
+        /** {@code Retry-After} in seconds, or -1 (contract §37). */
+        public final long retryAfter;
 
         public Response(int status, String body, String etag) {
+            this(status, body, etag, -1);
+        }
+
+        public Response(int status, String body, String etag, long retryAfter) {
             this.status = status;
             this.body = body;
             this.etag = etag;
+            this.retryAfter = retryAfter;
+        }
+    }
+
+    /**
+     * The server is busy ({@code 503} or {@code 429} with {@code Retry-After}, contract §37):
+     * nothing is wrong with the device; try again no sooner than {@link Backoff#afterBusy}.
+     */
+    public static final class Busy extends IOException {
+        public final int status;
+        public final long retryAfterSecs;
+
+        public Busy(int status, long retryAfterSecs) {
+            super("the server is busy (HTTP " + status + "); trying again in " + retryAfterSecs + " seconds");
+            this.status = status;
+            this.retryAfterSecs = retryAfterSecs;
+        }
+
+        /** {@code r} as a {@code Busy} when it is one, else null. */
+        public static Busy of(Response r) {
+            return (r.status == 503 || r.status == 429) && r.retryAfter >= 0 ? new Busy(r.status, r.retryAfter) : null;
         }
     }
 
@@ -142,6 +169,8 @@ public final class SyncEngine {
         Outcome out = new Outcome();
         Response r = http.get(path + "?km=" + st.trust.manifestVersion(), etag);
         if (r.status == 401 || r.status == 403) throw new Unauthorized(r.status);
+        Busy busy = Busy.of(r);
+        if (busy != null) throw busy;
         if (r.status == 304) {
             out.notModified = true;
             return out;

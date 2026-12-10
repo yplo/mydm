@@ -9,10 +9,10 @@
 set -eu
 name=${1:?usage: lab-win-reconfig.sh <name>}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-LAB_VMS=${LAB_VMS:-/c/VirtualMachines/mydm-lab}
+LAB_VMS=${LAB_VMS:-/e/VirtualMachines/mydm-lab}
 VMRUN="/c/Program Files (x86)/VMware/VMware Workstation/vmrun.exe"
 dir="$LAB_VMS/$name"
-vmx="C:\\VirtualMachines\\mydm-lab\\$name\\$name.vmx"
+vmx="E:\\VirtualMachines\\mydm-lab\\$name\\$name.vmx"
 "$VMRUN" -T ws stop "$vmx" hard 2>/dev/null || true
 mkdir -p "$dir/config"
 cp "$ROOT/.lab/vm_ed25519.pub" "$dir/config/lab_key.pub"

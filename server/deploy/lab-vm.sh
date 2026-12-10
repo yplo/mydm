@@ -12,16 +12,18 @@
 # nuageinit reads the same seed (user `lab` in wheel, sudo, open-vm-tools from pkg). Prints the VM's IP when VMware Tools reports it.
 #   ssh -i .lab/vm_ed25519 lab@<ip>
 #
-# VMs live in $LAB_VMS (default C:\VirtualMachines\mydm-lab). Delete one with
+# MEM (MB, 2048), DISK (20G), VM_IP (a fixed address on VMnet8, below .128; default DHCP) and KEY_PUB (the
+# SSH public key) can be set.
+# VMs live in $LAB_VMS (default E:\VirtualMachines\mydm-lab). Delete one with
 #   vmrun stop <vmx> hard && vmrun deleteVM <vmx>
 set -eu
 name=${1:?usage: lab-vm.sh <name> <image> [ubuntu|rocky|freebsd]}
 image=${2:?usage: lab-vm.sh <name> <image> [ubuntu|rocky|freebsd]}
 flavour=${3:-ubuntu}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-LAB_VMS=${LAB_VMS:-/c/VirtualMachines/mydm-lab}
+LAB_VMS=${LAB_VMS:-/e/VirtualMachines/mydm-lab}
 VMRUN=${VMRUN:-"/c/Program Files (x86)/VMware/VMware Workstation/vmrun.exe"}
-KEY="$ROOT/.lab/vm_ed25519.pub"
+KEY=${KEY_PUB:-"$ROOT/.lab/vm_ed25519.pub"}
 [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N "" -C mydm-lab-agent-tests -f "$ROOT/.lab/vm_ed25519"
 case "$flavour" in
   ubuntu) guest=ubuntu-64 ;;
@@ -77,6 +79,21 @@ runcmd:
 EOF
 fi
 
+netcfg=""
+if [ -n "${VM_IP:-}" ]; then
+  net=${VM_IP%.*}
+  netcfg=/vm/seed/network-config
+  cat > "$dir/seed/network-config" <<EOF
+version: 2
+ethernets:
+  lab:
+    match: {name: "en*"}
+    addresses: [$VM_IP/24]
+    routes: [{to: default, via: $net.2}]
+    nameservers: {addresses: [$net.2]}
+EOF
+fi
+
 # Windows path -> path inside the podman WSL machine (/c/x -> /mnt/c/x).
 in_wsl() { printf '/mnt%s' "$1"; }
 podman_run() { MSYS_NO_PATHCONV=1 wsl.exe -d podman-machine-default -u root -- podman run --rm "$@"; }
@@ -88,9 +105,9 @@ podman_run -v "$(in_wsl "$imgdir"):/img:ro" -v "$(in_wsl "$dir"):/vm" docker.io/
     *.xz) apt-get install -y -qq xz-utils >/dev/null 2>&1; xz -dc '/img/$(basename "$image")' > /tmp/disk.qcow2 ;;
     *) cp '/img/$(basename "$image")' /tmp/disk.qcow2 ;;
   esac
-  qemu-img resize -q /tmp/disk.qcow2 20G
+  qemu-img resize -q /tmp/disk.qcow2 ${DISK:-20G}
   qemu-img convert -O vmdk -o subformat=monolithicSparse /tmp/disk.qcow2 /vm/disk.vmdk
-  genisoimage -quiet -output /vm/seed.iso -volid cidata -joliet -rock /vm/seed/user-data /vm/seed/meta-data
+  genisoimage -quiet -output /vm/seed.iso -volid cidata -joliet -rock /vm/seed/user-data /vm/seed/meta-data $netcfg
 "
 
 cat > "$dir/$name.vmx" <<EOF
@@ -99,7 +116,7 @@ config.version = "8"
 virtualHW.version = "21"
 displayName = "$name"
 guestOS = "$guest"
-memsize = "2048"
+memsize = "${MEM:-2048}"
 numvcpus = "2"
 nvme0.present = "TRUE"
 nvme0:0.present = "TRUE"
@@ -120,7 +137,7 @@ ethernet0.connectionType = "nat"
 ethernet0.virtualDev = "vmxnet3"
 ethernet0.addressType = "generated"
 tools.syncTime = "TRUE"
-uuid.action = "create"
+uuid.action = "keep"
 msg.autoAnswer = "TRUE"
 EOF
 

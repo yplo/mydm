@@ -401,7 +401,7 @@ async fn work(
             &mdm_backup::Input {
                 id: &id2,
                 created_at: now,
-                app_version: option_env!("MDM_AGENT_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
+                app_version: mdm_http::SERVER_VERSION,
                 dump: &dump_path,
                 config: &config_note,
                 content_root: content_root.as_deref(),

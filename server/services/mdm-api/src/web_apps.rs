@@ -3,8 +3,8 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Web app catalogue and the server-filled fields of `desktop.web_app@1` / `android.web_app@1`
 //! (docs/contracts/v1.md §28; PLAN.md "Web apps as installable apps"). `app.view` reads,
-//! `app.upload` changes. The server never calls a web app's site; importing from a site is
-//! staging's job (§28.7, not built yet).
+//! `app.upload` changes. The server never calls a web app's site: staging looks for its icon there
+//! (`web_app_detect.rs`).
 
 use crate::apps::{content_err, store};
 use crate::AppState;
@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::web_app_detect;
 use crate::web_app_icons::{self, Made};
 
 async fn http_hosts(st: &AppState) -> ApiResult<Vec<String>> {
@@ -37,7 +38,7 @@ fn field_err(e: web_apps::FieldError) -> ApiError {
 }
 
 /// Store a made icon set in the content store and register its blobs (inside `tx`).
-async fn store_icons(
+pub(crate) async fn store_icons(
     st: &AppState,
     tx: &mut sqlx::PgConnection,
     made: Vec<Made>,
@@ -115,12 +116,13 @@ pub async fn list(State(st): State<AppState>, Query(q): Query<ListQuery>) -> Api
     Ok(Json(Page { items, next_cursor }))
 }
 
-fn with_etag(w: db::WebApp) -> Response {
+pub(crate) fn with_etag(w: db::WebApp) -> Response {
     let tag = format!("\"{}\"", w.version);
     ([(header::ETAG, tag)], Json(w)).into_response()
 }
 
-/// `POST /api/v1/web-apps`: a new entry with the drawn default icon until one is uploaded.
+/// `POST /api/v1/web-apps`: a new entry with a drawn icon until the one on its site is found or one
+/// is uploaded.
 pub async fn create(
     State(st): State<AppState>,
     Json(body): Json<Fields>,
@@ -140,6 +142,10 @@ pub async fn create(
         json!({"name": f.name, "start_url": f.start_url}),
     )
     .await?;
+    web_app_detect::queue(&st, &mut tx, &w, &actor).await?;
+    let w = db::get(&mut tx, st.tenant_id, w.id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, with_etag(w)))
 }
@@ -204,12 +210,42 @@ pub async fn update(
         }
         Some(Ok(w)) => w,
     };
-    // The drawn icon follows the colours.
+    // Icons the server drew or found follow the colours; an upload stays as it is.
     let colours_changed =
         cur.theme_color != f.theme_color || cur.background_color != f.background_color;
-    if cur.icon_source_sha256.is_none() && colours_changed {
-        let icons = store_icons(&st, &mut tx, made(None, &f)?, &actor).await?;
-        w = db::set_icons(&mut tx, st.tenant_id, id, None, &icons)
+    let source = cur.icon_source_sha256.as_deref();
+    let redrawn = match (colours_changed, source) {
+        (true, None) => Some(made(None, &f)?),
+        (true, Some(sha)) if cur.icon_origin == "detected" => {
+            let bytes = match store(&st)?.path(sha) {
+                Some(p) => tokio::fs::read(p).await.unwrap_or_default(),
+                None => vec![],
+            };
+            // The file was readable when it was found; if it is gone, the icon stays.
+            web_app_detect::found_set(vec![bytes], f.background_color.clone())
+                .await
+                .ok()
+                .map(|(_, set)| set)
+        }
+        _ => None,
+    };
+    if let Some(set) = redrawn {
+        let icons = store_icons(&st, &mut tx, set, &actor).await?;
+        w = db::set_icons(
+            &mut tx,
+            st.tenant_id,
+            id,
+            source,
+            &cur.icon_origin,
+            &icons,
+            cur.icon_publish,
+        )
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    }
+    if cur.start_url != f.start_url && cur.icon_origin != "uploaded" {
+        web_app_detect::queue(&st, &mut tx, &w, &actor).await?;
+        w = db::get(&mut tx, st.tenant_id, id)
             .await?
             .ok_or(ApiError::NotFound)?;
     }
@@ -227,7 +263,7 @@ pub async fn update(
 }
 
 /// `POST /api/v1/web-apps/{id}/icon`: body = a square PNG (≥ 512 px) or an SVG (≤ 1 MB); type
-/// from the bytes. Makes and stores the whole set (§28.3).
+/// from the bytes. Makes and stores the whole set (§28.3), in place of a drawn or found icon.
 pub async fn upload_icon(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
@@ -268,9 +304,18 @@ pub async fn upload_icon(
     )
     .await?;
     let icons = store_icons(&st, &mut tx, set, &actor).await?;
-    let w = db::set_icons(&mut tx, st.tenant_id, id, Some(&src.sha256), &icons)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    db::drop_lookup(&mut tx, st.tenant_id, id).await?;
+    let w = db::set_icons(
+        &mut tx,
+        st.tenant_id,
+        id,
+        Some(&src.sha256),
+        "uploaded",
+        &icons,
+        web_app_detect::may_publish(),
+    )
+    .await?
+    .ok_or(ApiError::NotFound)?;
     audit::append(
         &mut tx,
         st.tenant_id,
@@ -307,9 +352,18 @@ fn uses(settings: &[Setting], id: Uuid) -> bool {
     })
 }
 
+#[derive(Serialize)]
+pub struct DeletedWebApp {
+    id: Uuid,
+    deleted: bool,
+}
+
 /// `DELETE /api/v1/web-apps/{id}`: archive; refused (`409`, naming them) while the latest or an
 /// assigned version of a policy uses it.
-pub async fn delete(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+pub async fn delete(
+    State(st): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<DeletedWebApp>> {
     let actor = crate::rbac::actor();
     let mut tx = st.pool.begin().await?;
     let mut names = std::collections::BTreeSet::new();
@@ -343,7 +397,7 @@ pub async fn delete(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({"id": id, "deleted": true})))
+    Ok(Json(DeletedWebApp { id, deleted: true }))
 }
 
 /// At publish (§28.2): fill every server-filled field of web app settings from the catalogue entry

@@ -74,6 +74,8 @@ pub struct FleetItem {
     state: BTreeMap<&'static str, i64>,
     findings: BTreeMap<&'static str, i64>,
     managed_by: Vec<ManagedBy>,
+    /// The device groups whose devices have it, most devices first (additive, 7 Dec 2026).
+    groups: Vec<db::GroupCount>,
 }
 
 #[derive(Serialize, Clone)]
@@ -115,6 +117,19 @@ pub async fn fleet(
     .await?;
     let summary = db::summary(&st.pool, st.tenant_id, groups.as_deref()).await?;
     let managed = managed_by(&st, groups.as_deref()).await?;
+    let keys: Vec<String> = items.iter().map(|c| c.name.to_lowercase()).collect();
+    let mut in_groups: HashMap<String, Vec<db::GroupCount>> = HashMap::new();
+    for g in db::groups_with(
+        &st.pool,
+        st.tenant_id,
+        groups.as_deref(),
+        &keys,
+        q.finding.as_deref(),
+    )
+    .await?
+    {
+        in_groups.entry(g.key.clone()).or_default().push(g);
+    }
     let items = items
         .into_iter()
         .map(|c| {
@@ -135,6 +150,7 @@ pub async fn fleet(
                     ("writable", c.writable),
                 ]),
                 managed_by: by,
+                groups: in_groups.remove(&c.name.to_lowercase()).unwrap_or_default(),
                 counts: c,
             }
         })

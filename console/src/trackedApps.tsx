@@ -1,0 +1,223 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+// Tracking one app on several platforms and untracking it (docs/design/app-lifecycle-and-internal-app-store.md,
+// "Untracking" and "One app, several platforms"): the dialogs, and the app page's "On other platforms".
+import { useEffect, useState, type ReactNode } from "react";
+import { CircleSlash, Layers, Plus, X } from "lucide-react";
+import { api } from "./api";
+import { fail, Msg, useLoad, type Flash } from "./pages";
+import { Note, PlatformIcon, platformLabel, Section, Status } from "./ui";
+import { t, tn } from "./i18n";
+import { PackageName } from "./feedPackage";
+import { allPlatforms, byPlatform, open, type PackageMatch } from "./appFamilies";
+import { pickKey } from "./packagePicks";
+import type { CatalogApp } from "./apps";
+
+function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose(); // i18n-ignore
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+        <header className="row">
+          <h2>{title}</h2>
+          <button className="icon-only" aria-label={t("Close")} onClick={onClose}>
+            <X size={16} aria-hidden="true" />
+          </button>
+        </header>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Choose on which platforms, and from which feeds, to track an app. */
+export function TrackDialog({ name, matches, onTrack, onClose }: { name: string; matches: PackageMatch[]; onTrack: (list: PackageMatch[]) => Promise<void>; onClose: () => void }) {
+  const [ticked, setTicked] = useState<Set<string>>(() => new Set(matches.filter((m) => m.match === "asked" && open(m)).map(pickKey)));
+  const [busy, setBusy] = useState(false);
+  const all = allPlatforms(matches);
+  const allOn = all.length > 0 && all.every((m) => ticked.has(pickKey(m)));
+  const set = (list: PackageMatch[], on: boolean) => {
+    const next = new Set(ticked);
+    for (const m of list) if (on) next.add(pickKey(m));
+      else next.delete(pickKey(m));
+    setTicked(next);
+  };
+  const chosen = matches.filter((m) => ticked.has(pickKey(m)));
+  return (
+    <Dialog title={t("Track {name}", { name })} onClose={onClose}>
+      <p className="hint">{t("Your other feeds have this app too. Track it on every platform or only where you need it; the catalog shows it as one app, and each feed keeps its own versions and approvals.")}</p>
+      <label className="check">
+        <input type="checkbox" checked={allOn} onChange={(e) => set(all, e.target.checked)} /> <strong>{t("All platforms")}</strong>
+      </label>
+      {byPlatform(matches).map(([platform, list]) => (
+        <fieldset key={platform}>
+          <legend>
+            <PlatformIcon platform={platform} size={14} /> {platformLabel(platform)}
+          </legend>
+          {list.map((m) => (
+            <label key={pickKey(m)} className="check">
+              <input type="checkbox" disabled={!open(m)} checked={ticked.has(pickKey(m))} onChange={(e) => set([m], e.target.checked)} />{" "}
+              <span>
+                {m.feed_name} · <span className="mono">{m.package_id}</span> <span className="muted">{m.version}</span>{" "}
+                {m.source_id && <Status value="active" label={t("In the catalog")} />}
+                {m.blocked && <Status value="failed" label={t("Blocked: {pattern}", { pattern: m.blocked })} />}
+                {m.match === "name" && <div className="muted small-text">{t("Same name only: check that it is the same app.")} {m.publisher}</div>}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      ))}
+      <div className="row">
+        <button
+          className="primary"
+          disabled={busy || chosen.length === 0}
+          onClick={async () => {
+            setBusy(true);
+            await onTrack(chosen);
+            setBusy(false);
+          }}
+        >
+          <Plus size={16} aria-hidden="true" /> {tn(chosen.length, "Track {n} package", "Track {n} packages")}
+        </button>
+        <button onClick={onClose}>{t("Cancel")}</button>
+      </div>
+    </Dialog>
+  );
+}
+
+interface Untracked {
+  policies: { id: string; name: string }[];
+}
+
+/** Stop tracking an app, on some or all of the platforms it is tracked for. */
+export function UntrackDialog({ name, apps, ticked: first, onClose, onDone }: { name: string; apps: CatalogApp[]; ticked: string[]; onClose: () => void; onDone: (m: Flash) => void }) {
+  const tracked = apps.filter((a) => a.sources?.length);
+  const [ticked, setTicked] = useState<string[]>(first.filter((id) => tracked.some((a) => a.id === id)));
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<Flash>(null);
+  const chosen = tracked.filter((a) => ticked.includes(a.id));
+  const policies = [...new Map(chosen.flatMap((a) => a.policies ?? []).map((p) => [p.id, p.name])).values()];
+  const run = async () => {
+    setBusy(true);
+    try {
+      for (const a of chosen) for (const s of a.sources ?? []) await api.del<Untracked>(`/app-updates/sources/${s.id}`);
+      // On some platforms only: say which.
+      const which = chosen.length < tracked.length ? chosen.map((a) => `${a.name} (${a.sources?.[0]?.feed_name ?? platformLabel(a.platform)})`).join(", ") : name;
+      onDone(`${t("No longer tracked")}: ${which}`);
+    } catch (e) {
+      setMsg(fail(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog title={t("Untrack {name}", { name })} onClose={onClose}>
+      {tracked.length > 1 &&
+        tracked.map((a) => (
+          <div key={a.id}>
+            <label className="check">
+              <input type="checkbox" checked={ticked.includes(a.id)} onChange={(e) => setTicked(e.target.checked ? [...ticked, a.id] : ticked.filter((x) => x !== a.id))} />{" "}
+              <span>
+                <PlatformIcon platform={a.platform} size={14} /> {platformLabel(a.platform)} · <PackageName app={a} />
+              </span>
+            </label>
+          </div>
+        ))}
+      <ul>
+        <li>{t("New versions are no longer fetched, approved or rolled out.")}</li>
+        <li>{t("Devices keep the app. Nothing is uninstalled.")}</li>
+        <li>{t("App control stays as it is: what is allowed stays allowed and what is blocked stays blocked.")}</li>
+        <li>{t("You can track it again later from its feed.")}</li>
+      </ul>
+      {policies.length > 0 && <Note>{t("Still in {policies}: these keep installing the version they have now. To take the app off devices, remove it from the policy.", { policies: policies.join(", ") })}</Note>}
+      <div className="row">
+        <button className="danger" disabled={busy || chosen.length === 0} onClick={() => void run()}>
+          <CircleSlash size={16} aria-hidden="true" /> {t("Untrack")}
+        </button>
+        <button onClick={onClose}>{t("Cancel")}</button>
+      </div>
+      <Msg msg={msg} />
+    </Dialog>
+  );
+}
+
+/** On an app's page: the same app on other platforms and feeds, and which group it belongs to. */
+export function OtherPlatforms({ app, go, onChanged }: { app: CatalogApp; go: (r: string) => void; onChanged: () => void }) {
+  const [apps, , reload] = useLoad<CatalogApp[]>("/apps");
+  const [msg, setMsg] = useState<Flash>(null);
+  const [untrack, setUntrack] = useState(false);
+  const me = apps?.find((a) => a.id === app.id);
+  // An older server, or an app the catalog no longer lists.
+  if (!apps || !me?.family) return null;
+  const others = apps.filter((a) => a.id !== app.id && a.family?.key === me.family!.key);
+  const group = async (body: { with_app?: string; separate?: boolean }) => {
+    try {
+      await api.put(`/apps/${app.id}/family`, body);
+      setMsg(t("Saved."));
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  return (
+    <Section
+      title={t("On other platforms")}
+      icon={Layers}
+      actions={
+        me.sources?.length ? (
+          <button onClick={() => setUntrack(true)}>
+            <CircleSlash size={16} aria-hidden="true" /> {t("Untrack")}
+          </button>
+        ) : undefined
+      }
+    >
+      {others.length === 0 && <p className="muted">{t("The catalog has this app only here.")}</p>}
+      {others.map((a) => (
+        <p key={a.id}>
+          <PlatformIcon platform={a.platform} size={14} /> {platformLabel(a.platform)} ·{" "}
+          <a href={`#/app/${a.id}`} onClick={(e) => (e.preventDefault(), go(`app/${a.id}`))}>
+            {a.name}
+          </a>{" "}
+          · <PackageName app={a} />
+        </p>
+      ))}
+      <div className="row">
+        <label className="field">
+          <span className="label">{t("Show as one app with")}</span>
+          <select value="" onChange={(e) => e.target.value && void group({ with_app: e.target.value })}>
+            <option value="">{t("Choose an app…")}</option>
+            {apps
+              .filter((a) => a.id !== app.id && a.family?.key !== me.family!.key)
+              .map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name} ({platformLabel(a.platform)})
+                </option>
+              ))}
+          </select>
+        </label>
+        {others.length > 0 && <button onClick={() => void group({ separate: true })}>{t("Show separately")}</button>}
+        {me.family.custom && <button onClick={() => void group({})}>{t("Group automatically")}</button>}
+      </div>
+      <p className="hint">{t("Grouping only changes how the catalog shows the app. Versions, approvals and policies stay per platform.")}</p>
+      <Msg msg={msg} />
+      {untrack && (
+        <UntrackDialog
+          name={app.name}
+          apps={[me, ...others]}
+          ticked={[app.id]}
+          onClose={() => setUntrack(false)}
+          onDone={(m) => {
+            setUntrack(false);
+            setMsg(m);
+            reload();
+            onChanged();
+          }}
+        />
+      )}
+    </Section>
+  );
+}

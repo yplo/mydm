@@ -222,13 +222,14 @@ export function Section({ title, icon: I, actions, children, className }: { titl
 }
 
 /** Title of the current page. */
-export function PageHeader({ icon: I, title, subtitle }: { icon: LucideIcon; title: string; subtitle?: string }) {
+export function PageHeader({ icon: I, title, subtitle, trail }: { icon: LucideIcon; title: string; subtitle?: string; trail?: string[] }) {
   return (
     <header className="page-head">
       <span className="page-icon">
         <I size={22} aria-hidden="true" />
       </span>
       <div>
+        {!!trail?.length && <div className="page-trail">{trail.join(" / ")}</div>}
         <h1>{title}</h1>
         {subtitle && <p>{subtitle}</p>}
       </div>

@@ -28,8 +28,8 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Duration, Utc};
 use mdm_core::app_control::{
     self as core, AllowParams, DesktopSetting, DeviceRequest, Effective, Event, EventAnswer,
-    EventBatch, EventKind, Mode, Observation, ObservationBatch, ProgramIdentity, Reason,
-    RequestDecision, RequestState, Rule, SuspendParams, TrainParams, DESKTOP_SETTING,
+    EventBatch, EventKind, InstallChannel, Mode, Observation, ObservationBatch, ProgramIdentity,
+    Reason, RequestDecision, RequestState, Rule, SuspendParams, TrainParams, DESKTOP_SETTING,
 };
 pub use mdm_core::app_control::{BlockedItem, BlockedList, RequestStatus};
 use mdm_core::policy::{MergedPolicy, SettingState};
@@ -261,9 +261,19 @@ pub struct Config {
     pub record: bool,
     pub exceptions: Vec<Exception>,
     pub platform: Option<Platform>,
+    /// What this agent installed, for `origin` rules (crate::app_origin).
+    pub origins: Arc<crate::app_origin::Origins>,
 }
 
 impl Config {
+    /// The program with where it came from. Asked at every start, never kept with a cached
+    /// identity: an install or removal changes the answer for the same file.
+    pub fn with_origin(&self, p: &ProgramIdentity) -> ProgramIdentity {
+        ProgramIdentity {
+            origin: self.origins.of(p),
+            ..p.clone()
+        }
+    }
     pub fn active(&self) -> bool {
         self.mode != Mode::Off || self.record
     }
@@ -371,6 +381,7 @@ impl Runtime {
         now: DateTime<Utc>,
     ) {
         let cfg = self.config();
+        let p = &cfg.with_origin(p);
         let v = cfg.eff.decide(p);
         let reason = if v.block { v.reason } else { Reason::NotListed };
         let kind = if audit {
@@ -634,6 +645,16 @@ impl Runtime {
             o.blocked = o.blocked.saturating_add(1);
         }
         o.last_seen = Some(now);
+        // A copy that MyDM didn't install counts over one it did: the server never approves by
+        // name what also came from elsewhere.
+        let from_mdm = |p: &ProgramIdentity| {
+            p.origin
+                .as_ref()
+                .is_some_and(|o| o.channel == InstallChannel::Mdm)
+        };
+        if from_mdm(&o.program) && !from_mdm(p) {
+            o.program.origin = p.origin.clone();
+        }
         if o.program.path.is_none() {
             o.program.path = p.path.clone();
         }
@@ -666,6 +687,7 @@ fn decide_and_record(
             reason: Reason::BuiltIn,
         };
     }
+    let p = &cfg.with_origin(p);
     if cfg
         .exceptions
         .iter()
@@ -897,6 +919,7 @@ pub fn compute(
             .cloned()
             .collect(),
         platform: None,
+        origins: Default::default(),
     }
 }
 
@@ -922,6 +945,11 @@ pub fn configure(dir: &Path, sys: &dyn Sys, merged: &MergedPolicy) -> Vec<String
         book.prune(now);
         let mut cfg = compute(&desktop, &book, now, boot);
         cfg.platform = Some(sys.platform());
+        cfg.origins = Arc::new(crate::app_origin::Origins::load(
+            dir,
+            sys.platform(),
+            merged,
+        ));
         cfg
     };
     *rt.cfg.write().unwrap_or_else(|e| e.into_inner()) = cfg.clone();

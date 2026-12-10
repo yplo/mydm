@@ -370,6 +370,23 @@ async fn bundled_packages_rollout_and_server_update(
         plan["update"]["digest"],
         format!("sha256:{}", "d".repeat(64))
     );
+    // Only between `started` and the final report does the server count as being updated (the
+    // version is readable without a credential then, for the older host updater).
+    let running = || async {
+        mdm_api::agent_updates::host_update_running(&state)
+            .await
+            .unwrap()
+    };
+    assert!(!running().await, "approved is not started");
+    let (s, v) = admin(
+        &api,
+        Method::POST,
+        &format!("/api/v1/server-update/{id}/report"),
+        Some(json!({"status": "started"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(running().await);
     for (status, code) in [("done", StatusCode::OK), ("failed", StatusCode::CONFLICT)] {
         let (s, v) = admin(
             &api,
@@ -385,6 +402,7 @@ async fn bundled_packages_rollout_and_server_update(
         plan["update"].is_null(),
         "a finished update is not offered again"
     );
+    assert!(!running().await);
     // Not one the index lists: refused.
     let (s, _) = admin(
         &api,

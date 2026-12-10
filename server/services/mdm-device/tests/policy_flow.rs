@@ -1303,6 +1303,11 @@ async fn windows_services_are_checked_at_publish_and_seen_across_the_fleet(
         (Some("Spooler"), Some(1))
     );
     assert_eq!(spooler["disabled"], 1);
+    // The groups whose devices have it, for the console's links.
+    assert_eq!(
+        spooler["groups"],
+        json!([{"id": group["id"], "name": "PCs", "devices": 1}])
+    );
     let (_, f) = admin(
         &l,
         Method::GET,
@@ -1318,6 +1323,8 @@ async fn windows_services_are_checked_at_publish_and_seen_across_the_fleet(
     assert_eq!(s, StatusCode::OK);
     assert_eq!(d.as_array().unwrap().len(), 1, "{d}");
     assert_eq!(d[0]["hostname"], "windows-1");
+    assert_eq!(d[0]["group_id"], group["id"]);
+    assert_eq!(d[0]["group_name"], "PCs");
     let (s, _) = admin(&l, Method::GET, "/api/v1/services?finding=nonsense", None).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     let (s, c) = admin(&l, Method::GET, "/api/v1/service-catalog", None).await;

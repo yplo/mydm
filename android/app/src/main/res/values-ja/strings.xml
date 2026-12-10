@@ -95,6 +95,7 @@
     <string name="unlock_use_breakglass">緊急用コードを使う</string>
     <string name="unlock_breakglass_hint">20 文字の緊急用コード</string>
     <string name="unlock_reason_wrong_breakglass">緊急用コードが正しくありません</string>
+    <string name="passcode_reset_title">IT 部門がパスコードをリセットしました</string>
     <string name="unlock_passcode_removed">パスコードを削除しました。設定で新しいパスコードを設定してください。</string>
     <string name="unlock_passcode_no_token">このデバイスではまだパスコードをリセットできません（有効なリセット トークンがありません）。</string>
     <string name="unlock_not_available">このエージェントのバージョンでは %s はまだ使えません。</string>
@@ -118,6 +119,13 @@
     <string name="play_required_title">アプリが必要です</string>
     <string name="play_required_text">組織から %s のインストールが求められています。タップして Google Play からインストールしてください。</string>
     <string name="play_update_text">組織から %s の新しいバージョンが求められています。タップして Google Play で更新してください。</string>
+    <string name="web_app_add_title">Web アプリが必要です</string>
+    <string name="web_app_add_text">組織が %s をホーム画面に追加するよう求めています。タップして追加してください。</string>
+    <string name="web_app_add">ホーム画面に追加</string>
+    <string name="web_app_not_added">ホーム画面にショートカットを追加できませんでした。</string>
+    <string name="web_app_removed">この Web アプリは組織から提供されなくなりました。</string>
+    <string name="web_app_no_browser">このアドレスを開けるアプリがこのデバイスにありません。</string>
+    <string name="web_app_reload">再読み込み</string>
     <string name="signin_title">このデバイスにサインイン</string>
     <string name="signin_intro">職場のユーザー名とパスワードを使います。使い始める前に、デバイスが自動でセットアップされます。</string>
     <string name="signin_username">ユーザー名</string>
@@ -253,5 +261,12 @@
     <string name="usersync_env">環境変数</string>
     <string name="usersync_copy">コピー</string>
     <string name="usersync_copy_of">%1$s のシークレットをコピー</string>
+    <string name="usersync_bookmarks_folder">マイ ブックマーク</string>
+    <string name="usersync_bookmarks_other">その他のブックマーク</string>
+    <string name="usersync_bookmarks_mobile">モバイルのブックマーク</string>
+    <string name="usersync_bookmarks_menu">ブックマーク メニュー</string>
+    <plurals name="usersync_bookmarks_done">
+        <item quantity="other">コンピューターのブックマーク %1$d 件が Chrome の読み取り専用フォルダ「%2$s」に入っています。「マイ設定」を開くたびに更新されます。</item>
+    </plurals>
     <string name="usersync_copied">コピーしました。60 秒後にクリップボードから消去されます。</string>
 </resources>

@@ -4,6 +4,7 @@
 //! Banned client addresses (PLAN.md, "Quiet answers to unrecognised traffic"): the list on the
 //! Settings page and unbanning. Bans are made by `mdm_http::guard::shield`.
 
+use crate::answers::Items;
 use crate::{rbac, AppState};
 use axum::{
     extract::{Path, Query, State},
@@ -12,8 +13,8 @@ use axum::{
 };
 use mdm_db::{audit, bans};
 use mdm_http::{page_limit, ApiError, ApiResult};
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::net::IpAddr;
 
 #[derive(Deserialize)]
@@ -21,24 +22,30 @@ pub struct ListQuery {
     pub limit: Option<i64>,
 }
 
+#[derive(Serialize)]
+pub struct BanView {
+    #[serde(flatten)]
+    ban: bans::Ban,
+    /// The ban is in force now.
+    banned: bool,
+}
+
 /// `GET /api/v1/blocked-addresses`: banned addresses first, then those with strikes on record.
 /// `banned` says whether the ban is in force now.
 pub async fn list(
     State(st): State<AppState>,
     Query(q): Query<ListQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Items<BanView>>> {
     let now = chrono::Utc::now();
     let rows = bans::list(&st.pool, page_limit(q.limit)).await?;
-    let items: Vec<Value> = rows
+    let items = rows
         .into_iter()
-        .map(|b| {
-            let banned = b.banned_until.is_some_and(|u| u > now);
-            let mut v = serde_json::to_value(&b).unwrap_or(Value::Null);
-            v["banned"] = json!(banned);
-            v
+        .map(|b| BanView {
+            banned: b.banned_until.is_some_and(|u| u > now),
+            ban: b,
         })
         .collect();
-    Ok(Json(json!({ "items": items })))
+    Ok(Json(Items { items }))
 }
 
 /// `DELETE /api/v1/blocked-addresses/{address}`: lift the ban and forget the strikes. IPv6

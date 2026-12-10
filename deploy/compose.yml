@@ -41,6 +41,13 @@ services:
       MDM_KEK: ${MDM_KEK:?set MDM_KEK}
       MDM_ADMIN_TOKENS: ${MDM_ADMIN_TOKENS:?set MDM_ADMIN_TOKENS}
       MDM_PUBLIC_URL: ${MDM_PUBLIC_URL:-}
+      # The console's address as browsers use it (security keys, the sign-in page, SSO for web apps).
+      MDM_CONSOLE_URL: ${MDM_CONSOLE_URL:-}
+      # Silent sign-in to web apps on managed devices (docs/WEB-ADMIN.md): the address browsers
+      # show their certificate to, e.g. https://sso-device.example.org:8444, and 0.0.0.0:8444.
+      # Set both, and publish the port below. TLS must end here, not at a proxy.
+      MDM_SSO_DEVICE_URL: ${MDM_SSO_DEVICE_URL:-}
+      MDM_SSO_DEVICE_LISTEN: ${MDM_SSO_DEVICE_LISTEN:-}
       MDM_BOOTSTRAP_URL: ${MDM_BOOTSTRAP_URL:-}
       MDM_CA_SHA256: ${MDM_CA_SHA256:-}
       # First start of a new installation only: `all` (default) adds every public feed preset as
@@ -80,6 +87,7 @@ services:
       - "8081:8081"
       - "8883:8883"
       - "8443:8443"
+      # - "8444:8444" # MDM_SSO_DEVICE_LISTEN
     volumes:
       - mdmdata:/var/lib/mdm
       - mdmbackups:/backups

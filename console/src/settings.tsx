@@ -6,8 +6,9 @@
 // sends (GET /api/v1/settings), so a new setting needs no console change. Values set by an
 // environment variable are shown locked; secrets are write-only.
 
-import { Fragment, useEffect, useMemo, useState } from "react";
-import { Archive, ArrowLeftRight, Download, Gauge, Globe, History, KeyRound, Languages, LifeBuoy, Lock, LogIn, Palette, RefreshCw, RotateCcw, Save, Server, Settings as SettingsIcon, Timer, Trash2, Boxes, Search, ShieldCheck, ShieldBan, Check, X, Clock, Smartphone, Undo2, Upload, Vault, Cpu, HardDrive, type LucideIcon } from "lucide-react";
+import { BreakGlassSection } from "./breakGlass";
+import { useEffect, useMemo, useState } from "react";
+import { Archive, ArrowLeftRight, Download, Gauge, Globe, History, KeyRound, Languages, LifeBuoy, Lock, LogIn, Palette, RefreshCw, RotateCcw, Save, Server, Settings as SettingsIcon, Timer, Trash2, Boxes, Search, ShieldCheck, ShieldBan, Check, X, Clock, Smartphone, Undo2, Upload, Vault, Cpu, HardDrive, MapPin, type LucideIcon } from "lucide-react";
 import { api, ApiError } from "./api";
 import { loadBranding } from "./branding";
 import { Note, Section } from "./ui";
@@ -15,8 +16,20 @@ import { t, tj, tn } from "./i18n";
 import { CleanupReport } from "./cleanup";
 import { BackupsPanel } from "./backupsPanel";
 import { StoragePanel } from "./storagePanel";
+import { IngestPanel } from "./ingestPanel";
 import { SizingSection } from "./sizingPanel";
 import { BannedClients } from "./bannedClients";
+import { browserLanguages, regionFromLanguages } from "./region";
+import { useLoad } from "./pages";
+import { Feeds, type Feed } from "./appUpdates";
+import { Keys } from "./pages";
+import { Access, Sso, Users } from "./access";
+import { UpdatesPage } from "./updatesPage";
+import { SsoApps } from "./ssoApps";
+import { Sites } from "./sites";
+import { Roles } from "./roles";
+import { pickNode, pickPart, searchTree, visibleTree, type TreePart } from "./settingsTree";
+import { TreeLayout } from "./sideTree";
 
 interface Kind {
   type: "integer" | "boolean" | "choice" | "text" | "multiline" | "url" | "email" | "color" | "language" | "secret";
@@ -215,6 +228,19 @@ function Badges({ s }: { s: Setting }) {
   );
 }
 
+/** Offers the region this browser's languages point at (region.ts). */
+function BrowserRegion({ s, value, pick }: { s: Setting; value: unknown; pick: (v: string) => void }) {
+  const offered = (s.kind.options ?? []).map((o) => o.value).filter(Boolean);
+  const region = regionFromLanguages(browserLanguages(), offered);
+  if (!region || region === value) return null;
+  const label = s.kind.options?.find((o) => o.value === region)?.label ?? region;
+  return (
+    <button className="link" onClick={() => pick(region)}>
+      <MapPin size={13} aria-hidden="true" /> {t("Use this browser's region: {region}", { region: label })}
+    </button>
+  );
+}
+
 function CategoryCard({ cat, list, reload, refresh }: { cat: Category; list: Setting[]; reload: (r: SettingsResponse) => void; refresh: () => void }) {
   const [drafts, setDrafts] = useState<Drafts>({});
   const [msg, setMsg] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
@@ -290,6 +316,7 @@ function CategoryCard({ cat, list, reload, refresh }: { cat: Category; list: Set
             </label>
             <div className="field-body">
               <Control s={s} value={value} onChange={(v) => set(s, v)} />
+              {s.key === "locale.region" && s.can_edit && s.source !== "environment" && <BrowserRegion s={s} value={value} pick={(v) => set(s, v)} />}
               {errors[s.key] && <span className="small bad">{errors[s.key]}</span>}
               <span className="setting-meta">
                 <Badges s={s} />
@@ -785,16 +812,41 @@ function DeviceLevels({ stamp, refresh }: { stamp: number; refresh: () => void }
   );
 }
 
-export function SettingsPage() {
+/** Settings > App feeds (moved from App updates): the feeds, their app counts and refreshes. */
+function AppFeedsSettings({ go }: { go?: (r: string) => void }) {
+  const [feeds, err, reload] = useLoad<Feed[]>("/app-feeds");
+  return (
+    <div id="app-feeds">
+      {err && <Note tone="bad">{err}</Note>}
+      <Feeds feeds={feeds} reload={reload} go={go} />
+    </div>
+  );
+}
+
+export function SettingsPage({ section, go, can = () => true }: { section?: string; go?: (r: string) => void; can?: (perm: string) => boolean } = {}) {
   const [data, setData] = useState<SettingsResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [stamp, setStamp] = useState(0);
+  const [q, setQ] = useState("");
   useEffect(() => {
     api
       .get<SettingsResponse>("/settings")
       .then(setData)
       .catch((x) => setErr((x as Error).message));
   }, []);
+  // An address may name one part of a section: go to it there. The first part is at the top of the
+  // section, so it only needs scrolling back to when the page is further down.
+  const loaded = !!data;
+  const tree = visibleTree(data?.categories ?? [], can);
+  const node = pickNode(tree, section);
+  const part = pickPart(node, section);
+  const showPart = () => {
+    const el = part && document.getElementById(`part-${part.id}`);
+    if (!el) return;
+    const top = parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
+    if (el.previousElementSibling || el.getBoundingClientRect().top < top) el.scrollIntoView({ block: "start" });
+  };
+  useEffect(showPart, [section, loaded]);
   if (err) return <Note tone="bad">{err}</Note>;
   if (!data) return <p className="muted">{t("Loading…")}</p>;
   const titles = Object.fromEntries(data.settings.map((s) => [s.key, s.title]));
@@ -808,64 +860,121 @@ export function SettingsPage() {
       .then(reload)
       .catch((x) => setErr((x as Error).message));
   const canDecide = data.settings.some((s) => s.edit_permission === "setting.edit_security" && s.can_edit);
+  const canEdit = data.settings.some((s) => s.edit_permission === "setting.edit" && s.can_edit);
+  const shown = searchTree(tree, q, data.settings);
+  const partBody = (part: TreePart) => {
+    switch (part.page) {
+      case "accounts":
+        return (
+          <>
+            <Users />
+            {can("user.break_glass") && <BreakGlassSection />}
+          </>
+        );
+      case "roles":
+        return <Roles />;
+      case "api-tokens":
+        return <Access />;
+      case "sso":
+        return <Sso />;
+      case "sso-apps":
+        return <SsoApps can={can} go={go && ((r) => (r === `settings/${section}` ? showPart() : go(r)))} />;
+      case "signing-keys":
+        return <Keys />;
+      case "app-feeds":
+        return <AppFeedsSettings go={go} />;
+      case "agent-server-updates":
+        return <UpdatesPage />;
+      case "sites":
+        return <Sites canManage={can("site.manage")} />;
+      case "export":
+        return data.settings.some((s) => s.can_edit) ? <ExportImport reload={refresh} /> : <Note>{t("Your role can view settings but not change them, so it can't import them either.")}</Note>;
+      case "server-config":
+        return <ServerConfig list={data.server} />;
+      case "history":
+        return <RecentChanges titles={titles} stamp={stamp} />;
+    }
+    const c = data.categories.find((x) => x.id === part.id);
+    const list = data.settings.filter((s) => s.category === part.id);
+    if (!c || !list.length) return null;
+    const card = <CategoryCard key={c.id} cat={c} list={list} reload={reload} refresh={refresh} />;
+    // Panels that belong to a category sit right under its settings.
+    switch (c.id) {
+      case "sizing":
+        return (
+          <>
+            {card}
+            <SizingSection values={Object.fromEntries(list.map((s) => [s.key, s.value]))} />
+            <IngestPanel canEdit={canEdit} />
+          </>
+        );
+      case "protection":
+        return (
+          <>
+            {card}
+            <BannedClients canEdit={canEdit} />
+          </>
+        );
+      case "backup":
+        return (
+          <>
+            {card}
+            <BackupsPanel canRun={canDecide} />
+          </>
+        );
+      case "storage":
+        return (
+          <>
+            {card}
+            <StoragePanel canRun={canEdit} />
+          </>
+        );
+      case "cleanup":
+        return (
+          <>
+            {card}
+            <CleanupReport canRun={list.some((s) => s.can_edit)} />
+          </>
+        );
+      case "agent_timing":
+        return (
+          <>
+            {card}
+            <DeviceLevels stamp={stamp} refresh={refresh} />
+          </>
+        );
+      default:
+        return card;
+    }
+  };
   return (
     <>
       {!data.kek_available && <Note>{t("Secret settings (such as the proxy password) can't be saved: the server has no key-encryption key (MDM_KEK).")}</Note>}
       <PendingChanges stamp={stamp} canDecide={canDecide} refresh={refresh} />
-      {data.categories.map((c) => {
-        const list = data.settings.filter((s) => s.category === c.id);
-        if (!list.length) return null;
-        const card = <CategoryCard key={c.id} cat={c} list={list} reload={reload} refresh={refresh} />;
-        // Per-group values right under the tenant-wide agent timing.
-        if (c.id === "sizing")
-          return (
-            <Fragment key={c.id}>
-              {card}
-              <SizingSection values={Object.fromEntries(list.map((s) => [s.key, s.value]))} />
-            </Fragment>
-          );
-        if (c.id === "protection")
-          return (
-            <Fragment key={c.id}>
-              {card}
-              <BannedClients canEdit={data.settings.some((s) => s.edit_permission === "setting.edit" && s.can_edit)} />
-            </Fragment>
-          );
-        if (c.id === "backup")
-          return (
-            <Fragment key={c.id}>
-              {card}
-              <BackupsPanel canRun={data.settings.some((s) => s.edit_permission === "setting.edit_security" && s.can_edit)} />
-            </Fragment>
-          );
-        if (c.id === "storage")
-          return (
-            <Fragment key={c.id}>
-              {card}
-              <StoragePanel canRun={data.settings.some((s) => s.edit_permission === "setting.edit" && s.can_edit)} />
-            </Fragment>
-          );
-        if (c.id === "cleanup")
-          return (
-            <Fragment key={c.id}>
-              {card}
-              <CleanupReport canRun={list.some((s) => s.can_edit)} />
-            </Fragment>
-          );
-        return c.id === "agent_timing" ? (
-          <Fragment key={c.id}>
-            {card}
-            <DeviceLevels stamp={stamp} refresh={refresh} />
-          </Fragment>
-        ) : (
-          card
-        );
-      })}
-      {data.settings.some((s) => s.can_edit) && (
-        <ExportImport reload={refresh} />
-      )}
-      <ServerConfig list={data.server} />
-      <RecentChanges titles={titles} stamp={stamp} />
+      <TreeLayout
+        label={t("Settings sections")}
+        active={node?.id}
+        part={part?.id}
+        onAgain={showPart}
+        search={{ label: t("Find a setting"), value: q, onChange: setQ }}
+        empty={t("No setting matches.")}
+        groups={shown.map((g) => ({
+          id: g.id,
+          label: g.label,
+          nodes: g.nodes.map((n) => ({
+            id: n.id,
+            label: n.label,
+            route: `settings/${n.id}`,
+            children: n.parts.length > 1 || (q.trim() && n.parts[0].id !== n.id) ? n.parts.map((p) => ({ id: p.id, label: p.label, route: `settings/${p.id}` })) : undefined,
+          })),
+        }))}
+      >
+        {node?.parts.map((p) => (
+          <div key={p.id} id={`part-${p.id}`} className="anchor">
+            {partBody(p)}
+          </div>
+        ))}
+      </TreeLayout>
     </>
   );
 }

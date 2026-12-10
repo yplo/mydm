@@ -15,7 +15,7 @@ mac=${2:?mac}
 guest=${3:?guestOS}
 mem=${4:-6144}
 disk=${5:-64}
-LAB_VMS=${LAB_VMS:-/c/VirtualMachines/mydm-lab}
+LAB_VMS=${LAB_VMS:-/e/VirtualMachines/mydm-lab}
 VDM=${VDM:-"/c/Program Files (x86)/VMware/VMware Workstation/vmware-vdiskmanager.exe"}
 dir="$LAB_VMS/$name"
 [ -e "$dir/$name.vmx" ] && { echo "exists: $dir/$name.vmx" >&2; exit 1; }

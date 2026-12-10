@@ -16,8 +16,10 @@
 //! - [`keystore`]: remembering the opened key on this device.
 //! - [`engine`]: unlock or create the vault, one sync round, password change, reset.
 //! - [`providers`]: what is synced, one module per provider.
+//! - [`choices`]: the person's own choices of what syncs, within the policy.
 //! - [`summary`]: names and counts for the tray's settings sync tab.
 
+pub mod choices;
 pub mod engine;
 pub mod keystore;
 pub mod providers;

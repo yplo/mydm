@@ -32,7 +32,11 @@
         "pattern": "^[^\\n\\r]{0,256}$"
       },
       "title": "Parameters",
-      "description": "Name and value, e.g. net.ipv4.ip_forward = 0, kernel.kptr_restrict = 2."
+      "description": "Name and value, e.g. net.ipv4.ip_forward = 0, kernel.kptr_restrict = 2.",
+      "x-stricter": {
+        "order": "checks"
+      }
     }
-  }
+  },
+  "x-merge": []
 }

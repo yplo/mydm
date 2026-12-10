@@ -1,0 +1,98 @@
+{
+  "boot_image_format": 1,
+  "presets": [
+    {
+      "id": "ubuntu-24.04",
+      "name": "Ubuntu 24.04 LTS server",
+      "os_family": "ubuntu",
+      "arch": "x86_64",
+      "base_url": "https://releases.ubuntu.com/24.04/",
+      "iso": "ubuntu-24.04*-live-server-amd64.iso",
+      "checksums": "SHA256SUMS",
+      "signature": "SHA256SUMS.gpg",
+      "keys": ["ubuntu-cdimage.asc"],
+      "approx_mb": 3200
+    },
+    {
+      "id": "ubuntu-26.04",
+      "name": "Ubuntu 26.04 LTS server",
+      "os_family": "ubuntu",
+      "arch": "x86_64",
+      "base_url": "https://releases.ubuntu.com/26.04/",
+      "iso": "ubuntu-26.04*-live-server-amd64.iso",
+      "checksums": "SHA256SUMS",
+      "signature": "SHA256SUMS.gpg",
+      "keys": ["ubuntu-cdimage.asc"],
+      "approx_mb": 3300
+    },
+    {
+      "id": "debian-13",
+      "name": "Debian 13 netinst",
+      "os_family": "debian",
+      "arch": "x86_64",
+      "base_url": "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/",
+      "iso": "debian-13.*-amd64-netinst.iso",
+      "checksums": "SHA256SUMS",
+      "signature": "SHA256SUMS.sign",
+      "keys": ["debian-cd.asc"],
+      "approx_mb": 800
+    },
+    {
+      "id": "rocky-9",
+      "name": "Rocky Linux 9 boot",
+      "os_family": "rocky",
+      "arch": "x86_64",
+      "base_url": "https://download.rockylinux.org/pub/rocky/9/isos/x86_64/",
+      "iso": "Rocky-9-latest-x86_64-boot.iso",
+      "checksums": "CHECKSUM",
+      "signature": "CHECKSUM.asc",
+      "keys": ["rocky-9.asc"],
+      "approx_mb": 1500
+    },
+    {
+      "id": "rocky-10",
+      "name": "Rocky Linux 10 boot",
+      "os_family": "rocky",
+      "arch": "x86_64",
+      "base_url": "https://download.rockylinux.org/pub/rocky/10/isos/x86_64/",
+      "iso": "Rocky-10.*-x86_64-boot.iso",
+      "checksums": "CHECKSUM",
+      "signature": "CHECKSUM.asc",
+      "keys": ["rocky-10.asc"],
+      "approx_mb": 950
+    },
+    {
+      "id": "alma-9",
+      "name": "AlmaLinux 9 boot",
+      "os_family": "rocky",
+      "arch": "x86_64",
+      "base_url": "https://repo.almalinux.org/almalinux/9/isos/x86_64/",
+      "iso": "AlmaLinux-9-latest-x86_64-boot.iso",
+      "checksums": "CHECKSUM",
+      "keys": ["alma-9.asc"],
+      "approx_mb": 1550
+    },
+    {
+      "id": "alma-10",
+      "name": "AlmaLinux 10 boot",
+      "os_family": "rocky",
+      "arch": "x86_64",
+      "base_url": "https://repo.almalinux.org/almalinux/10/isos/x86_64/",
+      "iso": "AlmaLinux-10-latest-x86_64-boot.iso",
+      "checksums": "CHECKSUM",
+      "keys": ["alma-10.asc"],
+      "approx_mb": 950
+    },
+    {
+      "id": "fedora-45",
+      "name": "Fedora 45 netinstall (Bazzite and other bootc images)",
+      "os_family": "fedora",
+      "arch": "x86_64",
+      "base_url": "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/iso/",
+      "iso": "Fedora-Everything-netinst-x86_64-45-*.iso",
+      "checksums": "Fedora-Everything-45-*-x86_64-CHECKSUM",
+      "keys": ["fedora-45.asc"],
+      "approx_mb": 950
+    }
+  ]
+}

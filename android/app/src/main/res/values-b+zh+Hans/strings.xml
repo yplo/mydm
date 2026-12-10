@@ -95,6 +95,7 @@
     <string name="unlock_use_breakglass">使用应急代码</string>
     <string name="unlock_breakglass_hint">20 位应急代码</string>
     <string name="unlock_reason_wrong_breakglass">应急代码错误</string>
+    <string name="passcode_reset_title">IT 已重置您的锁屏密码</string>
     <string name="unlock_passcode_removed">已移除锁屏密码。请在“设置”中设置新密码。</string>
     <string name="unlock_passcode_no_token">此设备暂时无法重置密码（没有有效的重置令牌）。</string>
     <string name="unlock_not_available">此代理程序版本尚不支持 %s。</string>
@@ -118,6 +119,13 @@
     <string name="play_required_title">需要安装应用</string>
     <string name="play_required_text">您的组织要求安装 %s。点按即可从 Google Play 安装。</string>
     <string name="play_update_text">您的组织要求使用较新版本的 %s。点按即可在 Google Play 中更新。</string>
+    <string name="web_app_add_title">需要 Web 应用</string>
+    <string name="web_app_add_text">您的组织要求将 %s 放到主屏幕。点按即可添加。</string>
+    <string name="web_app_add">添加到主屏幕</string>
+    <string name="web_app_not_added">主屏幕未接受该快捷方式。</string>
+    <string name="web_app_removed">您的组织不再提供此 Web 应用。</string>
+    <string name="web_app_no_browser">此设备上没有可以打开此地址的应用。</string>
+    <string name="web_app_reload">重新加载</string>
     <string name="signin_title">登录此设备</string>
     <string name="signin_intro">使用你的工作用户名和密码。开始使用前，设备会自动完成设置。</string>
     <string name="signin_username">用户名</string>
@@ -253,5 +261,12 @@
     <string name="usersync_env">环境变量</string>
     <string name="usersync_copy">复制</string>
     <string name="usersync_copy_of">复制 %1$s 的密钥</string>
+    <string name="usersync_bookmarks_folder">我的书签</string>
+    <string name="usersync_bookmarks_other">其他书签</string>
+    <string name="usersync_bookmarks_mobile">移动设备书签</string>
+    <string name="usersync_bookmarks_menu">书签菜单</string>
+    <plurals name="usersync_bookmarks_done">
+        <item quantity="other">来自您电脑的 %1$d 个书签已放入 Chrome 的只读文件夹“%2$s”中。每次打开“我的设置”时都会更新。</item>
+    </plurals>
     <string name="usersync_copied">已复制。60 秒后将从剪贴板中清除。</string>
 </resources>

@@ -23,6 +23,7 @@ mod icon;
 mod info;
 mod poll;
 mod progress;
+mod sso;
 mod store;
 mod store_native;
 mod sync_runner;
@@ -60,7 +61,7 @@ fn main() -> std::process::ExitCode {
         return screensaver::run(m);
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("mydm-tray [--print] [--info-json] [--info <tab>] [--info-action sync_now|apply_now] [--show-menu] [--details]\nMyDM status in the notification area / system tray.");
+        println!("mydm-tray [--print] [--info-json] [--info <tab>] [--info-action sync_now|apply_now|choose:<part>:on|off[:here]] [--show-menu] [--details]\nMyDM status in the notification area / system tray.");
         return std::process::ExitCode::SUCCESS;
     }
     if args.iter().any(|a| a == "--version") {
@@ -108,7 +109,8 @@ fn main() -> std::process::ExitCode {
         }
         return std::process::ExitCode::SUCCESS;
     }
-    // A button of the WinUI 3 MyDM window: `sync_now` or `apply_now`, then exit.
+    // A button or switch of the WinUI 3 MyDM window: `sync_now`, `apply_now` or
+    // `choose:<part>:on|off[:here]`, then exit.
     if let Some(i) = args.iter().position(|a| a == "--info-action") {
         match args.get(i + 1).map(String::as_str) {
             Some("sync_now") => {
@@ -120,6 +122,12 @@ fn main() -> std::process::ExitCode {
             Some("apply_now") => {
                 if let Err(e) = mdm_user_sync::providers::shell_layout::apply_now() {
                     eprintln!("mydm-tray: {e:#}");
+                    return std::process::ExitCode::FAILURE;
+                }
+            }
+            // A switch of the settings sync tab.
+            Some(a) if a.starts_with("choose:") => {
+                if !info::choose(a) {
                     return std::process::ExitCode::FAILURE;
                 }
             }
@@ -151,6 +159,19 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
         return std::process::ExitCode::SUCCESS;
+    }
+    // One round of the sign-in to work apps, printed (lab runs; fingerprints, never a key).
+    if args.iter().any(|a| a == "--sso-once") {
+        return match sso::once() {
+            Ok(v) => {
+                println!("{v}");
+                std::process::ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("mydm-tray: {e:#}");
+                std::process::ExitCode::FAILURE
+            }
+        };
     }
     // Set the user's lock screen from the branding picture once and exit (lab runs, scripts).
     #[cfg(windows)]
@@ -191,6 +212,8 @@ fn main() -> std::process::ExitCode {
         show_menu: args.iter().any(|a| a == "--show-menu"),
         details: args.iter().any(|a| a == "--details"),
     };
+    // Signed in to work apps: the state for the menu and the browsers' certificate.
+    sso::start();
     // `mydm-sync watch` while settings sync is on.
     sync_runner::start();
     #[cfg(windows)]

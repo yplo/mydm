@@ -41,6 +41,25 @@ pub async fn find_for_signin(
     .await
 }
 
+/// The same as [`find_for_signin`], by the user's ID: a person who signed in at the identity
+/// provider through the sign-in broker (work account, contract §23.8).
+pub async fn find_by_id(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+) -> sqlx::Result<Option<Credential>> {
+    sqlx::query_as(
+        "SELECT id, username, display_name, disabled_at IS NOT NULL AS disabled, password_hash,
+                must_change, failed_attempts, locked_until
+           FROM end_users WHERE tenant_id = $1 AND id = $2
+            FOR UPDATE",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+}
+
 /// Count a wrong password; locks the user for `lock_minutes` once `max_failures` is reached.
 /// Returns the lock's end when this failure locked the user.
 pub async fn record_failure(
@@ -203,7 +222,8 @@ pub async fn upsert_account(
         "INSERT INTO device_user_accounts (tenant_id, device_id, end_user_id, account_name, account_type)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (device_id, end_user_id)
-         DO UPDATE SET account_name = $4, account_type = $5, last_signin_at = now()",
+         DO UPDATE SET account_name = $4, account_type = $5, last_signin_at = now(),
+                       sso_revoked_at = NULL",
     )
     .bind(tenant_id)
     .bind(device_id)

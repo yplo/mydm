@@ -22,6 +22,12 @@ const STAGING_WRITE: &[&str] = &[
     "driver_catalog_status",
     "package_scan_requests",
     "content_pass_through_state",
+    "boot_image_downloads",
+    // Icons of web apps read from their sites (staging web_app_icons.rs).
+    "web_app_icon_lookups",
+    // The publisher's agent index and its packages (staging agent_source.rs).
+    "agent_source_state",
+    "agent_source_packages",
 ];
 
 /// Insert-only for staging (new content, audit rows).
@@ -44,6 +50,8 @@ const STAGING_READ: &[&str] = &[
     "policy_versions",
     "device_inventory",
     "update_approvals",
+    "setup_steps",
+    "agent_releases",
 ];
 
 /// The statements that let `role` (an existing login role: lower-case letters, digits, `_`) run
@@ -73,6 +81,8 @@ pub fn staging_grants(role: &str) -> Result<Vec<String>, String> {
         // Pass-through: staging marks blobs upstream, records upstream checks and stores them again.
         format!("GRANT UPDATE (location, upstream_kind, upstream_url, upstream_feed_id, upstream_status, upstream_error, upstream_checked_at, store_requested) ON content_blobs TO {r}"),
         format!("GRANT SELECT ON {} TO {r}", list(STAGING_READ)),
+        // The first start's internet check (mdm-api setup.rs `internet_check`).
+        format!("GRANT UPDATE (outcome) ON setup_steps TO {r}"),
         format!("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {r}"),
     ])
 }

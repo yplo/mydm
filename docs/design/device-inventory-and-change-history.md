@@ -70,13 +70,13 @@ The MDM keeps a current copy of every device's inventory and a permanent log of 
 - **Current copy:** one row per device per section, plus a `device_apps` table with one row per installed app (app key, name, version, publisher, source, first seen, last seen).
 - **Change log:** `inventory_changes` records every add, remove and change with device, time, section, item, old value and new value. It is append-only and partitioned by month.
 - **App identity:** each app gets a stable key (MSI product code, package name or Android package) so versions of the same app line up over time and match the catalog.
-- **Snapshots:** a full copy of each device is saved monthly, so the inventory on any past date can be rebuilt quickly from the nearest snapshot plus the changes since.
+- **Past inventories** (as built, owner approved 9 Dec 2026; contract §44.2): instead of monthly snapshots plus the change log, the server keeps the full value of a section every time it changes (`inventory_section_versions`), so the inventory on any past date is the newest copy of each section before it. The change log alone can't always rebuild a section exactly (fields outside its items, list order). Copies older than `inventory.retention_days` (default 730) are dropped by the nightly cleanup, keeping the newest one of each section before the limit.
 - **Retention:** changes are kept 2 years by default, set per tenant.
 
 **What admins can do with it:**
 
 - **Device timeline:** "Chrome 130 → 131 on 20 Nov", "memory 8 → 16 GB", "disk encryption turned off", with who or what caused it where known (MDM install, user, OS update).
 - **Fleet questions:** which devices ran a given app version on a given date, when an app first appeared, how many copies of a paid app are installed, which apps are unmanaged.
-- **As-of view:** a device's full inventory as it was on any past date.
+- **As-of view:** a device's full inventory as it was on any past date (built: `GET /api/v1/devices/{id}/inventory?as_of=`, the console's **As it was on** field; contract §44.3).
 - **Alerts and webhooks:** `inventory.changed` events with filters, for example a new unmanaged app, a blocked app found, or a changed serial number or disk, which can mean tampering.
 - **Export:** CSV and the REST API, filtered by group, platform, app or date range.

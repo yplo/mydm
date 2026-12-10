@@ -28,6 +28,14 @@
         "AUTOMATIC": "As soon as an update is available",
         "WINDOWED": "Daily during the window below",
         "POSTPONE": "Postpone for up to 30 days"
+      },
+      "x-stricter": {
+        "order": [
+          "SYSTEM_UPDATE_TYPE_UNSPECIFIED",
+          "POSTPONE",
+          "WINDOWED",
+          "AUTOMATIC"
+        ]
       }
     },
     "startMinutes": {
@@ -44,5 +52,6 @@
       "title": "Window end (minutes after midnight)",
       "description": "May be earlier than the start for a window across midnight."
     }
-  }
+  },
+  "x-merge": []
 }

@@ -185,7 +185,7 @@ try:
         cmd = f"{DIR}\\open-store.cmd"
         vm(f"Set-Content -Encoding ascii '{cmd}' '@echo off','set MDM_AGENT_SOCKET={SAFE}','start \"\" \"{DIR}\\store\\MyDM.Store.exe\" %*'")
         in_session(cmd, "Open")
-        ok(shot("windows-store"), "screenshot: the WinUI 3 store")
+        ok(shot("windows-11-store"), "screenshot: the WinUI 3 store")
         vm("Stop-Process -Name MyDM.Store -Force -ErrorAction SilentlyContinue")
 
     # Install Team Notes from the store; it shows as installed.
@@ -198,7 +198,7 @@ try:
     ok(r["total"] == 1 and r["counts"]["available"] == 4, "filters: 1 installed, 4 available")
     if shots and STORE:
         in_session(f"{DIR}\\open-store.cmd --filter installed", "Open")
-        ok(shot("windows-store-installed"), "screenshot: the Installed filter")
+        ok(shot("windows-11-store-installed"), "screenshot: the Installed filter")
         vm("Stop-Process -Name MyDM.Store -Force -ErrorAction SilentlyContinue")
 
     # Unapproved apps: only the Windows feed, request, approval.
@@ -208,7 +208,7 @@ try:
     putty = next((i for i in c["items"] if i["package_id"] == "putty"), None)
     if shots and STORE:
         in_session(f"{DIR}\\open-store.cmd --unapproved", "Open")
-        ok(shot("windows-store-unapproved"), "screenshot: unapproved apps")
+        ok(shot("windows-11-store-unapproved"), "screenshot: unapproved apps")
         vm("Stop-Process -Name MyDM.Store -Force -ErrorAction SilentlyContinue")
     r = local({"op": "store_request", "package": {"feed_id": putty["feed_id"], "package_id": "putty"},
                "reason": "SSH to the lab switches"}) if putty else {}
@@ -236,7 +236,7 @@ try:
         cmd = f"{DIR}\\open-web.cmd"
         vm(f"Set-Content -Encoding ascii '{cmd}' '@echo off','set MDM_AGENT_SOCKET={SAFE}','set MDM_STORE_WEB=1','start \"\" \"{DIR}\\mdm-tray.exe\" --store'")
         in_session(cmd, "Web")
-        ok(shot("windows-web-store", wait=12), "screenshot: the web store in an Edge app window")
+        ok(shot("windows-11-web-store", wait=12), "screenshot: the web store in an Edge app window")
         vm("Stop-Process -Name msedge -Force -ErrorAction SilentlyContinue")
         vm(f"Get-CimInstance Win32_Process -Filter \"Name='mdm-tray.exe'\" | Where-Object {{ $_.ExecutablePath -like '{DIR}*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}")
 finally:

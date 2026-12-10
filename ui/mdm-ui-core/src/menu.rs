@@ -10,6 +10,7 @@ use crate::i18n::{self, tr, trf};
 use crate::text;
 use chrono::{DateTime, Utc};
 use mdm_core::admin_access::GrantState;
+use mdm_core::device_sso::{SessionState, TrayStatus};
 use mdm_core::local::{AdminAccess, Status};
 
 /// What choosing an entry does.
@@ -50,6 +51,11 @@ pub enum Action {
     /// Second factors at the sign-in (contract §35.7): list, add (password, QR code, a code),
     /// remove (password). Shown while `Status::signin_factors`.
     SigninSecurity,
+    /// The person's own page with their work apps (checked like `Open`).
+    OpenApps(String),
+    /// Sign in to work apps again, or sign out of them (contract §41).
+    SsoSignin,
+    SsoSignout,
 }
 
 /// A themed icon name (freedesktop names, for Linux menus).
@@ -70,7 +76,8 @@ pub fn picture(e: &Entry) -> Option<&'static str> {
             Action::SetStartupPin | Action::ChangeStartupPin | Action::ChangePassword => {
                 Some("password")
             }
-            Action::SigninSecurity => Some("permission"),
+            Action::SigninSecurity | Action::SsoSignin | Action::SsoSignout => Some("permission"),
+            Action::OpenApps(_) => Some("store"),
             Action::BlockedApp(_) => Some("noncompliant"),
             Action::Hide | Action::SetLanguage(_) => None,
         },
@@ -109,6 +116,66 @@ pub enum Entry {
 pub fn build(
     status: Option<&Status>,
     admin: Option<&AdminAccess>,
+    now: DateTime<Utc>,
+) -> Vec<Entry> {
+    build_with(status, admin, None, now)
+}
+
+/// Being signed in to work apps: who as, their apps, and the way out or back in.
+fn work_apps(s: &TrayStatus) -> Vec<Entry> {
+    let item = |label: String, icon: IconName, action: Action| Entry::Item {
+        label,
+        enabled: true,
+        icon,
+        action,
+        default: false,
+    };
+    match s.state {
+        SessionState::Active => {
+            let name = match (&s.display_name, &s.username) {
+                (Some(d), Some(u)) => format!("{d} ({u})"),
+                (d, u) => d.clone().or(u.clone()).unwrap_or_default(),
+            };
+            let mut m = vec![Entry::Label(trf(
+                "Signed in to work apps as {name}",
+                &[("name", &name)],
+            ))];
+            if let Some(u) = s.apps_url.as_ref().filter(|u| safe_link(u)) {
+                m.push(item(
+                    tr("Open my work apps"),
+                    "applications-internet",
+                    Action::OpenApps(u.clone()),
+                ));
+            }
+            m.push(item(
+                tr("Sign out of work apps"),
+                "system-log-out",
+                Action::SsoSignout,
+            ));
+            m
+        }
+        SessionState::SignedOut => vec![item(
+            tr("Sign in to work apps"),
+            "system-users",
+            Action::SsoSignin,
+        )],
+        SessionState::NotAllowed => {
+            vec![Entry::Label(tr(
+                "Work apps aren't available on this device right now",
+            ))]
+        }
+        SessionState::Ended => vec![Entry::Label(tr(
+            "Signed out of work apps by your IT department",
+        ))],
+        SessionState::Off | SessionState::NotLinked | SessionState::Unknown => vec![],
+    }
+}
+
+/// [`build`] with the sign-in to work apps (`None`: not offered or not known).
+pub fn build_with(
+    status: Option<&Status>,
+    admin: Option<&AdminAccess>,
+    sso: Option<&TrayStatus>,
     now: DateTime<Utc>,
 ) -> Vec<Entry> {
     let (head, _) = text::headline(status);
@@ -172,6 +239,12 @@ pub fn build(
                 action: Action::SigninSecurity,
                 default: false,
             });
+        }
+        let work = sso.map(work_apps).unwrap_or_default();
+        if !work.is_empty() {
+            m.push(Entry::Separator);
+            m.extend(work);
+            m.push(Entry::Separator);
         }
         if s.ui.show_app_store {
             m.push(Entry::Item {
@@ -386,6 +459,9 @@ mod tests {
             Action::EndAdmin,
             Action::SetStartupPin,
             Action::SigninSecurity,
+            Action::SsoSignin,
+            Action::SsoSignout,
+            Action::OpenApps("https://mdm.example.org/sso/account".into()),
             Action::BlockedApp("x".into()),
         ]
         .map(|action| Entry::Item {
@@ -400,6 +476,50 @@ mod tests {
             assert!(mdm_core::store_icons::EXTRA.contains(&kind), "{kind}");
         }
         assert_eq!(picture(&entries[3]), Some("mail"));
+    }
+
+    #[test]
+    fn work_apps_show_who_is_signed_in_and_the_way_out() {
+        let _g = crate::text::tests::LANG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let s = Status {
+            enrolled: true,
+            ..Default::default()
+        };
+        let menu = |w: &TrayStatus| labels(&build_with(Some(&s), None, Some(w), Utc::now()));
+        let mut w = TrayStatus {
+            state: SessionState::Active,
+            username: Some("ana".into()),
+            display_name: Some("Ana Tan".into()),
+            apps_url: Some("https://mdm.example.org/sso/account".into()),
+            certificates: None,
+        };
+        assert_eq!(
+            menu(&w)[2..7],
+            [
+                "-",
+                "Signed in to work apps as Ana Tan (ana)",
+                "Open my work apps",
+                "Sign out of work apps",
+                "-"
+            ]
+        );
+        // Never a link that isn't a plain website.
+        w.apps_url = Some("file:///etc/passwd".into());
+        assert!(!menu(&w).contains(&"Open my work apps".to_string()));
+        w.state = SessionState::SignedOut;
+        assert!(menu(&w).contains(&"Sign in to work apps".to_string()));
+        let plain = labels(&build(Some(&s), None, Utc::now()));
+        for x in [
+            SessionState::Off,
+            SessionState::NotLinked,
+            SessionState::Unknown,
+        ] {
+            w.state = x;
+            assert_eq!(menu(&w), plain);
+        }
     }
 
     #[test]

@@ -99,3 +99,19 @@ pub async fn has_feeds(conn: &mut PgConnection, tenant_id: Uuid) -> sqlx::Result
         .fetch_one(conn)
         .await
 }
+
+/// One recorded setup step.
+#[derive(Debug, Clone, serde::Serialize, sqlx::FromRow)]
+pub struct Step {
+    pub step: String,
+    pub outcome: String,
+    pub done_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Every step this tenant recorded, in the order they were first taken.
+pub async fn list(pool: &sqlx::PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Step>> {
+    sqlx::query_as("SELECT step, outcome, done_at FROM setup_steps WHERE tenant_id = $1 ORDER BY done_at, step")
+        .bind(tenant_id)
+        .fetch_all(pool)
+        .await
+}

@@ -128,15 +128,20 @@ pub struct Asserted {
     /// Which of the credentials signed.
     pub index: usize,
     pub sign_count: u32,
+    /// What the key answered, for a server that gave the challenge and checks it too.
+    pub auth_data: Vec<u8>,
+    pub signature: Vec<u8>,
 }
 
 /// Sign in with whichever plugged-in key holds one of `creds`: a fresh challenge, the key's
-/// signature checked against the stored public key, the counter moving forward.
+/// signature checked against the stored public key, the counter moving forward. `challenge`: the
+/// client data hash a server chose (contract §41); `None` makes a random one here.
 pub fn assert(
     devs: Vec<Box<dyn HidDevice>>,
     rp_id: &str,
     creds: &[Credential],
     ask: &Ask,
+    challenge: Option<[u8; 32]>,
 ) -> Result<Asserted> {
     if devs.is_empty() {
         return Err(Error::NoDevice);
@@ -144,7 +149,7 @@ pub fn assert(
     if creds.is_empty() {
         return Err(Error::NoCredentials);
     }
-    let client_data_hash = sha256(&rand::random::<[u8; 32]>());
+    let client_data_hash = challenge.unwrap_or_else(|| sha256(&rand::random::<[u8; 32]>()));
     let ids: Vec<Vec<u8>> = creds.iter().map(|c| c.id.clone()).collect();
     let mut last = Error::NoCredentials;
     let finish = |id: &[u8], auth_data: &[u8], sig: &[u8]| -> Result<Asserted> {
@@ -162,7 +167,12 @@ pub fn assert(
             c.sign_count,
             ask.require_pin,
         )?;
-        Ok(Asserted { index, sign_count })
+        Ok(Asserted {
+            index,
+            sign_count,
+            auth_data: auth_data.to_vec(),
+            signature: sig.to_vec(),
+        })
     };
     for dev in devs {
         let mut ch = match Channel::open(dev) {

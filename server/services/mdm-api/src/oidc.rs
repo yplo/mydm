@@ -21,7 +21,7 @@
 //! console in the URL fragment of the final redirect, which browsers never send to a server, so it
 //! can't land in access logs.
 
-use crate::rbac::{actor, Role};
+use crate::rbac::actor;
 use crate::AppState;
 use axum::{
     extract::{Query, State},
@@ -35,7 +35,7 @@ use mdm_core::secrets;
 use mdm_db::{audit, oidc};
 use mdm_http::{bearer, check_len, ApiError, ApiResult};
 use rand::RngCore;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -49,7 +49,7 @@ fn random_b64(n: usize) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
 }
 
-fn http() -> reqwest::Client {
+pub(crate) fn http() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .build()
@@ -101,7 +101,7 @@ pub struct ProviderIn {
     /// `[{"group": "...", "role": "helpdesk", "device_group_ids": [...]}]`; `group` matches a
     /// value of the groups claim or of the roles claim.
     role_mappings: Vec<Value>,
-    /// `oidc` only for now (`saml` is a later build step).
+    /// `oidc` only here; SAML providers are saved through `PUT /api/v1/saml`.
     #[serde(default)]
     kind: Option<String>,
     /// `sub` or `entra_oid`. Not given: kept as it is; for a new provider or a new issuer,
@@ -131,15 +131,21 @@ fn is_entra(issuer: &str) -> bool {
 }
 
 /// `https://…`, or `http://` only on the loopback (tests, lab).
-fn https_or_loopback(url: &str) -> bool {
+pub(crate) fn https_or_loopback(url: &str) -> bool {
     url.starts_with("https://")
         || url.starts_with("http://127.0.0.1")
         || url.starts_with("http://localhost")
 }
 
-pub async fn get_provider(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+#[derive(Serialize)]
+pub struct OidcConfig {
+    /// Null until a provider is saved.
+    provider: Option<oidc::Provider>,
+}
+
+pub async fn get_provider(State(st): State<AppState>) -> ApiResult<Json<OidcConfig>> {
     let p = oidc::get(&st.pool, st.tenant_id).await?;
-    Ok(Json(json!({"provider": p})))
+    Ok(Json(OidcConfig { provider: p }))
 }
 
 pub async fn put_provider(
@@ -162,8 +168,7 @@ pub async fn put_provider(
         ));
     }
     for m in &b.role_mappings {
-        let role = m.get("role").and_then(Value::as_str).unwrap_or_default();
-        if m.get("group").and_then(Value::as_str).is_none() || Role::parse(role).is_none() {
+        if m.get("group").and_then(Value::as_str).is_none() {
             return Err(ApiError::BadRequest(
                 "each role mapping needs `group` and a valid `role`".into(),
             ));
@@ -171,7 +176,7 @@ pub async fn put_provider(
     }
     if b.kind.as_deref().is_some_and(|k| k != "oidc") {
         return Err(ApiError::BadRequest(
-            "only `kind` = `oidc` is supported so far".into(),
+            "only `kind` = `oidc` here; save a SAML provider with PUT /api/v1/saml".into(),
         ));
     }
     let old = oidc::get(&st.pool, st.tenant_id).await?;
@@ -233,6 +238,10 @@ pub async fn put_provider(
         None => None,
     };
     let mut tx = st.pool.begin().await?;
+    for m in &b.role_mappings {
+        let role = m.get("role").and_then(Value::as_str).unwrap_or_default();
+        crate::roles::assign(&mut tx, st.tenant_id, role).await?;
+    }
     let mappings = json!(b.role_mappings);
     let p = oidc::upsert(
         &mut tx,
@@ -284,6 +293,9 @@ pub async fn authorize_url(st: &AppState, step_up: Option<Uuid>) -> ApiResult<re
     let p = oidc::get(&st.pool, st.tenant_id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    if p.kind == "saml" {
+        return crate::saml::authorize_url(st, st.tenant_id, step_up, None).await;
+    }
     let d = discover(&p.issuer).await?;
     let (state, nonce, verifier) = (random_b64(24), random_b64(24), random_b64(48));
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -323,12 +335,12 @@ pub struct Callback {
     error: Option<String>,
 }
 
-fn fail(msg: &str) -> Response {
+pub(crate) fn fail(msg: &str) -> Response {
     // Back to the console's sign-in page with a reason it can show.
     Redirect::to(&format!("/#/signin?error={}", urlencode(msg))).into_response()
 }
 
-fn urlencode(s: &str) -> String {
+pub(crate) fn urlencode(s: &str) -> String {
     s.bytes()
         .map(|b| {
             if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
@@ -340,20 +352,48 @@ fn urlencode(s: &str) -> String {
         .collect()
 }
 
-pub async fn callback(State(st): State<AppState>, Query(q): Query<Callback>) -> Response {
+pub async fn callback(
+    State(st): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Query(q): Query<Callback>,
+) -> Response {
     let mut broker = None;
-    let done = finish(&st, q, &mut broker).await;
+    let mut sso_flow = None;
+    let done = finish(&st, q, &mut broker, &mut sso_flow).await;
+    // A sign-in for MyDM's own single sign-on goes back to its sign-in page.
+    if let Some(flow) = sso_flow {
+        let who = match done {
+            Ok(Finished::Broker(who)) => Ok(who),
+            Ok(_) => Err("sign-in failed"),
+            Err(ApiError::Forbidden { message, .. }) => Err(message),
+            Err(e) => {
+                tracing::warn!(error = %e, "OIDC sign-in for single sign-on failed");
+                Err("sign-in failed")
+            }
+        };
+        return crate::sso::page::upstream_done(&st, &headers, flow, who).await;
+    }
+    respond(&st, broker, done, "OIDC").await
+}
+
+/// The answer to the browser once the identity provider's reply was handled (OIDC and SAML).
+pub(crate) async fn respond(
+    st: &AppState,
+    broker: Option<Uuid>,
+    done: ApiResult<Finished>,
+    protocol: &str,
+) -> Response {
     // A sign-in from the sign-in broker's page goes back to that page, whatever happened.
     if let Some(rid) = broker {
         return match done {
-            Ok(Finished::Broker(who)) => crate::signin_page::authenticated(&st, rid, who).await,
-            Ok(_) => crate::signin_page::failed(&st, rid, "sign-in failed").await,
+            Ok(Finished::Broker(who)) => crate::signin_page::authenticated(st, rid, who).await,
+            Ok(_) => crate::signin_page::failed(st, rid, "sign-in failed").await,
             Err(ApiError::Forbidden { message, .. }) => {
-                crate::signin_page::failed(&st, rid, message).await
+                crate::signin_page::failed(st, rid, message).await
             }
             Err(e) => {
-                tracing::warn!(error = %e, "OIDC sign-in for the sign-in broker failed");
-                crate::signin_page::failed(&st, rid, "sign-in failed").await
+                tracing::warn!(error = %e, "{protocol} sign-in for the sign-in broker failed");
+                crate::signin_page::failed(st, rid, "sign-in failed").await
             }
         };
     }
@@ -367,7 +407,7 @@ pub async fn callback(State(st): State<AppState>, Query(q): Query<Callback>) -> 
         Ok(Finished::Broker(_)) => fail("sign-in failed"),
         Err(ApiError::Forbidden { message, .. }) => fail(message),
         Err(e) => {
-            tracing::warn!(error = %e, "OIDC sign-in failed");
+            tracing::warn!(error = %e, "{protocol} sign-in failed");
             fail("sign-in failed")
         }
     }
@@ -378,7 +418,7 @@ struct TokenResponse {
     id_token: String,
 }
 
-enum Finished {
+pub(crate) enum Finished {
     Session(String),
     StepUp,
     /// Signed in on the sign-in broker's page: the person, for the request.
@@ -460,6 +500,9 @@ pub async fn broker_authorize_url(
     let p = oidc::get(&st.pool, tenant_id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    if p.kind == "saml" {
+        return crate::saml::authorize_url(st, tenant_id, None, Some(rid)).await;
+    }
     let d = discover(&p.issuer).await?;
     let (state, nonce, verifier) = (random_b64(24), random_b64(24), random_b64(48));
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -481,13 +524,60 @@ pub async fn broker_authorize_url(
     Ok(url)
 }
 
-async fn finish(st: &AppState, q: Callback, broker: &mut Option<Uuid>) -> ApiResult<Finished> {
+/// Start a sign-in at the tenant's identity provider for a single sign-on flow of MyDM's own
+/// provider (`/sso/signin`): the callback continues that flow. `fresh`: the app asked for a new
+/// sign-in (`prompt=login`, `max_age`), so the provider must ask again.
+pub async fn sso_authorize_url(
+    st: &AppState,
+    tenant_id: Uuid,
+    flow_id: Uuid,
+    fresh: bool,
+) -> ApiResult<reqwest::Url> {
+    let p = oidc::get(&st.pool, tenant_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    // A SAML answer is a cross-site POST without the sign-in page's SameSite cookie, so the flow
+    // couldn't be tied to its browser. The page doesn't offer such a provider.
+    if p.kind != "oidc" {
+        return Err(ApiError::NotFound);
+    }
+    let d = discover(&p.issuer).await?;
+    let (state, nonce, verifier) = (random_b64(24), random_b64(24), random_b64(48));
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(Sha256::digest(verifier.as_bytes()));
+    oidc::start_sso_login(&st.pool, tenant_id, &state, &nonce, &verifier, flow_id).await?;
+    let mut url = reqwest::Url::parse(&d.authorization_endpoint)
+        .map_err(|e| ApiError::Unavailable(e.to_string()))?;
+    url.query_pairs_mut()
+        .append_pair("response_type", "code")
+        .append_pair("client_id", &p.client_id)
+        .append_pair("redirect_uri", &p.redirect_uri)
+        .append_pair("scope", "openid profile email")
+        .append_pair("state", &state)
+        .append_pair("nonce", &nonce)
+        .append_pair("code_challenge", &challenge)
+        .append_pair("code_challenge_method", "S256");
+    if fresh {
+        url.query_pairs_mut()
+            .append_pair("prompt", "login")
+            .append_pair("max_age", "0");
+    }
+    Ok(url)
+}
+
+async fn finish(
+    st: &AppState,
+    q: Callback,
+    broker: &mut Option<Uuid>,
+    sso_flow: &mut Option<Uuid>,
+) -> ApiResult<Finished> {
     // Tie the callback to its request before anything else, so errors go back to the right page.
     let login = match &q.state {
         Some(state) => oidc::take_login(&st.pool, state).await?,
         None => None,
     };
     *broker = login.as_ref().and_then(|l| l.signin_request_id);
+    *sso_flow = login.as_ref().and_then(|l| l.sso_flow_id);
     if q.error.is_some() {
         return Err(ApiError::Forbidden {
             code: "oidc",
@@ -537,53 +627,82 @@ async fn finish(st: &AppState, q: Callback, broker: &mut Option<Uuid>) -> ApiRes
         });
     }
     let subject = subject_of(&p, &claims)?;
-    if broker.is_some() {
+    if broker.is_some() || sso_flow.is_some() {
         return Ok(Finished::Broker(
             person(st, &p, &d, &claims, &subject).await?,
         ));
     }
-    let limits = crate::settings::values(st).await?;
     if let Some(sid) = step_up {
-        // Re-authentication of a live session: same person, and the provider really asked again.
+        // Re-authentication of a live session: the provider really asked again.
+        let limits = crate::settings::values(st).await?;
         let fresh = claims
             .get("auth_time")
             .and_then(Value::as_i64)
             .is_some_and(|t| Utc::now().timestamp() - t <= limits.int("auth.step_up_minutes") * 60);
-        let same = oidc::session_subject(&st.pool, sid).await?.as_deref() == Some(subject.as_str());
-        let mut tx = st.pool.begin().await?;
-        if same && fresh && !subject.is_empty() {
-            oidc::mark_stepped_up(&mut tx, sid).await?;
-        }
-        audit::append(
-            &mut tx,
-            tenant_id,
-            &format!("oidc:{subject}"),
-            if same && fresh {
-                "admin.step_up"
-            } else {
-                "admin.step_up_failed"
-            },
-            &format!("session:{sid}"),
-            json!({"method": "oidc", "same_subject": same, "fresh_auth_time": fresh}),
-        )
-        .await?;
-        tx.commit().await?;
-        if !(same && fresh) {
-            return Err(ApiError::Forbidden {
-                code: "oidc",
-                message:
-                    "the identity provider did not confirm a fresh sign-in by the same account",
-            });
-        }
-        return Ok(Finished::StepUp);
+        return step_up_done(st, tenant_id, sid, &subject, "oidc", fresh).await;
     }
+    let who = person(st, &p, &d, &claims, &subject).await?;
+    new_session(st, tenant_id, who, "oidc").await
+}
+
+/// Finish the step-up of session `sid`: `fresh` says the provider asked for the sign-in again; it
+/// must also be the session's own person (OIDC and SAML).
+pub(crate) async fn step_up_done(
+    st: &AppState,
+    tenant_id: Uuid,
+    sid: Uuid,
+    subject: &str,
+    method: &'static str,
+    fresh: bool,
+) -> ApiResult<Finished> {
+    let same = oidc::session_subject(&st.pool, sid).await?.as_deref() == Some(subject);
+    let mut tx = st.pool.begin().await?;
+    if same && fresh && !subject.is_empty() {
+        oidc::mark_stepped_up(&mut tx, sid).await?;
+    }
+    audit::append(
+        &mut tx,
+        tenant_id,
+        &format!("{method}:{subject}"),
+        if same && fresh {
+            "admin.step_up"
+        } else {
+            "admin.step_up_failed"
+        },
+        &format!("session:{sid}"),
+        json!({"method": method, "same_subject": same, "fresh_auth_time": fresh}),
+    )
+    .await?;
+    tx.commit().await?;
+    if !(same && fresh) {
+        return Err(ApiError::Forbidden {
+            code: "oidc",
+            message: "the identity provider did not confirm a fresh sign-in by the same account",
+        });
+    }
+    Ok(Finished::StepUp)
+}
+
+/// A console session for the person the identity provider signed in, with the role of the first
+/// role mapping that names one of their groups or roles (OIDC and SAML).
+pub(crate) async fn new_session(
+    st: &AppState,
+    tenant_id: Uuid,
+    who: Person,
+    method: &'static str,
+) -> ApiResult<Finished> {
+    let limits = crate::settings::values(st).await?;
+    let p = oidc::get(&st.pool, tenant_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     let Person {
+        subject,
         display,
         groups,
         roles,
         groups_source,
         ..
-    } = person(st, &p, &d, &claims, &subject).await?;
+    } = who;
     let mapping = p.role_mappings.as_array().into_iter().flatten().find(|m| {
         m.get("group")
             .and_then(Value::as_str)
@@ -596,9 +715,9 @@ async fn finish(st: &AppState, q: Callback, broker: &mut Option<Uuid>) -> ApiRes
             tenant_id,
             &format!("user:{display}"),
             "admin.sign_in_denied",
-            "oidc",
+            method,
             json!({"subject": subject, "groups": groups, "roles": roles,
-                "groups_source": groups_source}),
+                "groups_source": groups_source, "method": method}),
         )
         .await?;
         tx.commit().await?;
@@ -607,12 +726,6 @@ async fn finish(st: &AppState, q: Callback, broker: &mut Option<Uuid>) -> ApiRes
             message: "your account has no MyDM role; ask an administrator",
         });
     };
-    let role = Role::parse(m.get("role").and_then(Value::as_str).unwrap_or_default()).ok_or(
-        ApiError::Forbidden {
-            code: "oidc",
-            message: "bad role mapping",
-        },
-    )?;
     let scope: Option<Vec<Uuid>> = m
         .get("device_group_ids")
         .and_then(Value::as_array)
@@ -623,13 +736,23 @@ async fn finish(st: &AppState, q: Callback, broker: &mut Option<Uuid>) -> ApiRes
         });
     let token = secrets::generate_secret("mdmses");
     let mut tx = st.pool.begin().await?;
+    let role = m.get("role").and_then(Value::as_str).unwrap_or_default();
+    let role = crate::roles::assign(&mut tx, tenant_id, role)
+        .await
+        .map_err(|e| match e {
+            ApiError::BadRequest(_) => ApiError::Forbidden {
+                code: "oidc",
+                message: "bad role mapping",
+            },
+            e => e,
+        })?;
     let s = oidc::create_session(
         &mut tx,
         tenant_id,
         &secrets::hash_secret(&token),
         &subject,
         &display,
-        role.as_str(),
+        role,
         scope.as_deref(),
         Utc::now() + Duration::hours(limits.int("auth.session_hours")),
     )
@@ -641,7 +764,7 @@ async fn finish(st: &AppState, q: Callback, broker: &mut Option<Uuid>) -> ApiRes
         "admin.sign_in",
         &format!("session:{}", s.id),
         json!({"subject": subject, "role": role, "groups": groups, "roles": roles,
-            "groups_source": groups_source}),
+            "groups_source": groups_source, "method": method}),
     )
     .await?;
     tx.commit().await?;
@@ -855,12 +978,15 @@ pub async fn logout(State(st): State<AppState>, headers: HeaderMap) -> ApiResult
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Whether OIDC sign-in is configured (public: the sign-in page shows the button).
+/// Whether single sign-on is configured (public: the sign-in page shows the button). `oidc` is
+/// true for either protocol (its login address sends the person to SAML when that is configured);
+/// `kind` and `saml` say which.
 pub async fn status(State(st): State<AppState>) -> ApiResult<Response> {
-    let on = oidc::get(&st.pool, st.tenant_id).await?.is_some();
+    let p = oidc::get(&st.pool, st.tenant_id).await?;
+    let kind = p.as_ref().map(|p| p.kind.clone());
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({"oidc": on})),
+        Json(json!({"oidc": p.is_some(), "saml": kind.as_deref() == Some("saml"), "kind": kind})),
     )
         .into_response())
 }

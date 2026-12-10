@@ -18,17 +18,22 @@
 mod admin_access;
 mod app_control;
 pub mod boot;
+pub mod busy;
 mod byod;
 pub mod certs;
 mod compliance;
 mod content;
+mod discovery;
 mod edge;
 mod factors;
+pub mod ingest;
 mod install_plans;
 pub mod pass_through;
+pub mod password_resets;
 pub mod recover;
 mod scripts;
 mod signin;
+mod sso;
 mod store;
 mod sync;
 mod time;
@@ -40,7 +45,7 @@ pub mod wsus;
 
 use axum::{
     extract::{FromRequestParts, State},
-    http::{request::Parts, HeaderMap, StatusCode},
+    http::{request::Parts, StatusCode},
     middleware,
     routing::{get, post},
     Json, Router,
@@ -51,14 +56,9 @@ use mdm_core::{
         CheckinResponse, EnrollRequest, EnrollResponse, InventoryReport, InventoryReportResponse,
         RotateCredentialResponse,
     },
-    secrets,
-    versions::{
-        negotiate, parse_agent_version, versions_response, DiscoveryDocument, AGENT_VERSION_HEADER,
-        DEVICE_API_VERSIONS, DISCOVERY_FORMAT, ENVELOPE_FORMATS, MQTT_TOPIC_VERSIONS,
-    },
-    DeviceStatus,
+    secrets, DeviceStatus,
 };
-use mdm_db::{audit, devices, inventory, keys, tokens};
+use mdm_db::{audit, devices, inventory, keys, replacements, tokens};
 use mdm_http::{bearer, check_len, version_header, ApiError, ApiResult};
 use serde_json::{json, Value};
 use sqlx::{PgConnection, PgPool};
@@ -93,6 +93,8 @@ pub struct AppState {
     /// Address of the console as browsers reach it (`MDM_CONSOLE_URL`, else `MDM_PUBLIC_URL`):
     /// sign-in requests point people at `<it>/s/<code>`. `None`: no sign-in requests.
     pub signin_url: Option<String>,
+    /// Ingest queue: how full it is, and the worker's wake-up.
+    pub ingest: std::sync::Arc<ingest::IngestState>,
 }
 
 impl AppState {
@@ -110,6 +112,7 @@ impl AppState {
             wsus_url: None,
             pass_through: None,
             signin_url: None,
+            ingest: Default::default(),
         }
     }
     pub fn with_pass_through(mut self, p: pass_through::PassThrough) -> Self {
@@ -170,7 +173,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/edge/v1", edge::router(state.clone()))
         .route(
             "/device/discovery",
-            get(discovery).layer(middleware::from_fn(mdm_http::guard::limit_public)),
+            get(discovery::discovery).layer(middleware::from_fn(mdm_http::guard::limit_public)),
         )
         .merge(bootstrap())
         // Built-in WSUS endpoint: at the root (WUServer = the server's address) and versioned.
@@ -259,8 +262,38 @@ async fn device_gate(
         Ok(Some(d)) => {
             // Row-level security: the device's own tenant, from its credential.
             let tenant = d.tenant_id;
+            // Back-pressure (contract §37): scheduled rounds wait their turn when the process
+            // is full; the device keeps its held policy and comes back after `Retry-After`.
+            let mut next_check_in = None;
+            let _slot = if busy::deferrable(&path) {
+                let values = match st.settings.get(&st.pool, tenant).await {
+                    Ok(v) => v,
+                    Err(e) => return ApiError::from(e).into_response(),
+                };
+                let max = values.int("devices.max_concurrent").max(0) as u64;
+                let retry = values.int("devices.busy_retry_secs").max(1) as u64;
+                match busy::take(max) {
+                    Some(slot) => {
+                        next_check_in = busy::next_check_in(retry, max);
+                        Some(slot)
+                    }
+                    None => {
+                        tracing::debug!(max, "device API busy");
+                        return busy::busy_response(retry, rand::random::<f64>());
+                    }
+                }
+            } else {
+                None
+            };
             req.extensions_mut().insert(GatedDevice(d));
-            mdm_db::tenant_scope::scope(tenant, next.run(req)).await
+            let mut resp = mdm_db::tenant_scope::scope(tenant, next.run(req)).await;
+            if let Some(secs) = next_check_in {
+                resp.headers_mut().insert(
+                    busy::NEXT_CHECK_IN,
+                    secs.to_string().parse().expect("digits"),
+                );
+            }
+            resp
         }
         Ok(None) if cert.is_none() && credential.is_none() && !diag => {
             mdm_http::guard::unrecognised()
@@ -328,45 +361,6 @@ async fn windows_script(
     ))
 }
 
-/// Unversioned discovery document. Agents call it first and cache it.
-/// Device auth is optional here so an agent can always learn the versions;
-/// with a credential, the tenant's key manifest version is included.
-// TODO(mdm-signer): sign with the tenant's command key (kid + signature).
-async fn discovery(
-    State(st): State<AppState>,
-    headers: HeaderMap,
-) -> ApiResult<Json<DiscoveryDocument>> {
-    let device_api = versions_response("/device", DEVICE_API_VERSIONS, &[]);
-    let selected_device_api = headers
-        .get(AGENT_VERSION_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .map(parse_agent_version)
-        .and_then(|a| negotiate(&a.device_api, &device_api));
-    let key_manifest_version = match bearer(&headers) {
-        Some(cred) => match devices::find_by_credential(&st.pool, &secrets::hash_secret_all(cred))
-            .await?
-        {
-            Some(dev) => {
-                keys::latest_manifest_version(&mut *st.pool.acquire().await?, dev.tenant_id).await?
-            }
-            None => None,
-        },
-        None => None,
-    };
-    Ok(Json(DiscoveryDocument {
-        format: DISCOVERY_FORMAT.into(),
-        server_time: Utc::now(),
-        device_api,
-        mqtt_topic_versions: MQTT_TOPIC_VERSIONS.to_vec(),
-        envelope_formats: ENVELOPE_FORMATS.iter().map(|s| s.to_string()).collect(),
-        setting_types: BTreeMap::new(), // filled from the schema registry once mdm-device embeds it
-        key_manifest_version,
-        selected_device_api,
-        kid: None,
-        signature: None,
-    }))
-}
-
 fn v1(state: AppState) -> Router<AppState> {
     let enroll_limit = || middleware::from_fn(mdm_http::guard::limit_enroll);
     Router::new()
@@ -408,6 +402,8 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/credentials/status", post(vault::status))
         // Temporary admin rights: requests, grants and removals; answers pending requests.
         .route("/admin-access/report", post(admin_access::report))
+        // Remote password reset: what became of a temporary password (contract §40).
+        .route("/password-resets/report", post(password_resets::report))
         .route("/script-runs", post(scripts::report))
         // App control: what training and audit saw, blocks and users' approval requests.
         .route(
@@ -425,7 +421,14 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/store/requests", post(store::request))
         // Device users signing in with their MyDM account (PLAN.md, User sign-in on enrolled devices).
         .route("/user-signin", post(user_signin::signin))
+        .route("/user-signin/ticket", post(user_signin::signin_with_ticket))
         .route("/user-password", post(user_signin::change_password))
+        // Silent single sign-on on managed devices (docs/contracts/v1.md §41).
+        .route("/sso/session", post(sso::session))
+        .route("/sso/session/end", post(sso::end))
+        .route("/sso/certificate", post(sso::certificate))
+        .route("/sso/challenge", post(sso::challenge))
+        .route("/sso/factor", post(sso::factor))
         // Settings sync, end-to-end encrypted (docs/contracts/v1.md §36).
         .route(
             "/user-sync/link",
@@ -513,6 +516,52 @@ async fn keep_user(
             json!({"primary_user_id": user, "reason": "replaces", "replaces": old}),
         )
         .await?;
+    }
+    Ok(())
+}
+
+/// Link a new enrollment to the replacement it fulfils (contract §43.3): carry the group, user and
+/// management mode over, log the hardware change, retire the old record now when the admin chose
+/// `retire`, and audit `device.replaced`. Wipes are sent by mdm-api's replacement step, which
+/// holds the command key.
+async fn link_replacement(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    r: &replacements::Replacement,
+    device: &devices::Device,
+) -> ApiResult<()> {
+    let actor = format!("device:{}", device.id);
+    replacements::mark_enrolled(conn, tenant_id, r.id, device.id).await?;
+    replacements::carry_over(conn, tenant_id, device.id, r.old_device_id).await?;
+    keep_user(conn, tenant_id, device.id, r.old_device_id).await?;
+    replacements::log_hardware_change(
+        conn,
+        tenant_id,
+        device.id,
+        json!({"device_id": r.old_device_id, "serial": r.old_serial, "hostname": r.old_hostname}),
+        json!({"device_id": device.id, "serial": device.serial, "hostname": device.hostname}),
+    )
+    .await?;
+    audit::append(
+        conn,
+        tenant_id,
+        &actor,
+        "device.replaced",
+        &format!("device:{}", r.old_device_id),
+        json!({"replacement_id": r.id, "old_device_id": r.old_device_id, "new_device_id": device.id,
+               "old_serial": r.old_serial, "new_serial": device.serial, "method": r.method, "retire_old": r.retire_old}),
+    )
+    .await?;
+    if r.retire_old == "retire" {
+        retire(
+            conn,
+            tenant_id,
+            r.old_device_id,
+            &actor,
+            json!({"reason": "replaced", "replaced_by": device.id, "replacement_id": r.id}),
+        )
+        .await?;
+        replacements::finish(conn, tenant_id, r.id, "done").await?;
     }
     Ok(())
 }
@@ -714,6 +763,24 @@ async fn enroll(
         )
         .await?;
     }
+    // An admin's replacement (contract §43): by its token, or a `serial` replacement naming this
+    // hardware. The new record inherits from the old one; the old one is retired now or later.
+    let meaningful = req
+        .serial
+        .as_deref()
+        .filter(|s| devices::meaningful_serial(s));
+    if let Some(r) = replacements::take_for_enrollment(
+        &mut tx,
+        token.tenant_id,
+        token.id,
+        req.platform.as_str(),
+        meaningful,
+    )
+    .await?
+    .filter(|r| r.old_device_id != device.id)
+    {
+        link_replacement(&mut tx, token.tenant_id, &r, &device).await?;
+    }
     if let Some(session_id) = token.boot_session_id {
         boot::enrolled(&mut tx, token.tenant_id, session_id, device.id).await?;
     }
@@ -840,15 +907,49 @@ async fn report_inventory(
     Json(mut report): Json<InventoryReport>,
 ) -> ApiResult<Json<InventoryReportResponse>> {
     inventory::validate(&report).map_err(ApiError::BadRequest)?;
-    let mut tx = st.pool.begin().await?;
-    // Personal phones: hardware IDs and networks are never kept (contract §31).
-    let mode = devices::management_mode(&mut tx, dev.id).await?;
+    // Personal phones: hardware IDs and networks are never kept (contract §31), so they go before
+    // the report can be queued.
+    let mode = {
+        let mut conn = st.pool.acquire().await?;
+        devices::management_mode(&mut conn, dev.id).await?
+    };
     mdm_core::android_privacy::strip_inventory(mode.as_deref(), &mut report);
-    let resp = inventory::apply_report(&mut tx, dev.tenant_id, dev.id, &report).await?;
-    update_device_facts(&mut tx, dev.id, &report).await?;
-    devices::touch(&mut tx, dev.id).await?;
-    tx.commit().await?;
-    Ok(Json(resp))
+    let kind = mdm_db::ingest::Kind::Inventory;
+    match ingest::admit(&st, &dev, kind, None, &report, false).await? {
+        ingest::Admit::Now(mut tx) => {
+            let resp = apply_inventory(&mut tx, dev.tenant_id, dev.id, &report).await?;
+            devices::touch(&mut tx, dev.id).await?;
+            tx.commit().await?;
+            Ok(Json(resp))
+        }
+        // The hashes stored so far: the device sends what differs again with its next inventory.
+        ingest::Admit::Queued(_) => {
+            let mut conn = st.pool.acquire().await?;
+            Ok(Json(InventoryReportResponse {
+                changed: vec![],
+                unchanged: vec![],
+                hashes: inventory::hashes(&mut conn, dev.id).await?,
+                ignored: report
+                    .sections
+                    .keys()
+                    .filter(|n| !mdm_core::inventory::is_known_section(n))
+                    .map(|n| n.chars().take(64).collect())
+                    .collect(),
+            }))
+        }
+    }
+}
+
+/// Store a checked and stripped inventory report and what the device record takes from it.
+async fn apply_inventory(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    device_id: Uuid,
+    report: &InventoryReport,
+) -> ApiResult<InventoryReportResponse> {
+    let resp = inventory::apply_report(conn, tenant_id, device_id, report).await?;
+    update_device_facts(conn, device_id, report).await?;
+    Ok(resp)
 }
 
 /// Keep the device record's headline fields in step with inventory:

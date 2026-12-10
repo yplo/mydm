@@ -10,6 +10,58 @@
     "android"
   ],
   "x-impact": "Windows PCs start encrypting their system drive (and fixed data drives if chosen) in the background; with TPM + PIN, users are asked in the MyDM tray to choose a startup PIN, which they then type every time the PC starts. Recovery keys are stored in the vault and replaced after an admin views them. Linux devices with a LUKS2 system drive get a TPM unlock and, with TPM + PIN, the tray asks for the drive's passphrase once and a new PIN. With Let Windows ask for the PIN too, Windows 11 builds that have it also show their own notification for the PIN. Agents that predate this setting report it as unsupported and stay compliant.",
+  "x-requires": [
+    {
+      "id": "windows-edition",
+      "title": "Windows Pro, Enterprise or Education",
+      "where": "device",
+      "platforms": [
+        "windows"
+      ],
+      "check": {
+        "kind": "edition",
+        "refuse": [
+          "Home"
+        ]
+      },
+      "fix": "Upgrade the PC to Windows Pro, Enterprise or Education: Home has no BitLocker management",
+      "when": {
+        "require_encryption": true
+      }
+    },
+    {
+      "id": "tpm",
+      "title": "TPM",
+      "where": "device",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "when": {
+        "require_encryption": true,
+        "require_tpm": true
+      },
+      "check": {
+        "kind": "fact",
+        "pointer": "/security/tpm_present",
+        "equals": true
+      },
+      "fix": "Turn on the TPM in the PC's firmware settings, or turn off Require a TPM"
+    },
+    {
+      "id": "vault-key",
+      "title": "Credential vault key",
+      "where": "server",
+      "check": {
+        "kind": "server",
+        "name": "vault_key"
+      },
+      "fix": "Make and activate a vault key under Settings, Signing keys",
+      "when": {
+        "escrow_recovery_key": true
+      }
+    }
+  ],
   "x-amapi": {
     "field": "encryptionPolicy",
     "checked_against": "androidmanagement v1, 2026-11",
@@ -21,7 +73,10 @@
       "type": "boolean",
       "title": "Require encryption",
       "description": "Windows: BitLocker is turned on where it is off. Linux and Android: an unencrypted device is reported as not compliant (the agent never encrypts a running Linux system).",
-      "default": true
+      "default": true,
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "drives": {
       "type": "string",
@@ -34,7 +89,13 @@
         "system": "The system drive only",
         "fixed": "The system drive and fixed data drives (never removable drives)"
       },
-      "default": "system"
+      "default": "system",
+      "x-stricter": {
+        "order": [
+          "system",
+          "fixed"
+        ]
+      }
     },
     "startup_unlock": {
       "type": "string",
@@ -50,13 +111,22 @@
         "tpm_pin": "TPM and a PIN the user chooses and types at every start (pre-boot authentication)",
         "tpm_key": "TPM and a USB startup key (Windows; not supported by this agent version yet)"
       },
-      "default": "tpm"
+      "default": "tpm",
+      "x-stricter": {
+        "order": [
+          "tpm",
+          "tpm_pin"
+        ]
+      }
     },
     "require_tpm": {
       "type": "boolean",
       "title": "Require a TPM",
       "description": "On: the system drive must unlock with the TPM; a device without a ready TPM is reported not compliant and is never encrypted with a password-only unlock. Off: such devices are left as they are.",
-      "default": true
+      "default": true,
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "min_pin_length": {
       "type": "integer",
@@ -64,7 +134,10 @@
       "description": "Digits. The user chooses the PIN; it never leaves the device.",
       "minimum": 4,
       "maximum": 20,
-      "default": 6
+      "default": 6,
+      "x-stricter": {
+        "order": "higher"
+      }
     },
     "users_can_change_pin": {
       "type": "boolean",
@@ -96,19 +169,31 @@
         "xts_aes128": "XTS-AES 128-bit",
         "xts_aes256": "XTS-AES 256-bit"
       },
-      "default": "xts_aes256"
+      "default": "xts_aes256",
+      "x-stricter": {
+        "order": [
+          "xts_aes128",
+          "xts_aes256"
+        ]
+      }
     },
     "used_space_only": {
       "type": "boolean",
       "title": "Encrypt used space only (Windows)",
       "description": "Faster on new PCs; free space is encrypted as files are written. Off: the whole drive is encrypted, which takes longer.",
-      "default": true
+      "default": true,
+      "x-stricter": {
+        "order": "off"
+      }
     },
     "escrow_recovery_key": {
       "type": "boolean",
       "title": "Store the recovery key in the vault",
       "description": "Recovery keys are made on the device and stored in the vault before they are used. Admins read them on the device page with a reason and a second factor.",
-      "default": true
+      "default": true,
+      "x-stricter": {
+        "order": "on"
+      }
     },
     "after_view_grace_hours": {
       "type": "integer",
@@ -118,5 +203,6 @@
       "default": 1
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "x-merge": []
 }

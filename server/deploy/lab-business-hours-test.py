@@ -50,7 +50,7 @@ def ok(cond, what):
 
 
 def wsl(cmd, timeout=900):
-    r = subprocess.run(["wsl", "-d", "podman-machine-default", "-u", "root", "--", "sh", "-c", cmd],
+    r = subprocess.run(["wsl", "-d", os.environ.get("MYDM_WSL", "podman-machine-default"), "-u", "root", "--", "sh", "-c", cmd],
                        capture_output=True, text=True, timeout=timeout)
     return (r.stdout + r.stderr).strip()
 
@@ -188,7 +188,7 @@ try:
        "cp /src/.lab-quiet/shutdown /usr/sbin/shutdown && chmod +x /usr/sbin/shutdown && sh /src/.lab-quiet/mkdeb.sh", timeout=1200)
     ok("libfaketime" in ct(f"ls {FT}") and "1.2.0" in ct("ls /tmp/*.deb"), "container ready (libfaketime, three package versions)")
     kek = "kek-1:" + __import__("base64").urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
-    env = f"MDM_DATABASE_URL=postgres://mdm:mdm@127.0.0.1:5432/{DB} MDM_KEK={kek} MDM_CONTENT_DIR=/tmp/content RUST_LOG=info"
+    env = f"MDM_DATABASE_URL=postgres://mdm:mdm@127.0.0.1:{os.environ.get('MYDM_DB_PORT', '5432')}/{DB} MDM_KEK={kek} MDM_CONTENT_DIR=/tmp/content RUST_LOG=info"
     ct(f"mkdir -p /tmp/content && {env} MDM_API_LISTEN=127.0.0.1:18894 MDM_ADMIN_TOKENS={ADMIN} MDM_APP_UPDATES_TICK_SECS=0 "
        f"MDM_PUBLIC_URL=http://127.0.0.1:18895 nohup /opt/qh/mdm-api > /tmp/api.log 2>&1 &")
     ct(f"{env} MDM_DEVICE_LISTEN=127.0.0.1:18895 nohup /opt/qh/mdm-device > /tmp/device.log 2>&1 &")

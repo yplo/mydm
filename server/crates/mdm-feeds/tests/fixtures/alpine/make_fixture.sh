@@ -8,7 +8,7 @@
 #   MSYS_NO_PATHCONV=1 podman run --rm -v "$PWD/server/crates/mdm-feeds/tests/fixtures/alpine:/w" \
 #     docker.io/library/alpine:3.23 sh /w/make_fixture.sh
 #
-# (on this PC the path inside the Podman machine is /mnt/d/Development/<checkout>/…).
+# (on this PC the path inside the Podman machine is /mnt/e/Development/<checkout>/…).
 #
 # Writes, with a throwaway key whose private half is thrown away (only key.rsa.pub is kept):
 #   v2/x86_64/APKINDEX.tar.gz  signed v2 index (abuild-sign) of hello and hi-v2

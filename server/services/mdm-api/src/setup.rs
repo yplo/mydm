@@ -20,7 +20,8 @@
 //!   policies are published and assigned as soon as signing keys exist (a new installation has
 //!   none until the admin sets them up). Network boot: the first boot image of each OS family an
 //!   admin uploads gets an install profile for the matching group (Ubuntu, Rocky or Debian for
-//!   Linux devices, Windows for Windows devices), since MyDM ships no installation media. Only on a
+//!   Linux devices, Windows for Windows devices), since MyDM ships no installation media. Three
+//!   sample devices show where apps came from (`demo_traces`) once the sample apps are offered. Only on a
 //!   new installation: an existing
 //!   site never gets a `demo` account from a stray variable. For trying MyDM out, never for
 //!   production; every start with `MDM_DEMO` set logs a warning while the account is enabled.
@@ -30,6 +31,7 @@ use crate::rbac::{Principal, Role, PRINCIPAL};
 use crate::AppState;
 use mdm_core::policy::Setting;
 use mdm_db::{audit, end_users, groups, policies, settings, setup, users};
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -92,6 +94,8 @@ pub const DEMO_POLICIES: &[(&str, &str)] = &[
     ("Windows devices", "windows-disable-telemetry"),
     ("Windows devices", "windows-services-workstation"),
     ("Windows kiosks", "windows-services-workstation"),
+    ("Windows devices", "windows-compliance-baseline"),
+    ("Linux devices", "linux-compliance-baseline"),
 ];
 
 /// The demo's theme (owner, 5 Dec 2026): one policy with `desktop.branding@1` (wallpaper, lock
@@ -109,26 +113,235 @@ pub const DEMO_BOOT: &[(&str, &str)] = &[
     ("windows", "Windows devices"),
 ];
 
-/// Sample App Store apps: the application template and its app keys (each Windows app with its
-/// Linux equivalent), and the feed presets to track them from.
-pub const DEMO_APP_TEMPLATE: &str = "development-oss";
-pub const DEMO_APPS: &[&str] = &["notepadpp", "winmerge"];
+/// Sample App Store apps from the real feeds: application templates and the app keys taken from
+/// each (each Windows app with its Linux equivalent where the template names one), and the feed
+/// presets to track them from (several per kind, looked in in order).
+pub const DEMO_APP_SETS: &[(&str, &[&str])] = &[
+    (
+        "development-oss",
+        &["notepadpp", "winmerge", "git", "python"],
+    ),
+    (
+        "office-oss",
+        &["libreoffice", "firefox", "thunderbird", "keepassxc", "7zip"],
+    ),
+    ("media-oss", &["vlc"]),
+    ("it-admin-oss", &["putty", "wireshark"]),
+];
 const DEMO_FEEDS: &[(&str, &str)] = &[
     ("winget", "winget"),
+    ("apt", "ubuntu-24.04"),
     ("apt", "ubuntu-24.04-universe"),
+    ("dnf", "rocky-9-appstream"),
     ("dnf", "epel-9"),
 ];
 
-/// Fictional device users (username, name, department). Addresses use example.org (RFC 2606).
-const DEMO_PEOPLE: &[(&str, &str, &str)] = &[
-    ("alice.tan", "Alice Tan", "Finance"),
-    ("ben.lim", "Ben Lim", "Engineering"),
-    ("chloe.ng", "Chloe Ng", "Sales"),
-    ("david.kumar", "David Kumar", "IT"),
-    ("emma.schmidt", "Emma Schmidt", "Human Resources"),
-    ("farah.aziz", "Farah Aziz", "Engineering"),
-    ("george.wong", "George Wong", "Operations"),
-    ("hana.sato", "Hana Sato", "Marketing"),
+/// Android sample apps tracked from F-Droid (package, name), offered on the Android group once
+/// a first version passed (no quarantine).
+pub const DEMO_FDROID_APPS: &[(&str, &str)] = &[
+    ("org.mozilla.fennec_fdroid", "Fennec F-Droid"),
+    ("org.videolan.vlc", "VLC"),
+    ("org.fdroid.fdroid", "F-Droid"),
+    ("com.nextcloud.client", "Nextcloud"),
+];
+
+/// Demo people, company names and IT helpdesk per region (owner, 6 Dec 2026: "use an
+/// appropriate number for the region configured", "mock names include user names and company
+/// names"): schema/demo/regions.json. Every name is made up; phone numbers come from the ranges
+/// regulators reserve for fiction, or are an internal extension where a region has none.
+const DEMO_REGIONS: &str = include_str!("../../../../schema/demo/regions.json");
+
+#[derive(Debug, serde::Deserialize)]
+pub struct DemoRegion {
+    pub helpdesk: String,
+    pub phone: String,
+    pub hours: String,
+    pub companies: Vec<String>,
+    /// (username, display name)
+    pub people: Vec<(String, String)>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct DemoRegions {
+    fallback: String,
+    regions: std::collections::BTreeMap<String, DemoRegion>,
+}
+
+fn demo_regions() -> DemoRegions {
+    serde_json::from_str(DEMO_REGIONS).expect("schema/demo/regions.json")
+}
+
+/// The demo data for a region code (`locale.region`), or the fallback region's, with the code used.
+pub fn demo_region(code: &str) -> (String, DemoRegion) {
+    let mut all = demo_regions();
+    match all.regions.remove(code) {
+        Some(r) => (code.to_string(), r),
+        None => {
+            let fb = all.fallback.clone();
+            let r = all.regions.remove(&fb).expect("fallback region");
+            (fb, r)
+        }
+    }
+}
+
+/// Region codes with demo data.
+pub fn demo_region_codes() -> Vec<String> {
+    demo_regions().regions.into_keys().collect()
+}
+
+/// Helpdesk addresses (RFC 2606) the demo uses in every region.
+pub const DEMO_HELPDESK_EMAIL: &str = "helpdesk@example.org";
+pub const DEMO_HELPDESK_URL: &str = "https://help.example.org";
+
+/// The demo's `mdm.helpdesk@1` setting, from the stored helpdesk settings.
+fn demo_helpdesk_setting(v: &settings::Values) -> Value {
+    json!({"type": "mdm.helpdesk@1", "value": {
+        "name": v.str("helpdesk.name"), "phone": v.str("helpdesk.phone"), "email": v.str("helpdesk.email"),
+        "website": v.str("helpdesk.url"), "hours": v.str("helpdesk.hours"),
+    }})
+}
+
+/// Platforms of the demo's device groups with these names.
+fn demo_platforms(groups: &[&str]) -> Vec<&'static str> {
+    DEMO_GROUPS
+        .iter()
+        .filter(|(name, _)| groups.contains(name))
+        .map(|(_, platform)| *platform)
+        .collect()
+}
+
+/// Hand-written demo policies (owner, 6 Dec 2026): (groups, name, description, settings), each
+/// published once the signing keys exist, like the template policies. The settings use only
+/// what the schemas allow (`demo_settings_validate`).
+pub fn demo_custom_policies(
+    helpdesk: &Value,
+) -> Vec<(&'static [&'static str], &'static str, &'static str, Value)> {
+    let mut policies: Vec<(&'static [&'static str], &'static str, &'static str, Value)> = vec![
+        (
+            &["Windows devices", "Linux devices"],
+            "Workstation security",
+            "Passwords, screen lock, firewall, rotating local admin password, temporary admin rights on request, offline codes, business hours for updates and the IT helpdesk contact.",
+            json!([
+                {"type": "desktop.password@1", "value": {"min_length": 12, "complexity": true, "history": 10, "max_age_days": 0, "lockout_threshold": 10, "lockout_minutes": 15, "lockout_window_minutes": 15}},
+                {"type": "desktop.screen_lock@1", "value": {"idle_lock_secs": 600}},
+                {"type": "desktop.firewall@1", "value": {"default_inbound": "block", "rules": [
+                    {"name": "Remote Desktop from IT", "direction": "in", "action": "allow", "protocol": "tcp", "ports": ["3389"], "remote": ["192.0.2.0/24"]},
+                    {"name": "SSH from IT", "direction": "in", "action": "allow", "protocol": "tcp", "ports": ["22"], "remote": ["192.0.2.0/24"]}
+                ]}},
+                {"type": "desktop.credential_rotation@1", "value": {"length": 24, "symbols": true, "rotate_every_days": 30, "after_view_grace_hours": 8}},
+                {"type": "desktop.temporary_admin@1", "value": {"allow_requests": true, "default_minutes": 60, "max_minutes": 240, "require_reason": true, "uac_tile": true}},
+                {"type": "mdm.offline_codes@1", "value": {"actions": ["exit_kiosk", "unenroll"], "breakglass": ["unenroll"]}},
+                {"type": "mdm.update_schedule@1", "value": {
+                    "business_hours": [{"days": ["mon", "tue", "wed", "thu", "fri"], "start": "08:00", "end": "18:00"}],
+                    "maintenance_windows": [{"days": ["sat"], "start": "02:00", "end": "06:00"}],
+                    "max_deferral_hours": 72, "security_max_deferral_hours": 24, "restart": "when_allowed", "restart_warning_minutes": 15
+                }}
+            ]),
+        ),
+        (
+            &["Android devices"],
+            "Phone security",
+            "Screen lock with a PIN or password, lock after five minutes, no factory reset or USB file transfer, updates in business hours, and the IT helpdesk contact.",
+            json!([
+                {"type": "android.password@1", "value": {"passwordQuality": "COMPLEXITY_MEDIUM", "passwordMinimumLength": 6, "maximumFailedPasswordsForWipe": 0}},
+                {"type": "android.screen_lock@1", "value": {"maximumTimeToLock": "300000"}},
+                {"type": "android.restrictions@1", "value": {"factoryResetDisabled": true, "usbFileTransferDisabled": true, "addUserDisabled": true, "debuggingFeaturesAllowed": false}},
+                {"type": "mdm.update_schedule@1", "value": {
+                    "business_hours": [{"days": ["mon", "tue", "wed", "thu", "fri"], "start": "08:00", "end": "18:00"}],
+                    "max_deferral_hours": 72
+                }}
+            ]),
+        ),
+    ];
+    for (groups, _, _, settings) in &mut policies {
+        let list = settings.as_array_mut().expect("settings list");
+        // Every device shows the demo helpdesk (tray menu, Device status, Android Help card).
+        list.push(helpdesk.clone());
+        // Most of these types also run on other platforms: the policy is for its groups' only.
+        let platforms = demo_platforms(groups);
+        for s in list {
+            s["platforms"] = json!(platforms);
+        }
+    }
+    policies
+}
+
+/// Script library entries (name, description, platform, interpreter, body).
+pub const DEMO_SCRIPTS: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "Clear the print queue",
+        "Stops the print spooler, deletes stuck jobs and starts it again.",
+        "windows",
+        "powershell",
+        "Stop-Service Spooler -Force\r\nRemove-Item \"$env:SystemRoot\\System32\\spool\\PRINTERS\\*\" -Force -ErrorAction SilentlyContinue\r\nStart-Service Spooler\r\nGet-Service Spooler\r\n",
+    ),
+    (
+        "Free disk space",
+        "Free space on each fixed drive, in GB.",
+        "windows",
+        "powershell",
+        "Get-CimInstance Win32_LogicalDisk -Filter \"DriveType=3\" |\r\n  Select-Object DeviceID, @{n='FreeGB';e={[math]::Round($_.FreeSpace/1GB,1)}}, @{n='SizeGB';e={[math]::Round($_.Size/1GB,1)}}\r\n",
+    ),
+    (
+        "Disk usage report",
+        "The ten largest folders under /home.",
+        "linux",
+        "sh",
+        "#!/bin/sh\ndu -xh --max-depth=2 /home 2>/dev/null | sort -rh | head -n 10\n",
+    ),
+    (
+        "Restart the network",
+        "Restarts NetworkManager and shows the addresses afterwards.",
+        "linux",
+        "sh",
+        "#!/bin/sh\nsystemctl restart NetworkManager\nsleep 5\nip -brief address\n",
+    ),
+    (
+        "Pending package updates",
+        "Lists the packages pkg would upgrade.",
+        "freebsd",
+        "sh",
+        "#!/bin/sh\npkg update -q && pkg upgrade -n\n",
+    ),
+];
+
+/// Web apps in the catalogue (name, start URL, category, theme colour).
+pub const DEMO_WEB_APPS: &[(&str, &str, &str, &str)] = &[
+    (
+        "MyDM project",
+        "https://github.com/yplo/mydm",
+        "development",
+        "#2563eb",
+    ),
+    (
+        "Wikipedia",
+        "https://www.wikipedia.org/",
+        "education",
+        "#3366cc",
+    ),
+    (
+        "OpenStreetMap",
+        "https://www.openstreetmap.org/",
+        "travel",
+        "#7ebc6f",
+    ),
+];
+
+/// A branch site whose edge caches content for these groups.
+pub const DEMO_SITE: (&str, &[&str]) = ("Branch office", &["Windows devices", "Linux devices"]);
+
+/// Departments of the demo's eight device users, in order; employee IDs `DEMO-01`.. follow it
+/// (server/deploy/lab-docs-seed.py gives devices to people by these IDs). The people are drawn at
+/// random from the region's list (`demo_region_data`); addresses use example.org (RFC 2606).
+pub const DEMO_DEPARTMENTS: &[&str] = &[
+    "Finance",
+    "Engineering",
+    "Sales",
+    "IT",
+    "Human Resources",
+    "Engineering",
+    "Operations",
+    "Marketing",
 ];
 
 /// What the first start did, for the log.
@@ -162,10 +375,19 @@ pub async fn first_start(st: &AppState, feeds: DefaultFeeds, demo: bool) -> anyh
             format!("added {n} feeds")
         };
         setup::claim(&mut tx, st.tenant_id, "default_feeds", &outcome).await?;
+        // Staging reports whether it reaches the feeds (directly or through the proxy).
+        if report.feeds_added.is_some() {
+            setup::claim(&mut tx, st.tenant_id, "internet_check", PENDING).await?;
+        }
     }
 
     if demo {
         match setup::outcome(&mut tx, st.tenant_id, "demo").await? {
+            // A demo server from before the sample devices gets them too, once (`claim` does
+            // nothing when the step is recorded). Only where the demo itself was added.
+            Some(o) if o == "added" => {
+                setup::claim(&mut tx, st.tenant_id, "demo_traces", PENDING).await?;
+            }
             Some(_) => {}
             None if !fresh => {
                 tracing::warn!(
@@ -173,11 +395,24 @@ pub async fn first_start(st: &AppState, feeds: DefaultFeeds, demo: bool) -> anyh
                 );
             }
             None => {
+                // Stage 1, the initial setup the first-run wizard will do: the administrator,
+                // the signing keys (made by the supervisor's ceremony, demo.rs, since the API
+                // never makes offline keys), the agent packages and a group per platform.
                 add_demo(&mut tx, st).await?;
                 setup::claim(&mut tx, st.tenant_id, "demo", "added").await?;
+                setup::claim(&mut tx, st.tenant_id, "demo_keys", PENDING).await?;
+                // People, company and helpdesk wait for the region (locale.region).
+                setup::claim(&mut tx, st.tenant_id, "demo_region", PENDING).await?;
+                let agents = agent_source(&mut tx, st).await?;
+                setup::claim(&mut tx, st.tenant_id, "agent_source", &agents).await?;
+                // Stage 2, the demo add-ons.
                 setup::claim(&mut tx, st.tenant_id, "demo_apps", PENDING).await?;
+                setup::claim(&mut tx, st.tenant_id, "demo_library", PENDING).await?;
                 setup::claim(&mut tx, st.tenant_id, "demo_policies", PENDING).await?;
+                setup::claim(&mut tx, st.tenant_id, "demo_traces", PENDING).await?;
                 setup::claim(&mut tx, st.tenant_id, "demo_boot", PENDING).await?;
+                let images = demo_boot_images(&mut tx, st).await?;
+                setup::claim(&mut tx, st.tenant_id, "demo_boot_images", &images).await?;
                 report.demo = true;
             }
         }
@@ -203,7 +438,7 @@ const PENDING: &str = "pending";
 fn principal() -> Principal {
     Principal {
         actor: ACTOR.into(),
-        role: Role::Owner,
+        role: Role::Owner.into(),
         device_groups: None,
         subject: None,
         session_id: None,
@@ -214,7 +449,53 @@ fn principal() -> Principal {
 /// data) and its kiosk policies (once signing keys exist). Returns whether one still waits.
 pub async fn run_pending(st: &AppState) -> anyhow::Result<bool> {
     let mut conn = st.pool.acquire().await?;
-    if setup::take(&mut conn, st.tenant_id, "demo_apps", PENDING, "running").await? {
+    let mut waiting = false;
+    report_steps(st).await;
+    if setup::outcome(&mut conn, st.tenant_id, "demo_keys")
+        .await?
+        .as_deref()
+        == Some(PENDING)
+        && keys_ready(st).await?
+    {
+        setup::set_outcome(&mut conn, st.tenant_id, "demo_keys", "added").await?;
+        tracing::warn!("demo mode: this server runs on DEMO signing keys and a DEMO root CA; never let it manage real devices");
+    }
+    if setup::outcome(&mut conn, st.tenant_id, "demo_region")
+        .await?
+        .as_deref()
+        == Some(PENDING)
+    {
+        let region = settings::load(&st.pool, st.tenant_id)
+            .await?
+            .str("locale.region");
+        if region.is_empty() {
+            waiting = true;
+        } else if setup::take(&mut conn, st.tenant_id, "demo_region", PENDING, "running").await? {
+            let outcome = match demo_region_data(st, &region).await {
+                Ok(o) => o,
+                Err(e) => {
+                    tracing::warn!(error = %e, "demo people and helpdesk not added");
+                    format!("failed: {e}")
+                }
+            };
+            st.settings.invalidate(st.tenant_id);
+            setup::set_outcome(&mut conn, st.tenant_id, "demo_region", &outcome).await?;
+        }
+    }
+    let region_waiting = matches!(
+        setup::outcome(&mut conn, st.tenant_id, "demo_region")
+            .await?
+            .as_deref(),
+        Some(PENDING) | Some("running")
+    );
+    let apps_waiting = setup::outcome(&mut conn, st.tenant_id, "demo_apps")
+        .await?
+        .as_deref()
+        == Some(PENDING)
+        && !demo_feeds_read(st).await?;
+    if apps_waiting {
+        waiting = true;
+    } else if setup::take(&mut conn, st.tenant_id, "demo_apps", PENDING, "running").await? {
         let outcome = match PRINCIPAL.scope(principal(), demo_apps(st)).await {
             Ok(o) => o,
             Err(e) => {
@@ -224,7 +505,16 @@ pub async fn run_pending(st: &AppState) -> anyhow::Result<bool> {
         };
         setup::set_outcome(&mut conn, st.tenant_id, "demo_apps", &outcome).await?;
     }
-    let mut waiting = false;
+    if setup::take(&mut conn, st.tenant_id, "demo_library", PENDING, "running").await? {
+        let outcome = match PRINCIPAL.scope(principal(), demo_library(st)).await {
+            Ok(o) => o,
+            Err(e) => {
+                tracing::warn!(error = %e, "demo library not added");
+                format!("failed: {e}")
+            }
+        };
+        setup::set_outcome(&mut conn, st.tenant_id, "demo_library", &outcome).await?;
+    }
     if setup::outcome(&mut conn, st.tenant_id, "demo_boot")
         .await?
         .as_deref()
@@ -241,7 +531,9 @@ pub async fn run_pending(st: &AppState) -> anyhow::Result<bool> {
             }
         }
     }
-    if setup::outcome(&mut conn, st.tenant_id, "demo_policies")
+    if region_waiting {
+        // The policies carry the helpdesk contact, which comes with the region.
+    } else if setup::outcome(&mut conn, st.tenant_id, "demo_policies")
         .await?
         .as_deref()
         == Some(PENDING)
@@ -254,7 +546,175 @@ pub async fn run_pending(st: &AppState) -> anyhow::Result<bool> {
             }
         }
     }
+    if let Some(step) = setup::list(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .find(|s| s.step == "demo_traces" && s.outcome == PENDING)
+    {
+        let last_call =
+            chrono::Utc::now() - step.done_at > chrono::Duration::hours(2 * DEMO_FEED_WAIT_HOURS);
+        match crate::demo_traces::add(st, last_call, ACTOR).await {
+            Ok(Some(o)) => {
+                setup::set_outcome(&mut conn, st.tenant_id, "demo_traces", &o).await?;
+            }
+            Ok(None) => waiting = true,
+            Err(e) => {
+                tracing::warn!(error = %e, "demo sample devices");
+                waiting = true;
+            }
+        }
+    }
+    if setup::outcome(&mut conn, st.tenant_id, "demo_keys")
+        .await?
+        .as_deref()
+        == Some(PENDING)
+    {
+        waiting = true;
+    }
+    report_steps(st).await;
     Ok(waiting)
+}
+
+/// The setup steps a new installation goes through, in order, with the label the status page
+/// shows (first-run design, "Progress and resume"). Stage 1 is the initial setup, stage 2 the
+/// demo add-ons.
+pub const STEPS: &[(&str, &str)] = &[
+    ("first_run_wizard", "First-run setup"),
+    ("default_feeds", "App feeds"),
+    ("internet_check", "Internet access and feeds read"),
+    ("demo", "Administrator and groups"),
+    ("demo_keys", "Signing keys and certificates"),
+    ("demo_region", "Region: device users, company and helpdesk"),
+    ("agent_source", "Agent packages"),
+    ("demo_apps", "Sample apps"),
+    ("demo_library", "Scripts, web apps, site and app lists"),
+    ("demo_policies", "Policies"),
+    ("demo_traces", "Sample devices with app origins"),
+    ("demo_boot_images", "Linux boot images downloaded"),
+    ("demo_boot", "Network boot install profiles"),
+];
+
+/// Reports how many of this tenant's recorded steps are finished, as an `MDM-PROGRESS` line the
+/// supervisor's status page shows (only while some step still waits).
+async fn report_steps(st: &AppState) {
+    let Ok(steps) = setup::list(&st.pool, st.tenant_id).await else {
+        return;
+    };
+    let ours: Vec<_> = steps
+        .iter()
+        .filter(|s| STEPS.iter().any(|(n, _)| *n == s.step))
+        .collect();
+    let waiting = ours
+        .iter()
+        .find(|s| s.outcome == PENDING || s.outcome == "running");
+    if ours.is_empty() {
+        return;
+    }
+    let done = ours
+        .iter()
+        .filter(|s| s.outcome != PENDING && s.outcome != "running")
+        .count();
+    let label = waiting
+        .and_then(|w| STEPS.iter().find(|(n, _)| *n == w.step))
+        .map(|(_, l)| format!("Setting up: {l}"))
+        .unwrap_or_else(|| "Setup finished".into());
+    mdm_db::report_progress(&label, done as u64, ours.len() as u64);
+}
+
+#[derive(Serialize)]
+pub struct SetupStep {
+    step: String,
+    /// What the step does, in words; null for a step this version doesn't know.
+    label: Option<&'static str>,
+    outcome: String,
+    done_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Serialize)]
+pub struct SetupSteps {
+    steps: Vec<SetupStep>,
+    /// The server made its own demo keys.
+    demo_keys: bool,
+}
+
+/// `GET /api/v1/setup`: the first-start steps this installation recorded and what each did, in
+/// order, with their labels (the supervisor's demo key ceremony waits on `demo_keys`).
+pub async fn list_steps(
+    axum::extract::State(st): axum::extract::State<AppState>,
+) -> mdm_http::ApiResult<axum::Json<SetupSteps>> {
+    let steps = setup::list(&st.pool, st.tenant_id).await?;
+    let label = |n: &str| STEPS.iter().find(|(s, _)| *s == n).map(|(_, l)| *l);
+    Ok(axum::Json(SetupSteps {
+        demo_keys: steps.iter().any(|s| s.step == "demo_keys"),
+        steps: steps
+            .into_iter()
+            .map(|s| SetupStep {
+                label: label(&s.step),
+                step: s.step,
+                outcome: s.outcome,
+                done_at: s.done_at,
+            })
+            .collect(),
+    }))
+}
+
+/// Whether the demo key ceremony finished: an active policy, command and vault key, a published
+/// key manifest, and active device identity, server TLS and edge intermediates.
+async fn keys_ready(st: &AppState) -> anyhow::Result<bool> {
+    let keys = mdm_db::keys::list(&st.pool, st.tenant_id).await?;
+    let active = |role: &str| keys.iter().any(|k| k.role == role && k.status == "active");
+    if !["policy", "command", "vault"].iter().all(|r| active(r)) {
+        return Ok(false);
+    }
+    for role in ["device_identity", "server_tls", "edge"] {
+        if mdm_db::pki::active(&st.pool, st.tenant_id, role)
+            .await?
+            .is_none()
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Where a demo server finds agent packages when the image names no publisher index
+/// (`MDM_AGENT_INDEX_URL` unset, e.g. a lab build): the project's releases on GitHub.
+pub const PUBLISHER_INDEX_URL: &str =
+    "https://github.com/yplo/mydm/releases/latest/download/agent-index.json";
+/// The publisher's index signing key (public half; AGENTS.md "Releases and publishing").
+pub const PUBLISHER_INDEX_KEYS: &str = "index-1:qGbmCcsVCRl6n3nFc4AFNnZqDm1fhc3khoPTca6geGk";
+
+/// Stage 1 "Agent packages": points `agent_source.*` at the publisher's index when neither the
+/// settings nor the image name one, so devices can enroll straight away.
+async fn agent_source(tx: &mut sqlx::PgConnection, st: &AppState) -> anyhow::Result<String> {
+    let env_set = std::env::var("MDM_AGENT_INDEX_URL").is_ok_and(|v| !v.trim().is_empty());
+    let current = st.settings.get(&st.pool, st.tenant_id).await?;
+    if env_set || !current.str("agent_source.url").is_empty() {
+        return Ok("skipped: the image or the settings name an agent index".into());
+    }
+    for (key, value) in [
+        ("agent_source.url", PUBLISHER_INDEX_URL),
+        ("agent_source.keys", PUBLISHER_INDEX_KEYS),
+    ] {
+        settings::store(
+            &mut *tx,
+            st.tenant_id,
+            key,
+            settings::Change::Value(Value::String(value.into())),
+            ACTOR,
+        )
+        .await?;
+        audit::append(
+            &mut *tx,
+            st.tenant_id,
+            ACTOR,
+            "setting.changed",
+            &format!("setting:{key}"),
+            json!({"key": key, "old": "", "new": value, "demo": true}),
+        )
+        .await?;
+    }
+    Ok("added: the publisher's agent index".into())
 }
 
 /// An install profile for the first boot image of each OS family in `DEMO_BOOT` that has none
@@ -301,6 +761,56 @@ async fn demo_boot(st: &AppState) -> anyhow::Result<bool> {
     Ok(covered(&["ubuntu", "rocky", "fedora", "debian"]) && covered(&["windows"]))
 }
 
+/// Queues the bundled Linux boot images (schema/boot-images) and the extra ones in
+/// `MDM_DEMO_BOOT_IMAGES` (`family|ISO URL|SHA-256 or signed checksum list URL`, comma-separated;
+/// `none` queues nothing) for staging to download, check and store; they become boot images
+/// through [`spawn_boot_downloads`], and the demo's install profiles follow (`demo_boot`).
+async fn demo_boot_images(tx: &mut sqlx::PgConnection, st: &AppState) -> anyhow::Result<String> {
+    let spec = std::env::var("MDM_DEMO_BOOT_IMAGES").unwrap_or_default();
+    if spec.trim().eq_ignore_ascii_case("none") {
+        return Ok("skipped: MDM_DEMO_BOOT_IMAGES=none".into());
+    }
+    let mut bodies: Vec<_> = mdm_feeds::boot_images::all()
+        .iter()
+        .map(|p| crate::boot::preset_body(&p.id))
+        .collect();
+    match mdm_feeds::boot_images::parse_extra(&spec) {
+        Ok(extra) => bodies.extend(extra.iter().map(crate::boot::extra_body)),
+        Err(e) => tracing::warn!(error = %e, "extra demo boot images ignored"),
+    }
+    let mut n = 0;
+    for b in &bodies {
+        if crate::boot::queue_one(&mut *tx, st, b, ACTOR)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?
+            .is_some()
+        {
+            n += 1;
+        }
+    }
+    Ok(format!("queued {n} downloads"))
+}
+
+/// Adds the boot images staging downloaded and stored (checked like an upload); one that isn't a
+/// usable ISO is marked failed. Returns how many were added.
+pub async fn add_downloaded_images(st: &AppState) -> anyhow::Result<usize> {
+    PRINCIPAL
+        .scope(principal(), crate::boot::add_downloaded(st))
+        .await
+}
+
+/// Adds the boot images staging downloaded, every minute (started by `mdm-api` at start).
+pub fn spawn_boot_downloads(st: AppState) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            if let Err(e) = add_downloaded_images(&st).await {
+                tracing::warn!(error = %e, "downloaded boot images");
+            }
+        }
+    });
+}
+
 /// Retries the waiting steps every minute until none waits (started by `mdm-api` at start).
 pub fn spawn_pending(st: AppState) {
     tokio::spawn(async move {
@@ -316,21 +826,64 @@ pub fn spawn_pending(st: AppState) {
 }
 
 /// Applies the sample apps to the Windows and Linux groups through the application template
-/// endpoint (tracked with automatic approval and no quarantine).
+/// endpoint (tracked with automatic approval and no quarantine), and tracks the Android ones from
+/// F-Droid.
+/// Hours the sample apps wait for staging to read the demo's feeds before they are tracked from
+/// whichever feed comes first.
+const DEMO_FEED_WAIT_HOURS: i64 = 6;
+
+/// Whether the sample apps can be looked up: staging has read (or failed to read) the index of
+/// every demo feed, so each app is tracked from the feed that lists it (Geany from Ubuntu's
+/// universe, not main). Also true when the internet check failed, or after
+/// `DEMO_FEED_WAIT_HOURS`, so an offline demo still gets its apps.
+async fn demo_feeds_read(st: &AppState) -> anyhow::Result<bool> {
+    let steps = setup::list(&st.pool, st.tenant_id).await?;
+    let outcome = |name: &str| steps.iter().find(|s| s.step == name);
+    if outcome("internet_check").is_some_and(|s| s.outcome.starts_with("failed")) {
+        return Ok(true);
+    }
+    if outcome("demo_apps").is_some_and(|s| {
+        chrono::Utc::now() - s.done_at > chrono::Duration::hours(DEMO_FEED_WAIT_HOURS)
+    }) {
+        return Ok(true);
+    }
+    let feeds = mdm_db::app_updates::feeds(&st.pool, st.tenant_id).await?;
+    let states = mdm_db::feed_packages::states(&st.pool, st.tenant_id).await?;
+    let presets = mdm_feeds::presets::all();
+    let read = DEMO_FEEDS.iter().all(|(_, preset)| {
+        let Some(name) = presets.iter().find(|p| p.id == *preset).map(|p| &p.name) else {
+            return true;
+        };
+        let Some(feed) = feeds.iter().find(|f| &f.name == name && f.enabled) else {
+            return true;
+        };
+        states
+            .iter()
+            .any(|s| s.feed_id == feed.id && (s.refreshed_at.is_some() || s.error.is_some()))
+    });
+    Ok(read)
+}
+
 async fn demo_apps(st: &AppState) -> anyhow::Result<String> {
     let feeds = mdm_db::app_updates::feeds(&st.pool, st.tenant_id).await?;
     let presets = mdm_feeds::presets::all();
-    let mut choice = serde_json::Map::new();
-    for (kind, preset) in DEMO_FEEDS {
+    let feed_of = |preset: &str| {
         let name = presets
             .iter()
-            .find(|p| p.id == *preset)
+            .find(|p| p.id == preset)
             .map(|p| p.name.as_str());
-        if let Some(f) = feeds
+        feeds
             .iter()
             .find(|f| Some(f.name.as_str()) == name && f.enabled)
-        {
-            choice.insert(kind.to_string(), json!([f.id]));
+            .map(|f| f.id)
+    };
+    let mut choice = serde_json::Map::new();
+    for (kind, preset) in DEMO_FEEDS {
+        if let Some(id) = feed_of(preset) {
+            let list = choice.entry(kind.to_string()).or_insert_with(|| json!([]));
+            if let Some(a) = list.as_array_mut() {
+                a.push(json!(id));
+            }
         }
     }
     let groups = groups::list(&st.pool, st.tenant_id).await?;
@@ -348,19 +901,128 @@ async fn demo_apps(st: &AppState) -> anyhow::Result<String> {
             out.push(format!("{group}: no feed"));
             continue;
         }
-        let body = serde_json::from_value(json!({
-            "group_id": g.id, "apps": DEMO_APPS, "platforms": [platform], "feeds": choice,
-            "quarantine_days": 0, "min_watch_hours": 0,
+        for (template, apps) in DEMO_APP_SETS {
+            let body = serde_json::from_value(json!({
+                "group_id": g.id, "apps": apps, "platforms": [platform], "feeds": choice,
+                "quarantine_days": 0, "min_watch_hours": 0,
+            }))?;
+            match crate::app_templates::apply(
+                axum::extract::State(st.clone()),
+                axum::extract::Path(template.to_string()),
+                axum::Json(body),
+            )
+            .await
+            {
+                Ok(axum::Json(r)) => out.push(format!("{group} {template}: {}", json!(r.outcomes))),
+                Err(e) => out.push(format!("{group} {template}: {e:?}")),
+            }
+        }
+    }
+    if let Some(fdroid) = feed_of("fdroid") {
+        for (package, name) in DEMO_FDROID_APPS {
+            let body = serde_json::from_value(json!({
+                "feed_id": fdroid, "package_id": package, "name": name,
+                "approval": "automatic", "quarantine_days": 0, "min_watch_hours": 0,
+            }))?;
+            match crate::app_updates::create_source(
+                axum::extract::State(st.clone()),
+                axum::Json(body),
+            )
+            .await
+            {
+                Ok(_) => out.push(format!("F-Droid {package}: tracked")),
+                Err(e) => out.push(format!("F-Droid {package}: {e:?}")),
+            }
+        }
+    }
+    Ok(format!("done: {}", out.join("; ")))
+}
+
+/// The demo's library: scripts, web apps, a branch site and app control lists, each through its
+/// admin endpoint (validated and audited as an admin's would be). A failure skips that item.
+async fn demo_library(st: &AppState) -> anyhow::Result<String> {
+    use axum::extract::{Path, State};
+    use axum::Json;
+    let mut out = vec![];
+    for (name, description, platform, interpreter, body) in DEMO_SCRIPTS {
+        let b = serde_json::from_value(json!({
+            "name": name, "description": description, "platform": platform,
+            "interpreter": interpreter, "body": body, "timeout_secs": 300, "note": "Demo script",
         }))?;
-        match crate::app_templates::apply(
-            axum::extract::State(st.clone()),
-            axum::extract::Path(DEMO_APP_TEMPLATE.to_string()),
-            axum::Json(body),
-        )
-        .await
-        {
-            Ok(axum::Json(r)) => out.push(format!("{group}: {}", r["outcomes"])),
-            Err(e) => out.push(format!("{group}: {e:?}")),
+        match crate::scripts::create(State(st.clone()), Json(b)).await {
+            Ok(_) => out.push(format!("script {name}")),
+            Err(e) => out.push(format!("script {name}: {e:?}")),
+        }
+    }
+    for (name, url, category, colour) in DEMO_WEB_APPS {
+        let b = serde_json::from_value(json!({
+            "name": name, "start_url": url, "category": category, "theme_color": colour,
+            "display": "standalone",
+        }))?;
+        match crate::web_apps::create(State(st.clone()), Json(b)).await {
+            Ok(_) => out.push(format!("web app {name}")),
+            Err(e) => out.push(format!("web app {name}: {e:?}")),
+        }
+    }
+    let groups = groups::list(&st.pool, st.tenant_id).await?;
+    let ids: Vec<uuid::Uuid> = DEMO_SITE
+        .1
+        .iter()
+        .filter_map(|n| groups.iter().find(|g| g.name == *n).map(|g| g.id))
+        .collect();
+    let b = serde_json::from_value(json!({"name": DEMO_SITE.0, "group_ids": ids}))?;
+    match crate::sites::create(State(st.clone()), Json(b)).await {
+        Ok(_) => out.push(format!("site {}", DEMO_SITE.0)),
+        Err(e) => out.push(format!("site {}: {e:?}", DEMO_SITE.0)),
+    }
+    // A block list with two well-known entries, and an empty allow list to train.
+    let lists = [
+        (
+            "Blocked tools",
+            "windows",
+            "block",
+            "Programs nobody here needs: remote-control and torrent tools.",
+        ),
+        (
+            "Approved apps (Windows)",
+            "windows",
+            "allow",
+            "Train on the Windows devices, approve what they run, then enforce.",
+        ),
+        (
+            "Approved apps (Linux)",
+            "linux",
+            "allow",
+            "Train on the Linux devices, approve what they run, then enforce.",
+        ),
+    ];
+    for (name, platform, kind, description) in lists {
+        let b = serde_json::from_value(json!({
+            "name": name, "platform": platform, "kind": kind, "description": description,
+        }))?;
+        let list = match crate::app_control::create_list(State(st.clone()), Json(b)).await {
+            Ok((_, Json(l))) => l,
+            Err(e) => {
+                out.push(format!("app list {name}: {e:?}"));
+                continue;
+            }
+        };
+        out.push(format!("app list {name}"));
+        if kind == "block" {
+            for (entry, publisher, product) in [
+                ("AnyDesk", "philandro Software GmbH", "AnyDesk"),
+                ("qBittorrent", "qBittorrent Project", "qBittorrent"),
+            ] {
+                let b = serde_json::from_value(json!({
+                    "name": entry,
+                    "match": {"kind": "publisher", "publisher": publisher, "product": product},
+                }))?;
+                if let Err(e) =
+                    crate::app_control::add_entry(State(st.clone()), Path(list.id), Json(b)).await
+                {
+                    out.push(format!("entry {entry}: {e:?}"));
+                }
+            }
         }
     }
     Ok(format!("done: {}", out.join("; ")))
@@ -415,6 +1077,21 @@ async fn demo_policies(st: &AppState) -> anyhow::Result<usize> {
             match todo.iter_mut().find(|(gid, _)| *gid == g.id) {
                 Some((_, list)) => list.push((pid, theme.clone())),
                 None => todo.push((g.id, vec![(pid, theme.clone())])),
+            }
+        }
+    }
+    // The hand-written policies, each on its groups.
+    let helpdesk = demo_helpdesk_setting(&settings::load(&st.pool, st.tenant_id).await?);
+    for (on, name, description, settings) in demo_custom_policies(&helpdesk) {
+        let settings: Vec<Setting> = serde_json::from_value(settings)?;
+        let pid = demo_policy(st, name, Some(description), "demo").await?;
+        for group in on {
+            let Some(g) = groups.iter().find(|g| g.name == *group) else {
+                continue;
+            };
+            match todo.iter_mut().find(|(gid, _)| *gid == g.id) {
+                Some((_, list)) => list.push((pid, settings.clone())),
+                None => todo.push((g.id, vec![(pid, settings.clone())])),
             }
         }
     }
@@ -578,18 +1255,98 @@ async fn add_default_feeds(tx: &mut sqlx::PgConnection, st: &AppState) -> anyhow
             ACTOR,
         )
         .await?;
+        // Presets are public repositories (the malware scan may send their files).
+        mdm_db::app_updates::set_feed_visibility(&mut *tx, st.tenant_id, feed.id, Some("public"))
+            .await?;
         audit::append(
             &mut *tx,
             st.tenant_id,
             ACTOR,
             "app_feed.create",
             &format!("app_feed:{}", feed.id),
-            json!({"name": feed.name, "kind": feed.kind, "url": feed.url, "preset": p.id, "credential": false}),
+            json!({"name": feed.name, "kind": feed.kind, "url": feed.url, "preset": p.id, "credential": false,
+                   "visibility": "public"}),
         )
         .await?;
         n += 1;
     }
     Ok(n)
+}
+
+/// The region's part of the demo, once `locale.region` is set: eight device users drawn at random
+/// from the region's people, a company name (`branding.organization`) and the IT helpdesk
+/// contact. Returns the outcome recorded for the step.
+async fn demo_region_data(st: &AppState, region: &str) -> anyhow::Result<String> {
+    use rand::seq::SliceRandom;
+    let (code, data) = demo_region(region);
+    let (people, company) = {
+        let mut rng = rand::thread_rng();
+        let people: Vec<(String, String)> = data
+            .people
+            .choose_multiple(&mut rng, DEMO_DEPARTMENTS.len())
+            .cloned()
+            .collect();
+        let company = data.companies.choose(&mut rng).cloned().unwrap_or_default();
+        (people, company)
+    };
+    let mut tx = st.pool.begin().await?;
+    for (key, value) in [
+        ("branding.organization", company.as_str()),
+        ("helpdesk.name", data.helpdesk.as_str()),
+        ("helpdesk.phone", data.phone.as_str()),
+        ("helpdesk.email", DEMO_HELPDESK_EMAIL),
+        ("helpdesk.url", DEMO_HELPDESK_URL),
+        ("helpdesk.hours", data.hours.as_str()),
+    ] {
+        settings::store(
+            &mut tx,
+            st.tenant_id,
+            key,
+            settings::Change::Value(json!(value)),
+            ACTOR,
+        )
+        .await?;
+        audit::append(
+            &mut tx,
+            st.tenant_id,
+            ACTOR,
+            "setting.changed",
+            &format!("setting:{key}"),
+            json!({"key": key, "new": value, "demo": true}),
+        )
+        .await?;
+    }
+    for (i, ((username, name), department)) in people.iter().zip(DEMO_DEPARTMENTS).enumerate() {
+        let email = format!("{username}@example.org");
+        let employee_id = format!("DEMO-{:02}", i + 1);
+        if let Some(p) = end_users::create(
+            &mut tx,
+            st.tenant_id,
+            &end_users::Fields {
+                username,
+                display_name: name,
+                email: Some(&email),
+                department: Some(department),
+                employee_id: Some(&employee_id),
+                notes: Some("Demo user"),
+            },
+            ACTOR,
+        )
+        .await?
+        {
+            audit::append(
+                &mut tx,
+                st.tenant_id,
+                ACTOR,
+                "end_user.create",
+                &format!("end_user:{}", p.id),
+                json!({"username": username, "demo": true}),
+            )
+            .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(format!("added: {code}, {company}"))
 }
 
 async fn add_demo(tx: &mut sqlx::PgConnection, st: &AppState) -> anyhow::Result<()> {
@@ -632,34 +1389,6 @@ async fn add_demo(tx: &mut sqlx::PgConnection, st: &AppState) -> anyhow::Result<
         json!({"key": "auth.require_second_factor", "old": true, "new": false, "demo": true}),
     )
     .await?;
-    for (username, name, department) in DEMO_PEOPLE {
-        let email = format!("{username}@example.org");
-        if let Some(p) = end_users::create(
-            &mut *tx,
-            st.tenant_id,
-            &end_users::Fields {
-                username,
-                display_name: name,
-                email: Some(&email),
-                department: Some(department),
-                employee_id: None,
-                notes: Some("Demo user"),
-            },
-            ACTOR,
-        )
-        .await?
-        {
-            audit::append(
-                &mut *tx,
-                st.tenant_id,
-                ACTOR,
-                "end_user.create",
-                &format!("end_user:{}", p.id),
-                json!({"username": username, "demo": true}),
-            )
-            .await?;
-        }
-    }
     let kiosks = DEMO_KIOSKS.iter().map(|(n, p, _)| (*n, *p));
     for (name, platform) in DEMO_GROUPS.iter().copied().chain(kiosks) {
         if let Some(g) = groups::create(&mut *tx, st.tenant_id, name).await? {
@@ -692,5 +1421,83 @@ mod tests {
         assert_eq!(demo_requested(Some("TRUE")), Ok(true));
         assert_eq!(demo_requested(Some("0")), Ok(false));
         assert!(demo_requested(Some("maybe")).is_err());
+    }
+
+    /// Every region the setting `locale.region` offers has demo data with enough people and
+    /// companies, unique usernames, and the fallback exists.
+    #[test]
+    fn every_region_has_demo_data() {
+        let codes = demo_region_codes();
+        for (code, _) in mdm_db::settings::REGIONS
+            .iter()
+            .filter(|(c, _)| !c.is_empty())
+        {
+            assert!(codes.iter().any(|c| c == code), "no demo data for {code}");
+        }
+        assert_eq!(demo_region("").0, demo_regions().fallback);
+        for code in &codes {
+            let (_, r) = demo_region(code);
+            assert!(
+                r.people.len() >= DEMO_DEPARTMENTS.len() + 2,
+                "{code}: too few people"
+            );
+            assert!(r.companies.len() >= 3, "{code}: too few companies");
+            let mut names: Vec<_> = r.people.iter().map(|(u, _)| u.as_str()).collect();
+            names.sort();
+            names.dedup();
+            assert_eq!(names.len(), r.people.len(), "{code}: usernames repeat");
+            for (u, _) in &r.people {
+                assert!(
+                    u.bytes().all(|b| b.is_ascii_lowercase() || b == b'.'),
+                    "{code}: username {u}"
+                );
+            }
+        }
+    }
+
+    /// Every hand-written demo setting passes the schema check publishing makes.
+    #[test]
+    fn demo_settings_validate() {
+        for code in demo_region_codes() {
+            let (_, r) = demo_region(&code);
+            let helpdesk = json!({"type": "mdm.helpdesk@1", "value": {
+                "name": r.helpdesk, "phone": r.phone, "email": DEMO_HELPDESK_EMAIL,
+                "website": DEMO_HELPDESK_URL, "hours": r.hours,
+            }});
+            for (groups, name, _, settings) in demo_custom_policies(&helpdesk) {
+                let list: Vec<Setting> = serde_json::from_value(settings).unwrap();
+                let want: Vec<mdm_core::Platform> =
+                    serde_json::from_value(json!(demo_platforms(groups))).unwrap();
+                assert_eq!(
+                    want.len(),
+                    groups.len(),
+                    "{name}: a group without a platform"
+                );
+                for s in &list {
+                    assert_eq!(s.platforms, want, "{name}: {}", s.setting_type);
+                    let runs_on = crate::policy::schema_platforms(&s.setting_type).unwrap();
+                    assert!(
+                        want.iter().all(|p| runs_on.contains(p)),
+                        "{name}: {} doesn't run on {want:?}",
+                        s.setting_type
+                    );
+                    crate::policy::validate_setting(s)
+                        .unwrap_or_else(|e| panic!("{code} {name}: {e}"));
+                }
+            }
+        }
+        for (template, apps) in DEMO_APP_SETS {
+            let t = crate::policy::APP_TEMPLATES
+                .iter()
+                .find(|(id, _)| id == template)
+                .unwrap_or_else(|| panic!("no application template {template}"));
+            let v: Value = serde_json::from_str(t.1).unwrap();
+            for a in *apps {
+                assert!(
+                    v["apps"].as_array().unwrap().iter().any(|x| x["key"] == *a),
+                    "{template}: no app {a}"
+                );
+            }
+        }
     }
 }

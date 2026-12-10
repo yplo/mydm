@@ -72,6 +72,18 @@ async fn main() -> anyhow::Result<()> {
                 Ok(n) => tracing::info!(n, "re-wrapped secret settings under the newest KEK"),
                 Err(e) => tracing::warn!("re-wrapping secret settings: {e:#}"),
             }
+            // Single sign-on signing keys likewise.
+            match mdm_api::sso::keys::rewrap(&state.pool, &kek).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(n, "re-wrapped SSO signing keys under the newest KEK"),
+                Err(e) => tracing::warn!("re-wrapping SSO signing keys: {e:#}"),
+            }
+            // MyDM's SAML signing keys likewise.
+            match mdm_api::saml::rewrap_keys(&state.pool, &kek).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(n, "re-wrapped SAML signing keys under the newest KEK"),
+                Err(e) => tracing::warn!("re-wrapping SAML signing keys: {e:#}"),
+            }
             state = state.with_kek(kek);
         }
         Err(_) => tracing::warn!("MDM_KEK is not set; policy publishing and commands are disabled"),
@@ -98,6 +110,13 @@ async fn main() -> anyhow::Result<()> {
     // MDM_CONSOLE_URL: the console's address as browsers see it; enables security-key sign-in.
     if let Some(url) = env("MDM_CONSOLE_URL") {
         state = state.with_console_url(&url).map_err(anyhow::Error::msg)?;
+    }
+    // MDM_SSO_DEVICE_URL: where browsers of managed devices show their certificate (contract §41),
+    // after MDM_CONSOLE_URL. MDM_SSO_DEVICE_LISTEN below serves it.
+    if let Some(url) = env("MDM_SSO_DEVICE_URL") {
+        state = state
+            .with_sso_device_url(&url)
+            .map_err(anyhow::Error::msg)?;
     }
     // MDM_FEED_SEAL_KEY: public half of the key feed credentials are sealed to (staging holds the
     // private half in MDM_FEED_KEYS). Without it, feeds can't have credentials.
@@ -144,11 +163,45 @@ async fn main() -> anyhow::Result<()> {
     if report.demo {
         tracing::info!("added the demo data");
     }
+    // The first-run wizard (mdm_api::wizard): only on a new installation without MDM_DEMO, with a
+    // one-time setup code made at each start (or MDM_SETUP_CODE). Existing installs skip it.
+    let preset = mdm_api::wizard::parse_preset(env("MDM_SETUP_CODE").as_deref())
+        .map_err(anyhow::Error::msg)?;
+    match mdm_api::wizard::open(&state, preset, demo)
+        .await
+        .context("first-run wizard")?
+    {
+        mdm_api::wizard::Opened::NewCode(code) => {
+            tracing::warn!(
+                "first-run setup: open the console and enter the setup code {code} (valid until setup finishes; a restart makes a new one)"
+            );
+        }
+        mdm_api::wizard::Opened::Preset => {
+            tracing::warn!(
+                "first-run setup: open the console and enter the setup code from MDM_SETUP_CODE"
+            );
+        }
+        mdm_api::wizard::Opened::Closed(_) => {}
+    }
+    // Started by the host updater: let it see the new version until it reports (the updater of
+    // v26.12.2 reads it without a credential and would otherwise put the old image back).
+    if mdm_api::agent_updates::host_update_running(&state)
+        .await
+        .context("host update state")?
+    {
+        mdm_db::report_host_update(true);
+    }
     // Demo steps that wait for signing keys (the kiosk policies) are retried every minute.
     mdm_api::setup::spawn_pending(state.clone());
+    mdm_api::setup::spawn_boot_downloads(state.clone());
+    // Icons staging found on web apps' sites.
+    mdm_api::web_app_detect::spawn(state.clone());
     // Nightly cleanup (replaced update approvals, old app versions, unused files).
     mdm_api::cleanup::spawn(state.clone());
+    mdm_api::sso::spawn(state.clone());
     mdm_api::storage::spawn(state.clone());
+    // SAML identity provider metadata, fetched again daily.
+    mdm_api::saml::spawn(state.clone());
     mdm_api::backups::spawn(state.clone());
     // Compliance by framework: index policy versions published before the index existed.
     {
@@ -171,6 +224,8 @@ async fn main() -> anyhow::Result<()> {
     mdm_api::app_control::spawn(state.clone());
     // Compliance actions: notify, quarantine and lock after each group's grace periods.
     mdm_api::compliance_actions::spawn(state.clone());
+    // Replace device: wipes when due, expiry, closing (docs/contracts/v1.md §43).
+    mdm_api::replace::spawn(state.clone());
     // Branch sites: each site's `Edges:` policy follows its edges (also after mdm-device revoked one).
     if state.signer.is_some() {
         mdm_api::sites::spawn(state.clone());
@@ -185,6 +240,16 @@ async fn main() -> anyhow::Result<()> {
                 Err(e) => tracing::warn!(error = %e, "filling feed package categories failed"),
             }
         });
+    }
+    // MDM_SSO_DEVICE_LISTEN: the certificate address itself, with a certificate from the server
+    // TLS CA or from MDM_SSO_DEVICE_CERT / MDM_SSO_DEVICE_KEY.
+    if let Some(addr) = env("MDM_SSO_DEVICE_LISTEN") {
+        let files = match (env("MDM_SSO_DEVICE_CERT"), env("MDM_SSO_DEVICE_KEY")) {
+            (Some(c), Some(k)) => Some((c, k)),
+            (None, None) => None,
+            _ => bail!("set both MDM_SSO_DEVICE_CERT and MDM_SSO_DEVICE_KEY, or neither"),
+        };
+        mdm_api::sso::device::listen(state.clone(), addr.trim(), files).await?;
     }
     let listener = tokio::net::TcpListener::bind(&listen)
         .await

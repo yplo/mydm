@@ -129,6 +129,7 @@ pub fn key_request(user: &str, surface: Surface, pin: Option<&str>) -> String {
         action: None,
         surface: Some(surface),
         pin: pin.filter(|p| !p.is_empty()).map(str::to_string),
+        request_id: None,
     })
     .unwrap_or_default();
     s.push('\n');
@@ -195,6 +196,7 @@ pub fn request(
         action: bypass.then(|| BYPASS_ACTION.to_string()),
         surface: Some(surface),
         pin: None,
+        request_id: None,
     })
     .unwrap_or_default();
     s.push('\n');

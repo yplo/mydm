@@ -125,6 +125,32 @@ pub async fn start_broker_login(
     Ok(())
 }
 
+/// Start an upstream sign-in for the SSO page's flow `flow_id`: the callback continues that flow.
+pub async fn start_sso_login(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    state: &str,
+    nonce: &str,
+    verifier: &str,
+    flow_id: Uuid,
+) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM oidc_logins WHERE created_at < now() - interval '10 minutes'")
+        .execute(pool)
+        .await?;
+    sqlx::query(
+        "INSERT INTO oidc_logins (state, tenant_id, nonce, pkce_verifier, sso_flow_id)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(state)
+    .bind(tenant_id)
+    .bind(nonce)
+    .bind(verifier)
+    .bind(flow_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Start a step-up: like [`start_login`], tied to the session that asked for it.
 pub async fn start_step_up(
     pool: &PgPool,
@@ -158,12 +184,17 @@ pub struct Login {
     pub step_up_session: Option<Uuid>,
     /// A sign-in on the broker page for this request.
     pub signin_request_id: Option<Uuid>,
+    /// An upstream sign-in from the SSO sign-in page, for this flow
+    /// (docs/design/identity-sso-and-sign-in-security.md, "Federation with the external providers").
+    #[sqlx(default)]
+    pub sso_flow_id: Option<Uuid>,
 }
 
 pub async fn take_login(pool: &PgPool, state: &str) -> sqlx::Result<Option<Login>> {
     sqlx::query_as(
-        "DELETE FROM oidc_logins WHERE state = $1 AND created_at > now() - interval '10 minutes'
-         RETURNING tenant_id, nonce, pkce_verifier, step_up_session, signin_request_id",
+        "DELETE FROM oidc_logins WHERE state = $1 AND protocol = 'oidc'
+           AND created_at > now() - interval '10 minutes'
+         RETURNING tenant_id, nonce, pkce_verifier, step_up_session, signin_request_id, sso_flow_id",
     )
     .bind(state)
     .fetch_optional(pool)

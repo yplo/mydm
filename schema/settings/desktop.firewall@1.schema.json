@@ -29,6 +29,12 @@
       "x-enum-descriptions": {
         "block": "Block (recommended): only what a rule allows gets in",
         "allow": "Allow: everything gets in except what a rule blocks"
+      },
+      "x-stricter": {
+        "order": [
+          "allow",
+          "block"
+        ]
       }
     },
     "rules": {
@@ -112,7 +118,11 @@
             "description": "IPv4 or IPv6 addresses or networks, e.g. 10.0.0.0/8. Empty means any address."
           }
         }
+      },
+      "x-stricter": {
+        "order": "ask"
       }
     }
-  }
+  },
+  "x-merge": []
 }

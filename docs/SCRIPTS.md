@@ -29,8 +29,10 @@ Android devices don't run scripts. A group run skips them, and a policy script i
 
 ## The library
 
-Open **Fleet → Scripts**. Every script belongs to one platform and has numbered versions; editing
+Open **Devices → Scripts**. Every script belongs to one platform and has numbered versions; editing
 a script saves a new version, and old versions are never changed.
+
+![The script library on the Scripts page](images/console-scripts.png)
 
 1. Click **New script**, give it a name and a platform, pick the interpreter and paste the script.
    - Windows: **Windows PowerShell** (5.1), **PowerShell 7** (`pwsh`, if installed on the

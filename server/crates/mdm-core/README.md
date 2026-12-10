@@ -38,12 +38,15 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `api.rs` | Wire contract for `/device/v1` (enrollment, check-in, inventory). |
 | `app_control.rs` | Application allow and block lists (PLAN.md, "Application allow and block lists (app control)"). |
 | `arch.rs` | Which processor architectures an app package runs on (PLAN.md, "App catalog": packages for another CPU). |
+| `backoff.rs` | Shared backoff for every agent (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Everything is queued"; docs/contracts/v1.md §37). |
 | `canonical.rs` | RFC 8785 JSON Canonicalization Scheme (docs/contracts/v1.md §2). |
 | `compliance/eval.rs` | Evaluation of a profile against one device, and the remediation plan for enforce mode (PLAN.md, Compliance configuration: "Two modes per assignment"). |
 | `compliance/mod.rs` | Compliance engine core: the rule model, tailoring, exceptions, evaluation against a device and the remediation plan for enforce mode (PLAN.md, Compliance configuration; README phase 6). |
 | `compliance/scap.rs` | XCCDF/OVAL import (stub): converts the rules of an XCCDF benchmark whose OVAL checks map one-to-one onto MDM check types, and flags everything else for manual review (PLAN.md, Compliance configuration: "Imported XCCDF/OVAL content is … |
 | `compliance/setting.rs` | The setting `desktop.compliance_profile@1` and the results upload (docs/contracts/v1.md §20; PLAN.md, Compliance configuration). |
 | `containers.rs` | Container engines inventory (PLAN.md, Device inventory and change history: "Container engines"): the Docker and Podman engines on a Windows or Linux device, how each runs (native service, rootless per user, Docker Desktop, Podman machine, … |
+| `device_sso.rs` | Silent single sign-on on managed devices (contract §41; docs/design/identity-sso-and-sign-in-security.md, "Silent SSO on managed devices (device-bound)" and "The OS sign-in starts the SSO session"): the setting `desktop.device_sso@1`, the … |
+| `directory_signin.rs` | Linux sign-in with directory accounts (contract §39; docs/design/identity-sso-and-sign-in-security.md, "Linux sign-in"): the setting `linux.directory_signin@1`, its checks, and the configuration files the agent writes for each provider … |
 | `disk_encryption.rs` | Disk encryption and pre-boot authentication (docs/contracts/v1.md §22; PLAN.md, "Disk encryption status and key escrow"). |
 | `drivers.rs` | Driver updates (PLAN.md, "Driver updates from Windows Update"): the hardware a Windows device has, which drivers it uses, and the rules the agent and the server share to decide whether an approved driver package applies. |
 | `envelope.rs` | Signed envelope `envelope@1` and key manifest `key_manifest@1` (docs/contracts/v1.md §3–4; PLAN.md, "Key inventory and rotation"). |
@@ -54,6 +57,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `fido/mod.rs` | FIDO2 and U2F security keys as a second factor at the OS sign-in (contract §35.9, docs/design/identity-sso-and-sign-in-security.md "Second factors at the OS sign-in"). |
 | `fido/soft.rs` | A software security key for tests (feature `soft-fido`): the key side of CTAPHID, CTAP2 (getInfo, makeCredential, getAssertion, clientPIN with PIN protocols 1 and 2) and U2F, held in memory. |
 | `fido/u2f.rs` | U2F (CTAP1) for keys without CTAP2: register and authenticate APDUs over CTAPHID_MSG. |
+| `hardware.rs` | Hardware components from the `hardware` inventory section (PLAN.md, "Device inventory and change history": component tracking; `docs/contracts/v1.md` §44.1). |
 | `icon_pack.rs` | Icon packages (`.mdmicons`; owner, 5 Dec 2026: icons are bundled into one file per set before distribution). |
 | `install.rs` | One-line enrollment for Windows and Linux (PLAN.md, "One-line enrollment scripts for Windows and Linux"). |
 | `install_plan.rs` | Install plans and short-lived approvals (`plan_approval@1`, docs/contracts/v1.md §38; docs/design/policy-drafts-and-install-plans.md, "B. |
@@ -62,11 +66,14 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `lib.rs` | Shared types for the MDM server and agents: platforms, device states, secrets, inventory normalisation and diffing, and the device API contract. |
 | `local.rs` | `agent_local@1`: what the desktop agent service tells the user's apps (tray, company portal, `mdm-agent status`) over its local socket (PLAN.md, "Optional settings view and app store", "How it works"; ARCHITECTURE.md, privilege split). |
 | `otp.rs` | One-time passwords: HOTP (RFC 4226) and TOTP (RFC 6238, SHA-1, 6 digits, 30 s steps), plus the base32 that authenticator apps use. |
+| `password_reset.rs` | Remote password reset for local accounts (docs/design/remote-unlock-and-password-reset.md; docs/contracts/v1.md §40): the inventory section `local_accounts` with the device's seal key, the parameters of `reset_password`, who may be reset, … |
 | `picture.rs` | Square account pictures from decoded pixels (docs/design/user-settings-sync.md, "Pictures"): the centre square of an RGBA picture scaled to one size by averaging the source pixels each target pixel covers. |
 | `platform.rs` | Device platforms (`windows`, `linux`, `android`, `freebsd`) and device statuses as they appear on the wire and in the database, with string parsing for both. |
 | `policy.rs` | Policy versions, group manifests, the deterministic merge and commands (docs/contracts/v1.md §5–6; PLAN.md, "Policy model"). |
 | `pq.rs` | ML-DSA-65 (FIPS 204, NIST security level 3), the post-quantum half of MyDM's dual signatures (docs/contracts/v1.md §29). |
+| `provenance.rs` | Where an installed app came from, what is usual for it, and when a difference is an alert (docs/design/app-provenance-tracing.md). |
 | `quiet.rs` | Quiet reporting (PLAN.md, "Quiet reporting: special handling for noisy apps"): programs that change all the time in harmless ways (developer builds, self-updating per-user apps, helpers an installer unpacks, package-manager tools) are … |
+| `readiness.rs` | Declared requirements of setting types and the readiness of a device for them (docs/design/dependency-checks-and-automatic-setup.md, "Build spec, step 1"). |
 | `regpol.rs` | The `Registry.pol` file format (Microsoft, "Registry Policy File Format"): the signature `PReg`, version 1 (little-endian u32), then entries `[key;value;type;size;data]` where the brackets, semicolons, key and value name are UTF-16LE … |
 | `release.rs` | `agent_release@1`: a desktop agent release signed offline with the tenant's release key (`mdm-keytool release-sign`), never by the server (PLAN.md, "Key inventory and rotation": release keys; README phase 5, "signed self-update with … |
 | `scripts.rs` | Remote commands and scripts (docs/design/remote-commands-and-scripts.md): the wire types of the `run_script` command, the `mdm.script@1` setting and the run results, their limits and checks, trigger evaluation (schedules and missed slots), … |

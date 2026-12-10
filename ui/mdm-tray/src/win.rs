@@ -435,9 +435,10 @@ unsafe fn show_menu(hwnd: HWND, at: Option<POINT>) {
     let mut actions = vec![];
     draw(
         menu,
-        &mdm_ui_core::menu::build(
+        &mdm_ui_core::menu::build_with(
             status.as_ref(),
             app().admin.lock().unwrap().clone().as_ref(),
+            crate::sso::status().as_ref(),
             chrono::Utc::now(),
         ),
         &mut actions,
@@ -535,6 +536,9 @@ unsafe fn command(hwnd: HWND, a: &Action) {
             }
         }
         Action::SigninSecurity => crate::factors::open(),
+        Action::OpenApps(link) => command(hwnd, &Action::Open(link.clone())),
+        Action::SsoSignin => crate::sso::sign_in(),
+        Action::SsoSignout => crate::sso::sign_out(),
         Action::ChangeStartupPin => {
             let need = app()
                 .status

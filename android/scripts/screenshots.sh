@@ -27,10 +27,17 @@ a get-state | grep -q device || { echo "no emulator $SERIAL" >&2; exit 1; }
 [ -f "$APK" ] && a install -r "$APK" >/dev/null
 mkdir -p "$OUT"
 shot() { a exec-out screencap -p > "$OUT/$1.png"; echo "$OUT/$1.png"; }
+# Policies with a screen lock let the screen sleep after a few minutes: wake it before each step
+# (a lab device with a PIN must be unlocked by hand first).
+wake() { a shell input keyevent KEYCODE_WAKEUP; a shell wm dismiss-keyguard; sleep 1; }
 status() {
+  wake
   a shell am force-stop "$PKG"
   a shell am start -W -n "$PKG/.ui.StatusActivity" >/dev/null
-  sleep 2
+  # Opening the app starts a sync: wait until it is over, so the shot shows the result.
+  n=0
+  until ui_has "Sync now" || [ $n -ge 30 ]; do sleep 2; n=$((n + 1)); done
+  sleep 1
 }
 three() { # $1 = suffix
   status; shot "android-status$1"

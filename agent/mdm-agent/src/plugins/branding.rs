@@ -1135,7 +1135,7 @@ fn linux(sys: &dyn Sys, v: &Value, prev: Option<&Value>) -> Applied {
                         ));
                     }
                 }
-                if alternatives && !initramfs_has_framebuffer(sys) {
+                if uses_initramfs_tools(sys) && !initramfs_has_framebuffer(sys) {
                     r.notes.push(
                         "boot logo: this initramfs leaves graphics out (no FRAMEBUFFER=y, as on servers), so Plymouth shows text; desktop installs and encrypted disks have it".into(),
                     );
@@ -1211,6 +1211,18 @@ fn uses_alternatives(sys: &dyn Sys) -> bool {
     sys.path_exists(Path::new("/usr/share/initramfs-tools/hooks/plymouth"))
 }
 
+/// initramfs-tools builds the initramfs. Ubuntu 25.10 and later use dracut by default, whose package
+/// has its own `update-initramfs` (it names dracut), while Plymouth still ships its initramfs-tools
+/// hook and `mkinitramfs` (initramfs-tools-core) may be installed beside it.
+fn uses_initramfs_tools(sys: &dyn Sys) -> bool {
+    uses_alternatives(sys)
+        && !sys
+            .read_string(Path::new("/usr/sbin/update-initramfs"))
+            .ok()
+            .flatten()
+            .is_some_and(|t| t.contains("dracut"))
+}
+
 /// Plymouth's plugin folders on Debian/Ubuntu, Fedora/RHEL (64-bit) and others.
 const PLYMOUTH_LIBS: &[&str] = &[
     "/usr/lib/x86_64-linux-gnu/plymouth",
@@ -1236,7 +1248,7 @@ fn plymouth_missing(sys: &dyn Sys) -> Option<String> {
     if !has("label-pango.so") && !has("label-freetype.so") && !has("label.so") {
         missing.push("a label plugin (plymouth-label)");
     }
-    if uses_alternatives(sys)
+    if uses_initramfs_tools(sys)
         && !sys.path_exists(Path::new("/usr/bin/fc-cache"))
         && !sys.path_exists(Path::new("/bin/fc-cache"))
     {
@@ -1619,6 +1631,33 @@ Value: /usr/share/plymouth/themes/spinner/spinner.plymouth
         assert!(sys.file(DCONF_DB).is_none() && sys.file(LIGHTDM_CONF).is_none());
         assert!(sys.file(DCONF_PROFILE).is_none());
         assert!(sys.file("/usr/share/mydm/branding/wallpaper.jpg").is_none());
+    }
+
+    #[test]
+    fn dracut_behind_update_initramfs_needs_no_fc_cache() {
+        // Ubuntu 26.04: dracut's update-initramfs, with initramfs-tools-core beside it.
+        let sys = FakeSys::new(Platform::Linux);
+        sys.put("/usr/share/initramfs-tools/hooks/plymouth", "");
+        sys.put("/usr/sbin/mkinitramfs", "");
+        sys.put("/usr/bin/dracut", "");
+        sys.put("/usr/share/plymouth/themes/spinner/spinner.plymouth", "");
+        for f in ["script.so", "label-pango.so"] {
+            sys.put(&format!("/usr/lib/x86_64-linux-gnu/plymouth/{f}"), "");
+        }
+        sys.put(
+            "/usr/sbin/update-initramfs",
+            "#!/bin/sh
+mkinitramfs -o x
+",
+        );
+        assert!(plymouth_missing(&sys).unwrap().contains("fontconfig"));
+        sys.put(
+            "/usr/sbin/update-initramfs",
+            "#!/bin/sh
+dracut --force x
+",
+        );
+        assert_eq!(plymouth_missing(&sys), None);
     }
 
     #[test]

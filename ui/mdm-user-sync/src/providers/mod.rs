@@ -21,6 +21,7 @@ pub mod keepass;
 pub mod pictures;
 pub mod places;
 pub mod profiles;
+pub mod shared_bookmarks;
 pub mod shell_layout;
 pub mod thunderbird_prefs;
 pub mod win_credentials;
@@ -210,7 +211,13 @@ pub fn enabled(setting: &Value, chosen: &[String]) -> Vec<Box<dyn Provider>> {
             on(name)
         }
     };
-    all.into_iter().filter(|p| wanted(p.name())).collect()
+    let mut out: Vec<Box<dyn Provider>> = all.into_iter().filter(|p| wanted(p.name())).collect();
+    // The person's choices themselves always sync (crate::choices).
+    out.push(Box::new(VaultBacked {
+        name: crate::choices::PROVIDER,
+        rule: |_| Rule::NewerWins,
+    }));
+    out
 }
 
 /// `value_by_platform` of an item for this platform merged over its shared value.

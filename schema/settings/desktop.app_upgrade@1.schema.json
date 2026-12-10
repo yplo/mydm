@@ -26,7 +26,8 @@
       "minLength": 1,
       "maxLength": 100,
       "title": "Name",
-      "description": "Shown in reports and the console, e.g. \"7-Zip\"."
+      "description": "Shown in reports and the console, e.g. \"7-Zip\".",
+      "x-from-app": true
     },
     "format": {
       "type": "string",
@@ -174,12 +175,14 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
           "title": "Package SHA-256",
-          "description": "Filled in when you upload the package under Apps."
+          "description": "Filled in when you upload the package under Apps.",
+          "x-from-app": true
         },
         "size": {
           "type": "integer",
           "minimum": 0,
-          "title": "Size (bytes)"
+          "title": "Size (bytes)",
+          "x-from-app": true
         },
         "architectures": {
           "type": "array",
@@ -199,7 +202,8 @@
             "x86_64": "x64 (64-bit Intel and AMD)",
             "aarch64": "Arm64",
             "i686": "x86 (32-bit)"
-          }
+          },
+          "x-from-app": true
         },
         "app_id": {
           "type": "string",

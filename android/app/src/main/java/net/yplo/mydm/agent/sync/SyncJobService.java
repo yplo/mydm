@@ -37,6 +37,8 @@ public final class SyncJobService extends JobService {
     private static final String TAG = "mdm.sync";
     static final int PERIODIC_ID = 1001;
     static final int NOW_ID = 1002;
+    /** One later run after the server said it was busy (contract §37). */
+    static final int BUSY_ID = 1003;
 
     public static void schedulePeriodic(Context ctx) {
         JobScheduler js = ctx.getSystemService(JobScheduler.class);
@@ -75,13 +77,39 @@ public final class SyncJobService extends JobService {
                     String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                     s.recordRound(Instant.now(), m, null);
                 }
-                // Immediate runs (enrollment, "sync now") retry with backoff; the periodic job just runs again.
-                retry = params.getJobId() == NOW_ID;
+                SyncEngine.Busy busy = busyIn(e);
+                if (busy != null) {
+                    // A busy server names the earliest retry (contract §37): the periodic job
+                    // keeps its 15 minutes; an immediate run waits at least that long.
+                    if (params.getJobId() == NOW_ID) {
+                        retryAfterBusy(getApplicationContext(), busy.retryAfterSecs);
+                    }
+                } else {
+                    // Immediate runs (enrollment, "sync now") retry with backoff; the periodic job just runs again.
+                    retry = params.getJobId() == NOW_ID;
+                }
             }
             running = false;
             jobFinished(params, retry);
         }, "mdm-sync").start();
         return true;
+    }
+
+    private static SyncEngine.Busy busyIn(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof SyncEngine.Busy) return (SyncEngine.Busy) t;
+        }
+        return null;
+    }
+
+    /** Run once more after a busy answer, no sooner than {@code Backoff.afterBusy}. */
+    static void retryAfterBusy(Context ctx, long retryAfterSecs) {
+        long wait = net.yplo.mydm.core.Backoff.afterBusy(retryAfterSecs, 60, Math.random());
+        ctx.getSystemService(JobScheduler.class).schedule(
+                new JobInfo.Builder(BUSY_ID, new ComponentName(ctx, SyncJobService.class))
+                        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                        .setMinimumLatency(wait * 1000L)
+                        .build());
     }
 
     @Override

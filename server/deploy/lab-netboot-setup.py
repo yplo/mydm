@@ -24,8 +24,8 @@ import sys
 import urllib.error
 import urllib.request
 
-API = os.environ.get("API", "http://127.0.0.1:18280/api/v1")
-LAB = os.environ.get("LAB", ".lab-netboot")
+API = os.environ.get("API", "http://192.168.243.10:18280/api/v1")
+LAB = os.environ.get("LAB") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "mydm-lab", "netboot")
 TOKEN = open(os.path.join(LAB, "admin.txt")).read().strip()
 
 
@@ -118,7 +118,7 @@ def main():
 
     key = open(os.path.expanduser("~/.ssh/id_ed25519.pub")).read().strip() \
         if os.path.exists(os.path.expanduser("~/.ssh/id_ed25519.pub")) else None
-    lab_key = os.path.join(os.path.dirname(LAB) or ".", ".lab", "vm_ed25519.pub")
+    lab_key = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "mydm", ".lab", "vm_ed25519.pub")
     images = call("GET", "/boot/images")
     profiles = call("GET", "/boot/profiles")
     for spec in a.iso:

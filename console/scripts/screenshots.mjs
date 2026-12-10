@@ -8,68 +8,14 @@
 //   THEME=dark BROWSER="C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" \
 //   CONSOLE_URL=http://127.0.0.1:8080 ADMIN=<token> OUT=docs/images node console/scripts/screenshots.mjs page=route ...
 //
-// Each argument is name=route, e.g. web-devices=devices web-device=device/<id>. CLICK=name:Button
-// clicks buttons first; TYPE=name:<input aria-label>|text then types into an input.
-import { spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+// Each argument is name=route, e.g. console-devices=devices console-device=device/<id>. CLICK=name:Button
+// clicks buttons first; TYPE=name:<input aria-label>|text then types into an input. SIGNED_OUT=1
+// shoots the sign-in page instead (no token needed). SUBMIT_WAIT=<ms> waits longer for a submitted search.
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { openConsole } from "./browser.mjs";
 
-const browser = process.env.BROWSER;
-const base = process.env.CONSOLE_URL ?? "http://127.0.0.1:8080";
-const token = process.env.ADMIN;
-const out = process.env.OUT ?? "docs/images";
-const width = Number(process.env.WIDTH ?? 1280);
-const height = Number(process.env.HEIGHT ?? 860);
-if (!browser || !token) throw new Error("set BROWSER and ADMIN");
-mkdirSync(out, { recursive: true });
-
-const port = 9300 + Math.floor(Math.random() * 500);
-const proc = spawn(browser, [
-  "--headless=new",
-  `--remote-debugging-port=${port}`,
-  `--window-size=${width},${height}`,
-  "--no-first-run",
-  "--disable-extensions",
-  `--user-data-dir=${join(process.env.TEMP ?? "/tmp", "mydm-shots-" + port)}`,
-  "about:blank",
-]);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-let targets;
-for (let i = 0; i < 50 && !targets; i++) {
-  await sleep(200);
-  try {
-    targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-  } catch {
-    /* not up yet */
-  }
-}
-const page = targets.find((t) => t.type === "page");
-const ws = new WebSocket(page.webSocketDebuggerUrl);
-await new Promise((r) => (ws.onopen = r));
-let id = 0;
-const pending = new Map();
-ws.onmessage = (m) => {
-  const msg = JSON.parse(m.data);
-  if (msg.id && pending.has(msg.id)) {
-    pending.get(msg.id)(msg);
-    pending.delete(msg.id);
-  }
-};
-const cdp = (method, params = {}) =>
-  new Promise((resolve) => {
-    const n = ++id;
-    pending.set(n, resolve);
-    ws.send(JSON.stringify({ id: n, method, params }));
-  });
-
-await cdp("Page.enable");
-await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
-await cdp("Page.navigate", { url: base + "/" });
-await sleep(1500);
-await cdp("Runtime.evaluate", { expression: `sessionStorage.setItem("mydm.token", ${JSON.stringify(token)}); true` });
-// THEME=light|dark pins the console theme for the shots (default light, so the docs stay consistent).
-await cdp("Runtime.evaluate", { expression: `localStorage.setItem("mydm.theme", ${JSON.stringify(process.env.THEME ?? "light")}); true` });
+const { cdp, sleep, base, out, close } = await openConsole();
 
 for (const arg of process.argv.slice(2)) {
   const [name, route] = arg.split("=");
@@ -79,13 +25,13 @@ for (const arg of process.argv.slice(2)) {
   await cdp("Page.reload", { ignoreCache: true });
   await sleep(2500);
   if (process.env.CLICK) {
-    // Optional: click the first button with this text before the shot (e.g. "Generate QR"); several
-    // clicks in turn separated by "|" (e.g. "web-admx-templates:Windows Components|Camera").
+    // Optional: click the first button (else list item, link or table row) with this text before the shot (e.g. "Generate QR"); several
+    // clicks in turn separated by "|" (e.g. "console-admx-templates:Windows Components|Camera").
     const [rname, texts] = process.env.CLICK.split(":");
     if (rname === name) {
       for (const text of texts.split("|")) {
         await cdp("Runtime.evaluate", {
-          expression: `[...document.querySelectorAll("button")].find(b => b.textContent.includes(${JSON.stringify(text)}))?.click(); true`,
+          expression: `(() => { const has = (e) => e.textContent.includes(${JSON.stringify(text)}) || e.ariaLabel === ${JSON.stringify(text)}; ([...document.querySelectorAll("button")].find(has) ?? [...document.querySelectorAll("li, a, tr.click")].find(has))?.click(); return true; })()`,
         });
         await sleep(1500);
       }
@@ -93,7 +39,7 @@ for (const arg of process.argv.slice(2)) {
   }
   if (process.env.SELECT) {
     // Optional: pick an option in the first <select> that has it, by its value, after any clicks
-    // (e.g. "appstore-feed-rpm-preset:epel-9" picks the EPEL 9 preset), and scroll it to the top.
+    // (e.g. "console-package-browser-feed-rpm-preset:epel-9" picks the EPEL 9 preset), and scroll it to the top.
     const [rname, value] = process.env.SELECT.split(/:(.*)/s);
     if (rname === name) {
       await cdp("Runtime.evaluate", {
@@ -120,15 +66,16 @@ for (const arg of process.argv.slice(2)) {
         await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
         await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
         await cdp("Runtime.evaluate", { expression: `document.activeElement?.blur(); true` });
-        await sleep(2500);
+        await sleep(Number(process.env.SUBMIT_WAIT ?? 2500));
       }
     }
   }
   if (process.env.SCROLL) {
     // Optional: scroll the first heading containing this text to the top (e.g. a section far down
-    // the Settings page: "web-sizing:Memory, disk and network").
-    const [rname, text] = process.env.SCROLL.split(/:(.*)/s);
-    if (rname === name) {
+    // the Settings page: "web-sizing:Memory, disk and network"); several shots as
+    // "a:First heading;b:Second heading".
+    const text = process.env.SCROLL.split(";").map((e) => e.split(/:(.*)/s)).find(([n]) => n === name)?.[1];
+    if (text !== undefined) {
       await cdp("Runtime.evaluate", {
         expression: `[...document.querySelectorAll("h1,h2,h3,legend")].find(h => h.textContent.includes(${JSON.stringify(text)}))?.scrollIntoView({ block: "start" }); true`,
       });
@@ -139,5 +86,4 @@ for (const arg of process.argv.slice(2)) {
   writeFileSync(join(out, `${name}.png`), Buffer.from(shot.result.data, "base64"));
   console.log("saved", name);
 }
-ws.close();
-proc.kill();
+await close();

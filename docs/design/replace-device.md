@@ -3,7 +3,7 @@
 Design of one part of MyDM (moved from `PLAN.md` on 4 Dec 2026). The order in which work is done is in [`PLAN.md`](../../PLAN.md); the open work items, with checkboxes, are in [`TODO.md`](../../TODO.md).
 
 
-An admin can replace a device with new hardware and keep everything configured for it. The device record stays the same; only the hardware behind it changes, so every assignment carries over without copying anything.
+An admin can replace a device with new hardware and keep everything configured for it. The new hardware gets its own device record, which inherits the old one's group, user, mode and settings, and the old record is retired and linked to it (owner, 9 Dec 2026: certificates, signed manifests, commands and vault entries stay keyed to the hardware that produced them, so an old phone can never act as the new one). The console shows one timeline across both records. Wire details: `docs/contracts/v1.md` §43.
 
 **What carries over:**
 

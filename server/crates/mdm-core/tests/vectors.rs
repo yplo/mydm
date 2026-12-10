@@ -650,3 +650,37 @@ fn install_plan() {
         }),
     );
 }
+
+/// Shared backoff and busy answers (`mdm_core::backoff`, contract §37); the Android agent's
+/// `BackoffTest` replays these.
+#[test]
+fn backoff() {
+    use mdm_core::backoff::{after_busy, delay};
+    let mut delays = vec![];
+    for (start, cap) in [
+        (60u64, 3600u64),
+        (60, 259_200),
+        (15, 900),
+        (100, 100),
+        (0, 0),
+    ] {
+        for failures in [0u32, 1, 2, 3, 7, 12, 50] {
+            for unit in [0.0, 0.25, 0.5, 0.999] {
+                delays.push(json!({
+                    "start": start, "cap": cap, "failures": failures, "unit": unit,
+                    "delay": delay(start, cap, failures, unit),
+                }));
+            }
+        }
+    }
+    let mut busy = vec![];
+    for (retry_after, backoff) in [(0u64, 0u64), (30, 600), (120, 60), (300, 60), (86_400, 0)] {
+        for unit in [0.0, 0.5, 0.999] {
+            busy.push(json!({
+                "retry_after": retry_after, "backoff": backoff, "unit": unit,
+                "wait": after_busy(retry_after, backoff, unit),
+            }));
+        }
+    }
+    check("backoff.json", &json!({"delays": delays, "busy": busy}));
+}

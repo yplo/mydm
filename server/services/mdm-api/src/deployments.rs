@@ -25,8 +25,8 @@ use chrono::{DateTime, Duration, Utc};
 use mdm_core::updates::{next_phase, Health, Phase, Step};
 use mdm_db::{audit, deployments as db};
 use mdm_http::{ApiError, ApiResult};
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -78,11 +78,11 @@ pub async fn round(st: &AppState, kind: &str) -> anyhow::Result<()> {
             if now - at > Duration::days(90) {
                 continue;
             }
-            let label = format!(
-                "{} {}",
-                names.get(&v.source_id).cloned().unwrap_or_default(),
-                v.version
-            );
+            // Not tracked any more: nothing is rolled out.
+            let Some(name) = names.get(&v.source_id) else {
+                continue;
+            };
+            let label = format!("{name} {}", v.version);
             items.push((
                 app_item(v.source_id, &v.version),
                 label,
@@ -252,39 +252,73 @@ pub struct ListQuery {
     kind: Option<String>,
 }
 
+/// The settings that stage rollouts of one kind.
+#[derive(Serialize)]
+pub struct RolloutOptions {
+    /// Any of them is set; otherwise nothing is held back.
+    active: bool,
+    trial_group: String,
+    /// The trial group named above exists.
+    trial_group_found: bool,
+    trial_hours: i64,
+    trial_min_devices: u32,
+    ab_percent: u8,
+    ab_hours: i64,
+    require_promotion: bool,
+    stages: Vec<u8>,
+    spread_days: i64,
+    max_failure_percent: u8,
+}
+
+#[derive(Serialize)]
+pub struct Deployments {
+    /// Per kind: app versions and Windows updates.
+    options: std::collections::BTreeMap<String, RolloutOptions>,
+    rollouts: Vec<db::Row>,
+}
+
 /// `GET /api/v1/deployments[?kind=app|os_update]`: rollouts and the options of each kind.
 pub async fn list(
     State(st): State<AppState>,
     Query(q): Query<ListQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Deployments>> {
     let v = st.settings.get(&st.pool, st.tenant_id).await?;
-    let mut options = serde_json::Map::new();
+    let mut options = std::collections::BTreeMap::new();
     for kind in [db::APP, db::OS_UPDATE] {
         let (s, trial) = db::strategy(&st.pool, st.tenant_id, kind, &v).await?;
         options.insert(
             kind.into(),
-            json!({
-                "active": db::active(&s),
-                "trial_group": v.str(&format!("{}.trial_group", db::prefix(kind))),
-                "trial_group_found": trial.is_some(),
-                "trial_hours": s.trial_hours, "trial_min_devices": s.trial_min_devices,
-                "ab_percent": s.ab_percent, "ab_hours": s.ab_hours,
-                "require_promotion": s.require_promotion, "stages": s.stages,
-                "spread_days": s.spread_days, "max_failure_percent": s.max_failure_percent,
-            }),
+            RolloutOptions {
+                active: db::active(&s),
+                trial_group: v.str(&format!("{}.trial_group", db::prefix(kind))),
+                trial_group_found: trial.is_some(),
+                trial_hours: s.trial_hours,
+                trial_min_devices: s.trial_min_devices,
+                ab_percent: s.ab_percent,
+                ab_hours: s.ab_hours,
+                require_promotion: s.require_promotion,
+                stages: s.stages,
+                spread_days: s.spread_days,
+                max_failure_percent: s.max_failure_percent,
+            },
         );
     }
-    Ok(Json(json!({
-        "options": options,
-        "rollouts": db::list(&st.pool, st.tenant_id, q.kind.as_deref()).await?,
-    })))
+    Ok(Json(Deployments {
+        options,
+        rollouts: db::list(&st.pool, st.tenant_id, q.kind.as_deref()).await?,
+    }))
+}
+
+#[derive(Serialize)]
+pub struct PromotedItem {
+    rollout: Option<db::Row>,
 }
 
 /// `POST /api/v1/deployments/{kind}/{item}/promote`.
 pub async fn promote(
     State(st): State<AppState>,
     Path((kind, item)): Path<(String, String)>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<PromotedItem>> {
     if kind != db::APP && kind != db::OS_UPDATE {
         return Err(ApiError::NotFound);
     }
@@ -306,10 +340,21 @@ pub async fn promote(
     .await?;
     tx.commit().await?;
     round(&st, &kind).await.map_err(ApiError::Internal)?;
-    Ok(Json(json!({
-        "rollout": db::list(&st.pool, st.tenant_id, Some(&kind)).await?
-            .into_iter().find(|r| r.item_id == item),
-    })))
+    Ok(Json(PromotedItem {
+        rollout: db::list(&st.pool, st.tenant_id, Some(&kind))
+            .await?
+            .into_iter()
+            .find(|r| r.item_id == item),
+    }))
+}
+
+#[derive(Serialize)]
+pub struct CompletedItem {
+    kind: String,
+    item_id: String,
+    phase: &'static str,
+    /// Device groups that got another policy version for it (apps only).
+    groups_moved: usize,
 }
 
 /// `POST /api/v1/deployments/{kind}/{item}/rollout-now`: skip the remaining phases. An app
@@ -318,7 +363,7 @@ pub async fn promote(
 pub async fn rollout_now(
     State(st): State<AppState>,
     Path((kind, item)): Path<(String, String)>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<CompletedItem>> {
     if kind != db::APP && kind != db::OS_UPDATE {
         return Err(ApiError::NotFound);
     }
@@ -347,7 +392,10 @@ pub async fn rollout_now(
     } else {
         0
     };
-    Ok(Json(
-        json!({"kind": kind, "item_id": item, "phase": "complete", "groups_moved": moved}),
-    ))
+    Ok(Json(CompletedItem {
+        kind,
+        item_id: item,
+        phase: "complete",
+        groups_moved: moved,
+    }))
 }

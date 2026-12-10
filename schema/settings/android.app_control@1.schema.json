@@ -127,7 +127,8 @@
                   "hash",
                   "path",
                   "package",
-                  "android_package"
+                  "android_package",
+                  "origin"
                 ],
                 "title": "Match by",
                 "x-enum-descriptions": {
@@ -136,7 +137,27 @@
                   "hash": "File hash (SHA-256)",
                   "path": "Protected path (Windows, Linux)",
                   "package": "Package and repository (Linux)",
-                  "android_package": "Package name and signing certificate (Android)"
+                  "android_package": "Package name and signing certificate (Android)",
+                  "origin": "Installed by MyDM for a catalog app (allow only)"
+                }
+              },
+              "app_id": {
+                "type": "string",
+                "format": "uuid",
+                "title": "Catalog app",
+                "description": "The app of the catalog the program must have been installed for. With other ways to match it only says which app the entry was made for."
+              },
+              "channel": {
+                "type": "string",
+                "enum": [
+                  "mdm",
+                  "store"
+                ],
+                "title": "Installed by",
+                "description": "Empty = MyDM. Google Play also needs the package name.",
+                "x-enum-descriptions": {
+                  "mdm": "MyDM",
+                  "store": "Google Play (Android)"
                 }
               },
               "publisher": {
@@ -271,7 +292,8 @@
                   "hash",
                   "path",
                   "package",
-                  "android_package"
+                  "android_package",
+                  "origin"
                 ],
                 "title": "Match by",
                 "x-enum-descriptions": {
@@ -280,7 +302,27 @@
                   "hash": "File hash (SHA-256)",
                   "path": "Protected path (Windows, Linux)",
                   "package": "Package and repository (Linux)",
-                  "android_package": "Package name and signing certificate (Android)"
+                  "android_package": "Package name and signing certificate (Android)",
+                  "origin": "Installed by MyDM for a catalog app (allow only)"
+                }
+              },
+              "app_id": {
+                "type": "string",
+                "format": "uuid",
+                "title": "Catalog app",
+                "description": "The app of the catalog the program must have been installed for. With other ways to match it only says which app the entry was made for."
+              },
+              "channel": {
+                "type": "string",
+                "enum": [
+                  "mdm",
+                  "store"
+                ],
+                "title": "Installed by",
+                "description": "Empty = MyDM. Google Play also needs the package name.",
+                "x-enum-descriptions": {
+                  "mdm": "MyDM",
+                  "store": "Google Play (Android)"
                 }
               },
               "publisher": {

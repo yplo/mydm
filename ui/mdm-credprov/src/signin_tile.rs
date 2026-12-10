@@ -6,19 +6,28 @@
 //! in the same DLL as the Ask IT tile, loaded by LogonUI (SYSTEM, secure desktop) for the sign-in
 //! scenario only: never unlock, the administrator prompt or password changes.
 //!
+//! Two ways in, as the agent offers them (`status`):
+//! - **MyDM password**: the person types their MyDM username and password.
+//! - **Work account** (contract §23.8, added 6 Dec 2026; docs/design/identity-sso-and-sign-in-
+//!   security.md, "Windows sign-in", option B): the tile shows a QR code and a code from the
+//!   sign-in broker; the person signs in at the identity provider on their phone (with its MFA)
+//!   and approves. The agent collects and uses the ticket by itself, then the person picks the
+//!   password their account on this PC gets. No browser or web view runs on the secure desktop,
+//!   and no password goes to the identity provider or the server from here.
+//!
 //! **Security-relevant** (owner's review). The tile shows only while the agent offers the sign-in
-//! (policy on and no account provisioned yet). The typed username and password go only to the
-//! agent's SYSTEM-only pipe; the agent checks them with the server, sets the device up and creates
-//! the local account. Only then does the tile hand Windows the local account and the password the
-//! person typed, as an ordinary interactive logon, so Windows' own checks (LSA, the account's
-//! password) decide. The tile keeps the password in memory only until it has been handed over,
-//! then overwrites it. Waiting for the agent happens on a background thread; the tile is told to
-//! look again through `ICredentialProviderEvents::CredentialsChanged`.
+//! (policy on and no account provisioned yet). Typed passwords go only to the agent's SYSTEM-only
+//! pipe; the agent checks the person with the server, sets the device up and creates the local
+//! account. Only then does the tile hand Windows the local account and the password, as an
+//! ordinary interactive logon, so Windows' own checks (LSA, the account's password) decide. The
+//! tile keeps a password in memory only until it has been handed over, then overwrites it.
+//! Waiting for the agent happens on background threads; the tile is told to look again through
+//! `ICredentialProviderEvents::CredentialsChanged`.
 
 #![allow(non_snake_case)]
 
-use crate::signin_text::{self as text, Next};
-use mdm_core::user_signin::LocalOp;
+use crate::signin_text::{self as text, BrokerNext, Next, Offer};
+use mdm_core::user_signin::{BrokerShown, LocalOp};
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, MutexGuard};
 use windows::Win32::Foundation::{
@@ -36,9 +45,17 @@ const F_NEW: u32 = 3;
 const F_NEW2: u32 = 4;
 const F_SUBMIT: u32 = 5;
 const F_STATUS: u32 = 6;
-/// The tile's picture: the MyDM mark (added 5 Dec 2026, after the existing IDs).
+/// The tile's picture: the MyDM mark (added 5 Dec 2026, after the existing IDs); the QR code
+/// while a work-account code is shown.
 const F_IMAGE: u32 = 7;
-const FIELDS: u32 = 8;
+/// Work account (6 Dec 2026): the code `ABCD-EFGH` under the QR code.
+const F_CODE: u32 = 8;
+/// Switch between the two ways in, or get a new code.
+const F_LINK: u32 = 9;
+const FIELDS: u32 = 10;
+
+/// Pixels a side of the QR code picture (LogonUI shows the tile picture at about this size).
+const QR_SIDE: usize = 192;
 
 pub fn clsid() -> GUID {
     // Same as crate::SIGNIN_CLSID (checked by a test).
@@ -68,11 +85,17 @@ fn wipe(s: &mut String) {
 #[derive(Clone, PartialEq, Eq)]
 enum Phase {
     Ready,
-    /// The agent is checking and setting the PC up.
+    /// The agent is checking and setting the PC up (or getting a code).
     Working,
-    /// Signed in: hand Windows this account (with `Shared::password`).
+    /// Signed in: hand Windows this account (with `Shared::fields.password`).
     Go(String),
     Problem(String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Password,
+    Broker,
 }
 
 #[derive(Default)]
@@ -83,15 +106,81 @@ struct Fields {
     new2: String,
 }
 
+/// The work account's request on screen.
+#[derive(Default)]
+struct Broker {
+    shown: Option<BrokerShown>,
+    /// The QR code picture: side and pixels.
+    qr: Option<(usize, Vec<u32>)>,
+    /// The person approved: the tile asks for the account's password.
+    approved: bool,
+    /// Bumped whenever the request on screen is dropped, so its polling thread stops.
+    generation: u64,
+}
+
 struct Shared {
-    offered: bool,
+    offer: Offer,
+    mode: Mode,
     fields: Fields,
-    /// The agent asked for a new password (one-time password); the line to show.
+    /// The agent asked for a new password (one-time password, or the work account's password);
+    /// the line to show.
     want_new: Option<String>,
     phase: Phase,
     /// The field that gets the keyboard: Enter in an empty field moves on to the next one,
     /// so the tile works from the keyboard alone (and over remote consoles that drop Tab).
     focus: u32,
+    broker: Broker,
+}
+
+impl Shared {
+    fn new() -> Shared {
+        Shared {
+            offer: Offer::default(),
+            mode: Mode::Password,
+            fields: Fields::default(),
+            want_new: None,
+            phase: Phase::Ready,
+            focus: F_USER,
+            broker: Broker::default(),
+        }
+    }
+    /// Take what the agent offers; the work account comes first where it is offered.
+    fn set_offer(&mut self, offer: Offer) {
+        self.offer = offer;
+        self.mode = if offer.work_account {
+            Mode::Broker
+        } else {
+            Mode::Password
+        };
+    }
+    fn wipe_secrets(&mut self) {
+        wipe(&mut self.fields.password);
+        wipe(&mut self.fields.new);
+        wipe(&mut self.fields.new2);
+    }
+    /// Drop the work account's request (its polling thread stops at its next tick).
+    fn drop_request(&mut self) {
+        self.broker.generation += 1;
+        self.broker.shown = None;
+        self.broker.qr = None;
+        self.broker.approved = false;
+        self.want_new = None;
+    }
+    /// Whether the work account's request is over (a problem shown, nothing on screen).
+    fn broker_over(&self) -> bool {
+        self.mode == Mode::Broker
+            && self.broker.shown.is_none()
+            && !self.broker.approved
+            && matches!(self.phase, Phase::Problem(_))
+    }
+    /// The link's text, or `None` when it is hidden.
+    fn link(&self) -> Option<String> {
+        match self.mode {
+            Mode::Password => self.offer.work_account.then(text::use_phone),
+            Mode::Broker if self.broker_over() => Some(text::new_code()),
+            Mode::Broker => self.offer.password.then(text::use_password),
+        }
+    }
 }
 
 /// Let Windows ask the tile again (field states, focus) from a short-lived thread.
@@ -108,8 +197,21 @@ fn refresh(events: Option<Events>) {
     }
 }
 
+/// Tell Windows at once (from a background thread that is done waiting).
+fn changed(events: &Option<Events>) {
+    if let Some(Events(e, ctx)) = events {
+        unsafe {
+            let _ = e.CredentialsChanged(*ctx);
+        }
+    }
+}
+
 struct Events(ICredentialProviderEvents, usize);
 unsafe impl Send for Events {}
+
+fn events_of(m: &Mutex<Option<Events>>) -> Option<Events> {
+    lock(m).as_ref().map(|Events(e, c)| Events(e.clone(), *c))
+}
 
 #[implement(ICredentialProvider)]
 struct Provider {
@@ -124,7 +226,7 @@ impl ICredentialProvider_Impl for Provider_Impl {
         if cpus != CPUS_LOGON {
             return Err(E_NOTIMPL.into());
         }
-        lock(&self.shared).offered = text::offered();
+        lock(&self.shared).set_offer(text::offer());
         Ok(())
     }
     fn SetSerialization(
@@ -137,22 +239,17 @@ impl ICredentialProvider_Impl for Provider_Impl {
         *lock(&self.events) = pcpe.ok().ok().map(|e| Events(e.clone(), ctx));
         // At boot the sign-in screen may come up before the agent: keep asking for a while and
         // show the tile once the agent offers the sign-in.
-        if !lock(&self.shared).offered {
+        if !lock(&self.shared).offer.any() {
             let shared = self.shared.clone();
-            let events = lock(&self.events)
-                .as_ref()
-                .map(|Events(e, c)| Events(e.clone(), *c));
+            let events = events_of(&self.events);
             std::thread::spawn(move || {
                 let events = events;
                 for _ in 0..60 {
                     std::thread::sleep(std::time::Duration::from_secs(3));
-                    if text::offered() {
-                        lock(&shared).offered = true;
-                        if let Some(ev) = events {
-                            unsafe {
-                                let _ = ev.0.CredentialsChanged(ev.1);
-                            }
-                        }
+                    let offer = text::offer();
+                    if offer.any() {
+                        lock(&shared).set_offer(offer);
+                        changed(&events);
                         return;
                     }
                 }
@@ -177,6 +274,8 @@ impl ICredentialProvider_Impl for Provider_Impl {
             F_SUBMIT => (CPFT_SUBMIT_BUTTON, String::new()),
             F_STATUS => (CPFT_SMALL_TEXT, String::new()),
             F_IMAGE => (CPFT_TILE_IMAGE, "MyDM".to_string()),
+            F_CODE => (CPFT_LARGE_TEXT, String::new()),
+            F_LINK => (CPFT_COMMAND_LINK, String::new()),
             _ => return Err(E_INVALIDARG.into()),
         };
         let d =
@@ -206,7 +305,7 @@ impl ICredentialProvider_Impl for Provider_Impl {
         }
         let s = lock(&self.shared);
         unsafe {
-            if s.offered {
+            if s.offer.any() {
                 *count = 1;
                 // The work-account tile first while the PC has nobody's account yet.
                 *default = 0;
@@ -221,7 +320,7 @@ impl ICredentialProvider_Impl for Provider_Impl {
         Ok(())
     }
     fn GetCredentialAt(&self, i: u32) -> Result<ICredentialProviderCredential> {
-        if i != 0 || !lock(&self.shared).offered {
+        if i != 0 || !lock(&self.shared).offer.any() {
             return Err(E_INVALIDARG.into());
         }
         let mut t = lock(&self.tile);
@@ -244,7 +343,7 @@ struct Tile {
     events: Arc<Mutex<Option<Events>>>,
 }
 
-/// Ask the agent on a background thread, then let Windows look at the tile again.
+/// MyDM password: ask the agent on a background thread, then let Windows look at the tile again.
 fn start(shared: Arc<Mutex<Shared>>, events: Option<Events>) {
     std::thread::spawn(move || {
         let line = {
@@ -286,12 +385,154 @@ fn start(shared: Arc<Mutex<Shared>>, events: Option<Events>) {
                 }
             };
         }
-        if let Some(Events(e, ctx)) = &events {
-            unsafe {
-                let _ = e.CredentialsChanged(*ctx);
+        changed(&events);
+    });
+}
+
+/// Work account: get a code from the agent, show it, and ask how it stands until the person has
+/// decided, the code expired or the tile dropped it.
+fn start_broker(shared: Arc<Mutex<Shared>>, events: Option<Events>) {
+    let generation = {
+        let mut s = lock(&shared);
+        s.drop_request();
+        s.phase = Phase::Working;
+        s.broker.generation
+    };
+    std::thread::spawn(move || {
+        let events = events;
+        let current = |s: &Shared| s.broker.generation == generation && s.mode == Mode::Broker;
+        let answer = text::ask(&text::broker_request(LocalOp::BrokerRequest, None, None));
+        let shown = {
+            let mut s = lock(&shared);
+            if !current(&s) {
+                return;
             }
+            match answer.as_ref().map(text::broker_next) {
+                Some(BrokerNext::Show(b)) => {
+                    s.broker.qr = text::qr_of(&b).map(|q| text::qr_pixels(&q, QR_SIDE));
+                    s.broker.shown = Some(b.clone());
+                    s.phase = Phase::Ready;
+                    Some(b)
+                }
+                Some(other) => {
+                    s.phase = Phase::Problem(other.message());
+                    None
+                }
+                None => {
+                    s.phase = Phase::Problem(text::agent_missing());
+                    None
+                }
+            }
+        };
+        changed(&events);
+        let Some(b) = shown else { return };
+        let tick = std::time::Duration::from_secs(u64::from(b.interval_secs.clamp(1, 30)));
+        loop {
+            std::thread::sleep(tick);
+            if !current(&lock(&shared)) {
+                return;
+            }
+            let answer = if chrono::Utc::now() > b.expires_at + chrono::Duration::seconds(10) {
+                Some(BrokerNext::Over(text::expired()))
+            } else {
+                text::ask(&text::broker_request(
+                    LocalOp::BrokerPoll,
+                    Some(b.request_id),
+                    None,
+                ))
+                .as_ref()
+                .map(text::broker_next)
+            };
+            {
+                let mut s = lock(&shared);
+                if !current(&s) {
+                    return;
+                }
+                match answer {
+                    Some(BrokerNext::Wait | BrokerNext::Show(_)) => continue,
+                    Some(BrokerNext::ChoosePassword(m)) => {
+                        s.broker.approved = true;
+                        s.broker.qr = None;
+                        s.want_new = Some(m);
+                        s.focus = F_NEW;
+                        s.phase = Phase::Ready;
+                    }
+                    Some(other) => {
+                        s.drop_request();
+                        s.phase = Phase::Problem(other.message());
+                    }
+                    None => {
+                        s.drop_request();
+                        s.phase = Phase::Problem(text::agent_missing());
+                    }
+                }
+            }
+            changed(&events);
+            return;
         }
     });
+}
+
+/// Work account: the person picked the account's password; the agent sets the PC up and makes
+/// the account.
+fn complete_broker(shared: Arc<Mutex<Shared>>, events: Option<Events>) {
+    std::thread::spawn(move || {
+        let line = {
+            let s = lock(&shared);
+            let id = s.broker.shown.as_ref().map(|b| b.request_id);
+            text::broker_request(LocalOp::BrokerComplete, id, Some(&s.fields.new))
+        };
+        let answer = text::ask(&line);
+        let mut line = line;
+        wipe(&mut line);
+        {
+            let mut s = lock(&shared);
+            s.phase = match answer.as_ref().map(text::broker_next) {
+                None => Phase::Problem(text::agent_missing()),
+                Some(BrokerNext::SignIn { account }) => {
+                    let new = std::mem::take(&mut s.fields.new);
+                    let mut old = std::mem::replace(&mut s.fields.password, new);
+                    wipe(&mut old);
+                    wipe(&mut s.fields.new2);
+                    Phase::Go(account)
+                }
+                Some(BrokerNext::PasswordAgain(m)) => {
+                    wipe(&mut s.fields.new);
+                    wipe(&mut s.fields.new2);
+                    s.want_new = Some(m);
+                    s.focus = F_NEW;
+                    Phase::Ready
+                }
+                // The approval stays (the device is still being set up): press again later.
+                Some(BrokerNext::Retry(m)) => Phase::Problem(m),
+                Some(other) => {
+                    s.wipe_secrets();
+                    s.drop_request();
+                    Phase::Problem(other.message())
+                }
+            };
+        }
+        changed(&events);
+    });
+}
+
+impl Tile_Impl {
+    fn events(&self) -> Option<Events> {
+        events_of(&self.events)
+    }
+    /// Get a work-account code when the tile is in that mode and shows none.
+    fn broker_if_needed(&self) {
+        let needed = {
+            let s = lock(&self.shared);
+            s.mode == Mode::Broker
+                && s.broker.shown.is_none()
+                && !s.broker.approved
+                && s.phase == Phase::Ready
+        };
+        if needed {
+            start_broker(self.shared.clone(), self.events());
+        }
+    }
 }
 
 impl ICredentialProviderCredential_Impl for Tile_Impl {
@@ -302,14 +543,19 @@ impl ICredentialProviderCredential_Impl for Tile_Impl {
         Ok(())
     }
     fn SetSelected(&self) -> Result<BOOL> {
+        self.broker_if_needed();
         Ok(BOOL::from(matches!(lock(&self.shared).phase, Phase::Go(_))))
     }
     fn SetDeselected(&self) -> Result<()> {
         let mut s = lock(&self.shared);
         if !matches!(s.phase, Phase::Working | Phase::Go(_)) {
-            wipe(&mut s.fields.password);
-            wipe(&mut s.fields.new);
-            wipe(&mut s.fields.new2);
+            s.wipe_secrets();
+            // A code nobody looks at stops being polled; a new one comes when the tile is
+            // selected again. An approval waiting for its password stays.
+            if s.mode == Mode::Broker && !s.broker.approved {
+                s.drop_request();
+                s.phase = Phase::Ready;
+            }
         }
         Ok(())
     }
@@ -322,9 +568,16 @@ impl ICredentialProviderCredential_Impl for Tile_Impl {
         if state.is_null() || interactive.is_null() {
             return Err(E_POINTER.into());
         }
-        let (want_new, focus) = {
+        let (mode, want_new, focus, showing, approved, link) = {
             let s = lock(&self.shared);
-            (s.want_new.is_some(), s.focus)
+            (
+                s.mode,
+                s.want_new.is_some(),
+                s.focus,
+                s.broker.shown.is_some() && !s.broker.approved,
+                s.broker.approved,
+                s.link().is_some(),
+            )
         };
         let f = |field: u32| {
             if field == focus {
@@ -333,15 +586,24 @@ impl ICredentialProviderCredential_Impl for Tile_Impl {
                 CPFIS_NONE
             }
         };
+        let shown = |on: bool, field: u32| {
+            if on {
+                (CPFS_DISPLAY_IN_SELECTED_TILE, f(field))
+            } else {
+                (CPFS_HIDDEN, CPFIS_NONE)
+            }
+        };
+        let password_mode = mode == Mode::Password;
         let (s, i) = match id {
-            F_TITLE => (CPFS_DISPLAY_IN_BOTH, CPFIS_NONE),
-            F_USER => (CPFS_DISPLAY_IN_SELECTED_TILE, f(F_USER)),
-            F_PASS => (CPFS_DISPLAY_IN_SELECTED_TILE, f(F_PASS)),
-            F_NEW if want_new => (CPFS_DISPLAY_IN_SELECTED_TILE, f(F_NEW)),
-            F_NEW2 if want_new => (CPFS_DISPLAY_IN_SELECTED_TILE, f(F_NEW2)),
-            F_NEW | F_NEW2 => (CPFS_HIDDEN, CPFIS_NONE),
-            F_SUBMIT | F_STATUS => (CPFS_DISPLAY_IN_SELECTED_TILE, CPFIS_NONE),
-            F_IMAGE => (CPFS_DISPLAY_IN_BOTH, CPFIS_NONE),
+            F_TITLE | F_IMAGE => (CPFS_DISPLAY_IN_BOTH, CPFIS_NONE),
+            F_USER => shown(password_mode, F_USER),
+            F_PASS => shown(password_mode, F_PASS),
+            F_NEW => shown(want_new, F_NEW),
+            F_NEW2 => shown(want_new, F_NEW2),
+            F_SUBMIT => shown(password_mode || approved, F_SUBMIT),
+            F_STATUS => (CPFS_DISPLAY_IN_SELECTED_TILE, CPFIS_NONE),
+            F_CODE => shown(!password_mode && showing, F_CODE),
+            F_LINK => shown(link, F_LINK),
             _ => return Err(E_INVALIDARG.into()),
         };
         unsafe {
@@ -352,26 +614,47 @@ impl ICredentialProviderCredential_Impl for Tile_Impl {
     }
     fn GetStringValue(&self, id: u32) -> Result<PWSTR> {
         let s = lock(&self.shared);
+        let broker = s.mode == Mode::Broker;
         let v = match id {
             F_TITLE => text::title(),
             F_USER => s.fields.user.clone(),
             // Password fields are never read back.
             F_PASS | F_NEW | F_NEW2 => String::new(),
             F_STATUS => match &s.phase {
+                Phase::Working if broker && !s.broker.approved => text::getting_code(),
                 Phase::Working => text::working(),
                 Phase::Problem(m) => m.clone(),
-                _ => s.want_new.clone().unwrap_or_default(),
+                _ => match (&s.want_new, &s.broker.shown) {
+                    (Some(m), _) => m.clone(),
+                    (None, Some(b)) if broker => text::scan_info(&b.url),
+                    _ => String::new(),
+                },
             },
+            F_CODE => s
+                .broker
+                .shown
+                .as_ref()
+                .map(text::shown_code)
+                .unwrap_or_default(),
+            F_LINK => s.link().unwrap_or_default(),
             F_SUBMIT | F_IMAGE => String::new(),
             _ => return Err(E_INVALIDARG.into()),
         };
         co_str(&v)
     }
     fn GetBitmapValue(&self, id: u32) -> Result<HBITMAP> {
-        match id {
-            F_IMAGE => crate::picture::tile_bitmap().ok_or_else(|| E_NOTIMPL.into()),
-            _ => Err(E_INVALIDARG.into()),
+        if id != F_IMAGE {
+            return Err(E_INVALIDARG.into());
         }
+        let qr = {
+            let s = lock(&self.shared);
+            match (&s.broker.qr, s.mode) {
+                (Some((side, px)), Mode::Broker) => crate::picture::qr_bitmap(*side, px),
+                _ => None,
+            }
+        };
+        qr.or_else(crate::picture::tile_bitmap)
+            .ok_or_else(|| E_NOTIMPL.into())
     }
     fn GetCheckboxValue(&self, _: u32, _: *mut BOOL, _: *mut PWSTR) -> Result<()> {
         Err(E_NOTIMPL.into())
@@ -417,8 +700,32 @@ impl ICredentialProviderCredential_Impl for Tile_Impl {
     fn SetComboBoxSelectedValue(&self, _: u32, _: u32) -> Result<()> {
         Err(E_NOTIMPL.into())
     }
-    fn CommandLinkClicked(&self, _: u32) -> Result<()> {
-        Err(E_NOTIMPL.into())
+    fn CommandLinkClicked(&self, id: u32) -> Result<()> {
+        if id != F_LINK {
+            return Err(E_INVALIDARG.into());
+        }
+        {
+            let mut s = lock(&self.shared);
+            if matches!(s.phase, Phase::Working | Phase::Go(_)) {
+                return Ok(());
+            }
+            let over = s.broker_over();
+            s.wipe_secrets();
+            s.drop_request();
+            s.phase = Phase::Ready;
+            match s.mode {
+                // "Get a new code" stays in the mode; the other link switches.
+                Mode::Broker if over => {}
+                Mode::Broker => {
+                    s.mode = Mode::Password;
+                    s.focus = F_USER;
+                }
+                Mode::Password => s.mode = Mode::Broker,
+            }
+        }
+        self.broker_if_needed();
+        refresh(self.events());
+        Ok(())
     }
     fn GetSerialization(
         &self,
@@ -434,13 +741,17 @@ impl ICredentialProviderCredential_Impl for Tile_Impl {
             *status = PWSTR::null();
             *icon = CPSI_NONE;
         }
-        let phase = lock(&self.shared).phase.clone();
+        let (phase, mode, approved) = {
+            let s = lock(&self.shared);
+            (s.phase.clone(), s.mode, s.broker.approved)
+        };
         match phase {
             Phase::Go(account) => {
                 let mut s = lock(&self.shared);
                 let packed = pack::logon(&account, &s.fields.password);
                 wipe(&mut s.fields.password);
                 s.phase = Phase::Ready;
+                s.drop_request();
                 let (buf, package) = packed?;
                 unsafe {
                     (*serialization).ulAuthenticationPackage = package;
@@ -453,12 +764,28 @@ impl ICredentialProviderCredential_Impl for Tile_Impl {
             Phase::Working => unsafe {
                 *response = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
             },
+            Phase::Ready | Phase::Problem(_) if mode == Mode::Broker && !approved => {
+                // Nothing to submit until the person approved on their phone; Enter after the
+                // request ended asks for a new code.
+                let over = {
+                    let mut s = lock(&self.shared);
+                    let over = s.broker_over();
+                    if over {
+                        s.phase = Phase::Ready;
+                    }
+                    over
+                };
+                if over {
+                    self.broker_if_needed();
+                }
+                unsafe { *response = CPGSR_NO_CREDENTIAL_NOT_FINISHED };
+            }
             Phase::Ready | Phase::Problem(_) => {
                 let mut s = lock(&self.shared);
                 // Enter in a field that isn't the last one: move on to the next empty one.
-                let next = if s.fields.user.trim().is_empty() {
+                let next = if mode == Mode::Password && s.fields.user.trim().is_empty() {
                     Some(F_USER)
-                } else if s.fields.password.is_empty() {
+                } else if mode == Mode::Password && s.fields.password.is_empty() {
                     Some(F_PASS)
                 } else if s.want_new.is_some() && s.fields.new.is_empty() {
                     Some(F_NEW)
@@ -470,11 +797,7 @@ impl ICredentialProviderCredential_Impl for Tile_Impl {
                 if let Some(field) = next {
                     s.focus = field;
                     drop(s);
-                    refresh(
-                        lock(&self.events)
-                            .as_ref()
-                            .map(|Events(e, c)| Events(e.clone(), *c)),
-                    );
+                    refresh(self.events());
                     unsafe { *response = CPGSR_NO_CREDENTIAL_NOT_FINISHED };
                     return Ok(());
                 }
@@ -485,10 +808,11 @@ impl ICredentialProviderCredential_Impl for Tile_Impl {
                 }
                 s.phase = Phase::Working;
                 drop(s);
-                let events = lock(&self.events)
-                    .as_ref()
-                    .map(|Events(e, c)| Events(e.clone(), *c));
-                start(self.shared.clone(), events);
+                if mode == Mode::Broker {
+                    complete_broker(self.shared.clone(), self.events());
+                } else {
+                    start(self.shared.clone(), self.events());
+                }
                 unsafe { *response = CPGSR_NO_CREDENTIAL_NOT_FINISHED };
             }
         }
@@ -624,13 +948,7 @@ impl IClassFactory_Impl for Factory_Impl {
             return Err(CLASS_E_NOAGGREGATION.into());
         }
         let p: ICredentialProvider = Provider {
-            shared: Arc::new(Mutex::new(Shared {
-                offered: false,
-                fields: Fields::default(),
-                want_new: None,
-                phase: Phase::Ready,
-                focus: F_USER,
-            })),
+            shared: Arc::new(Mutex::new(Shared::new())),
             events: Arc::new(Mutex::new(None)),
             tile: Mutex::new(None),
         }

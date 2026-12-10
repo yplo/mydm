@@ -4,11 +4,12 @@
 # Lab only: point the PXE test VMs at the MDM's netboot TFTP server through VMware's NAT DHCP
 # (VMnet8). Adds one host entry per test VM MAC to vmnetdhcp.conf, keeps a backup, and restarts
 # the VMware DHCP service. Other VMs are not affected: the entries match only these MACs.
+# NextServer is the lab VM mdm-labhost (lab-host-vm.sh); BootFile is the BIOS loader, netboot.xyz.efi for UEFI VMs.
 # Run in an elevated PowerShell:  powershell -ExecutionPolicy Bypass -File lab-pxe-dhcp.ps1 [-Remove]
 param(
     [switch]$Remove,
-    [string]$NextServer = "192.168.243.1",
-    [string]$BootFile = "netboot.xyz.efi"
+    [string]$NextServer = "192.168.243.10",
+    [string]$BootFile = "netboot.xyz.kpxe"
 )
 $ErrorActionPreference = "Stop"
 $conf = "C:\ProgramData\VMware\vmnetdhcp.conf"

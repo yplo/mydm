@@ -18,7 +18,8 @@
 //! agent installed it, so `uninstall_on_removal` only ever removes what the agent put there.
 
 use super::{Applied, Plugin};
-use crate::sys::Sys;
+use crate::app_origin::{carried, Installed};
+use crate::sys::{Output, Sys};
 use mdm_core::policy::SettingState;
 use mdm_core::Platform;
 use serde_json::{json, Value};
@@ -77,6 +78,78 @@ struct App {
     local_path: Option<String>,
     /// The package's SHA-256, for the install progress the user's apps show.
     sha256: Option<String>,
+}
+
+/// What [`detect`] needs to find an installed app, for records of earlier rounds.
+fn probe(
+    format: &str,
+    product_code: Option<String>,
+    package_name: Option<String>,
+    display_name: Option<String>,
+    display_prefix: bool,
+) -> App {
+    App {
+        name: String::new(),
+        install: false,
+        offer: false,
+        requested: false,
+        format: format.to_string(),
+        version: None,
+        product_code,
+        msi_properties: vec![],
+        install_args: vec![],
+        display_name,
+        display_prefix,
+        machine: false,
+        remove_shortcuts: false,
+        package_name,
+        local_path: None,
+        sha256: None,
+    }
+}
+
+/// The version installed now of an app this agent installed earlier (crate::app_origin).
+pub(crate) fn installed_version(sys: &dyn Sys, o: &Installed) -> Option<String> {
+    if o.format != "msi" || o.product_code.is_none() {
+        if let Some(v) = o.display_names.iter().find_map(|n| {
+            let a = probe("exe", None, None, Some(n.clone()), o.display_prefix);
+            detect(sys, &a)
+        }) {
+            return Some(v);
+        }
+    }
+    let a = probe(
+        &o.format,
+        o.product_code.clone(),
+        o.package_name.clone(),
+        None,
+        false,
+    );
+    detect(sys, &a)
+}
+
+/// What to remember when this agent's installer ran for a catalog app (crate::app_origin);
+/// `None` for a setting that names no catalog app.
+fn origin(value: &Value, a: &App) -> Option<Installed> {
+    Some(Installed {
+        app_id: crate::app_origin::catalog_app(value)?,
+        format: a.format.clone(),
+        version: None,
+        sha256: a.sha256.clone(),
+        product_code: a.product_code.clone(),
+        package_name: a.package_name.clone(),
+        display_names: a.display_name.iter().cloned().collect(),
+        display_prefix: a.display_prefix,
+        at: Some(chrono::Utc::now()),
+        folders: vec![],
+    })
+}
+
+fn origin_now(o: Option<Installed>, version: Option<&String>) -> Value {
+    json!(o.map(|o| Installed {
+        version: version.cloned(),
+        ..o
+    }))
 }
 
 fn strings(v: &Value) -> Vec<String> {
@@ -221,8 +294,9 @@ fn detect(sys: &dyn Sys, a: &App) -> Option<String> {
             } else {
                 "$d -eq $n"
             };
+            // The exact name before longer ones: "Git" before "Git LFS".
             let ps = format!(
-                "$n = '{name}'; Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object {{ $d = $_.DisplayName; {filter} }} | Select-Object -First 1 | ForEach-Object {{ 'found:' + $_.DisplayVersion }}"
+                "$n = '{name}'; Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object {{ $d = $_.DisplayName; {filter} }} | Sort-Object {{ $_.DisplayName -ne $n }} | Select-Object -First 1 | ForEach-Object {{ 'found:' + $_.DisplayVersion }}"
             );
             let o = sys
                 .run(
@@ -318,6 +392,15 @@ fn install(sys: &dyn Sys, a: &App) -> Result<Option<String>, String> {
     r
 }
 
+/// Runs a Windows installer; the programs it wrote wait for crate::app_origin, by package.
+fn traced(sys: &dyn Sys, a: &App, program: &str, args: &[&str]) -> std::io::Result<Output> {
+    let (out, trace) = sys.run_installer(program, args)?;
+    if let (Some(sha), Some(files)) = (&a.sha256, trace) {
+        crate::install_trace::put(sha, files);
+    }
+    Ok(out)
+}
+
 fn run_installer(sys: &dyn Sys, a: &App, file: &str) -> Result<Option<String>, String> {
     let (ok, code, text) = match a.format.as_str() {
         "msi" => {
@@ -327,11 +410,11 @@ fn run_installer(sys: &dyn Sys, a: &App, file: &str) -> Result<Option<String>, S
             if a.machine && !a.msi_properties.iter().any(|p| p.starts_with("ALLUSERS=")) {
                 args.push("ALLUSERS=1");
             }
-            out_text(sys.run("msiexec.exe", &args))
+            out_text(traced(sys, a, "msiexec.exe", &args))
         }
         "exe" => {
             let args: Vec<&str> = a.install_args.iter().map(String::as_str).collect();
-            out_text(sys.run(file, &args))
+            out_text(traced(sys, a, file, &args))
         }
         "deb" => {
             if has(sys, "apt-get") {
@@ -525,6 +608,7 @@ impl Plugin for Applications {
         });
         let found = detect(sys, &a);
         rec["installed_version"] = json!(found);
+        rec["origin"] = carried(prev, found.as_deref(), origin(value, &a));
         if !a.install {
             if found.is_none() {
                 return Applied::ok(false, Some(rec));
@@ -532,6 +616,7 @@ impl Plugin for Applications {
             return match uninstall(sys, &a) {
                 Ok(()) if detect(sys, &a).is_none() => {
                     rec["installed_by_agent"] = json!(false);
+                    rec["origin"] = Value::Null;
                     Applied::ok(true, Some(rec))
                 }
                 Ok(()) => Applied::failed(
@@ -600,6 +685,14 @@ impl Plugin for Applications {
                     json!(found.is_none() || rec["installed_by_agent"] == json!(true));
                 let after = detect(sys, &a);
                 rec["installed_version"] = json!(after);
+                rec["origin"] = match &after {
+                    Some(v) if a.version.as_deref().is_some_and(|w| !same_version(v, w)) => {
+                        Value::Null
+                    }
+                    None if note.is_none() => Value::Null,
+                    // Without a version (a restart finishes the install) the next round adds it.
+                    v => origin_now(origin(value, &a), v.as_ref()),
+                };
                 match after {
                     Some(v) if a.version.as_deref().is_none_or(|w| same_version(&v, w)) => {
                         let mut r = Applied::ok(true, Some(rec));
@@ -633,24 +726,13 @@ impl Plugin for Applications {
         {
             return Ok(());
         }
-        let a = App {
-            name: String::new(),
-            install: false,
-            offer: false,
-            requested: false,
-            format: record["format"].as_str().unwrap_or_default().to_string(),
-            version: None,
-            product_code: opt(&record["product_code"]),
-            msi_properties: vec![],
-            install_args: vec![],
-            display_name: opt(&record["display_name"]),
-            display_prefix: record["display_name_match"].as_str() == Some("prefix"),
-            machine: false,
-            remove_shortcuts: false,
-            package_name: opt(&record["package_name"]),
-            local_path: None,
-            sha256: None,
-        };
+        let a = probe(
+            record["format"].as_str().unwrap_or_default(),
+            opt(&record["product_code"]),
+            opt(&record["package_name"]),
+            opt(&record["display_name"]),
+            record["display_name_match"].as_str() == Some("prefix"),
+        );
         if !matches!(
             a.format.as_str(),
             "msi" | "exe" | "deb" | "rpm" | "apk" | "pkg"
@@ -831,6 +913,13 @@ impl Plugin for AppUpgrade {
         let mut rec = json!({"format": a.format, "target": target});
         let found = find_existing(sys, &a, detect);
         rec["installed_version"] = json!(found);
+        let names = Installed {
+            display_names: strings(&detect["display_names"]),
+            display_prefix: detect["match"].as_str() != Some("exact"),
+            ..Default::default()
+        };
+        // Only what an upgrade by this agent put there; the app itself was here before.
+        rec["origin"] = carried(prev, found.as_deref(), None);
         let installed = match found {
             None => {
                 let mut r = Applied::ok(false, Some(rec));
@@ -857,6 +946,17 @@ impl Plugin for AppUpgrade {
             Ok(note) => {
                 let after = find_existing(sys, &a, detect);
                 rec["installed_version"] = json!(after);
+                rec["origin"] = match &after {
+                    Some(v) if !v.is_empty() && !version_older(v, &target) => origin_now(
+                        origin(value, &a).map(|o| Installed {
+                            display_names: names.display_names,
+                            display_prefix: names.display_prefix,
+                            ..o
+                        }),
+                        Some(v),
+                    ),
+                    _ => Value::Null,
+                };
                 match after {
                     Some(v) if !v.is_empty() && !version_older(&v, &target) => {
                         let mut r = Applied::ok(true, Some(rec));
