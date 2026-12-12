@@ -39,6 +39,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `backend/AppProvenance.java` | Reads what `Provenance` compares: who started each install, the signing certificate, and the permissions and roles each app holds. |
 | `backend/BrandingManager.java` | `android.branding@1`: the organization's home and lock screen wallpaper (PLAN.md, "Branding images"). |
 | `backend/ChromeBookmarks.java` | Puts the person's synced bookmarks into Chrome as its read-only managed bookmarks (docs/design/user-settings-sync.md, "Bookmarks on Android"), through Chrome's managed configuration key `ManagedBookmarks` (a JSON string), set by the agent … |
+| `backend/DownloadGate.java` | Roaming, metered networks and the user's pause on Android (`mdm.download_rules@1`; docs/contracts/v1.md §45). |
 | `backend/DpcBackend.java` | Offline mode: the agent is device owner (or profile owner) and applies AMAPI-shaped settings with DevicePolicyManager (PLAN.md, "Google Android Management API (AMAPI) compatibility"). |
 | `backend/InstallResultReceiver.java` | Result of a silent install or uninstall. |
 | `backend/InstallSource.java` | Where an installed app came from (docs/design/app-provenance-tracing.md, "Step 1"): this agent, Google Play or something else, as Android recorded it, and the catalog app a held setting names for what this agent installed. |

@@ -350,7 +350,8 @@ still there, and its newest version goes through the quarantine like any other.
 **Start from an application template** under **Apps → Catalog** offers ready-made sets of free
 apps: development, office, graphics and design, audio and video, entertainment, games,
 engineering and CAD, IT and administration, science, and local AI and machine learning. Each comes as an **Open source** set
-and, where freeware adds something, a **Free of charge** set. Every app links to its official
+and, where freeware adds something, a **Free of charge** set; the **Category** list above the
+tiles shows one category at a time. Every app links to its official
 page; apps still in alpha or beta (such as the ArtCraft apps) are listed but not ticked. Apps a
 template offers are filed in the App Store under its category (Office, Development, AI and machine
 learning and so on).
@@ -482,6 +483,10 @@ stateDiagram-v2
 ```
 
 Every pending request for the same package is decided together.
+
+**App store requests** have a **Category** list once the feed's offline catalogue gives any of the
+requested packages a category (the Package browser's categories; others under **Other**).
+`GET /api/v1/store-requests` carries it as `category` (`null` when there is none).
 
 
 <p>

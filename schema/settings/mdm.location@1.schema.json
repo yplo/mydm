@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.location@1",
+  "title": "Location reporting",
+  "description": "Devices report where they are: on a schedule, after they move, when the network changes, when they shut down and when the battery is nearly empty. Reports wait on the device while it is offline. Contract docs/contracts/v1.md §42.",
+  "x-category": "Agent",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "Fully managed phones report their location to the server, and the status screen says so. Company-owned phones with a work profile report only while in lost mode, and personal phones never do (the setting shows as not allowed there). Lost mode turns reporting on by itself, whatever this setting says.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "unsupported"
+  },
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean",
+      "default": true,
+      "title": "Report the location"
+    },
+    "interval_minutes": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 1440,
+      "default": 15,
+      "title": "Report every",
+      "x-unit": "minutes"
+    },
+    "min_distance_m": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000,
+      "default": 100,
+      "title": "Extra report after moving (metres)",
+      "description": "0 turns movement reports off."
+    },
+    "report_on_shutdown": {
+      "type": "boolean",
+      "default": true,
+      "title": "Report when the device shuts down"
+    },
+    "last_gasp_battery_percent": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50,
+      "default": 5,
+      "title": "Last report when the battery falls to (percent)",
+      "description": "0 turns the last report off."
+    },
+    "sources": {
+      "type": "array",
+      "title": "Sources",
+      "items": {
+        "type": "string",
+        "enum": [
+          "gps",
+          "network",
+          "wifi"
+        ],
+        "x-enum-descriptions": {
+          "gps": "Satellite positioning (GPS)",
+          "network": "Mobile network and the platform's network location",
+          "wifi": "Connected and visible Wi-Fi networks, matched to sites on the server"
+        }
+      },
+      "uniqueItems": true,
+      "default": [
+        "gps",
+        "network",
+        "wifi"
+      ]
+    },
+    "show_indicator": {
+      "type": "boolean",
+      "default": true,
+      "title": "Tell the user on the status screen",
+      "description": "Can't be turned off on phones with a work profile."
+    }
+  }
+}

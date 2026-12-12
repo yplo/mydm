@@ -370,7 +370,12 @@ async fn unapproved_apps_are_listed_requested_and_decided(
     let (_, c) = dev(Method::GET, "/device/v1/store/catalog?q=htop", None).await;
     assert_eq!(c["items"][0]["request"]["state"], "pending");
 
-    // The console's queue; approving tracks the package.
+    // The console's queue; approving tracks the package. A request carries the package's
+    // catalogue category (console category filter), matched without regard to case.
+    sqlx::query("UPDATE feed_packages SET category = 'utilities' WHERE package_id = 'htop'")
+        .execute(&pool)
+        .await
+        .unwrap();
     let (s, list) = call(
         &admin,
         Method::GET,
@@ -388,6 +393,12 @@ async fn unapproved_apps_are_listed_requested_and_decided(
         .find(|r| r["package_id"] == "htop")
         .unwrap();
     assert_eq!(htop["hostname"], "pc-1");
+    assert_eq!(htop["category"], "utilities");
+    assert!(list
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["package_id"] != "htop" && r["category"].is_null()));
     assert_eq!(htop["user_name"], "alice");
     assert_eq!(htop["reason"], "for the project");
     let (s, a) = call(

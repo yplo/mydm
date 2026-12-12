@@ -24,4 +24,5 @@
     <string name="usersync_not_allowed">Your organisation doesn\'t let this account sync on this phone.</string>
     <string name="web_app_add_text">Your organisation wants %s on your home screen. Tap to add it.</string>
     <string name="web_app_removed">Your organisation no longer provides this web app.</string>
+    <string name="downloads_pause_hint">App installs and updates wait. Your organisation\'s critical updates may still download.</string>
 </resources>

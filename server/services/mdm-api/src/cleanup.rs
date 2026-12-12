@@ -26,6 +26,9 @@
 //! 5. **Script output:** the output kept for script runs is deleted after
 //!    `scripts.output_retention_days` (the run records, with exit code and summary, stay).
 //!
+//! 6. **Device locations:** location reports received more than `location.retention_days` ago
+//!    are deleted (docs/contracts/v1.md §42.4).
+//!
 //! Revocations and retirements are reversible (approve again) and audited with the actor
 //! `system` for the nightly run, or the admin who asked. Deletions are not reversible.
 
@@ -319,7 +322,17 @@ pub async fn run(st: &AppState, actor: &str, now: DateTime<Utc>) -> ApiResult<Va
         now - Duration::days(inventory_days),
     )
     .await?;
+    // Device locations older than `location.retention_days` (contract §42.4).
+    let days = st
+        .settings
+        .get(&st.pool, st.tenant_id)
+        .await?
+        .int("location.retention_days");
+    let locations_pruned =
+        mdm_db::locations::prune(&st.pool, st.tenant_id, now - chrono::Duration::days(days))
+            .await?;
     let summary = json!({
+        "locations_pruned": locations_pruned,
         "script_output_pruned": script_output_pruned,
         "inventory_versions_pruned": inventory_pruned,
         "revoked": revoked,

@@ -242,6 +242,7 @@
     <string name="setting_mdm_install_plan">インストール計画の確認</string>
     <string name="setting_mdm_offline_codes">オフライン コード</string>
     <string name="setting_mdm_signed_time">デバイスの時計</string>
+    <string name="setting_mdm_location">位置情報の報告</string>
     <string name="setting_mdm_update_schedule">業務時間と更新のタイミング</string>
     <string name="usersync_title">マイ設定</string>
     <string name="usersync_intro">ほかのデバイスから同期されたログイン情報、トークン、変数を表示・コピーできます。同期パスワードでこのスマートフォン上で開かれ、MyDM サーバーは読み取れません。</string>
@@ -269,4 +270,19 @@
         <item quantity="other">コンピューターのブックマーク %1$d 件が Chrome の読み取り専用フォルダ「%2$s」に入っています。「マイ設定」を開くたびに更新されます。</item>
     </plurals>
     <string name="usersync_copied">コピーしました。60 秒後にクリップボードから消去されます。</string>
+    <string name="setting_mdm_download_rules">ローミング中と従量制ネットワークでのダウンロード</string>
+    <string name="section_downloads">ダウンロード</string>
+    <string name="key_downloads">アプリのダウンロード</string>
+    <string name="downloads_normal">通常どおりダウンロードします</string>
+    <string name="downloads_paused_until">%1$s まで一時停止中</string>
+    <string name="downloads_waiting_roaming">%1$d 件がローミング終了まで待機中</string>
+    <string name="downloads_waiting_metered">%1$d 件が Wi-Fi などの従量制でないネットワークを待機中</string>
+    <string name="downloads_pause">ダウンロードを一時停止</string>
+    <string name="downloads_resume">ダウンロードを再開</string>
+    <string name="downloads_pause_hint">アプリのインストールと更新は待機します。組織の重要な更新はダウンロードされる場合があります。</string>
+    <string name="pause_1_hour">1 時間</string>
+    <string name="pause_1_day">1 日</string>
+    <string name="pause_3_days">3 日</string>
+    <string name="pause_7_days">7 日</string>
+    <string name="downloads_pause_limit">今月の一時停止回数を使い切りました</string>
 </resources>

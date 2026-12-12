@@ -14,6 +14,7 @@ import { isObj, JsonToggle, Pager, usePageSize, usePaged } from "./readable";
 import { DurationInput } from "./duration";
 import { roleName, RoleSelect, useRoles, type Role } from "./roles";
 import { SamlSso } from "./samlSso";
+import { isEntraIssuer, ssoBody, ssoForm, type Mapping, type Provider, type SsoForm } from "./ssoForm";
 
 export interface Me {
   actor: string;
@@ -661,29 +662,7 @@ export function MyFactors() {
   );
 }
 
-export interface Mapping {
-  group: string;
-  role: string;
-  device_group_ids?: string[];
-}
-
-interface SsoForm {
-  issuer: string;
-  client_id: string;
-  client_secret: string;
-  redirect_uri: string;
-  groups_claim: string;
-  maps: Mapping[];
-}
-
-interface Provider {
-  kind?: string;
-  issuer: string;
-  client_id: string;
-  redirect_uri: string;
-  groups_claim: string;
-  role_mappings: Mapping[];
-}
+export type { Mapping };
 
 /** Which identity provider groups (or app roles) get which role, first match wins (OIDC and SAML). */
 export function RoleMappings({ maps, onChange }: { maps: Mapping[]; onChange: (maps: Mapping[]) => void }) {
@@ -700,7 +679,7 @@ export function RoleMappings({ maps, onChange }: { maps: Mapping[]; onChange: (m
       <table>
         <thead>
           <tr>
-            <th>{t("IdP group")}</th>
+            <th>{t("IdP group or app role")}</th>
             <th>{t("Role")}</th>
             <th>{t("Limit to device group")}</th>
             <th />
@@ -749,26 +728,12 @@ export function Sso() {
   const [form, setForm] = useState<SsoForm | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
   const p = data?.provider;
-  const f: SsoForm = form ?? {
-    issuer: p?.issuer ?? "",
-    client_id: p?.client_id ?? "",
-    client_secret: "",
-    redirect_uri: p?.redirect_uri ?? `${window.location.origin}/api/v1/auth/oidc/callback`,
-    groups_claim: p?.groups_claim ?? "groups",
-    maps: p?.role_mappings ?? [{ group: "", role: "read_only" }],
-  };
+  const f: SsoForm = form ?? ssoForm(p, window.location.origin);
   const set = (patch: Partial<SsoForm>) => setForm({ ...f, ...patch });
   const current = proto ?? (p?.kind === "saml" ? "saml" : "oidc");
   const save = async () => {
     try {
-      await api.put("/oidc", {
-        issuer: f.issuer.trim(),
-        client_id: f.client_id.trim(),
-        client_secret: f.client_secret || undefined,
-        redirect_uri: f.redirect_uri.trim(),
-        groups_claim: f.groups_claim.trim() || "groups",
-        role_mappings: f.maps.filter((m) => m.group.trim()),
-      });
+      await api.put("/oidc", ssoBody(f));
       setMsg(t("Saved. Single sign-on is on."));
       setForm(null);
       reload();
@@ -817,6 +782,33 @@ export function Sso() {
       <label className="field">
         <span className="label">{t("Client secret")}</span>
         <input type="password" placeholder={p ? "unchanged" : ""} value={f.client_secret} onChange={(e) => set({ client_secret: e.target.value })} />
+      </label>
+      <label className="field">
+        <span className="label">{t("Person is identified by")}</span>
+        <select value={f.subject_mode} onChange={(e) => set({ subject_mode: e.target.value })}>
+          {!p && <option value="">{isEntraIssuer(f.issuer) ? t("Automatic (Entra object ID for this issuer)") : t("Automatic (subject claim for this issuer)")}</option>}
+          <option value="sub">{t("Subject claim (sub)")}</option>
+          <option value="entra_oid">{t("Entra tenant and object ID (tid + oid)")}</option>
+        </select>
+      </label>
+      <p className="muted small-text">
+        {t("Changing this on a provider people already sign in with makes them new people to MyDM: their console accounts and device users no longer match.")}
+      </p>
+      <label className="field">
+        <span className="label">{t("App roles claim")}</span>
+        <input value={f.roles_claim} onChange={(e) => set({ roles_claim: e.target.value })} />
+      </label>
+      <h3>{t("Microsoft Graph (group overage)")}</h3>
+      <p className="muted">
+        {t("When a token has too many groups to carry them, MyDM asks Microsoft Graph for the person's groups. Leave the tenant empty to ask for tokens of any tenant.")}
+      </p>
+      <label className="field">
+        <span className="label">{t("Graph tenant ID")}</span>
+        <input value={f.graph_tenant_id} placeholder={t("any tenant")} onChange={(e) => set({ graph_tenant_id: e.target.value })} />
+      </label>
+      <label className="field">
+        <span className="label">{t("Graph address")}</span>
+        <input value={f.graph_base_url} onChange={(e) => set({ graph_base_url: e.target.value })} />
       </label>
       <RoleMappings maps={f.maps} onChange={(maps) => set({ maps })} />
       <button className="primary" disabled={!f.issuer || !f.client_id} onClick={save}>

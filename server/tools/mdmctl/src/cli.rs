@@ -73,6 +73,9 @@ enum Cmd {
     /// Branch sites, the device groups they serve and their edges (content caches).
     #[command(subcommand, alias = "site")]
     Sites(SitesCmd),
+    /// Location sites: places device locations are matched to by Wi-Fi or subnet (contract §42).
+    #[command(subcommand, name = "location-sites")]
+    LocationSites(LocationSitesCmd),
     /// Enrollment tokens, one-line install commands and Android QR codes.
     #[command(subcommand)]
     Enroll(EnrollCmd),
@@ -265,6 +268,10 @@ enum DevicesCmd {
         /// Only devices assigned to nobody.
         #[arg(long)]
         unassigned: bool,
+        /// Only devices whose downloads wait: held back while roaming or on a metered network,
+        /// or paused by the user (contract §45).
+        #[arg(long)]
+        downloads_held: bool,
         /// Leave out retired devices.
         #[arg(long)]
         hide_retired: bool,
@@ -398,6 +405,22 @@ enum DevicesCmd {
     },
     /// Cancel a replacement that still waits for its hardware (revokes its token).
     ReplaceCancel { replacement_id: String },
+    /// Where the device has been (newest first; every read is audited).
+    Locations {
+        id: String,
+        /// RFC 3339 times.
+        #[arg(long)]
+        from: Option<String>,
+        #[arg(long)]
+        to: Option<String>,
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    /// Ask the device for its location now.
+    Locate { id: String },
+    /// Lost mode: a full-screen message, location every 2 minutes (contract §42).
+    #[command(subcommand)]
+    LostMode(LostModeCmd),
     /// Change the asset tag or the device user.
     Set {
         id: String,
@@ -469,6 +492,55 @@ enum GroupsCmd {
     /// Agent settings overridden for this group.
     Settings {
         group: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum LostModeCmd {
+    /// Put the device in lost mode.
+    Start {
+        id: String,
+        /// Shown on the screen (1-200 characters).
+        #[arg(long)]
+        message: String,
+        /// A number to call (digits, spaces, + - ( )).
+        #[arg(long)]
+        phone: Option<String>,
+        #[arg(long)]
+        footnote: Option<String>,
+        /// Ring at full volume for 2 minutes.
+        #[arg(long)]
+        play_sound: bool,
+        /// Wipe after this many hours in lost mode (asks for confirmation unless --yes).
+        #[arg(long)]
+        wipe_after_hours: Option<i64>,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Leave lost mode.
+    Stop { id: String },
+}
+
+#[derive(Subcommand)]
+enum LocationSitesCmd {
+    /// Sites with their Wi-Fi networks and subnets.
+    List,
+    /// Add a site (`-d` JSON: name, building, floor, lat, lon, bssids, ssids, subnets).
+    Create {
+        /// JSON, `@file` or `-` for stdin.
+        #[arg(short = 'd', long)]
+        data: String,
+    },
+    /// Replace a site's fields (same JSON as create).
+    Update {
+        id: String,
+        #[arg(short = 'd', long)]
+        data: String,
+    },
+    Delete {
+        id: String,
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -2458,6 +2530,7 @@ pub async fn run(cli: Cli) -> Result<()> {
         Cmd::Devices(c) => devices(&ctx, c).await,
         Cmd::Groups(c) => groups(&ctx, c).await,
         Cmd::Sites(c) => sites(&ctx, c).await,
+        Cmd::LocationSites(c) => location_sites(&ctx, c).await,
         Cmd::Policies(c) => policies(&ctx, c).await,
         Cmd::Enroll(c) => enroll(&ctx, c).await,
         Cmd::Apps(c) => apps(&ctx, c).await,
@@ -3372,6 +3445,7 @@ async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
             group,
             user,
             unassigned,
+            downloads_held,
             hide_retired,
             paging,
         } => {
@@ -3390,6 +3464,7 @@ async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
                 ("device_group_id", group),
                 ("primary_user_id", user),
                 ("unassigned", flag(unassigned)),
+                ("downloads_held", flag(downloads_held)),
                 ("hide_retired", flag(hide_retired)),
             ]);
             let v = paged(&c, "devices", q, &paging).await?;
@@ -3617,6 +3692,75 @@ async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
                 .await?;
             ctx.out.object(&v);
         }
+        DevicesCmd::Locations {
+            id,
+            from,
+            to,
+            limit,
+        } => {
+            let q = params(&[
+                ("from", from),
+                ("to", to),
+                ("limit", limit.map(|l| l.to_string())),
+            ]);
+            let v = c
+                .get(&format!("devices/{}/locations", seg(&id)), &q)
+                .await?;
+            ctx.out.list(
+                &v,
+                Some("items"),
+                &[
+                    "at",
+                    "trigger",
+                    "lat",
+                    "lon",
+                    "accuracy_m",
+                    "site_name",
+                    "source",
+                ],
+            );
+        }
+        DevicesCmd::Locate { id } => {
+            let v = c
+                .post(&format!("devices/{}/locate", seg(&id)), &json!({}))
+                .await?;
+            ctx.out.object(&v);
+        }
+        DevicesCmd::LostMode(LostModeCmd::Start {
+            id,
+            message,
+            phone,
+            footnote,
+            play_sound,
+            wipe_after_hours,
+            yes,
+        }) => {
+            if wipe_after_hours.is_some_and(|h| h > 0) {
+                confirm(
+                    yes,
+                    &format!("Lost mode for device {id}; it is erased if still lost after the time given"),
+                    "lost",
+                )?;
+            }
+            let mut body = json!({"message": message, "play_sound": play_sound});
+            if let Some(p) = phone {
+                body["phone"] = json!(p);
+            }
+            if let Some(f) = footnote {
+                body["footnote"] = json!(f);
+            }
+            if let Some(h) = wipe_after_hours {
+                body["wipe_after_hours"] = json!(h);
+            }
+            let v = c
+                .post(&format!("devices/{}/lost-mode", seg(&id)), &body)
+                .await?;
+            ctx.out.object(&v);
+        }
+        DevicesCmd::LostMode(LostModeCmd::Stop { id }) => {
+            let v = c.delete(&format!("devices/{}/lost-mode", seg(&id))).await?;
+            ctx.out.object(&v);
+        }
         DevicesCmd::Set {
             id,
             asset_tag,
@@ -3807,6 +3951,42 @@ async fn group_ids(c: &Client, groups: &[String]) -> Result<Vec<String>> {
         out.push(group_id(c, g).await?);
     }
     Ok(out)
+}
+
+async fn location_sites(ctx: &Ctx, cmd: LocationSitesCmd) -> Result<()> {
+    let c = ctx.client()?;
+    match cmd {
+        LocationSitesCmd::List => {
+            let v = c.get("location-sites", &[]).await?;
+            ctx.out.list(
+                &v,
+                Some("items"),
+                &[
+                    "id", "name", "building", "floor", "lat", "lon", "ssids", "subnets",
+                ],
+            );
+        }
+        LocationSitesCmd::Create { data } => {
+            let v = c.post("location-sites", &json_arg(&data)?).await?;
+            ctx.out.object(&v);
+        }
+        LocationSitesCmd::Update { id, data } => {
+            let v = c
+                .call(
+                    reqwest::Method::PATCH,
+                    &format!("location-sites/{}", seg(&id)),
+                    &[],
+                    Some(&json_arg(&data)?),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
+        LocationSitesCmd::Delete { id, yes } => {
+            confirm(yes, &format!("Delete location site {id}"), "delete")?;
+            c.delete(&format!("location-sites/{}", seg(&id))).await?;
+        }
+    }
+    Ok(())
 }
 
 async fn sites(ctx: &Ctx, cmd: SitesCmd) -> Result<()> {

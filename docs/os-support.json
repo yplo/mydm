@@ -410,6 +410,22 @@
           "notes": "When the agent may set the clock from the server's signed time: only when it is impossible (default), also when it is off with no time source, or never. Windows: `SetSystemTime`; Linux: `date` and `hwclock`; FreeBSD: not offered yet (the agent can set the clock there with `date -f %s`); Android 9+: as device owner, only with automatic date and time off"
         },
         {
+          "type": "mdm.location@1",
+          "title": "location reporting and lost mode",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Server, console and `mydmctl` built (contract §42); the Android agent's reports and lost-mode screen come next, so devices report it `unsupported` for now. Never on personal phones; company-owned work profiles report in lost mode only"
+        },
+        {
           "type": "android.password@1",
           "title": "passcode",
           "support": {
@@ -1118,6 +1134,22 @@
           "notes": "The device asks the server before installing a new app, OS update, driver or agent version and installs only what a signed approval allows; `prefer` installs anyway while the server can't be reached. Lab-run on Rocky 9 and the Android emulator; Windows 7 to 8.1 and FreeBSD not lab-run"
         },
         {
+          "type": "mdm.download_rules@1",
+          "title": "downloads on roaming and metered networks",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "◐"
+          },
+          "notes": "Holds back required app installs and updates while roaming or over the size limit on a metered network, and lets the person pause downloads for up to 7 days; `mdm.critical` apps go anyway. Android only so far (no agent self-update or branding images on Android yet); not lab-run yet"
+        },
+        {
           "type": "windows.service@1",
           "title": "one Windows service",
           "support": {
@@ -1742,6 +1774,15 @@
       "section": "Business hours and update timing",
       "types": [
         "mdm.update_schedule@1"
+      ]
+    },
+    {
+      "section": "Roaming, metered networks and pauses",
+      "types": [
+        "mdm.download_rules@1"
+      ],
+      "guides": [
+        "docs/ANDROID-MANAGEMENT.md"
       ]
     },
     {

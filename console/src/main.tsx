@@ -19,6 +19,7 @@ import { CompliancePage } from "./compliance";
 import { AdminRights } from "./adminAccess";
 import { ScriptDetail, ScriptsPage, type ScriptPerms } from "./scripts";
 import { NetBoot } from "./netboot";
+import { Locations } from "./location";
 import { NAV, navPath, pageInfo, pageKey, visibleNav } from "./navTree";
 import { settingsRedirect } from "./settingsTree";
 import { NavTree, PartStrip } from "./sidebar";
@@ -171,7 +172,7 @@ function App() {
       );
       break;
     case "device":
-      body = <DeviceDetail id={arg} tab={route.split("/")[2]} canAssign={can(me, "user.manage")} canSeeUsers={can(me, "user.view")} canResetFactors={can(me, "end_user.factors.manage")} canResetPasswords={can(me, "device.password_reset")} scriptPerms={scriptPerms(me)} canSeeSync={can(me, "user_sync.view")} canManageSync={can(me, "user_sync.manage")} canManageBoot={can(me, "boot.manage")} go={go} />;
+      body = <DeviceDetail id={arg} tab={route.split("/")[2]} canAssign={can(me, "user.manage")} canSeeUsers={can(me, "user.view")} canResetFactors={can(me, "end_user.factors.manage")} canResetPasswords={can(me, "device.password_reset")} scriptPerms={scriptPerms(me)} canSeeSync={can(me, "user_sync.view")} canManageSync={can(me, "user_sync.manage")} canManageBoot={can(me, "boot.manage")} canLocate={can(me, "device.locate")} canLostMode={can(me, "device.lost_mode")} go={go} />;
       break;
     case "user-sync":
       body = <UserSyncPage go={go} canManage={can(me, "user_sync.manage")} canManageApps={can(me, "user_sync.manage_apps")} />;
@@ -211,6 +212,9 @@ function App() {
       break;
     case "netboot":
       body = <NetBoot part={arg} canManage={can(me, "boot.manage")} />;
+      break;
+    case "locations":
+      body = <Locations canManage={can(me, "location.manage")} />;
       break;
     case "apps":
       body = <AppsPage args={route.split("/").slice(1)} go={go} can={(p) => can(me, p)} />;

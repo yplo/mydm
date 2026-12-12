@@ -476,7 +476,13 @@ pub async fn update_now(
         } else {
             CommandType::Sync
         };
-        crate::policy::issue_command(&st, &mut tx, d.id, ty, &json!({}), 86400).await?;
+        // "Update now" is a force-now: it goes even while the device holds back downloads (contract §45.2).
+        let params = if ty == CommandType::UpdateAgent {
+            json!({"critical": true})
+        } else {
+            json!({})
+        };
+        crate::policy::issue_command(&st, &mut tx, d.id, ty, &params, 86400).await?;
         sent += 1;
     }
     tx.commit().await?;

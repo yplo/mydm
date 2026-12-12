@@ -734,8 +734,84 @@ function OperatingSystem({ data }: { data: Obj }) {
   );
 }
 
+/** Who made or resolves an account of the `directory_accounts` section (contract §39.4). */
+export function accountSourceLabel(source: unknown): string {
+  const m: Record<string, string> = {
+    local: t("Local"),
+    mydm: t("MyDM sign-in"),
+    himmelblau: t("Himmelblau (Entra ID)"),
+    authd: t("authd"),
+    sssd_idp: t("SSSD (identity provider)"),
+  };
+  return typeof source === "string" ? (m[source] ?? source) : "—";
+}
+
+/** Accounts per source, most first, for the section's summary line. */
+export function accountsBySource(accounts: Obj[]): { source: string; count: number }[] {
+  const n = new Map<string, number>();
+  for (const a of accounts) {
+    const s = typeof a.source === "string" ? a.source : "";
+    n.set(s, (n.get(s) ?? 0) + 1);
+  }
+  return [...n.entries()].map(([source, count]) => ({ source, count })).sort((a, b) => b.count - a.count || a.source.localeCompare(b.source));
+}
+
+/** Linux directory sign-in (`directory_accounts`): the client, then people's accounts with where they come from. */
+function DirectoryAccounts({ data }: { data: Obj }) {
+  const accounts = isRows(data.accounts) ? data.accounts : null;
+  return (
+    <>
+      <dl className="kv">
+        <dt>{t("Directory client")}</dt>
+        <dd>{data.provider ? accountSourceLabel(data.provider) : <span className="muted">{t("None configured")}</span>}</dd>
+        {data.version !== undefined && (
+          <>
+            <dt>{t("Version")}</dt>
+            <dd className="mono">{String(data.version)}</dd>
+          </>
+        )}
+        {typeof data.running === "boolean" && (
+          <>
+            <dt>{t("Service")}</dt>
+            <dd>
+              <Status value={data.running ? "active" : "failed"} label={data.running ? t("Running") : t("Not running")} />
+            </dd>
+          </>
+        )}
+      </dl>
+      {accounts && accounts.length > 0 ? (
+        <>
+          <p className="hint">
+            {accountsBySource(accounts).map((g) => (
+              <span key={g.source} className="tag">
+                {accountSourceLabel(g.source)}: {g.count}
+              </span>
+            ))}
+          </p>
+          <DataTable
+            rows={accounts}
+            pageKey="inventoryDirectoryAccounts"
+            columns={[
+              { key: "name", render: (a) => <strong>{String(a.name ?? "—")}</strong> },
+              { key: "source", label: t("Source"), render: (a) => <span className="tag">{accountSourceLabel(a.source)}</span> },
+              { key: "uid" },
+              { key: "home", render: (a) => (a.home ? <span className="mono">{String(a.home)}</span> : <span className="muted">—</span>) },
+              ...columnsOf(accounts)
+                .filter((k) => !["name", "source", "uid", "home"].includes(k))
+                .map((key) => ({ key })),
+            ]}
+          />
+        </>
+      ) : (
+        <span className="muted">{t("No accounts reported.")}</span>
+      )}
+    </>
+  );
+}
+
 function InventorySection({ name, data }: { name: string; data: unknown }) {
   if (name === "containers") return <Containers data={data} />;
+  if (name === "directory_accounts" && isObj(data)) return <DirectoryAccounts data={data} />;
   if (name === "hardware" && isObj(data)) return <Hardware data={data} />;
   if (name === "network" && isObj(data)) return <Network data={data} />;
   if (name === "os" && isObj(data)) return <OperatingSystem data={data} />;

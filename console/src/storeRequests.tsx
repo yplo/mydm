@@ -11,6 +11,7 @@ import { api } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { Empty, Note, Section, Status } from "./ui";
 import { fmtDateTime, t } from "./i18n";
+import { categoryCounts, ofCategory } from "./packageCategories";
 
 export type StoreRequest = {
   id: string;
@@ -28,13 +29,19 @@ export type StoreRequest = {
   decided_by?: string | null;
   note?: string | null;
   app_id?: string | null;
+  /** The package's category in the feed's offline catalogue; null when there is none. */
+  category?: string | null;
 };
+
+const requestCategory = (r: StoreRequest) => r.category;
 
 export function StoreRequests({ go }: { go: (r: string) => void }) {
   const [finished, setFinished] = useState(false);
   const [rows, err, reload] = useLoad<StoreRequest[]>(`/store-requests?limit=200${finished ? "" : "&state=pending"}`, [finished]);
   const [msg, setMsg] = useState<Flash>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [category, setCategory] = useState("");
+  const shown = ofCategory(rows ?? [], category, requestCategory);
   const decide = async (r: StoreRequest, what: "approve" | "deny") => {
     try {
       const note = notes[r.id]?.trim();
@@ -64,6 +71,18 @@ export function StoreRequests({ go }: { go: (r: string) => void }) {
       <Msg msg={msg} />
       {err && <Note tone="bad">{err}</Note>}
       {rows && rows.length === 0 && <Empty icon={Inbox}>{t("No requests waiting.")}</Empty>}
+      {rows && rows.some((r) => r.category) && (
+        <div className="row filters">
+          <select aria-label={t("Category")} value={category} onChange={(e) => setCategory(e.target.value)}>
+            <option value="">{t("All categories")}</option>
+            {categoryCounts(rows, requestCategory).map((c) => (
+              <option key={c.category} value={c.category}>
+                {c.label} ({c.count})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       {rows && rows.length > 0 && (
         <table>
           <thead>
@@ -76,7 +95,7 @@ export function StoreRequests({ go }: { go: (r: string) => void }) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
+            {shown.map((r) => (
               <tr key={r.id}>
                 <td>
                   <strong>{r.name}</strong>

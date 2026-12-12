@@ -44,6 +44,7 @@ pub mod end_users;
 pub mod evidence;
 mod handlers;
 pub mod ingest;
+pub mod locations;
 pub mod oidc;
 pub mod os_updates;
 pub mod otp;
@@ -477,6 +478,22 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/devices/{id}/replace/preview", get(replace::preview))
         .route("/replacements", get(replace::list))
         .route("/replacements/{id}", axum::routing::delete(replace::cancel))
+        // Location and lost mode (docs/contracts/v1.md §42).
+        .route("/devices/{id}/locations", get(locations::for_device))
+        .route("/devices/{id}/locate", post(locations::locate))
+        .route(
+            "/devices/{id}/lost-mode",
+            post(locations::start_lost_mode).delete(locations::stop_lost_mode),
+        )
+        .route("/locations/latest", get(locations::latest))
+        .route(
+            "/location-sites",
+            get(locations::list_sites).post(locations::create_site),
+        )
+        .route(
+            "/location-sites/{id}",
+            patch(locations::update_site).delete(locations::delete_site),
+        )
         .route(
             "/devices/{id}/commands",
             get(policy::list_commands).post(policy::create_command),

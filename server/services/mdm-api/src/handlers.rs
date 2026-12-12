@@ -370,6 +370,10 @@ pub struct DeviceQuery {
     /// Only devices assigned to nobody.
     #[serde(default)]
     unassigned: bool,
+    /// Only devices whose downloads wait: held back while roaming or on a metered network, or
+    /// paused by the user (contract §45.4).
+    #[serde(default)]
+    downloads_held: bool,
     /// Also return `counts` for the whole filter (every page), for summary tiles.
     #[serde(default)]
     counts: bool,
@@ -402,6 +406,7 @@ pub async fn list_devices(
             .filter(|s| !s.is_empty() && s.len() <= 100),
         primary_user_id: q.primary_user_id,
         unassigned: q.unassigned,
+        downloads_held: q.downloads_held,
     };
     let items = devices::list(&st.pool, st.tenant_id, &filter).await?;
     let counts = if q.counts {

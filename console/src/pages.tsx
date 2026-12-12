@@ -5,6 +5,7 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import {
   ArrowLeftRight,
   CloudCog,
+  MapPin,
   ClipboardCheck,
   ClipboardList,
   Cog,
@@ -80,6 +81,8 @@ import { DeviceSyncLinks } from "./userSync";
 import { keptFromDetail, UnenrollPanel } from "./unenroll";
 import { NarrowFold } from "./narrow";
 import { ReplacePanel } from "./replace";
+import { DeviceLocation } from "./location";
+import { downloadsLine, heldText, type DownloadsSection } from "./downloads";
 import { CursorPager, Inventory, JsonSwitch, JsonToggle, usePageSize, usePaged } from "./readable";
 import { asOfParam, DeviceTimeline } from "./timeline";
 
@@ -186,13 +189,14 @@ export function Devices({ go }: { go: Go }) {
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [unassigned, setUnassigned] = useState(false);
+  const [held, setHeld] = useState(false);
   useEffect(() => {
     const t = setTimeout(() => setSearch(q.trim()), 300);
     return () => clearTimeout(t);
   }, [q]);
   // Server pages; the tiles count every device the filter matches, not just this page.
   const paged = useCursorPage<Device, { items: Device[]; next_cursor?: string | null; counts?: DeviceCounts }>(
-    `/devices?hide_retired=true&counts=true${search ? `&q=${encodeURIComponent(search)}` : ""}${unassigned ? "&unassigned=true" : ""}`,
+    `/devices?hide_retired=true&counts=true${search ? `&q=${encodeURIComponent(search)}` : ""}${unassigned ? "&unassigned=true" : ""}${held ? "&downloads_held=true" : ""}`,
     "devices",
     (p) => p.counts?.total,
   );
@@ -218,6 +222,9 @@ export function Devices({ go }: { go: Go }) {
         </div>
         <label className="check">
           <input type="checkbox" checked={unassigned} onChange={(e) => setUnassigned(e.target.checked)} /> {t("Only devices without a user")}
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={held} onChange={(e) => setHeld(e.target.checked)} /> {t("Only devices with downloads held back or paused")}
         </label>
         <Err msg={err} />
         {rows && rows.length > 0 && (
@@ -266,7 +273,7 @@ export function Devices({ go }: { go: Go }) {
         {paged.pager}
         {rows?.length === 0 && (
           <Empty icon={MonitorSmartphone}>
-            {search || unassigned ? (
+            {search || unassigned || held ? (
               t("No device matches this search.")
             ) : (
               <>
@@ -398,7 +405,7 @@ export function sectionData(inv: { sections?: Record<string, unknown> } | null, 
 /** Inventory sections the device page shows as sections of their own. */
 const INVENTORY_ELSEWHERE = ["security_tools", "services"]; // i18n-ignore
 
-export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canResetFactors = false, canResetPasswords = false, canSeeSync = false, canManageSync = false, canManageBoot = false, tab = "overview", scriptPerms, go }: { id: string; canAssign?: boolean; canSeeUsers?: boolean; canResetFactors?: boolean; canResetPasswords?: boolean; canSeeSync?: boolean; canManageSync?: boolean; canManageBoot?: boolean; tab?: string; scriptPerms?: ScriptPerms; go?: Go }) {
+export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canResetFactors = false, canResetPasswords = false, canSeeSync = false, canManageSync = false, canManageBoot = false, canLocate = false, canLostMode = false, tab = "overview", scriptPerms, go }: { id: string; canAssign?: boolean; canSeeUsers?: boolean; canResetFactors?: boolean; canResetPasswords?: boolean; canSeeSync?: boolean; canManageSync?: boolean; canManageBoot?: boolean; canLocate?: boolean; canLostMode?: boolean; tab?: string; scriptPerms?: ScriptPerms; go?: Go }) {
   const [d, err, reload] = useLoad<Device>(`/devices/${id}`);
   const [q, setQ] = useState("");
   const [cmds, , reloadCmds] = useLoad<Command[]>(`/devices/${id}/commands?limit=20`);
@@ -520,6 +527,21 @@ export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canRe
             )}
             <dt>{t("Disk encryption")}</dt>
             <dd>{encryptionText(sectionData(inv, "security"))}</dd>
+            {downloadsLine(sectionData(inv, "downloads")) !== null && (
+              <>
+                <dt>{t("Downloads")}</dt>
+                <dd>
+                  {downloadsLine(sectionData(inv, "downloads"))}
+                  {((sectionData(inv, "downloads") as DownloadsSection | undefined)?.held ?? []).length > 0 && (
+                    <ul>
+                      {((sectionData(inv, "downloads") as DownloadsSection).held ?? []).slice(0, 20).map((h) => (
+                        <li key={`${h.kind}:${h.id}`}>{heldText(h)}</li>
+                      ))}
+                    </ul>
+                  )}
+                </dd>
+              </>
+            )}
             <dt>{t("Agent")}</dt>
             <dd>{d.agent_version ?? "—"}</dd>
             <dt>{t("Mode")}</dt>
@@ -692,6 +714,11 @@ export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canRe
           <DeviceScripts deviceId={id} platform={d.platform} perms={scriptPerms} go={go} />
         </Section>
       ),
+    location: () => (
+      <Section title={t("Location")} icon={MapPin}>
+        <DeviceLocation deviceId={id} personal={d.management_mode === "byod_work_profile"} canLostMode={canLostMode} />
+      </Section>
+    ),
     reinstall: () => (
       <Section title={t("Reinstall from the network")} icon={RotateCcw}>
         <DeviceReinstall deviceId={id} platform={d.platform} canManage={canManageBoot} />
@@ -766,7 +793,7 @@ export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canRe
     {
       id: "actions",
       label: t("Actions"),
-      nodes: [...node("scripts", t("Scripts"), SquareTerminal, desktop && live && scriptPerms?.view), ...node("reinstall", t("Reinstall from the network"), RotateCcw, desktop && live)],
+      nodes: [...node("scripts", t("Scripts"), SquareTerminal, desktop && live && scriptPerms?.view), ...node("location", t("Location"), MapPin, canLocate && live && d.platform === "android"), ...node("reinstall", t("Reinstall from the network"), RotateCcw, desktop && live)],
     },
   ].filter((g) => g.nodes.length > 0);
   const nodes = groups.flatMap((g) => g.nodes);

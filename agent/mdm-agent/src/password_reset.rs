@@ -265,6 +265,16 @@ fn linux_accounts(sys: &dyn Sys) -> Option<Vec<LocalAccount>> {
     Some(v)
 }
 
+/// How often a round looks between inventories whether the local accounts changed: when they
+/// did, the section `local_accounts` goes to the server alone.
+pub const ACCOUNTS_CHECK_SECS: i64 = 10 * 60;
+
+/// Whether a round should look at the local accounts now (never looked: yes; a clock set back:
+/// yes).
+pub fn accounts_check_due(last: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    last.is_none_or(|t| t > now || (now - t).num_seconds() >= ACCOUNTS_CHECK_SECS)
+}
+
 /// Add the section `local_accounts` to a round's inventory.
 pub fn add_inventory(
     all: &mut std::collections::BTreeMap<String, serde_json::Value>,
@@ -597,6 +607,42 @@ mod tests {
 
     fn dir() -> PathBuf {
         std::env::temp_dir().join(format!("mdm-pwreset-unit-{}", Uuid::new_v4()))
+    }
+
+    #[test]
+    fn accounts_are_looked_at_every_ten_minutes_between_inventories() {
+        let now = DateTime::parse_from_rfc3339("2026-12-11T08:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert!(accounts_check_due(None, now));
+        assert!(!accounts_check_due(Some(now - Duration::minutes(9)), now));
+        assert!(accounts_check_due(Some(now - Duration::minutes(10)), now));
+        // A clock set back doesn't stop the checks.
+        assert!(accounts_check_due(Some(now + Duration::hours(1)), now));
+    }
+
+    #[test]
+    fn only_a_changed_accounts_section_is_sent() {
+        let section = serde_json::json!({"accounts": [{"name": "ann", "source": "local"}]});
+        let mut one = std::collections::BTreeMap::new();
+        one.insert(pr::SECTION.to_string(), section.clone());
+        // The server already holds this section: nothing to send.
+        let norm = mdm_core::inventory::normalize_section(pr::SECTION, &section).unwrap_or(section);
+        let mut hashes = std::collections::BTreeMap::new();
+        hashes.insert(
+            pr::SECTION.to_string(),
+            mdm_core::inventory::hash_value(&norm),
+        );
+        assert!(crate::inventory::changed(one.clone(), &hashes)
+            .sections
+            .is_empty());
+        // A new account: the section goes, alone.
+        one.insert(
+            pr::SECTION.to_string(),
+            serde_json::json!({"accounts": [{"name": "ann", "source": "local"}, {"name": "bob", "source": "local"}]}),
+        );
+        let inv = crate::inventory::changed(one, &hashes);
+        assert_eq!(inv.sections.keys().collect::<Vec<_>>(), vec![pr::SECTION]);
     }
 
     #[test]

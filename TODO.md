@@ -62,7 +62,6 @@ Every branch below is pushed to GitLab and has its own folder beside the main ch
 
 | Branch | Folder | What it holds | Status |
 | --- | --- | --- | --- |
-| `feature/inventory-history` | `mydm-inventory-history` | Inventory history (contract §44, migration `20261209000170`): hardware components, past inventories as full section copies, as-of view, device timeline, `mydmctl` commands | **review** (merge request; not a security path) |
 | `feature/staging-remote` | `mydm-staging` | Network edge and staging sites phase 2: staging over HTTPS, bundles | **in progress** |
 | `feature/pause-work-apps` | (GitLab only) | Android: `pause_work_apps`, `pause_kiosk` and app control commands, emulator run | **in progress** |
 | `feature/train-installs` | `mydm-train-installs` | App control: approved files per app, deviations blocked until approved, the training group, apps that update themselves (holds `feature/allowed-files` and `feature/file-deviations`, whose GitLab branches go with it; migrations `20261207001400`, `20261207001500`); up to date with main on 9 Dec 2026, Windows 11 run 9 Dec 2026 | **review** |
@@ -70,9 +69,13 @@ Every branch below is pushed to GitLab and has its own folder beside the main ch
 | `feature/agent-storage` | `mydm-agent-prune` | Agent storage job and log controls (`mdm.agent_storage@1`, approved 7 Dec 2026), per-device usage on the Storage page | **in progress** (lab VM run, then merge main in: 196 commits behind) |
 | `feature/backup-status-warning` | `mydm-backup-warn` | The supervisor's status page warns when backups are off, failed or overdue | **review** (merge main in first: about 400 commits behind) |
 | `feature/ps-oneliner` | `mydm-ps-oneliner` | Windows one-liner without an execution policy change or swappable files, token off command lines | **review** (security path: enrollment; merge main in first) |
-| `feature/m1-specs` | `mydm-m1-specs` | Milestone 1 specs approved by the owner 9 Dec 2026: contract §42 location and lost mode, §43 replace device, §45 roaming, metered networks and user pause (no code) | **review** (merge request; security-path designs: §42, §43) |
+| `feature/linux-session-inhibitors` | `mydm-inhibitors` | Linux business hours see idle inhibitors on each signed-in desktop user's session bus (GNOME session manager, KDE PowerManagement; `busctl` run as the user through `runuser`, 5-second timeout) | **review**, MR !37 (worth the owner's look: the root agent asks each user's session; lab run on the Ubuntu desktop VM still due, KDE untested) |
+| `feature/effective-policy-devices` | `mydm-effdevices` | Effective policy of a group: which of its devices hold it (counts and devices per merged hash) | **review**, MR !38 |
+| `feature/location-android` | (cloud, transfer repo; not on GitLab yet) | Location agent for Android (contract §42): reports and their queue, lost-mode screen, offline `exit_lost_mode`, `locate`; core `LocationTest` 9/9 | **in progress** (APK build and `android/scripts/location-emulator-test.sh` on the dev PC, then the owner's security review) |
 
-Merged and waiting only for their folders to be removed: `mydm-breakglass` (emergency Owner account, 9 Dec 2026) and `mydm-lab-containers` (9 Dec 2026).
+Merged and waiting only for their folders to be removed: `mydm-lab-containers` (9 Dec 2026) and `mydm-download-rules` (11 Dec 2026).
+
+Merged 10 and 11 Dec 2026 (merge requests on GitLab): !25 contracts §42, §43 and §45, !26 inventory history (§44), !27 replace device (§43), !28 single sign-on console fields, !29 application templates category filter, !30 scripts wait for business hours, !31 Apps catalog and App Store requests category filters, !32 location and lost mode (§42, server side), !33 directory accounts table, !34 device users' identity provider groups, !35 local accounts sent sooner, !36 download rules (§45).
 The folder `E:\Development\mydm-win7` (branch `feature/win7-agent`, merged) is kept until the netboot server in `mdm-labhost` has installed a VM ([`docs/LAB-SETUP.md`](docs/LAB-SETUP.md)).
 
 Security reviews the owner still owes on code already on main (flagged in commits, not yet recorded as reviewed): the credential vault (secret storage), the compliance engine, and network boot (enrollment path, unauthenticated `/boot/v1`).
@@ -177,14 +180,18 @@ Every planned work item, under the phase of [`PLAN.md`](PLAN.md) it belongs to; 
 ### Phase 4 — Android kiosk, location and app distribution (weeks 16–19), then Android pilot (weeks 20–21)
 
 - [ ] Kiosk launcher (Launcher3 fork): allowed apps only, locked layout, single- and multi-app, admin gesture, timed exit and re-entry, progress banner, optional settings and store buttons
-- [ ] Location: GPS and Wi-Fi site mapping, scheduled, shutdown and last-gasp reports, lost mode, power menu hidden in kiosk and lost mode; console map (spec: contract §42, approved by the owner 9 Dec 2026)
+- [ ] Location (server, console and `mydmctl` merged 11 Dec 2026, MR !32, contract §42; the Android agent (reports and their queue, lost-mode screen, offline `exit_lost_mode`, `locate`) written 11 Dec 2026 on `feature/location-android`, core `LocationTest` 9/9; left: its APK build and emulator run `android/scripts/location-emulator-test.sh` on the dev PC, the owner's security review, and a merge request): GPS and Wi-Fi site mapping, scheduled, shutdown and last-gasp reports, lost mode, power menu hidden in kiosk and lost mode; console map
 - [ ] Shared devices: secondary and ephemeral users on devices that support them, provisioned remotely
 - [ ] Content store and signed bundle import/export
 - [ ] App catalog: APK upload, versions, detection; required and available assignments; update all, update selected, force now, pin, uninstall (allow and block lists are on main)
 - [x] App store screen in every Android UI with install requests and approvals
-- [ ] Roaming and metered detection, download rules, user pause up to 7 days (spec: contract §45, approved by the owner 9 Dec 2026)
-- [x] Inventory history: current copy, change log, hardware components, past inventories (full section copies instead of monthly snapshots, owner approved 9 Dec 2026; contract §44), console timeline and as-of view (branch `feature/inventory-history`)
-- [x] Replace device for Android (server, console, `mydmctl`; contract §43, 9 Dec 2026). Left: emulator run `android/scripts/replace-emulator-test.sh`, carry available apps, second-admin approval
+- [ ] Roaming and metered detection, download rules, user pause up to 7 days (spec: contract §45, approved by the owner 9 Dec 2026; merged 11 Dec 2026, MR !36: setting `mdm.download_rules@1`, `core/DownloadRules` with JVM tests, Android `DownloadGate`, status-screen pause, inventory section `downloads`, device page line, device list filter, timeline events, `mydmctl devices list --downloads-held`; left: the emulator run on the dev PC with `android/scripts/download-rules-emulator-test.sh`)
+  - [ ] Reminder notification an hour before a pause ends
+  - [ ] Pause in the kiosk store (`user_pause.in_kiosk`)
+  - [ ] Console **force now** install (sets `critical` on that one item)
+  - [ ] Hold back branding images over the metered limit; agent self-update once Android has one
+- [x] Inventory history: current copy, change log, hardware components, past inventories (full section copies instead of monthly snapshots, owner approved 9 Dec 2026; contract §44), console timeline and as-of view (merged 10 Dec 2026, MR !26)
+- [x] Replace device for Android (server, console, `mydmctl`; contract §43, merged 10 Dec 2026, MR !27). Left: emulator run `android/scripts/replace-emulator-test.sh`, carry available apps, second-admin approval
 - [x] `PolicyBackend` interface with `DpcBackend`, `offline` / `gms` build flavours
 - [ ] Catalog accepts desktop formats (MSI, MSIX, EXE, .deb, .rpm) for later phases
 - [ ] Exit test: a required app installs silently with no internet; a forced update reaches selected phones within one sync; a kiosk survives reboot; lost mode reports location; a replaced phone gets its predecessor's configuration.
@@ -416,7 +423,9 @@ What is still missing from features that are otherwise built and on `main`.
 - [ ] Windows update optional/deadline behaviour on the VM
 - [x] CIS templates of the RHEL 9 family, on Rocky Linux 9 (8 Dec 2026; Red Hat Enterprise Linux and AlmaLinux themselves not run)
 - [ ] Microsoft baseline domain controller template (needs a domain)
-- [ ] Business hours on an Ubuntu desktop VM (an idle inhibitor holds an app upgrade)
+- [ ] Business hours on an Ubuntu desktop VM (an idle inhibitor holds an app upgrade; with MR !37 also a session bus inhibitor, and KDE)
+- [ ] Scripts with `when: allowed` held by the update schedule on the Windows 11 and Ubuntu VMs (MR !30)
+- [ ] Local accounts reaching the console within 10 minutes of a change, on the Windows 11 and Ubuntu VMs (MR !35)
 - [ ] Android passcode reset token (credential vault) on the emulator
 - [ ] Security tools inventory on the lab VMs and the emulator
 - [ ] Dual signing: Windows and Linux agents and the emulator with a manifest that requires ML-DSA
@@ -447,8 +456,8 @@ What is still missing from features that are otherwise built and on `main`.
 - [ ] Malware scan: automatic rescans before automatic approval (`scan.max_age_hours`), VirusTotal upload, measure clamd's memory in the lab
 - [ ] Pass-through downloads: Windows update files once staging downloads them; console list of changed upstream items with **Store**, and the `mydmctl` commands
 - [ ] Application templates: Edge and Microsoft 365 Apps catalogue entries if wanted, admin-made templates (later, as decided)
-- [ ] Category filters (owner, 4 Dec 2026): left: App Store requests, tracked apps, installed apps, app lists and application templates
-- [ ] App versions released as **Urgent** count as security updates (shorter deferral limit)
+- [ ] Category filters (owner, 4 Dec 2026): left: installed apps and app lists (Apps catalog and App Store requests merged 11 Dec 2026, MR !31; application templates merged 11 Dec 2026, MR !29)
+- [ ] App versions released as **Urgent** count as security updates (shorter deferral limit): waiting for the owner (needs a new field in `desktop.applications@1`, a frozen contract)
 - [x] App details owned by the app (owner, 6 Dec 2026): name, category, publisher, description and platform kept on the catalog app, package fields (size, architecture, checksum) filled from the upload or feed and read-only in the policy editor; migration and UPGRADING note, device contract unchanged (branch `feature/app-details`)
 - [x] Settings with tree navigation (owner, 6 Dec 2026): every configuration item under Settings, a tree for quick access to each section on every configuration page, old addresses redirect (branch `feature/settings-tree`, 6 Dec 2026: `console/src/settingsTree.ts`, guide WEB-ADMIN "Settings"; screenshots wait for the lab container)
 - [ ] Flathub (Flatpak) as a feed, so Linux desktop apps from there join their app's catalog entry (needs a feed kind and an agent setting type)
@@ -459,10 +468,10 @@ What is still missing from features that are otherwise built and on `main`.
 
 ### Business hours and update timing
 
-- [ ] Linux: inhibitors on the session bus (GNOME session manager, freedesktop screensaver) are not seen; only logind's
+- [ ] Linux: inhibitors on the session bus (GNOME session manager, freedesktop screensaver, KDE) are not seen; only logind's: **review**, MR !37 (lab run on the Ubuntu desktop VM still due; KDE untested)
 - [ ] Android agent self-update, when it exists: ask the gate (kind `agent`)
 - [ ] Install prompts with snoozes ([Progress and notifications on devices](docs/design/progress-and-notifications-on-devices.md)) respect the same schedule
-- [ ] Remote scripts: wire `when: allowed` to the gate
+- [x] Remote scripts: wire `when: allowed` to the gate (merged 11 Dec 2026, MR !30; lab run on the Windows 11 and Ubuntu VMs still due, see Lab runs)
 
 ### App control
 
@@ -478,16 +487,16 @@ What is still missing from features that are otherwise built and on `main`.
 
 Design: [`docs/design/identity-sso-and-sign-in-security.md`](docs/design/identity-sso-and-sign-in-security.md) "Build order"; steps 1 to 6 are on main (step 4, Linux sign-in with directory accounts, merged 6 Dec 2026 from `feature/linux-directory-signin` with the owner's security review: contract §39, guide `docs/LINUX-DIRECTORY-SIGNIN.md`; lab runs on `mdm-ubuntu` with Himmelblau 5.0 nightly and authd 0.7.2, and in Fedora 45 containers with SSSD idp and Himmelblau, all against Keycloak; step 5, the work account on the Windows sign-in tile, merged 6 Dec 2026 from `feature/work-account-tile` with the owner's security review: contract §23.8, Windows 11 VM 12/12 against Keycloak, `server/deploy/lab-win-workaccount-test.py`; step 6, the SAML 2.0 service provider, merged 6 Dec 2026 from `feature/saml-sp` with the owner's security review: crate `mdm-saml`, `/api/v1/saml*`, Keycloak container test `server/deploy/lab-saml-keycloak.sh`).
 
-- [ ] Console fields for `subject_mode`, `roles_claim`, `graph_tenant_id`, `graph_base_url` (today `PUT /api/v1/oidc` only)
+- [x] Console fields for `subject_mode`, `roles_claim`, `graph_tenant_id`, `graph_base_url` (Access → Single sign-on; merged 11 Dec 2026, MR !28)
 - [ ] Lab run against a test Entra tenant (app roles, overage with more than 200 groups)
 - [ ] Graph connector with a certificate instead of the client secret
-- [ ] Sign-in broker: the page in an Android Custom Tab during provisioning; MQTT nudge when a request is decided (the agent polls every 3 s); console column for a device user's `idp_groups`; IdP group to device group mapping (`identity_group_mappings`); a lab run on the Ubuntu and Windows 11 VMs with a real IdP; `bind_user` from the tray
+- [ ] Sign-in broker: the page in an Android Custom Tab during provisioning; MQTT nudge when a request is decided (the agent polls every 3 s); console column for a device user's `idp_groups` (done: merged 11 Dec 2026, MR !34); IdP group to device group mapping (`identity_group_mappings`); a lab run on the Ubuntu and Windows 11 VMs with a real IdP; `bind_user` from the tray
 - [ ] Sign-in factors by hand on Windows: "Other user" tile, a wrong password after a right code, Remote Desktop with NLA, the setting dropped while the sign-in screen shows, the PIN tile hidden with `require_factor`
 - [ ] Sign-in factors: a phone app scanning the QR and the capture exclusion checked; GDM
 - [x] Remote password reset: lab runs on Windows 11 (26/26) and Ubuntu (24/24), 7 Dec 2026 (`server/deploy/lab-pwreset-test.py`)
 - [x] Remote password reset: emulator run 13/13 (7 Dec 2026, `android/scripts/passcode-reset-emulator-test.py`, API 35)
 - [ ] Remote password reset: the graphical sign-in screens (the VM runs changed the password through `NetUserChangePassword` and `su`) and the end of an unused temporary password after its 24 hours on a real device
-- [ ] Remote password reset: an account made after enrollment shows up in the console only with the next inventory (up to 6 hours); send `local_accounts` sooner when the accounts change
+- [x] Remote password reset: an account made after enrollment shows up in the console only with the next inventory (up to 6 hours); send `local_accounts` sooner when the accounts change (done: merged 11 Dec 2026, MR !35: every 10 minutes, the section alone when it changed; lab run still due)
 - [ ] Remote password reset: sending the temporary password by email (MyDM has no mail code; needs an SMTP setting and the owner's decision), FreeBSD accounts, console screenshots
 - [ ] SSO for web apps: run the OpenID Foundation's conformance suite (Basic OP, RP-initiated and back-channel logout)
 - [ ] SSO for web apps: a SAML identity provider behind the sign-in page (not offered yet: its answer is a cross-site POST without the page's SameSite=Lax cookie, so it needs a step that ties the answer to the browser); `mydmctl` commands; console screenshots; apps in the App Store
@@ -500,7 +509,7 @@ Design: [`docs/design/identity-sso-and-sign-in-security.md`](docs/design/identit
 - [ ] Linux directory sign-in: Entra ID mode on a VM (needs a tenant)
 - [ ] Linux directory sign-in: an Entra tenant run of all three providers (needs a test tenant; the owner has none yet)
 - [ ] Linux directory sign-in: lab runs on `mdm-rocky` with authselect, and authd on Ubuntu 26.04
-- [ ] Linux directory sign-in: console table for the `directory_accounts` section with the source as a pill (today the generic view)
+- [x] Linux directory sign-in: console table for the `directory_accounts` section with the source as a pill (merged 11 Dec 2026, MR !33)
 - [ ] Linux directory sign-in: the client secret for `sssd_idp` sealed to the device (vault key) instead of in the policy
 - [ ] Work account at the Linux sign-in: the same through `pam_mydm` (code and address as PAM text, then the password) and the GDM greeter
 - [ ] SAML follow-ups: encrypted assertions, IdP-initiated sign-in (if ever wanted), single logout, `mydmctl saml` commands, Entra ID and AD FS lab runs
@@ -514,7 +523,7 @@ Design: [`docs/design/identity-sso-and-sign-in-security.md`](docs/design/identit
 - [ ] NIST and PCI DSS templates: lab run on Windows 11, Ubuntu, Rocky and the emulator (control numbers checked against published sources on 7 Dec 2026, see `schema/templates/frameworks/map.mjs`)
 - [x] Platforms of policies and templates (owner, 7 Dec 2026; branch `feature/template-platforms`): a policy shows the platforms its settings are sent to; compliance, CIS and Microsoft baseline templates and demo mode's Workstation security and Phone security name their platforms
 - [ ] Four setting types list FreeBSD in `x-platforms` but their agent plugins run on Windows and Linux only, so FreeBSD devices report them `unsupported`: `mdm.script@1`, `mdm.signed_time@1`, `mdm.content_sources@1`, `desktop.signin_factor@1` (found 7 Dec 2026; `docs/os-support.json` has them right). Turn the plugins on for FreeBSD with a lab run, or drop FreeBSD from the schemas (contract §32 and §35 name it); then let `scripts/os-support.py --check` compare the schemas too. `android.web_app@1` likewise: the Android agent doesn't have it yet
-- [ ] Effective policy fleet view: which devices hold which effective policy (by merged hash), and user-group assignments once they exist
+- [ ] Effective policy fleet view: which devices hold which effective policy (by merged hash): **review**, MR !38; user-group assignments still to come, once they exist
 - [ ] Policies targeted at a user's devices (needs its own spec: user groups in the manifest merge)
 
 ### Signing
@@ -557,8 +566,8 @@ Nothing waiting: a new ask goes here as a checkbox until it gets a phase, a back
 
 ## 7. Merge hazards
 
-- **Migration numbers:** a new migration takes a number after the highest in `server/crates/mdm-db/migrations/` on main and on the open branches above (check with `git ls-tree` on each); a branch that merges after another with a higher number renumbers its own. sqlx applies a lower, unapplied number too, but keep them in order. Main's highest is `20261209000100_break_glass`; `feature/train-installs` still carries `20261207001400` and `20261207001500`, so it renumbers them above that before it merges.
-- **Contract section numbers:** §41 silent single sign-on on managed devices is the last on main (§40 remote password reset, §39 Linux sign-in with directory accounts). `feature/train-installs` adds to existing sections only. Renumber when branches merge in another order.
+- **Migration numbers:** a new migration takes a number after the highest in `server/crates/mdm-db/migrations/` on main and on the open branches above (check with `git ls-tree` on each); a branch that merges after another with a higher number renumbers its own. sqlx applies a lower, unapplied number too, but keep them in order. Main's highest is `20261209000190_locations`; `feature/train-installs` still carries `20261207001400` and `20261207001500`, so it renumbers them above that before it merges.
+- **Contract section numbers:** §45 roaming, metered networks and user pause is the last on main (§44 inventory history, §43 replace device, §42 location and lost mode). `feature/train-installs` adds to existing sections only. Renumber when branches merge in another order.
 - Branches behind main merge main in first (or are merged with a merge commit); re-run `cargo test --workspace`, the Android JVM tests and the console tests after each merge.
 - **Android screens** are Material 3: a branch that changes one uses `AgentActivity` and the `Ui` helpers and keeps every word in `res/values*/strings.xml`.
 - **New console text** must be wrapped in `t()` and translated (`node scripts/i18n-extract.mjs --write`), or the console's `npm test` fails.

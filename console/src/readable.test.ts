@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { describe, expect, it } from "vitest";
-import { columnsOf, engineName, filterRows, formatBytes, inventoryOrder, isRows, labelFor, scalarText, skewText, usedPercent } from "./readable";
+import { accountsBySource, accountSourceLabel, columnsOf, engineName, filterRows, formatBytes, inventoryOrder, isRows, labelFor, scalarText, skewText, usedPercent } from "./readable";
 
 describe("readable JSON", () => {
   it("formats sizes in binary steps", () => {
@@ -68,5 +68,22 @@ describe("readable JSON", () => {
     expect(skewText(7500)).toBe("2 h 5 min fast");
     expect(skewText(-45)).toBe("45 s slow");
     expect(skewText(-788918400)).toBe("9,131 d slow");
+  });
+});
+
+describe("directory accounts", () => {
+  it("names each account source, keeping an unknown one as sent", () => {
+    expect(accountSourceLabel("local")).toBe("Local");
+    expect(accountSourceLabel("sssd_idp")).toBe("SSSD (identity provider)");
+    expect(accountSourceLabel("kanidm")).toBe("kanidm");
+    expect(accountSourceLabel(undefined)).toBe("—");
+  });
+  it("counts accounts per source, most first", () => {
+    const rows = [{ source: "local" }, { source: "himmelblau" }, { source: "himmelblau" }, { source: "mydm" }];
+    expect(accountsBySource(rows)).toEqual([
+      { source: "himmelblau", count: 2 },
+      { source: "local", count: 1 },
+      { source: "mydm", count: 1 },
+    ]);
   });
 });

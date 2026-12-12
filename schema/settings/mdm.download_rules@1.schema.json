@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.download_rules@1",
+  "title": "Downloads on roaming and metered networks",
+  "description": "Holds back app installs and updates, agent updates and large images while the device is roaming or on a metered network, and lets the person pause downloads for a while. Sync, commands, reports, inventory and push messages always go through; they are small. Contract §45.",
+  "x-category": "Updates",
+  "x-platforms": [
+    "android"
+  ],
+  "x-impact": "Required apps and updates wait until the device is on its home network or an unmetered one (over a metered network, items up to the size limit still go). People can pause downloads from the status screen when you allow it. Items marked critical go anyway unless you turn that off. Without this setting devices download on any network, as before.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "unsupported in AMAPI mode"
+  },
+  "type": "object",
+  "properties": {
+    "roaming": {
+      "type": "string",
+      "enum": [
+        "pause",
+        "allow"
+      ],
+      "default": "pause",
+      "title": "While roaming",
+      "x-enum-descriptions": {
+        "pause": "Hold back downloads",
+        "allow": "Download as usual"
+      },
+      "x-stricter": {
+        "order": [
+          [
+            "allow",
+            "pause"
+          ]
+        ]
+      }
+    },
+    "metered": {
+      "type": "string",
+      "enum": [
+        "pause",
+        "limit",
+        "allow"
+      ],
+      "default": "limit",
+      "title": "On a metered network",
+      "description": "Mobile data and hotspots Android marks as metered.",
+      "x-enum-descriptions": {
+        "pause": "Hold back downloads",
+        "limit": "Download items up to the size limit",
+        "allow": "Download as usual"
+      },
+      "x-stricter": {
+        "order": [
+          [
+            "allow",
+            "limit",
+            "pause"
+          ]
+        ]
+      }
+    },
+    "metered_limit_mb": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4096,
+      "default": 50,
+      "title": "Size limit on a metered network (MB)",
+      "description": "Per item. Larger items, and items whose size isn't known, wait for an unmetered network.",
+      "x-stricter": {
+        "order": "lower"
+      }
+    },
+    "user_pause": {
+      "type": "object",
+      "title": "Pause by the user",
+      "description": "Lets the person pause downloads from the status screen for 1 hour, 1 day, 3 days or 7 days, and resume them at any time.",
+      "properties": {
+        "allowed": {
+          "type": "boolean",
+          "default": false,
+          "title": "Allow pausing"
+        },
+        "max_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7,
+          "default": 7,
+          "title": "Longest pause",
+          "x-unit": "days"
+        },
+        "per_month": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 31,
+          "default": 3,
+          "title": "Pauses per 30 days",
+          "description": "0: no limit."
+        },
+        "in_kiosk": {
+          "type": "boolean",
+          "default": false,
+          "title": "Also in kiosk mode",
+          "description": "Offer the pause in the kiosk's app store as well."
+        }
+      }
+    },
+    "critical_overrides_pause": {
+      "type": "boolean",
+      "default": true,
+      "title": "Critical items go anyway",
+      "description": "Apps and agent updates marked critical (and installs forced from the console) download while roaming, on a metered network and during a pause."
+    }
+  }
+}

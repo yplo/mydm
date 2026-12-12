@@ -8859,6 +8859,15 @@
       }
      },
      {
+      "name": "downloads_held",
+      "in": "query",
+      "required": false,
+      "description": "Only devices whose downloads wait: held back while roaming or on a metered network, or paused by the user (contract §45.4).",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
       "name": "counts",
       "in": "query",
       "required": false,
@@ -9966,6 +9975,210 @@
      }
     },
     "x-mydm-permission": "device.view"
+   }
+  },
+  "/api/v1/devices/{id}/locate": {
+   "post": {
+    "operationId": "locations.locate",
+    "summary": "One location report now.",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "2XX": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.locate"
+   }
+  },
+  "/api/v1/devices/{id}/locations": {
+   "get": {
+    "operationId": "locations.for_device",
+    "summary": "Newest first.",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "description": "Field names only; their types are not described.",
+         "properties": {
+          "reported": {},
+          "lost_mode": {},
+          "reporting_allowed": {},
+          "items": {}
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.locate"
+   }
+  },
+  "/api/v1/devices/{id}/lost-mode": {
+   "post": {
+    "operationId": "locations.start_lost_mode",
+    "summary": "`POST /api/v1/devices/{id}/lost-mode` `{message, phone?, footnote?, play_sound?, wipe_after_hours?}`",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {}
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.lost_mode"
+   },
+   "delete": {
+    "operationId": "locations.stop_lost_mode",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "2XX": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.lost_mode"
    }
   },
   "/api/v1/devices/{id}/password-resets": {
@@ -13453,6 +13666,212 @@
      }
     },
     "x-mydm-permission": "key.manage"
+   }
+  },
+  "/api/v1/location-sites": {
+   "get": {
+    "operationId": "locations.list_sites",
+    "tags": [
+     "/api/v1/location-sites"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "description": "Field names only; their types are not described.",
+         "properties": {
+          "items": {}
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.locate (GET), location.manage (others)"
+   },
+   "post": {
+    "operationId": "locations.create_site",
+    "tags": [
+     "/api/v1/location-sites"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/db.locations.SiteInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.locations.Site"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.locate (GET), location.manage (others)"
+   }
+  },
+  "/api/v1/location-sites/{id}": {
+   "patch": {
+    "operationId": "locations.update_site",
+    "tags": [
+     "/api/v1/location-sites"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/db.locations.SiteInput"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.locations.Site"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.locate (GET), location.manage (others)"
+   },
+   "delete": {
+    "operationId": "locations.delete_site",
+    "tags": [
+     "/api/v1/location-sites"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.locate (GET), location.manage (others)"
+   }
+  },
+  "/api/v1/locations/latest": {
+   "get": {
+    "operationId": "locations.latest",
+    "summary": "The newest report of each device.",
+    "tags": [
+     "/api/v1/locations"
+    ],
+    "parameters": [
+     {
+      "name": "group_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "description": "Field names only; their types are not described.",
+         "properties": {
+          "items": {}
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.locate"
    }
   },
   "/api/v1/me": {
@@ -38315,6 +38734,21 @@
      "device_count": {
       "type": "integer",
       "description": "Devices assigned to the user that aren't retired."
+     },
+     "idp_groups": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "The groups the identity provider gave at the person's last sign-in through it (sign-in broker, single sign-on page); empty for users that never signed in that way."
+     },
+     "groups_synced_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "When `idp_groups` was last read from the identity provider."
      }
     },
     "required": [
@@ -38330,7 +38764,9 @@
      "created_by",
      "created_at",
      "updated_at",
-     "device_count"
+     "device_count",
+     "idp_groups",
+     "groups_synced_at"
     ]
    },
    "db.feed_packages.IndexState": {
@@ -38947,6 +39383,136 @@
      "retired_at",
      "revoked_at",
      "revocation_reason"
+    ]
+   },
+   "db.locations.Site": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "building": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "floor": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "lat": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "lon": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "bssids": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "ssids": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "subnets": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "As text (`10.1.0.0/16`)."
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "building",
+     "floor",
+     "lat",
+     "lon",
+     "bssids",
+     "ssids",
+     "subnets",
+     "created_at",
+     "updated_at"
+    ]
+   },
+   "db.locations.SiteInput": {
+    "description": "A site as an admin writes it.",
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "building": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "floor": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "lat": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "lon": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "bssids": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "ssids": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "subnets": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "name"
     ]
    },
    "db.oidc.Provider": {
@@ -41006,6 +41572,13 @@
        "null"
       ],
       "format": "uuid"
+     },
+     "category": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The package's category in the feed's offline catalogue (`feed_packages.category`); `None` when the catalogue has no copy or no category."
      }
     },
     "required": [
@@ -41023,7 +41596,8 @@
      "decided_at",
      "decided_by",
      "note",
-     "app_id"
+     "app_id",
+     "category"
     ]
    },
    "db.tokens.EnrollmentToken": {

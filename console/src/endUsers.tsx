@@ -26,6 +26,28 @@ function useSettled(q: string): string {
   return v;
 }
 
+/** Up to `max` group names as labels, then "+N more" (title lists them all). */
+export function groupsShown(groups: string[] | undefined, max?: number): { shown: string[]; more: number } {
+  const all = groups ?? [];
+  const n = max === undefined ? all.length : Math.max(0, max);
+  return { shown: all.slice(0, n), more: Math.max(0, all.length - n) };
+}
+
+function IdpGroups({ groups, max }: { groups?: string[]; max?: number }) {
+  const { shown, more } = groupsShown(groups, max);
+  if (shown.length === 0) return <span className="muted">—</span>;
+  return (
+    <span title={(groups ?? []).join(", ")}>
+      {shown.map((g) => (
+        <span key={g} className="tag mono">
+          {g}
+        </span>
+      ))}
+      {more > 0 && <span className="muted small-text">{t("+{n} more", { n: more })}</span>}
+    </span>
+  );
+}
+
 export function userLabel(u: Pick<EndUser, "display_name" | "username">): string {
   return u.display_name || u.username;
 }
@@ -62,6 +84,8 @@ export function EndUsers({ go, canImportTokens = false, canManageTokens = false 
   const search = useSettled(q);
   const paged = useCursorPage<EndUser>(`/end-users${search ? `?q=${encodeURIComponent(search)}` : ""}`, "deviceUsers");
   const { rows, err, reload } = paged;
+  // The column only when someone on the page signed in through the identity provider.
+  const showGroups = rows?.some((u) => (u.idp_groups?.length ?? 0) > 0) ?? false;
   const [form, setForm] = useState<UserRow>(EMPTY);
   const [msg, setMsg] = useState<Flash>(null);
   const [imported, setImported] = useState<{ created: number; existing: number; invalid: number; rows: { row: number; username: string; result: string; error?: string }[] } | null>(null);
@@ -115,6 +139,7 @@ export function EndUsers({ go, canImportTokens = false, canManageTokens = false 
                 <th>{t("User")}</th>
                 <th>{t("Email")}</th>
                 <th>{t("Department")}</th>
+                {showGroups && <th>{t("Identity provider groups")}</th>}
                 <th>{t("Devices")}</th>
                 <th>{t("State")}</th>
               </tr>
@@ -128,6 +153,11 @@ export function EndUsers({ go, canImportTokens = false, canManageTokens = false 
                   </td>
                   <td>{u.email ?? "—"}</td>
                   <td>{u.department ?? "—"}</td>
+                  {showGroups && (
+                    <td>
+                      <IdpGroups groups={u.idp_groups} max={3} />
+                    </td>
+                  )}
                   <td>{u.device_count}</td>
                   <td>
                     <Status value={u.disabled_at ? "disabled" : "active"} />
@@ -431,6 +461,15 @@ export function EndUserDetail({ id, go, canManage, canResetFactors = false, canS
             ))}
             <dt>{t("Notes")}</dt>
             <dd>{u.notes ?? "—"}</dd>
+            {(u.idp_groups?.length ?? 0) > 0 && (
+              <>
+                <dt>{t("Identity provider groups")}</dt>
+                <dd>
+                  <IdpGroups groups={u.idp_groups} />
+                  {u.groups_synced_at && <div className="muted small-text">{t("As of the sign-in on {when}", { when: new Date(u.groups_synced_at).toLocaleString() })}</div>}
+                </dd>
+              </>
+            )}
           </dl>
         )}
         <p className="muted small-text">{t("Added {when} by {who} ({source}).", { when: new Date(u.created_at).toLocaleString(), who: u.created_by, source: nice(u.source) })}</p>

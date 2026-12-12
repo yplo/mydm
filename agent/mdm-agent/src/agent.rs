@@ -158,6 +158,7 @@ pub async fn enroll_with(
         time_asked_mono: None,
         clock: None,
         disk_pin_change: None,
+        accounts_checked_at: None,
         server,
         ca_sha256: a.ca_sha256,
         root_cas: roots,
@@ -632,6 +633,28 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         let r: InventoryReportResponse = resp.ok()?.json()?;
         st.inventory_hashes = r.hashes;
         st.inventory_at = Some(now);
+        st.accounts_checked_at = Some(now);
+    } else if crate::password_reset::accounts_check_due(st.accounts_checked_at, now) {
+        // Between inventories: an account made or changed since shows up in the console's
+        // password reset within minutes, not at the next inventory (up to 6 hours).
+        st.accounts_checked_at = Some(now);
+        let mut one = std::collections::BTreeMap::new();
+        crate::password_reset::add_inventory(&mut one, sys, &store.dir, &st);
+        let inv = crate::inventory::changed(one, &st.inventory_hashes);
+        if !inv.sections.is_empty() {
+            match client
+                .post("/device/v1/inventory", &inv)
+                .await
+                .and_then(|r| r.ok())
+            {
+                Ok(resp) => match resp.json::<InventoryReportResponse>() {
+                    Ok(r) => st.inventory_hashes = r.hashes,
+                    Err(e) => tracing::warn!(error = %format!("{e:#}"), "local accounts report"),
+                },
+                // Not worth failing the round: the next inventory carries it anyway.
+                Err(e) => tracing::warn!(error = %format!("{e:#}"), "local accounts report"),
+            }
+        }
     }
 
     // Windows 7: the Aero look once the graphics are rated (crate::aero).

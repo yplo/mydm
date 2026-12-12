@@ -426,6 +426,19 @@ async fn sign_in_broker(opts: PgPoolOptions, connect: PgConnectOptions) {
     assert_eq!(primary.unwrap().to_string(), user_id);
     assert_eq!(source, "idp");
     assert_eq!(groups, vec!["staff", "laptops", "Device.User"]);
+    // The console sees the groups and when they were read (device user page and list).
+    let u = json_call(
+        &api,
+        Method::GET,
+        &format!("/api/v1/end-users/{user_id}"),
+        Some(ADMIN),
+        None,
+    )
+    .await;
+    assert_eq!(u.status, StatusCode::OK, "{}", u.text);
+    let u = u.json();
+    assert_eq!(u["idp_groups"], json!(["staff", "laptops", "Device.User"]));
+    assert!(u["groups_synced_at"].is_string(), "{u}");
 
     // Replaying the ticket is refused.
     let again = json_call(

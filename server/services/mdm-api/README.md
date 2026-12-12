@@ -85,6 +85,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `handlers.rs` | Core admin handlers: device groups, enrollment tokens and one-liners, and the device list and detail (paging, filters, search, retired devices hidden on request). |
 | `ingest.rs` | Ingest queue in the console (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: ingest queue"): how many device reports wait to be applied, the ones that could not be applied, and Retry. |
 | `lib.rs` | Admin REST API, `/api/v1` (PLAN.md, REST API and webhooks). |
+| `locations.rs` | Location and lost mode (docs/contracts/v1.md §42.4): a device's locations and the latest of each device (every read audited as `device.location_viewed`), location sites, and the signed `start_lost_mode`, `stop_lost_mode` and `locate` … |
 | `main.rs` | Binary entry point: reads the environment and starts the program. |
 | `oidc.rs` | OIDC sign-in for the console (PLAN.md, "Role-based access control for admins": roles bound to identity-provider groups). |
 | `os_updates.rs` | `/api/v1/os-updates`: the Windows update catalog (PLAN.md, "One place for apps and updates"; build plan phase 14). |
@@ -206,6 +207,12 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/devices/{id}/replace/preview` | GET | `replace` | `device.view` |
 | `/api/v1/replacements` | GET | `replace` | `device.view` (GET); `device.replace` |
 | `/api/v1/replacements/{id}` | DELETE | `replace` | `device.replace` |
+| `/api/v1/devices/{id}/locations` | GET | `locations` | `device.locate` |
+| `/api/v1/devices/{id}/locate` | POST | `locations` | `device.locate` |
+| `/api/v1/devices/{id}/lost-mode` | POST/DELETE | `locations` | `device.lost_mode` |
+| `/api/v1/locations/latest` | GET | `locations` | `device.locate` |
+| `/api/v1/location-sites` | GET/POST | `locations` | `device.locate` (GET), `location.manage` (others) |
+| `/api/v1/location-sites/{id}` | PATCH/DELETE | `locations` | `device.locate` (GET), `location.manage` (others) |
 | `/api/v1/devices/{id}/commands` | GET/POST | `policy` | `device.view` (GET), `device.command` (others) |
 | `/api/v1/devices/{id}/reports` | GET | `policy` | `device.view` |
 | `/api/v1/devices/{id}/effective-policy` | GET | `effective` | `device.view` |

@@ -17,6 +17,7 @@ import { api, type Group } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { Note, PlatformIcon, Section, Status } from "./ui";
 import { t } from "./i18n";
+import { inCategory, templateCategories, templateCategoryLabel } from "./templateCategories";
 
 interface TemplateSummary {
   id: string;
@@ -95,6 +96,7 @@ export function AppTemplates({ onApplied }: { onApplied: () => void }) {
   const [list, err] = useLoad<TemplateSummary[]>("/app-templates");
   const [groups] = useLoad<Group[]>("/device-groups");
   const [sel, setSel] = useState<string | null>(null);
+  const [category, setCategory] = useState("");
   const [tpl, setTpl] = useState<Template | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [group, setGroup] = useState("");
@@ -168,8 +170,29 @@ export function AppTemplates({ onApplied }: { onApplied: () => void }) {
         )}
       </p>
       {err && <Note tone="bad">{err}</Note>}
+      {(list?.length ?? 0) > 0 && (
+        <div className="row filters">
+          <select
+            aria-label={t("Category")}
+            value={category}
+            onChange={(e) => {
+              setCategory(e.target.value);
+              // A picked template another category hides is let go, so nothing is applied unseen.
+              const c = e.target.value;
+              if (c && sel && list?.find((x) => x.id === sel)?.category !== c) setSel(null);
+            }}
+          >
+            <option value="">{t("All categories")}</option>
+            {templateCategories(list ?? []).map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label} ({c.count})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       <div className="profile-tiles" role="radiogroup">
-        {[...(list ?? [])]
+        {inCategory(list ?? [], category)
           .sort(
             (a, b) =>
               a.name.localeCompare(b.name) ||
@@ -193,6 +216,7 @@ export function AppTemplates({ onApplied }: { onApplied: () => void }) {
                   {x.name.replace(/ \((open source|free of charge)\)$/, "")}
                 </b>
                 <span className="hint">
+                  {templateCategoryLabel(x.category)} ·{" "}
                   {x.licensing === "open_source"
                     ? t("Open source")
                     : t("Free of charge")}{" "}

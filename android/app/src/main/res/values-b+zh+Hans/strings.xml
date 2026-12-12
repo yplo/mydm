@@ -242,6 +242,7 @@
     <string name="setting_mdm_install_plan">安装计划检查</string>
     <string name="setting_mdm_offline_codes">离线代码</string>
     <string name="setting_mdm_signed_time">设备时钟</string>
+    <string name="setting_mdm_location">位置报告</string>
     <string name="setting_mdm_update_schedule">工作时间与更新时机</string>
     <string name="usersync_title">我的设置</string>
     <string name="usersync_intro">来自您其他设备的已同步登录信息、令牌和变量，可查看和复制。它们在此手机上用您的同步密码打开；MyDM 服务器无法读取。</string>
@@ -269,4 +270,19 @@
         <item quantity="other">来自您电脑的 %1$d 个书签已放入 Chrome 的只读文件夹“%2$s”中。每次打开“我的设置”时都会更新。</item>
     </plurals>
     <string name="usersync_copied">已复制。60 秒后将从剪贴板中清除。</string>
+    <string name="setting_mdm_download_rules">漫游和按流量计费网络下的下载</string>
+    <string name="section_downloads">下载</string>
+    <string name="key_downloads">应用下载</string>
+    <string name="downloads_normal">正常下载</string>
+    <string name="downloads_paused_until">已暂停，直到 %1$s</string>
+    <string name="downloads_waiting_roaming">%1$d 个正在等待漫游结束</string>
+    <string name="downloads_waiting_metered">%1$d 个正在等待 Wi-Fi 或其他不按流量计费的网络</string>
+    <string name="downloads_pause">暂停下载</string>
+    <string name="downloads_resume">恢复下载</string>
+    <string name="downloads_pause_hint">应用安装和更新将等待。你所在组织的关键更新仍可能下载。</string>
+    <string name="pause_1_hour">1 小时</string>
+    <string name="pause_1_day">1 天</string>
+    <string name="pause_3_days">3 天</string>
+    <string name="pause_7_days">7 天</string>
+    <string name="downloads_pause_limit">你本月的暂停次数已用完</string>
 </resources>

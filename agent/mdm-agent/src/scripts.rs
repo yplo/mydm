@@ -112,6 +112,10 @@ pub struct RunRec {
     /// Wait before retrying a failed one-time run.
     #[serde(default)]
     pub retry_minutes: Option<u32>,
+    /// `when: allowed`: since when the update schedule has held the run (its deferral limit
+    /// counts from here).
+    #[serde(default)]
+    pub held_since: Option<DateTime<Utc>>,
 }
 
 impl RunRec {
@@ -322,6 +326,7 @@ pub fn accept(dir: &Path, sys: &dyn Sys, c: &Command) -> (CommandStatus, String)
             sent: false,
             acked: n > 0, // only the first run carries the command's ack
             retry_minutes: None,
+            held_since: None,
         }
     };
     let recs: Vec<RunRec> = if users.is_empty() {
@@ -404,6 +409,7 @@ fn policy_run(s: &ScriptSetting, trigger: Trigger, user: Option<&SessionRec>) ->
         sent: false,
         acked: true,
         retry_minutes: Some(s.retry.every_minutes),
+        held_since: None,
     }
 }
 
@@ -704,6 +710,39 @@ fn execute(dir: &Path, rec: RunRec, device_id: String) {
         .remove(&run_id);
 }
 
+/// `when: allowed` (docs/design/remote-commands-and-scripts.md, "Quiet hours"): asks the device's
+/// update schedule (`mdm.update_schedule@1`) whether the run may start now. The script opts in
+/// itself, so the schedule's `applies_to` doesn't matter. Held: the run waits as `held` with the
+/// reason, until the schedule allows it or its longest deferral has passed. No schedule: now.
+fn may_start(
+    r: &mut RunRec,
+    schedule: Option<&mdm_core::update_schedule::Schedule>,
+    act: &mdm_core::update_schedule::Activity,
+    now: DateTime<Utc>,
+    local_minute: u32,
+) -> bool {
+    // A clock set back: the run never waits longer than the limit from now.
+    let since = r.held_since.map(|t| t.min(now));
+    let d =
+        mdm_core::update_schedule::decide_opted_in(schedule, false, since, now, local_minute, act);
+    if !d.goes() {
+        r.held_since = Some(since.unwrap_or(now));
+        r.report.state = RunState::Held;
+        r.report.detail = d.detail();
+        return false;
+    }
+    if let Some(t) = since {
+        let waited = (now - t).num_minutes().max(0);
+        r.report.detail = Some(match d {
+            mdm_core::update_schedule::Decision::Deadline => {
+                format!("held by the update schedule for {waited} min; ran at its deferral limit")
+            }
+            _ => format!("held by the update schedule for {waited} min"),
+        });
+    }
+    true
+}
+
 /// One look at the triggers and the queue. Returns how many runs it started.
 pub fn tick(dir: &Path, sys: &dyn Sys) -> usize {
     let store = crate::state::Store::new(dir.to_path_buf());
@@ -716,6 +755,10 @@ pub fn tick(dir: &Path, sys: &dyn Sys) -> usize {
     let sessions: Vec<SessionRec> = exec::sessions().iter().map(SessionRec::of).collect();
     let boot = boot_marker(sys);
     let now = Utc::now();
+    let schedule = crate::schedule::schedule(&merged);
+    let minute = crate::schedule::local_minute();
+    // What the user is doing is read only when a `when: allowed` run waits on a schedule.
+    let mut activity: Option<mdm_core::update_schedule::Activity> = None;
     let starts = with_book(dir, |b| {
         fire(
             b,
@@ -756,7 +799,7 @@ pub fn tick(dir: &Path, sys: &dyn Sys) -> usize {
         // same person, or skipped when the person signed out.
         let live: BTreeSet<&str> = sessions.iter().map(|s| s.key.as_str()).collect();
         for r in b.runs.iter_mut().filter(|r| {
-            r.report.state == RunState::Queued
+            matches!(r.report.state, RunState::Queued | RunState::Held)
                 && r.run_as == RunAs::User
                 && r.user
                     .as_ref()
@@ -789,7 +832,7 @@ pub fn tick(dir: &Path, sys: &dyn Sys) -> usize {
             if running >= core::MAX_PARALLEL_RUNS {
                 break;
             }
-            if r.report.state != RunState::Queued {
+            if !matches!(r.report.state, RunState::Queued | RunState::Held) {
                 continue;
             }
             if !body_path(dir, &r.report.sha256, r.interpreter).exists() {
@@ -799,9 +842,15 @@ pub fn tick(dir: &Path, sys: &dyn Sys) -> usize {
             if active.contains(&key) {
                 continue;
             }
-            if r.when == When::Allowed && r.report.detail.is_none() {
-                // The quiet-hours gate (mdm.update_schedule@1) is not in this agent yet.
-                r.report.detail = Some("quiet hours are not checked by this agent: ran now".into());
+            if r.when == When::Allowed {
+                let act = match (&schedule, &activity) {
+                    (None, _) => mdm_core::update_schedule::Activity::default(),
+                    (Some(_), Some(a)) => a.clone(),
+                    (Some(_), None) => activity.insert(crate::schedule::activity(sys)).clone(),
+                };
+                if !may_start(r, schedule.as_ref(), &act, now, minute) {
+                    continue;
+                }
             }
             r.report.state = RunState::Running;
             r.report.started_at = Some(Utc::now());
@@ -1132,6 +1181,66 @@ mod tests {
             .unwrap()
             .and_hms_opt(h, 0, 0)
             .unwrap()
+    }
+
+    #[test]
+    fn allowed_runs_wait_for_the_update_schedule() {
+        use mdm_core::update_schedule::{week_minute, Activity, Schedule};
+        let mut r = policy_run(
+            &setting(&["startup"], json!({"when": "allowed"})),
+            Trigger::Startup,
+            None,
+        );
+        assert_eq!(r.when, When::Allowed);
+        // Business hours that list no update kind in applies_to: the script opted in itself.
+        let s = Schedule::from_value(&json!({
+            "business_hours": [{"days": ["mon"], "start": "08:00", "end": "18:00"}],
+            "applies_to": {"app_updates": false, "os_updates": false}}));
+        let monday_0930 = week_minute(0, 9, 30);
+        let now = DateTime::parse_from_rfc3339("2026-12-07T01:30:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let act = Activity::default();
+        assert!(!may_start(&mut r, Some(&s), &act, now, monday_0930));
+        assert_eq!(r.report.state, RunState::Held);
+        assert_eq!(r.held_since, Some(now));
+        assert!(r.report.detail.as_deref().unwrap().starts_with("held: "));
+        // Still in business hours an hour later: the hold keeps its start.
+        let later = now + chrono::Duration::hours(1);
+        assert!(!may_start(&mut r, Some(&s), &act, later, monday_0930 + 60));
+        assert_eq!(r.held_since, Some(now));
+        // After business hours it goes, and says how long it waited.
+        assert!(may_start(
+            &mut r,
+            Some(&s),
+            &act,
+            now + chrono::Duration::hours(9),
+            week_minute(0, 18, 30)
+        ));
+        assert_eq!(
+            r.report.detail.as_deref(),
+            Some("held by the update schedule for 540 min")
+        );
+        // Past the longest deferral (72 h by default) it goes even in business hours.
+        let mut r2 = r.clone();
+        r2.held_since = Some(now);
+        assert!(may_start(
+            &mut r2,
+            Some(&s),
+            &act,
+            now + chrono::Duration::hours(73),
+            monday_0930
+        ));
+        assert!(r2.report.detail.unwrap().contains("deferral limit"));
+        // No schedule on the device: now, nothing said.
+        let mut r3 = policy_run(
+            &setting(&["startup"], json!({"when": "allowed"})),
+            Trigger::Startup,
+            None,
+        );
+        assert!(may_start(&mut r3, None, &act, now, monday_0930));
+        assert_eq!(r3.report.detail, None);
+        assert_eq!(r3.held_since, None);
     }
 
     fn finish(b: &mut Book, state: RunState) {

@@ -13,6 +13,7 @@ import { Empty, Note, Section, Status } from "./ui";
 import { t, tn } from "./i18n";
 import { ImportList, ImportResults, TrackById, type Feed, type ImportResult } from "./appUpdates";
 import { JsonToggle, PAGE_SIZES, usePageSize } from "./readable";
+import { categoryLabel } from "./packageCategories";
 import { pickKey, togglePick, type Pick } from "./packagePicks";
 import { open, type PackageMatch } from "./appFamilies";
 import { TrackDialog } from "./trackedApps";
@@ -239,34 +240,6 @@ function SuggestBox({
       )}
     </div>
   );
-}
-
-/** Names of the package categories the server derives from a package's section and tags
- * (`mdm_core::store_icons::kind_for_package`); "none" is a package that fits none. */
-function categoryLabel(kind: string): string {
-  switch (kind) {
-    case "office": return t("Office");
-    case "development": return t("Development");
-    case "graphics": return t("Graphics");
-    case "media": return t("Audio and video");
-    case "internet": return t("Internet");
-    case "communication": return t("Communication");
-    case "security": return t("Security");
-    case "utilities": return t("Utilities");
-    case "education": return t("Education");
-    case "games": return t("Games");
-    case "science": return t("Science");
-    case "ai": return t("AI and machine learning");
-    case "business": return t("Business");
-    case "health": return t("Health");
-    case "travel": return t("Travel");
-    case "shopping": return t("Shopping");
-    case "weather": return t("Weather");
-    case "sports": return t("Sports");
-    case "books": return t("Books and documentation");
-    case "none": return t("Other");
-    default: return kind;
-  }
 }
 
 /** The allow-list box: type a name, tick packages in the popup (several at once). */

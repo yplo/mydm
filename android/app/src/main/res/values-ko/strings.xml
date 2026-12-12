@@ -242,6 +242,7 @@
     <string name="setting_mdm_install_plan">설치 계획 확인</string>
     <string name="setting_mdm_offline_codes">오프라인 코드</string>
     <string name="setting_mdm_signed_time">장치 시계</string>
+    <string name="setting_mdm_location">위치 보고</string>
     <string name="setting_mdm_update_schedule">업무 시간 및 업데이트 시점</string>
     <string name="usersync_title">내 설정</string>
     <string name="usersync_intro">다른 기기에서 동기화된 로그인 정보, 토큰, 변수를 보고 복사할 수 있습니다. 동기화 암호로 이 휴대폰에서 열리며 MyDM 서버는 읽을 수 없습니다.</string>
@@ -269,4 +270,19 @@
         <item quantity="other">컴퓨터의 북마크 %1$d개가 Chrome의 읽기 전용 폴더 \'%2$s\'에 있습니다. 내 설정을 열 때마다 업데이트됩니다.</item>
     </plurals>
     <string name="usersync_copied">복사했습니다. 60초 후 클립보드에서 지워집니다.</string>
+    <string name="setting_mdm_download_rules">로밍 및 데이터 통신 제한 네트워크에서의 다운로드</string>
+    <string name="section_downloads">다운로드</string>
+    <string name="key_downloads">앱 다운로드</string>
+    <string name="downloads_normal">평소처럼 다운로드</string>
+    <string name="downloads_paused_until">%1$s까지 일시 중지됨</string>
+    <string name="downloads_waiting_roaming">로밍이 끝날 때까지 %1$d개 대기 중</string>
+    <string name="downloads_waiting_metered">%1$d개가 Wi-Fi 또는 데이터 무제한 네트워크를 기다리는 중</string>
+    <string name="downloads_pause">다운로드 일시 중지</string>
+    <string name="downloads_resume">다운로드 재개</string>
+    <string name="downloads_pause_hint">앱 설치와 업데이트가 대기합니다. 조직의 중요 업데이트는 계속 다운로드될 수 있습니다.</string>
+    <string name="pause_1_hour">1시간</string>
+    <string name="pause_1_day">1일</string>
+    <string name="pause_3_days">3일</string>
+    <string name="pause_7_days">7일</string>
+    <string name="downloads_pause_limit">이번 달 일시 중지를 모두 사용했습니다</string>
 </resources>

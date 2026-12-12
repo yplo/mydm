@@ -91,9 +91,12 @@ pub struct DeviceFilter<'a> {
     pub primary_user_id: Option<Uuid>,
     /// Only devices assigned to nobody.
     pub unassigned: bool,
+    /// Only devices whose downloads wait (contract §45.4): held items or a running pause.
+    /// Devices that don't report the section never match.
+    pub downloads_held: bool,
 }
 
-/// The filter of [`list`] and [`counts`]: `$2`–`$10` bound by [`bind_filter`] (`$5` cursor and
+/// The filter of [`list`] and [`counts`]: `$2`–`$11` bound by [`bind_filter`] (`$5` cursor and
 /// `$6` limit are used by `list` only).
 const FILTER: &str = "tenant_id = $1
             AND ($2::text IS NULL OR platform = $2)
@@ -106,7 +109,11 @@ const FILTER: &str = "tenant_id = $1
                             AND (u.username ILIKE '%' || $8 || '%' OR u.display_name ILIKE '%' || $8 || '%'
                                  OR u.email ILIKE '%' || $8 || '%')))
             AND ($9::uuid IS NULL OR primary_user_id = $9)
-            AND (NOT $10 OR primary_user_id IS NULL)";
+            AND (NOT $10 OR primary_user_id IS NULL)
+            AND (NOT $11 OR EXISTS (SELECT 1 FROM device_inventory i
+                                     WHERE i.device_id = devices.id AND i.section = 'downloads'
+                                       AND (jsonb_array_length(coalesce(i.data->'held', '[]'::jsonb)) > 0
+                                            OR (i.data->>'pause_until')::timestamptz > now())))";
 
 fn bind_filter<'q, O>(
     q: sqlx::query::QueryAs<'q, sqlx::Postgres, O, sqlx::postgres::PgArguments>,
@@ -123,6 +130,7 @@ fn bind_filter<'q, O>(
         .bind(f.q)
         .bind(f.primary_user_id)
         .bind(f.unassigned)
+        .bind(f.downloads_held)
 }
 
 pub async fn list(

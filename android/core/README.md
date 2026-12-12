@@ -36,6 +36,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `Backoff.java` | Shared backoff (ARCHITECTURE.md §9.4; docs/contracts/v1.md §37): from 1 minute, doubling, ±20% jitter, capped at 3 days. |
 | `Discovery.java` | The signed discovery document (docs/contracts/v1.md §8). |
 | `DiskEncryption.java` | `mdm.disk_encryption@1` on Android (docs/contracts/v1.md §22): phones from Android 10 on use file-based encryption whose credential-encrypted storage is unlocked by the screen lock, so there is no separate pre-boot PIN. |
+| `DownloadRules.java` | `mdm.download_rules@1`: downloads held back while roaming, on metered networks and during a pause the person asked for (docs/contracts/v1.md §45; docs/design/roaming-metered-networks-and-user-pause.md). |
 | `Envelope.java` | Signed envelope `envelope@1` (docs/contracts/v1.md §3). |
 | `Helpdesk.java` | Helpdesk details from `mdm.helpdesk@1` (schema/settings/mdm.helpdesk@1.schema.json), the twin of what the Windows and Linux tray show: name, phone, email, website and hours, each shown only when set. |
 | `IconPack.java` | An icon package (`.mdmicons`; owner, 5 Dec 2026), mirroring `mdm_core::icon_pack`: `MYDMICONS1\n`, a 4-byte little-endian index length, a JSON index `{"format": 1, "set": ..., "icons": {"<kind>": [offset, length]`}} and the pictures, … |

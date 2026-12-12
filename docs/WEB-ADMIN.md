@@ -166,17 +166,21 @@ into MyDM's metadata; once the identity provider knows it, **Activate** it and *
 With an issuer on `login.microsoftonline.com`, MyDM names a person by the token's tenant and object
 ID (`tid` + `oid`, the same in every app registration) instead of `sub`, which Entra makes different
 for every app; the audit log shows `oid:<tenant>:<object id>`. A provider set up before this release
-keeps `sub` until you change it with `PUT /api/v1/oidc` and `"subject_mode": "entra_oid"` (`"sub"`
-switches back).
+keeps `sub` until you change **Person is identified by** to **Entra tenant and object ID** (or
+`PUT /api/v1/oidc` with `"subject_mode": "entra_oid"`; **Subject claim** / `"sub"` switches back).
+Changing it makes everyone who signed in before a new person to MyDM, so do it before people use
+single sign-on, or expect to match their accounts again. **App roles claim** names the claim that
+carries app roles (default `roles`).
 
 **Too many groups (group overage).** When a person is in more than about 200 groups, Entra leaves
 the groups out of the token. MyDM then reads them from Microsoft Graph with the app's client secret:
 give the app the **Microsoft Graph → Application permission → GroupMember.Read.All** and grant admin
 consent. Without a client secret such a person is refused with a message saying so; map app roles
 instead, or set the secret and permission. Nested groups count. The audit entry of each sign-in says
-whether the groups came from the token or from Graph. Optional fields of `PUT /api/v1/oidc`:
-`graph_tenant_id` (read groups only for tokens of this tenant) and `graph_base_url` (default
-`https://graph.microsoft.com`; national clouds use their own Graph address).
+whether the groups came from the token or from Graph. Under **Microsoft Graph (group overage)**:
+**Graph tenant ID** (read groups only for tokens of this tenant; empty for any tenant,
+`graph_tenant_id` in `PUT /api/v1/oidc`) and **Graph address** (default
+`https://graph.microsoft.com`; national clouds use their own Graph address, `graph_base_url`).
 
 The menu shows only what your role may use; the server checks every request anyway.
 
@@ -408,7 +412,11 @@ semicolons). Users already here are left unchanged, and rows that aren't valid a
 reason. Open a user to see their devices, **Assign a device** (search, or pick one that nobody has),
 **Unassign** one, edit the details, disable or delete them. Deleting a user leaves their devices
 enrolled and unassigned. When the same hardware enrolls again, the new record keeps its user.
-Owner, Admin and Helpdesk can change users; every role can see them.
+Owner, Admin and Helpdesk can change users; every role can see them. A person who signed in
+through your identity provider (work account at enrollment or on the sign-in screen, or the single
+sign-on page) also shows the **Identity provider groups** from that sign-in, in the list (the first
+three) and on their page (all of them, with when they were read; `idp_groups` and
+`groups_synced_at` in `GET /api/v1/end-users`).
 
 ![Device users](images/console-device-users.png)
 ![A device user](images/console-end-user.png)
@@ -949,8 +957,9 @@ Everything about apps is on one page, in the order you use it:
    keep it in the catalog with its new versions, or **Add to policy** to track it and put it in a policy (if no version is approved yet, it goes
    in once one is). Below: the allow list for several sources at once, application templates, and
    uploads of an Android app or a desktop package.
-3. **Apps → Catalog**: only the apps, with filters (name, platform, blocked, not in a policy, seen
-   on devices), the feed each app comes from, **Add to tracked apps** (opens **Feeds**, where you
+3. **Apps → Catalog**: only the apps, with filters (name, platform, category, blocked, not in a
+   policy, seen on devices; the category is the app's own, filled from the feed's index or set on
+   its page, without regard to case, apps without one under **Other**), the feed each app comes from, **Add to tracked apps** (opens **Feeds**, where you
    pick apps to track or upload a package), the policies that use each app, **Add to policy** and **Block** or
    **Unblock**. Open an app for its details, versions, quarantine, approval and rollout per group.
    **Seen on devices, not in the catalog** lists what devices report that no catalog app stands

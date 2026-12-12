@@ -46,6 +46,8 @@ public final class AppInstaller {
     UpdateGate gate;
     /** Install plans (contract §38); set per apply round, null: nothing asked. */
     PlanGate plan;
+    /** Roaming, metered networks and the user's pause (contract §45); set per apply round, null: no rules. */
+    DownloadGate downloads;
 
     public AppInstaller(Context ctx, DevicePolicyManager dpm, ComponentName admin, HttpClient http) {
         this.ctx = ctx;
@@ -157,6 +159,14 @@ public final class AppInstaller {
                     if (!net.yplo.mydm.core.UpdateSchedule.goes(d)) {
                         return new PolicyBackend.Result("pending", "update to version " + want + ": "
                                 + net.yplo.mydm.core.UpdateSchedule.detail(d));
+                    }
+                }
+                // Roaming, metered networks and the person's pause (mdm.download_rules@1, contract
+                // §45): installs and updates wait; `mdm.critical` goes when the rules let it.
+                if (downloads != null) {
+                    String d = downloads.check("app", pkg, mdm.optBoolean("critical", false), mdm.optLong("size", -1));
+                    if (!net.yplo.mydm.core.DownloadRules.GO.equals(d)) {
+                        return new PolicyBackend.Result("pending", downloads.detail(d));
                     }
                 }
                 // Install plans (contract §38): the server may hold this version back.

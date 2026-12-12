@@ -44,6 +44,8 @@ public class ManagementModeTest {
             assertEquals(Target.PROFILE, t(m, "device", "android.restrictions"));
             assertEquals(Target.PROFILE, t(m, "work_profile", "android.work_profile"));
             assertEquals(Target.PROFILE, t(m, "device", "mdm.agent_config"));
+            // Location: never on a personal phone; a company-owned work profile reports in lost mode only.
+            assertEquals(ManagementMode.BYOD.equals(m) ? Target.NOT_ALLOWED : Target.PROFILE, t(m, "device", "mdm.location"));
             assertEquals(Target.NOT_ALLOWED, t(m, "device", "android.kiosk"));
             assertEquals(Target.NOT_ALLOWED, t(m, "device", "android.branding"));
             assertEquals(Target.NOT_ALLOWED, t(m, "device", "android.wifi"));
@@ -90,6 +92,7 @@ public class ManagementModeTest {
         s.put("hardware", new JSONObject().put("model", "Pixel").put("serial", "ABC").put("imeis", new JSONArray().put("1234")));
         s.put("network", new JSONObject().put("interfaces", new JSONArray()));
         s.put("apps", new JSONArray());
+        s.put("downloads", new JSONObject().put("network", new JSONObject().put("roaming", true)).put("held", new JSONArray()));
         JSONObject cope = new JSONObject(s.toString());
         ManagementMode.stripInventory(ManagementMode.BYOD, s);
         assertFalse(s.getJSONObject("hardware").has("serial"));
@@ -97,7 +100,10 @@ public class ManagementModeTest {
         assertEquals("Pixel", s.getJSONObject("hardware").getString("model"));
         assertFalse(s.has("network"));
         assertTrue(s.has("apps"));
+        assertFalse(s.getJSONObject("downloads").has("network"));
+        assertTrue(s.getJSONObject("downloads").has("held"));
         ManagementMode.stripInventory(ManagementMode.COPE, cope);
+        assertTrue(cope.getJSONObject("downloads").has("network"));
         assertTrue(cope.getJSONObject("hardware").has("serial"));
         assertTrue(cope.has("network"));
         assertNull(ManagementMode.place(ManagementMode.COPE, "device", "android.password").reason);

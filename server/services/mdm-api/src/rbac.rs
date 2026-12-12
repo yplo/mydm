@@ -81,6 +81,9 @@ impl Role {
                 "device.command",
                 "device.wipe",
                 "device.replace",
+                "device.locate",
+                "device.lost_mode",
+                "location.manage",
                 "device.offline_code",
                 "device.admin_access",
                 "device.password_reset",
@@ -380,6 +383,17 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         "/api/v1/replacements" if get => "device.view",
         "/api/v1/devices/{id}/replace" | "/api/v1/replacements" | "/api/v1/replacements/{id}" => {
             "device.replace"
+        }
+        "/api/v1/devices/{id}/locations" | "/api/v1/devices/{id}/locate" | "/api/v1/locations/latest" => {
+            "device.locate"
+        }
+        "/api/v1/devices/{id}/lost-mode" => "device.lost_mode",
+        "/api/v1/location-sites" | "/api/v1/location-sites/{id}" => {
+            if get {
+                "device.locate"
+            } else {
+                "location.manage"
+            }
         }
         "/api/v1/compliance/actions" | "/api/v1/nac/lookup" | "/api/v1/nac/quarantined" => {
             "device.view"

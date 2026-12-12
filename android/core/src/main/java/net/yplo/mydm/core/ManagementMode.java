@@ -77,6 +77,8 @@ public final class ManagementMode {
         }
         // Work-profile modes.
         if (type.startsWith("mdm.")) {
+            // Location is never collected on a personal phone (docs/contracts/v1.md §42.1).
+            if ("mdm.location".equals(type) && byod) return Placement.no("location is never collected on a personal phone");
             // The agent's own settings and checks: always where the agent runs.
             return "personal".equals(scope) ? Placement.no("agent settings apply to the work profile") : Placement.at(Target.PROFILE);
         }
@@ -144,5 +146,8 @@ public final class ManagementMode {
             hw.remove("mac_addresses");
         }
         sections.remove("network");
+        // Roaming says the person is abroad (contract §45.4): only what waits is sent.
+        JSONObject dl = sections.optJSONObject("downloads");
+        if (dl != null) dl.remove("network");
     }
 }
