@@ -160,6 +160,10 @@ pub struct State {
     /// least this many digits (`change_startup_pin`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_pin_change: Option<u32>,
+    /// When the agent last looked whether the local accounts changed between inventories
+    /// (`password_reset::ACCOUNTS_CHECK_SECS`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accounts_checked_at: Option<DateTime<Utc>>,
 }
 
 #[cfg(test)]

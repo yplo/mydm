@@ -256,6 +256,7 @@
     <string name="setting_mdm_install_plan">Prüfung vor Installationen</string>
     <string name="setting_mdm_offline_codes">Offline-Codes</string>
     <string name="setting_mdm_signed_time">Geräteuhr</string>
+    <string name="setting_mdm_location">Standortmeldung</string>
     <string name="setting_mdm_update_schedule">Geschäftszeiten und Update-Zeitpunkt</string>
     <string name="usersync_title">Meine Einstellungen</string>
     <string name="usersync_intro">Ihre synchronisierten Anmeldungen, Token und Variablen von Ihren anderen Geräten zum Ansehen und Kopieren. Sie werden auf diesem Telefon mit Ihrem Sync-Passwort geöffnet; der MyDM-Server kann sie nicht lesen.</string>
@@ -284,4 +285,19 @@
         <item quantity="other">%1$d Lesezeichen von Ihren Computern sind in Chrome, im schreibgeschützten Ordner %2$s. Sie werden bei jedem Öffnen von Meine Einstellungen aktualisiert.</item>
     </plurals>
     <string name="usersync_copied">Kopiert. Es wird in 60 Sekunden aus der Zwischenablage gelöscht.</string>
+    <string name="setting_mdm_download_rules">Downloads bei Roaming und getakteten Netzwerken</string>
+    <string name="section_downloads">Downloads</string>
+    <string name="key_downloads">App-Downloads</string>
+    <string name="downloads_normal">Downloads wie gewohnt</string>
+    <string name="downloads_paused_until">Pausiert bis %1$s</string>
+    <string name="downloads_waiting_roaming">%1$d warten, bis kein Roaming mehr aktiv ist</string>
+    <string name="downloads_waiting_metered">%1$d warten auf WLAN oder ein anderes nicht getaktetes Netzwerk</string>
+    <string name="downloads_pause">Downloads pausieren</string>
+    <string name="downloads_resume">Downloads fortsetzen</string>
+    <string name="downloads_pause_hint">App-Installationen und -Updates warten. Kritische Updates Ihrer Organisation können trotzdem heruntergeladen werden.</string>
+    <string name="pause_1_hour">1 Stunde</string>
+    <string name="pause_1_day">1 Tag</string>
+    <string name="pause_3_days">3 Tage</string>
+    <string name="pause_7_days">7 Tage</string>
+    <string name="downloads_pause_limit">Sie haben alle Pausen für diesen Monat aufgebraucht</string>
 </resources>

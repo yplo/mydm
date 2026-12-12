@@ -63,6 +63,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `inventory.rs` | Device inventory: current copy per section, current app list, and the append-only change log (PLAN.md, Device inventory and change history). |
 | `keys.rs` | Signing-key inventory and key manifests (see `mdm_core::keys`). |
 | `lib.rs` | PostgreSQL access for the MDM server: migrations and one module per area. |
+| `locations.rs` | Device locations and location sites (docs/contracts/v1.md §42): reports are insert-only and idempotent per (device, at, trigger); each is matched to a site by BSSID, then SSID, then the device's reported subnets, offline, and the site's … |
 | `oidc.rs` | Identity provider settings (`identity_providers`, one per tenant), OIDC login state and admin sessions (PLAN.md, "Role-based access control for admins": "OIDC and LDAP groups map to admin roles"; … |
 | `os_updates.rs` | Windows update catalog (PLAN.md, "One place for apps and updates"): the updates of the imported wsusscn2.cab, their payload files and which content-store blob holds each file. |
 | `pass_through.rs` | Pass-through downloads (PLAN.md, "Pass-through downloads (proxy instead of storing)"): blobs that live upstream instead of in the content store (`content_blobs.location = 'upstream'`), whether pass-through is on (the setting, or switched … |

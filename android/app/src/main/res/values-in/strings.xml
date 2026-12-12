@@ -242,6 +242,7 @@
     <string name="setting_mdm_install_plan">Pemeriksaan rencana instalasi</string>
     <string name="setting_mdm_offline_codes">Kode offline</string>
     <string name="setting_mdm_signed_time">Jam perangkat</string>
+    <string name="setting_mdm_location">Pelaporan lokasi</string>
     <string name="setting_mdm_update_schedule">Jam kerja dan waktu pembaruan</string>
     <string name="usersync_title">Pengaturan saya</string>
     <string name="usersync_intro">Login, token, dan variabel yang disinkronkan dari perangkat Anda yang lain, untuk dilihat dan disalin. Semuanya dibuka di ponsel ini dengan kata sandi sinkronisasi Anda; server MyDM tidak dapat membacanya.</string>
@@ -269,4 +270,19 @@
         <item quantity="other">%1$d bookmark dari komputer Anda ada di Chrome, dalam folder hanya-baca %2$s. Bookmark diperbarui setiap kali Anda membuka Pengaturan saya.</item>
     </plurals>
     <string name="usersync_copied">Disalin. Akan dihapus dari papan klip dalam 60 detik.</string>
+    <string name="setting_mdm_download_rules">Unduhan saat roaming dan di jaringan terukur</string>
+    <string name="section_downloads">Unduhan</string>
+    <string name="key_downloads">Unduhan aplikasi</string>
+    <string name="downloads_normal">Mengunduh seperti biasa</string>
+    <string name="downloads_paused_until">Dijeda hingga %1$s</string>
+    <string name="downloads_waiting_roaming">%1$d menunggu hingga Anda tidak lagi roaming</string>
+    <string name="downloads_waiting_metered">%1$d menunggu Wi-Fi atau jaringan tak terukur lainnya</string>
+    <string name="downloads_pause">Jeda unduhan</string>
+    <string name="downloads_resume">Lanjutkan unduhan</string>
+    <string name="downloads_pause_hint">Pemasangan dan pembaruan aplikasi akan menunggu. Pembaruan penting dari organisasi Anda mungkin tetap diunduh.</string>
+    <string name="pause_1_hour">1 jam</string>
+    <string name="pause_1_day">1 hari</string>
+    <string name="pause_3_days">3 hari</string>
+    <string name="pause_7_days">7 hari</string>
+    <string name="downloads_pause_limit">Anda telah menggunakan semua jeda untuk bulan ini</string>
 </resources>

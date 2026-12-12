@@ -48,6 +48,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `device_sso.rs` | Silent single sign-on on managed devices (contract §41; docs/design/identity-sso-and-sign-in-security.md, "Silent SSO on managed devices (device-bound)" and "The OS sign-in starts the SSO session"): the setting `desktop.device_sso@1`, the … |
 | `directory_signin.rs` | Linux sign-in with directory accounts (contract §39; docs/design/identity-sso-and-sign-in-security.md, "Linux sign-in"): the setting `linux.directory_signin@1`, its checks, and the configuration files the agent writes for each provider … |
 | `disk_encryption.rs` | Disk encryption and pre-boot authentication (docs/contracts/v1.md §22; PLAN.md, "Disk encryption status and key escrow"). |
+| `downloads.rs` | Roaming, metered networks and the user's pause (docs/contracts/v1.md §45; docs/design/roaming-metered-networks-and-user-pause.md): the inventory section `downloads` and the report events of a pause. |
 | `drivers.rs` | Driver updates (PLAN.md, "Driver updates from Windows Update"): the hardware a Windows device has, which drivers it uses, and the rules the agent and the server share to decide whether an approved driver package applies. |
 | `envelope.rs` | Signed envelope `envelope@1` and key manifest `key_manifest@1` (docs/contracts/v1.md §3–4; PLAN.md, "Key inventory and rotation"). |
 | `evidence.rs` | Signed compliance evidence reports for auditors (`compliance_evidence@1`, contract §30; docs/design/compliance-configuration.md, "Signed evidence reports"). |
@@ -65,6 +66,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `keys.rs` | Signing-key roles, statuses and key ids (PLAN.md, "Key inventory and rotation"). |
 | `lib.rs` | Shared types for the MDM server and agents: platforms, device states, secrets, inventory normalisation and diffing, and the device API contract. |
 | `local.rs` | `agent_local@1`: what the desktop agent service tells the user's apps (tray, company portal, `mdm-agent status`) over its local socket (PLAN.md, "Optional settings view and app store", "How it works"; ARCHITECTURE.md, privilege split). |
+| `location.rs` | Location and lost mode (docs/contracts/v1.md §42): the wire types of `POST /device/v1/locations`, their checks, the parameters of `start_lost_mode`, and which management modes may report. |
 | `otp.rs` | One-time passwords: HOTP (RFC 4226) and TOTP (RFC 6238, SHA-1, 6 digits, 30 s steps), plus the base32 that authenticator apps use. |
 | `password_reset.rs` | Remote password reset for local accounts (docs/design/remote-unlock-and-password-reset.md; docs/contracts/v1.md §40): the inventory section `local_accounts` with the device's seal key, the parameters of `reset_password`, who may be reset, … |
 | `picture.rs` | Square account pictures from decoded pixels (docs/design/user-settings-sync.md, "Pictures"): the centre square of an RGBA picture scaled to one size by averaging the source pixels each target pixel covers. |

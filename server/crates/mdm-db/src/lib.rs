@@ -41,6 +41,7 @@ pub mod ingest;
 pub mod install_plans;
 pub mod inventory;
 pub mod keys;
+pub mod locations;
 pub mod oidc;
 pub mod os_updates;
 pub mod pass_through;

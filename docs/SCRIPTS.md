@@ -71,8 +71,12 @@ off by default), every new version and every free command waits for a second adm
   (**Scripts → Run a script**). Pick a device or a group.
 - A group run reaches only the group's devices of the script's platform; the answer says how
   many were skipped. At most `scripts.max_group_run_devices` (5000) devices per run.
-- **Wait for the device's allowed hours** holds the run during the device's quiet hours (once
-  quiet hours are available on your server; until then it runs at once and says so).
+- **Wait for the device's allowed hours** (`when: allowed`) holds the run while the device's
+  update schedule (`mdm.update_schedule@1`: business hours, maintenance windows, the person
+  being active, in a call, full screen or on battery) says no, whatever the schedule's
+  **Applies to** list holds; at its longest deferral (`max_deferral_hours`, 72 hours by default)
+  it runs anyway. The result says how long it waited. A device without an update schedule runs
+  it at once. Agents older than this release run it at once and say so.
 - An offline device picks the run up when it comes back, for up to `scripts.command_expiry_hours`
   (24 hours); after that the run is **Expired**.
 - A device takes at most `scripts.max_runs_per_device_hour` (60) on-demand runs an hour.

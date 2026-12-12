@@ -39,6 +39,21 @@ pub const PERMISSIONS: &[(&str, &str, &str)] = &[
         "Replace a device with new hardware",
     ),
     (
+        "device.locate",
+        "Devices",
+        "See where devices are and ask them for their location",
+    ),
+    (
+        "device.lost_mode",
+        "Devices",
+        "Put devices in lost mode and take them out",
+    ),
+    (
+        "location.manage",
+        "Devices",
+        "Create, change and delete location sites",
+    ),
+    (
         "device.offline_code",
         "Devices",
         "Create offline unlock codes",

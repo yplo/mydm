@@ -1122,6 +1122,8 @@ pub async fn create_command(
     if device.status == "retired" {
         return Err(ApiError::Conflict("device is retired".into()));
     }
+    // Lost mode and locate: their own permissions and parameter checks (contract §42).
+    crate::locations::check_command(ty, &device, &params)?;
     if ty == CommandType::Unenroll {
         check_unenroll_params(&st, &device, &params).await?;
     }

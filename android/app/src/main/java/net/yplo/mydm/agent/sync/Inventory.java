@@ -60,6 +60,8 @@ public final class Inventory {
         if (origins != null) s.put(Provenance.SECTION, origins);
         s.put("security", security(ctx));
         s.put("network", network());
+        JSONObject downloads = net.yplo.mydm.agent.backend.DownloadGate.inventory(ctx);
+        if (downloads != null) s.put("downloads", downloads); // contract §45.4; only with the setting
         JSONObject mdm = new JSONObject();
         mdm.put("agent_version", BuildConfig.VERSION_NAME);
         mdm.put("agent_flavor", BuildConfig.FLAVOR);
@@ -221,7 +223,7 @@ public final class Inventory {
         body.put("observed_at", now.toString());
         body.put("sections", changed);
         SyncEngine.Response r = http.post("/device/v1/inventory", body);
-        for (String newer : new String[]{Provenance.SECTION, SecurityTools.SECTION}) {
+        for (String newer : new String[]{"downloads", Provenance.SECTION, SecurityTools.SECTION}) {
             // A server older than these sections refuses them: send the rest without, the newest
             // left out first (newer servers ignore unknown sections).
             if (r.status != 400 || !changed.has(newer) || changed.length() < 2) continue;

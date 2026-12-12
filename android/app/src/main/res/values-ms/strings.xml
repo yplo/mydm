@@ -242,6 +242,7 @@
     <string name="setting_mdm_install_plan">Semakan pelan pemasangan</string>
     <string name="setting_mdm_offline_codes">Kod luar talian</string>
     <string name="setting_mdm_signed_time">Jam peranti</string>
+    <string name="setting_mdm_location">Pelaporan lokasi</string>
     <string name="setting_mdm_update_schedule">Waktu perniagaan dan masa kemas kini</string>
     <string name="usersync_title">Tetapan saya</string>
     <string name="usersync_intro">Log masuk, token dan pemboleh ubah yang disegerakkan daripada peranti anda yang lain, untuk dilihat dan disalin. Ia dibuka pada telefon ini dengan kata laluan penyegerakan anda; pelayan MyDM tidak dapat membacanya.</string>
@@ -269,4 +270,19 @@
         <item quantity="other">%1$d penanda halaman daripada komputer anda ada dalam Chrome, dalam folder baca sahaja %2$s. Ia dikemas kini setiap kali anda membuka Tetapan saya.</item>
     </plurals>
     <string name="usersync_copied">Disalin. Ia dikosongkan daripada papan keratan dalam 60 saat.</string>
+    <string name="setting_mdm_download_rules">Muat turun semasa perayauan dan pada rangkaian bermeter</string>
+    <string name="section_downloads">Muat turun</string>
+    <string name="key_downloads">Muat turun aplikasi</string>
+    <string name="downloads_normal">Memuat turun seperti biasa</string>
+    <string name="downloads_paused_until">Dijeda sehingga %1$s</string>
+    <string name="downloads_waiting_roaming">%1$d menunggu sehingga anda tidak lagi merayau</string>
+    <string name="downloads_waiting_metered">%1$d menunggu Wi-Fi atau rangkaian tidak bermeter lain</string>
+    <string name="downloads_pause">Jeda muat turun</string>
+    <string name="downloads_resume">Sambung semula muat turun</string>
+    <string name="downloads_pause_hint">Pemasangan dan kemas kini aplikasi akan menunggu. Kemas kini kritikal organisasi anda mungkin masih dimuat turun.</string>
+    <string name="pause_1_hour">1 jam</string>
+    <string name="pause_1_day">1 hari</string>
+    <string name="pause_3_days">3 hari</string>
+    <string name="pause_7_days">7 hari</string>
+    <string name="downloads_pause_limit">Anda telah menggunakan semua jeda untuk bulan ini</string>
 </resources>

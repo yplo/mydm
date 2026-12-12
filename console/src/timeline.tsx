@@ -76,6 +76,13 @@ export function rowText(r: TimelineRow): { title: string; lines: string[] } {
     if (n > changes.length) lines.push(t("… and {n} more", { n: n - changes.length }));
     return { title: tn(n, "{section}: {n} change", "{section}: {n} changes", { section: nice(String(r.params.section ?? "")) }), lines };
   }
+  if (r.title_key === "event.download_pause_started") {
+    const until = typeof r.params?.until === "string" ? fmtDateTime(r.params.until) : "";
+    return { title: t("Downloads paused by the user"), lines: until ? [t("until {when}", { when: until })] : [] };
+  }
+  if (r.title_key === "event.download_pause_ended") {
+    return { title: r.params?.who === "expired" ? t("Download pause ended") : t("Downloads resumed by the user"), lines: [] };
+  }
   const action = r.title_key.startsWith("audit.") ? r.title_key.slice(6) : r.title_key;
   return { title: nice(action.replace(/\./g, " ")), lines: r.actor ? [t("by {actor}", { actor: r.actor })] : [] };
 }

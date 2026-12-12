@@ -1023,6 +1023,46 @@
     }
    }
   },
+  "/device/v1/locations": {
+   "post": {
+    "operationId": "locations.report",
+    "tags": [
+     "/device/v1/locations"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/core.location.LocationsRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/core.location.LocationsResponse"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/device/v1/offline-secret/rotate": {
    "post": {
     "operationId": "sync.rotate_offline_secret",
@@ -4633,6 +4673,128 @@
       "type": "string"
      }
     ]
+   },
+   "core.location.Location": {
+    "description": "One report.",
+    "type": "object",
+    "properties": {
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "trigger": {
+      "type": "string"
+     },
+     "lat": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "lon": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "accuracy_m": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "altitude_m": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "source": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "wifi": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.location.Wifi"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "battery_percent": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "command_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     }
+    },
+    "required": [
+     "at",
+     "trigger"
+    ]
+   },
+   "core.location.LocationsRequest": {
+    "description": "`POST /device/v1/locations`",
+    "type": "object",
+    "properties": {
+     "locations": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.location.Location"
+      }
+     }
+    },
+    "required": [
+     "locations"
+    ]
+   },
+   "core.location.LocationsResponse": {
+    "description": "Answer: how many reports were new.",
+    "type": "object",
+    "properties": {
+     "accepted": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "accepted"
+    ]
+   },
+   "core.location.Wifi": {
+    "description": "Wi-Fi seen when a report was made: the connected network and the visible BSSIDs.",
+    "type": "object",
+    "properties": {
+     "bssid": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "ssid": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "visible": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
    },
    "core.password_reset.Outcome": {
     "description": "What became of a temporary password after it was set.",

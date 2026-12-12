@@ -81,7 +81,7 @@ Every file it writes starts with `# Written by the MyDM agent (linux.directory_s
 ## Checking it worked
 
 - The setting's state on the device page: **Applied** or **Compliant**, or **Failed** with the reason.
-- The device's inventory, section **Directory accounts**: the client, its version, whether it runs, and every account with a home folder, local or from the directory.
+- The device's inventory, section **Directory accounts**: the client, its version, whether it runs, how many accounts come from each source, and a table of every account with a home folder (name, source as a label: **Local**, **MyDM sign-in** or the directory client, uid, home folder), local or from the directory.
 - On the device: `getent passwd <name>@<domain>` resolves the account, and the sign-in screen accepts it.
 
 ## Taking it off again

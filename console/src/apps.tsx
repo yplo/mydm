@@ -14,6 +14,7 @@ import { AgentPackagesPage } from "./agentPackages";
 import { ApkUpload, DesktopPackages, fail, InstalledApps, LinkPanel, Msg, useLoad, type Flash, type InstalledApp } from "./pages";
 import { Empty, Note, PlatformIcon, platformLabel, Section, Status } from "./ui";
 import { t, tj, tn } from "./i18n";
+import { appCategoryKey, appCategoryLabel, categoryCounts } from "./packageCategories";
 import { usePaged } from "./readable";
 import { AppUpdateDetail, AppUpdatesTab, type Source } from "./appUpdates";
 import { StoreRequests } from "./storeRequests";
@@ -160,6 +161,7 @@ function Catalog({ go }: { go: Go }) {
   const [q, setQ] = useState("");
   const [platform, setPlatform] = useState("");
   const [show, setShow] = useState("");
+  const [category, setCategory] = useState("");
   const [adding, setAdding] = useState<CatalogApp | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
   const [busy, setBusy] = useState("");
@@ -168,6 +170,7 @@ function Catalog({ go }: { go: Go }) {
       (!platform || a.platform === platform) &&
       (show !== "blocked" || (a.blocked?.length ?? 0) > 0) &&
       (show !== "unused" || !a.policies?.length) &&
+      (!category || (appCategoryKey(a.category) || "none") === category) &&
       (!q.trim() || `${a.name} ${packageText(a)}`.toLowerCase().includes(q.trim().toLowerCase())),
   );
   const groups = groupApps(shown);
@@ -267,6 +270,16 @@ function Catalog({ go }: { go: Go }) {
                 {(show === "seen" ? ALL_PLATFORMS : platforms).map((p) => (
                   <option key={p} value={p}>
                     {platformLabel(p)}
+                  </option>
+                ))}
+              </select>
+            )}
+            {show !== "seen" && (apps ?? []).some((a) => appCategoryKey(a.category)) && (
+              <select aria-label={t("Category")} value={category} onChange={(e) => setCategory(e.target.value)}>
+                <option value="">{t("All categories")}</option>
+                {categoryCounts(apps ?? [], (a) => appCategoryKey(a.category), appCategoryLabel(apps ?? [], (a) => a.category)).map((c) => (
+                  <option key={c.category} value={c.category}>
+                    {c.label} ({c.count})
                   </option>
                 ))}
               </select>

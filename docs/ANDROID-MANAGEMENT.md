@@ -22,6 +22,7 @@ phone. Everything below works offline: the phone only needs your server, never t
 - [Changing passwords](#changing-passwords)
 - [Compliance and inventory](#compliance-and-inventory)
 - [Business hours and update timing](#business-hours-and-update-timing)
+- [Roaming, metered networks and pauses](#roaming-metered-networks-and-pauses)
 - [Not available yet](#not-available-yet)
 <!-- toc:end -->
 
@@ -304,6 +305,31 @@ posture, network), and the **Audit** page shows every admin and device action in
 ## Business hours and update timing
 
 **Update schedule** (`mdm.update_schedule@1`) works on Android too ([design](design/business-hours-and-activity-aware-updates.md)): app updates from the content store wait outside business hours (the MDM's quiet hours) and maintenance windows, while the screen is on and unlocked, during a phone or video call and on battery, up to the deferral limit (72 hours, 24 for security). **Restart when allowed** restarts the phone at a later sync once the schedule allows it. Android installs its own system updates: for those use **System updates** with the window type `WINDOWED` and the same hours.
+
+## Roaming, metered networks and pauses
+
+**Downloads on roaming and metered networks** (`mdm.download_rules@1`, [design](design/roaming-metered-networks-and-user-pause.md), contract §45) keeps phones from spending mobile data on app installs and updates:
+
+- **While roaming** (default **Hold back downloads**): required apps and their updates wait until the phone is back on its home network.
+- **On a metered network** (default **Download items up to the size limit**, 50 MB): bigger items, and items whose size isn't known, wait for Wi-Fi or another unmetered network. **Hold back downloads** holds everything back; **Download as usual** turns the limit off.
+- **Pause by the user**: with **Allow pausing** on, the status screen shows **Pause downloads** (1 hour, 1 day, 3 days or 7 days, no longer than **Longest pause**) and **Resume downloads**. **Pauses per 30 days** limits how often (0: no limit).
+- **Critical items go anyway** (on by default): apps with **Critical** set under their package details install while roaming, on a metered network and during a pause.
+
+Sync, commands, reports, inventory and push messages always go through. Apps the person installs from the app store themselves are not held back. Held apps report **pending** with the reason (`held_roaming`, `held_metered`, `held_user_pause until …`), which keeps compliance in its grace period; the setting itself reports compliant, with how many downloads it holds back. When something waits, the phone schedules a sync for when the network allows it (or the pause ends), after a random delay of up to 30 minutes so a fleet doesn't start at once.
+
+The device page shows a **Downloads** line ("Paused by the user until …", "Held back: roaming", the waiting items), **Only devices with downloads held back or paused** filters the device list (`mydmctl devices list --downloads-held`), and the device's timeline shows each pause starting and ending. On a personal phone with a work profile the server keeps only what waits, never whether the phone is roaming. Phones with an agent that doesn't know the setting keep downloading as before and report it as not supported, which counts as compliant.
+
+The pause on the phone (`DownloadGate`, decisions in `core/DownloadRules`):
+
+```mermaid
+stateDiagram-v2
+    [*] --> Downloading
+    Downloading --> Paused: Pause downloads (allowed, under the monthly limit)
+    Paused --> Downloading: Resume downloads (event ended, who user)
+    Paused --> Downloading: end time reached (event ended, who expired)
+```
+
+A clock moved back doesn't extend a pause (the phone keeps the latest time it saw); a clock moved forward ends it early. Not built yet: the reminder an hour before a pause ends, the pause in the kiosk's store (**Also in kiosk mode**), a **force now** install from the console, and holding back branding images.
 
 ## Not available yet
 

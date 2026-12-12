@@ -363,7 +363,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/credential-requests` | 3 | `vault` |
 | `mdm-api` | `/api/v1/deployments` | 3 | `deployments` |
 | `mdm-api` | `/api/v1/device-groups` | 8 | `handlers`, `user_sync`, `scripts`, `policy`, `effective`, `compliance_actions`, `app_templates` |
-| `mdm-api` | `/api/v1/devices` | 35 | `handlers`, `end_users`, `password_resets`, `signin_factors`, `user_sync`, `replace`, `policy`, `effective`, `readiness`, `vault`, `scripts`, `admin_access`, `app_control`, `provenance`, `compliance_actions`, `boot` |
+| `mdm-api` | `/api/v1/devices` | 38 | `handlers`, `end_users`, `password_resets`, `signin_factors`, `user_sync`, `replace`, `locations`, `policy`, `effective`, `readiness`, `vault`, `scripts`, `admin_access`, `app_control`, `provenance`, `compliance_actions`, `boot` |
 | `mdm-api` | `/api/v1/drivers` | 6 | `drivers` |
 | `mdm-api` | `/api/v1/edges` | 2 | `sites` |
 | `mdm-api` | `/api/v1/end-users` | 10 | `end_users`, `signin_factors`, `user_sync`, `sso` |
@@ -375,6 +375,8 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/inventory` | 1 | `handlers` |
 | `mdm-api` | `/api/v1/key-manifests` | 4 | `policy`, `releases` |
 | `mdm-api` | `/api/v1/keys` | 4 | `policy` |
+| `mdm-api` | `/api/v1/location-sites` | 2 | `locations` |
+| `mdm-api` | `/api/v1/locations` | 1 | `locations` |
 | `mdm-api` | `/api/v1/me` | 6 | `accounts`, `tokens` |
 | `mdm-api` | `/api/v1/nac` | 2 | `compliance_actions` |
 | `mdm-api` | `/api/v1/oidc` | 1 | `oidc` |
@@ -431,6 +433,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-device` | `/device/v1/install-plans` | 1 | `install_plans` |
 | `mdm-device` | `/device/v1/inventory` | 2 | `lib` |
 | `mdm-device` | `/device/v1/key-manifests` | 1 | `sync` |
+| `mdm-device` | `/device/v1/locations` | 1 | `locations` |
 | `mdm-device` | `/device/v1/offline-secret` | 1 | `sync` |
 | `mdm-device` | `/device/v1/password-resets` | 1 | `password_resets` |
 | `mdm-device` | `/device/v1/recover` | 4 | `recover`, `time` |
@@ -723,9 +726,11 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `mdm.agent_ui@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`AgentUi`); Android `DpcBackend`, `Labels`, `StatusActivity` | `policy` |
 | `mdm.content_sources@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`ContentSources`); Android `DpcBackend`, `Labels` | `sites` |
 | `mdm.disk_encryption@1` | Windows, Linux, Android | Rust agent `disk_encryption.rs` (`DiskEncryption`); Android `DpcBackend`, `Labels` | schema validation only |
+| `mdm.download_rules@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.helpdesk@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`Helpdesk`); Android `DpcBackend`, `Labels`, `StatusActivity` | `setup` |
 | `mdm.install_plan@1` | Windows, Linux, Freebsd, Android | Rust agent `install_plan.rs` (`Setting`); Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.kiosk_unlock@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
+| `mdm.location@1` | Android | Android `Labels` | schema validation only |
 | `mdm.offline_codes@1` | Windows, Linux, Android | Rust agent `kiosk_unlock.rs` (`OfflineCodes`); Android `DpcBackend`, `Labels` | `setup` |
 | `mdm.script@1` | Windows, Linux, Freebsd | Rust agent `scripts.rs` (`ScriptPlugin`) | `scripts` |
 | `mdm.signed_time@1` | Windows, Linux, Freebsd, Android | Rust agent `clock.rs` (`SignedTime`); Android `DpcBackend`, `Labels` | schema validation only |

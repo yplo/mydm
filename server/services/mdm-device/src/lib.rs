@@ -28,6 +28,7 @@ mod edge;
 mod factors;
 pub mod ingest;
 mod install_plans;
+mod locations;
 pub mod pass_through;
 pub mod password_resets;
 pub mod recover;
@@ -463,6 +464,8 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/time", post(time::time))
         // Install plans and short-lived approvals (docs/contracts/v1.md §38).
         .route("/install-plans", post(install_plans::plan))
+        // Location reports (docs/contracts/v1.md §42.3).
+        .route("/locations", post(locations::report))
         .route(
             "/recover/time",
             post(time::recover_time).layer(enroll_limit()),

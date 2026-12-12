@@ -562,6 +562,36 @@ pub async fn timeline(
                 }),
         );
     }
+    if kinds.iter().any(|k| k == "management") {
+        // Download pauses the person started and ended on the device (contract §45.4), from
+        // the report events; no other report event is shown here.
+        let events: Vec<(DateTime<Utc>, String, Value)> = sqlx::query_as(
+            "SELECT (e->>'at')::timestamptz AS at, e->>'type', coalesce(e->'data', 'null'::jsonb)
+               FROM device_reports r, jsonb_array_elements(r.events) e
+              WHERE r.tenant_id = $1 AND r.device_id = $2
+                AND (r.events @> $3::jsonb OR r.events @> $4::jsonb)
+                AND e->>'type' IN ($5, $6)
+                AND ($7::timestamptz IS NULL OR (e->>'at')::timestamptz < $7)
+              ORDER BY 1 DESC LIMIT $8",
+        )
+        .bind(tenant_id)
+        .bind(device_id)
+        .bind(serde_json::json!([{"type": mdm_core::downloads::EVENT_PAUSE_STARTED}]))
+        .bind(serde_json::json!([{"type": mdm_core::downloads::EVENT_PAUSE_ENDED}]))
+        .bind(mdm_core::downloads::EVENT_PAUSE_STARTED)
+        .bind(mdm_core::downloads::EVENT_PAUSE_ENDED)
+        .bind(before)
+        .bind(fetch)
+        .fetch_all(pool)
+        .await?;
+        rows.extend(events.into_iter().map(|(at, ty, data)| TimelineRow {
+            at,
+            kind: "management".into(),
+            title_key: format!("event.{ty}"),
+            params: data,
+            actor: None,
+        }));
+    }
     rows.sort_by_key(|r| std::cmp::Reverse(r.at));
     let limit = limit.max(1) as usize;
     if rows.len() > limit {

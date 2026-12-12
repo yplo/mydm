@@ -56,6 +56,12 @@ pub fn strip_inventory(mode: Option<&str>, report: &mut InventoryReport) -> Vec<
             touched.push(s.to_string());
         }
     }
+    // Roaming says the person is abroad (contract §45.4): only what waits is kept.
+    if let Some(Value::Object(d)) = report.sections.get_mut(crate::downloads::SECTION) {
+        if d.remove("network").is_some() {
+            touched.push(crate::downloads::SECTION.to_string());
+        }
+    }
     if let Some(Value::Object(hw)) = report.sections.get_mut("hardware") {
         let before = hw.len();
         for f in HARDWARE_FIELDS {
@@ -77,7 +83,8 @@ mod tests {
         serde_json::from_value(json!({"sections": {
             "hardware": {"model": "Pixel 9", "serial": "XYZ", "imeis": ["358240051111110"]},
             "network": {"interfaces": [{"name": "wlan0", "addresses": ["192.168.1.20"]}]},
-            "apps": [{"app_key": "com.example.work"}]
+            "apps": [{"app_key": "com.example.work"}],
+            "downloads": {"network": {"roaming": true, "metered": true}, "held": [{"kind": "app", "id": "com.example.work"}]}
         }}))
         .unwrap()
     }
@@ -86,8 +93,12 @@ mod tests {
     fn personal_phones_keep_no_hardware_ids_or_networks() {
         let mut r = report();
         let t = strip_inventory(Some(BYOD), &mut r);
-        assert_eq!(t, vec!["network", "hardware"]);
+        assert_eq!(t, vec!["network", "downloads", "hardware"]);
         assert!(!r.sections.contains_key("network"));
+        assert_eq!(
+            r.sections["downloads"],
+            json!({"held": [{"kind": "app", "id": "com.example.work"}]})
+        );
         assert_eq!(r.sections["hardware"], json!({"model": "Pixel 9"}));
         assert!(r.sections.contains_key("apps"));
         // Already clean: nothing to do.
@@ -99,7 +110,7 @@ mod tests {
         for m in [None, Some(FULLY_MANAGED), Some(COPE), Some("future_mode")] {
             let mut r = report();
             assert!(strip_inventory(m, &mut r).is_empty());
-            assert_eq!(r.sections.len(), 3);
+            assert_eq!(r.sections.len(), 4);
         }
         assert!(is_mode(COPE) && !is_mode("work"));
     }

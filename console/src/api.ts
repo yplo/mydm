@@ -143,6 +143,9 @@ export interface EndUser {
   created_at: string;
   updated_at: string;
   device_count: number;
+  /** Groups the identity provider gave at the person's last sign-in through it (older servers leave it out). */
+  idp_groups?: string[];
+  groups_synced_at?: string | null;
 }
 
 export interface Group {

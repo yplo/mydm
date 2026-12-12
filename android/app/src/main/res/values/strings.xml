@@ -277,6 +277,7 @@
     <string name="setting_mdm_install_plan">Install plan check</string>
     <string name="setting_mdm_offline_codes">Offline codes</string>
     <string name="setting_mdm_signed_time">Device clock</string>
+    <string name="setting_mdm_location">Location reporting</string>
     <string name="setting_mdm_update_schedule">Business hours and update timing</string>
     <string name="usersync_title">My settings</string>
     <string name="usersync_intro">Your synced logins, tokens and variables from your other devices, to view and copy. They are opened on this phone with your sync password; the MyDM server can\'t read them.</string>
@@ -305,4 +306,19 @@
         <item quantity="other">%1$d bookmarks from your computers are in Chrome, in the read-only folder %2$s. They are updated each time you open My settings.</item>
     </plurals>
     <string name="usersync_copied">Copied. It is cleared from the clipboard in 60 seconds.</string>
+    <string name="setting_mdm_download_rules">Downloads on roaming and metered networks</string>
+    <string name="section_downloads">Downloads</string>
+    <string name="key_downloads">App downloads</string>
+    <string name="downloads_normal">Downloading as usual</string>
+    <string name="downloads_paused_until">Paused until %1$s</string>
+    <string name="downloads_waiting_roaming">%1$d waiting until you are no longer roaming</string>
+    <string name="downloads_waiting_metered">%1$d waiting for Wi-Fi or another unmetered network</string>
+    <string name="downloads_pause">Pause downloads</string>
+    <string name="downloads_resume">Resume downloads</string>
+    <string name="downloads_pause_hint">App installs and updates wait. Your organization\'s critical updates may still download.</string>
+    <string name="pause_1_hour">1 hour</string>
+    <string name="pause_1_day">1 day</string>
+    <string name="pause_3_days">3 days</string>
+    <string name="pause_7_days">7 days</string>
+    <string name="downloads_pause_limit">You have used all pauses for this month</string>
 </resources>

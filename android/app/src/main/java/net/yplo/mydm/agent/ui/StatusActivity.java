@@ -273,6 +273,29 @@ public final class StatusActivity extends AgentActivity {
         LinearLayout lang = Ui.keyValue(this, R.drawable.ic_language, getString(R.string.key_language), languageName(Lang.choice(this)));
         dev.addView(tappable(lang, getString(R.string.language_title), v -> pickLanguage()));
 
+        // Downloads (mdm.download_rules@1, contract §45): what waits, and the person's pause.
+        if (enrolled && net.yplo.mydm.agent.backend.DownloadGate.currentRules(this) != null) {
+            extra.addView(Ui.section(this, getString(R.string.section_downloads)));
+            LinearLayout dl = Ui.card(extra);
+            dl.addView(Ui.keyValue(this, R.drawable.ic_sync, getString(R.string.key_downloads), downloadsText()));
+            long until = net.yplo.mydm.agent.backend.DownloadGate.pausedUntil(this);
+            if (until > 0) {
+                LinearLayout row = Ui.keyValue(this, R.drawable.ic_schedule, getString(R.string.downloads_resume), "");
+                dl.addView(tappable(row, getString(R.string.downloads_resume), v -> {
+                    if (net.yplo.mydm.agent.backend.DownloadGate.resume(this)) SyncJobService.syncNow(this);
+                    render();
+                }));
+            } else {
+                String why = net.yplo.mydm.agent.backend.DownloadGate.cannotPause(this, false);
+                if (why == null) {
+                    LinearLayout row = Ui.keyValue(this, R.drawable.ic_schedule, getString(R.string.downloads_pause), getString(R.string.downloads_pause_hint));
+                    dl.addView(tappable(row, getString(R.string.downloads_pause), v -> pickPause()));
+                } else if ("monthly_limit".equals(why)) {
+                    dl.addView(Ui.keyValue(this, R.drawable.ic_schedule, getString(R.string.downloads_pause), getString(R.string.downloads_pause_limit)));
+                }
+            }
+        }
+
         // Passwords: the screen lock through Android's own screen, and the MyDM password of the
         // person who signed in with a MyDM account (PasswordChange).
         if (enrolled) {
@@ -395,6 +418,44 @@ public final class StatusActivity extends AgentActivity {
     }
 
     /** The system language or one the agent ships (PLAN.md, "Languages and translations"). */
+    /** The downloads line: paused until, what waits and why, or as usual. */
+    private String downloadsText() {
+        long until = net.yplo.mydm.agent.backend.DownloadGate.pausedUntil(this);
+        if (until > 0) {
+            return getString(R.string.downloads_paused_until, android.text.format.DateUtils.formatDateTime(this, until,
+                    android.text.format.DateUtils.FORMAT_SHOW_DATE | android.text.format.DateUtils.FORMAT_SHOW_TIME));
+        }
+        int n = net.yplo.mydm.agent.backend.DownloadGate.held(this).length();
+        if (n == 0) return getString(R.string.downloads_normal);
+        net.yplo.mydm.core.DownloadRules.Network nw = net.yplo.mydm.agent.backend.DownloadGate.network(this);
+        return getString(nw.roaming ? R.string.downloads_waiting_roaming : R.string.downloads_waiting_metered, n);
+    }
+
+    /** Pause downloads for 1 hour, 1 day, 3 days or 7 days, as far as the setting's longest pause allows. */
+    private void pickPause() {
+        net.yplo.mydm.core.DownloadRules r = net.yplo.mydm.agent.backend.DownloadGate.currentRules(this);
+        if (r == null) return;
+        int[] labels = {R.string.pause_1_hour, R.string.pause_1_day, R.string.pause_3_days, R.string.pause_7_days};
+        long[] lengths = net.yplo.mydm.core.DownloadRules.PAUSE_LENGTHS_MS;
+        java.util.List<String> names = new java.util.ArrayList<>();
+        java.util.List<Long> offered = new java.util.ArrayList<>();
+        for (int i = 0; i < lengths.length; i++) {
+            if (lengths[i] <= r.maxDays * 86_400_000L) {
+                names.add(getString(labels[i]));
+                offered.add(lengths[i]);
+            }
+        }
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.downloads_pause)
+                .setItems(names.toArray(new String[0]), (d, which) -> {
+                    if (net.yplo.mydm.agent.backend.DownloadGate.pause(this, offered.get(which), false) > 0) {
+                        SyncJobService.syncNow(this); // reports the pause
+                    }
+                    render();
+                })
+                .show();
+    }
+
     private void pickLanguage() {
         String[] tags = new String[Lang.SUPPORTED.length + 1];
         String[] names = new String[tags.length];

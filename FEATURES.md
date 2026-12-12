@@ -55,6 +55,7 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
   - [Built-in WSUS endpoint](#built-in-wsus-endpoint)
   - [Driver updates](#driver-updates)
   - [Business hours and update timing](#business-hours-and-update-timing)
+  - [Roaming, metered networks and pauses](#roaming-metered-networks-and-pauses)
   - [Nightly cleanup](#nightly-cleanup)
   - [Storage budget](#storage-budget)
 - [Security](#security)
@@ -100,7 +101,7 @@ Each name links to its description below.
 | [Enrollment and provisioning](#enrollment-and-provisioning) | [One-line install for Windows and Linux](#one-line-install-for-windows-and-linux) · [Android enrollment](#android-enrollment) · [Agent self-update](#agent-self-update) · [Older Windows versions](#older-windows-versions) · [Unenroll keeping the hardening](#unenroll-keeping-the-hardening) · [Sign in with a MyDM account](#sign-in-with-a-mydm-account) · [Linux sign-in with directory accounts](#linux-sign-in-with-directory-accounts) · [Kiosks](#kiosks) |
 | [Network boot](#network-boot) | [Network boot installs](#network-boot-installs) · [Reinstall and recovery](#reinstall-and-recovery) · [Replace device](#replace-device) · [Boot menu with IPv4 and IPv6](#boot-menu-with-ipv4-and-ipv6) |
 | [Policies and hardening](#policies-and-hardening) | [Policies and groups](#policies-and-groups) · [Windows and Linux settings](#windows-and-linux-settings) · [Android settings and commands](#android-settings-and-commands) · [Setting types by platform](#setting-types-by-platform) · [Policy templates](#policy-templates) · [CIS hardening templates](#cis-hardening-templates) · [Administrative Templates](#administrative-templates) · [Compare and merge policies](#compare-and-merge-policies) · [Effective policy](#effective-policy) · [Policy drafts](#policy-drafts) · [Install plans](#install-plans) · [Readiness report](#readiness-report) · [Branding images](#branding-images) · [Icon styles](#icon-styles) |
-| [Apps and updates](#apps-and-updates) | [App store and install progress](#app-store-and-install-progress) · [Desktop applications](#desktop-applications) · [Upstream app updates](#upstream-app-updates) · [Application templates](#application-templates) · [Package browser](#package-browser) · [F-Droid and Google Play apps](#f-droid-and-google-play-apps) · [Windows updates from the offline catalog](#windows-updates-from-the-offline-catalog) · [Built-in WSUS endpoint](#built-in-wsus-endpoint) · [Driver updates](#driver-updates) · [Business hours and update timing](#business-hours-and-update-timing) · [Nightly cleanup](#nightly-cleanup) · [Storage budget](#storage-budget) |
+| [Apps and updates](#apps-and-updates) | [App store and install progress](#app-store-and-install-progress) · [Desktop applications](#desktop-applications) · [Upstream app updates](#upstream-app-updates) · [Application templates](#application-templates) · [Package browser](#package-browser) · [F-Droid and Google Play apps](#f-droid-and-google-play-apps) · [Windows updates from the offline catalog](#windows-updates-from-the-offline-catalog) · [Built-in WSUS endpoint](#built-in-wsus-endpoint) · [Driver updates](#driver-updates) · [Business hours and update timing](#business-hours-and-update-timing) · [Roaming, metered networks and pauses](#roaming-metered-networks-and-pauses) · [Nightly cleanup](#nightly-cleanup) · [Storage budget](#storage-budget) |
 | [Security](#security) | [Signing and key rotation](#signing-and-key-rotation) · [Certificates and mutual TLS](#certificates-and-mutual-tls) · [Wrong device clocks](#wrong-device-clocks) · [Credential vault](#credential-vault) · [Remote password reset](#remote-password-reset) · [BitLocker recovery keys](#bitlocker-recovery-keys) · [Disk encryption and startup PIN](#disk-encryption-and-startup-pin) · [Offline codes and break-glass codes](#offline-codes-and-break-glass-codes) · [Settings sync](#settings-sync) · [Temporary admin rights](#temporary-admin-rights) · [App allow and block lists](#app-allow-and-block-lists) · [Windows service hardening](#windows-service-hardening) · [Access control and sign-in](#access-control-and-sign-in) · [Audit log](#audit-log) · [Quiet to strangers and bans](#quiet-to-strangers-and-bans) |
 | [Inventory and compliance](#inventory-and-compliance) | [Device inventory](#device-inventory) · [Security tools inventory](#security-tools-inventory) · [Container inventory](#container-inventory) · [Compliance profiles](#compliance-profiles) |
 | [Admin tools](#admin-tools) | [Web console](#web-console) · [Admin command line](#admin-command-line) · [Scripts and commands](#scripts-and-commands) · [Settings page](#settings-page) · [System status page](#system-status-page) · [Device users](#device-users) · [Desktop tray app](#desktop-tray-app) |
@@ -672,6 +673,18 @@ Per policy, and so per device group, admins choose when devices may install app,
 
 **Setting types:** `mdm.update_schedule@1`
 <!-- os:business-hours-and-update-timing:end -->
+
+### Roaming, metered networks and pauses
+
+Phones hold back app installs and updates while they are roaming, and on a metered network everything over a size limit (50 MB per item by default) waits for Wi-Fi. Sync, commands, reports and push messages always go through, so the phone stays reachable. Admins can let people pause downloads from the status screen for 1 hour up to 7 days, a few times a month; apps marked critical go anyway. The device page shows what waits and why ("Paused by the user until …", "Held back: roaming"), the device list filters on it and the timeline shows each pause. Android only so far. Design: [docs/design/roaming-metered-networks-and-user-pause.md](docs/design/roaming-metered-networks-and-user-pause.md); contract §45.
+
+<!-- os:roaming-metered-networks-and-pauses:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| — | — | — | — | — | — | — | — | ◐ |
+
+**Guide:** [Managing Android devices](docs/ANDROID-MANAGEMENT.md) · **Setting types:** `mdm.download_rules@1`
+<!-- os:roaming-metered-networks-and-pauses:end -->
 
 ### Nightly cleanup
 

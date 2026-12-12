@@ -45,7 +45,9 @@ final class Labels {
             case "mdm.install_plan": id = R.string.setting_mdm_install_plan; break;
             case "mdm.offline_codes": id = R.string.setting_mdm_offline_codes; break;
             case "mdm.signed_time": id = R.string.setting_mdm_signed_time; break;
+            case "mdm.location": id = R.string.setting_mdm_location; break;
             case "mdm.update_schedule": id = R.string.setting_mdm_update_schedule; break;
+            case "mdm.download_rules": id = R.string.setting_mdm_download_rules; break;
             default: return type;
         }
         return c.getString(id);

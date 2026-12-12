@@ -322,6 +322,9 @@ pub enum CommandType {
     /// Windows, Linux, FreeBSD, Android: run one approved script version
     /// (`params`: `mdm_core::scripts::RunParams`; docs/design/remote-commands-and-scripts.md).
     RunScript,
+    /// Android (later Windows and Linux): one location report now, where reporting is allowed
+    /// (docs/contracts/v1.md §42.2). Older agents acknowledge it `unsupported`.
+    Locate,
     #[serde(other)]
     Unknown,
 }
@@ -350,6 +353,7 @@ impl CommandType {
             CommandType::AppControlSuspend => "app_control_suspend",
             CommandType::ResetSigninFactors => "reset_signin_factors",
             CommandType::RunScript => "run_script",
+            CommandType::Locate => "locate",
             CommandType::Unknown => "unknown",
         }
     }

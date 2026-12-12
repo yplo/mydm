@@ -189,6 +189,8 @@ public final class DpcBackend implements PolicyBackend {
         UpdateGate gate = UpdateGate.load(ctx, settings, bs);
         apps.gate = gate;
         apps.plan = plan;
+        DownloadGate downloads = DownloadGate.load(ctx, settings);
+        apps.downloads = downloads.rules == null ? null : downloads;
         webApps.begin();
         bs.put("update_schedule", gate.schedule != null);
         if (isDeviceOwner() && gate.restartDue(bs)) {
@@ -200,7 +202,7 @@ public final class DpcBackend implements PolicyBackend {
                 // Not allowed right now (a call on some versions): the request is spent.
             }
         }
-        int scheduleIndex = -1;
+        int scheduleIndex = -1, downloadsIndex = -1;
         // Restrictions and DPM switches the agent turned on; undone when no policy asks for them any more.
         JSONObject wantRestrictions = new JSONObject();
         boolean sawPassword = false, sawScreenLock = false, sawUpdate = false, sawKioskUnlock = false, sawKiosk = false, sawBranding = false, sawOfflineCodes = false, sawSources = false;
@@ -475,6 +477,11 @@ public final class DpcBackend implements PolicyBackend {
                             r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
                             if (s.major() == 1) scheduleIndex = out.size();
                             break;
+                        case "mdm.download_rules":
+                            // Read by DownloadGate; reported after the loop with what it holds back.
+                            r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
+                            if (s.major() == 1) downloadsIndex = out.size();
+                            break;
                         case "android.user_sync":
                             // Read by the My settings screen (ui/SyncActivity) from the merged policy.
                             if (s.major() == 1) userSyncValue = (JSONObject) s.value;
@@ -493,6 +500,10 @@ public final class DpcBackend implements PolicyBackend {
         }
         if (scheduleIndex >= 0 && gate.held > 0) {
             out.set(scheduleIndex, new Result("compliant", "holding back " + gate.held + " update(s)"));
+        }
+        downloads.finish(ctx);
+        if (downloadsIndex >= 0 && downloads.heldCount() > 0) {
+            out.set(downloadsIndex, new Result("compliant", "holding back " + downloads.heldCount() + " download(s)"));
         }
         // App control: all held lists together; also undoes what a dropped setting blocked.
         try {

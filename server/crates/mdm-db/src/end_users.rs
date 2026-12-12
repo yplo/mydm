@@ -26,9 +26,15 @@ pub struct EndUser {
     pub updated_at: DateTime<Utc>,
     /// Devices assigned to the user that aren't retired.
     pub device_count: i64,
+    /// The groups the identity provider gave at the person's last sign-in through it (sign-in
+    /// broker, single sign-on page); empty for users that never signed in that way.
+    pub idp_groups: Vec<String>,
+    /// When `idp_groups` was last read from the identity provider.
+    pub groups_synced_at: Option<DateTime<Utc>>,
 }
 
 const COLS: &str = "id, username, display_name, email, department, employee_id, notes, source, disabled_at, created_by, created_at, updated_at,
+     idp_groups, groups_synced_at,
      (SELECT count(*) FROM devices d WHERE d.primary_user_id = end_users.id AND d.status <> 'retired') AS device_count";
 
 /// The editable fields of a device user.

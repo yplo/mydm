@@ -157,11 +157,16 @@ pub struct Request {
     pub decided_by: Option<String>,
     pub note: Option<String>,
     pub app_id: Option<Uuid>,
+    /// The package's category in the feed's offline catalogue (`feed_packages.category`);
+    /// `None` when the catalogue has no copy or no category.
+    pub category: Option<String>,
 }
 
 const REQUEST_COLS: &str = "r.id, r.device_id, d.hostname, r.feed_id, f.name AS feed_name,
     r.package_id, r.name, r.reason, r.user_name, r.state, r.requested_at, r.decided_at,
-    r.decided_by, r.note, r.app_id";
+    r.decided_by, r.note, r.app_id,
+    (SELECT NULLIF(p.category, '') FROM feed_packages p WHERE p.tenant_id = r.tenant_id
+       AND p.feed_id = r.feed_id AND lower(p.package_id) = lower(r.package_id) LIMIT 1) AS category";
 
 pub struct NewRequest<'a> {
     pub device_id: Uuid,

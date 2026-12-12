@@ -37,6 +37,7 @@ pub const SECTIONS: &[&str] = &[
     crate::directory_signin::SECTION,
     crate::password_reset::SECTION,
     crate::provenance::SECTION,
+    crate::downloads::SECTION,
 ];
 
 /// Upper bounds that keep a single report from flooding the database.
@@ -151,6 +152,12 @@ pub fn normalize_section(name: &str, value: &Value) -> Result<Value, String> {
         let p = crate::provenance::parse(value)?;
         return Ok(canonicalize(
             &serde_json::to_value(p).expect("traces serialise"),
+        ));
+    }
+    if name == crate::downloads::SECTION {
+        let d = crate::downloads::parse(value)?;
+        return Ok(canonicalize(
+            &serde_json::to_value(d).expect("downloads serialise"),
         ));
     }
     if !value.is_object() {

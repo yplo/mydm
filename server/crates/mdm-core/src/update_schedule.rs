@@ -327,7 +327,28 @@ pub fn decide(
     local_minute: u32,
     act: &Activity,
 ) -> Decision {
-    let Some(s) = s.filter(|s| s.covers(kind)) else {
+    decide_opted_in(
+        s.filter(|s| s.covers(kind)),
+        security,
+        since,
+        now,
+        local_minute,
+        act,
+    )
+}
+
+/// [`decide`] for an item that opts in itself, whatever the schedule's `applies_to` says: a
+/// script with `when: allowed` (docs/design/remote-commands-and-scripts.md, "Quiet hours").
+/// No schedule: go.
+pub fn decide_opted_in(
+    s: Option<&Schedule>,
+    security: bool,
+    since: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+    local_minute: u32,
+    act: &Activity,
+) -> Decision {
+    let Some(s) = s else {
         return Decision::Go;
     };
     let deadline = since.unwrap_or(now) + s.limit(security);
@@ -506,6 +527,38 @@ mod tests {
             &Activity::default()
         )
         .goes());
+    }
+
+    #[test]
+    fn an_item_that_opts_in_is_held_whatever_applies_to_says() {
+        // Nothing listed in applies_to: updates go, a script with `when: allowed` still waits.
+        let s = sched(json!({
+            "business_hours": [{"days": ["mon"], "start": "08:00", "end": "18:00"}],
+            "applies_to": {"app_updates": false, "os_updates": false, "driver_updates": false,
+                "agent_updates": false, "restarts": false}}));
+        let now = t("2026-12-07T01:30:00Z");
+        let act = Activity::default();
+        assert_eq!(
+            decide(Some(&s), Kind::App, false, None, now, MON_0930, &act),
+            Decision::Go
+        );
+        assert!(matches!(
+            decide_opted_in(Some(&s), false, None, now, MON_0930, &act),
+            Decision::Hold {
+                reason: HoldReason::BusinessHours,
+                ..
+            }
+        ));
+        // Past the deferral limit it goes; without a schedule it goes at once.
+        let since = Some(now - Duration::hours(73));
+        assert_eq!(
+            decide_opted_in(Some(&s), false, since, now, MON_0930, &act),
+            Decision::Deadline
+        );
+        assert_eq!(
+            decide_opted_in(None, false, None, now, MON_0930, &act),
+            Decision::Go
+        );
     }
 
     #[test]

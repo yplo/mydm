@@ -58,6 +58,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `ingest.rs` | Ingest queue (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: ingest queue"): while the process is more than three quarters busy ([`crate::busy`]), inventory, reports and compliance results are … |
 | `install_plans.rs` | Install plans and short-lived approvals (`plan_approval@1`, docs/contracts/v1.md §38; docs/design/policy-drafts-and-install-plans.md, part B). |
 | `lib.rs` | Device API, `/device/v1` (PLAN.md, REST API: "Devices use a separate path"). |
+| `locations.rs` | `POST /device/v1/locations` (docs/contracts/v1.md §42.3): a device's location reports, idempotent per (device, at, trigger). |
 | `main.rs` | Binary entry point: reads the environment and starts the program. |
 | `pass_through.rs` | Pass-through downloads on the device API (PLAN.md, "Pass-through downloads (proxy instead of storing)"): a blob that lives upstream (`content_blobs.location = 'upstream'`) is fetched through staging's fetch endpoint … |
 | `password_resets.rs` | Device side of the remote password reset (docs/contracts/v1.md §40): the answer to `reset_password` moves the reset to `set` or `failed`, and `POST /device/v1/password-resets/report` says what became of the temporary password. |
@@ -171,6 +172,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/device/v1/recover/acks` | POST | `recover` |
 | `/device/v1/time` | POST | `time` |
 | `/device/v1/install-plans` | POST | `install_plans` |
+| `/device/v1/locations` | POST | `locations` |
 | `/device/v1/recover/time` | POST | `time` |
 | `/wsus/v1/ClientWebService/client.asmx (also at /ClientWebService/client.asmx)` | POST | `wsus` |
 | `/wsus/v1/SimpleAuthWebService/SimpleAuth.asmx (also at /SimpleAuthWebService/SimpleAuth.asmx)` | POST | `wsus` |

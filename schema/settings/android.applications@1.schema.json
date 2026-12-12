@@ -132,6 +132,11 @@
           "type": "boolean",
           "title": "Block uninstalling"
         },
+        "critical": {
+          "type": "boolean",
+          "title": "Critical",
+          "description": "Installs and updates even while the device is roaming, on a metered network or while the person paused downloads, when the Downloads on roaming and metered networks setting lets critical items through (contract §45.2). Older agents ignore it."
+        },
         "category": {
           "type": "string",
           "maxLength": 60,
