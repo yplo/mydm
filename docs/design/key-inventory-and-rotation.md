@@ -60,6 +60,7 @@ Agents no longer trust single hard-coded signing keys. They trust one **tenant t
 | Credential vault key (X25519, seals escrowed passwords) | Yearly, or at once if exposed | New key announced in the key manifest; old one kept to open older versions while every stored version is re-sealed in the background |
 | Backup encryption key (age) | Every 3 years | New public key for new backups; old private keys kept offline as long as the backups they open |
 | Webhook secrets | On demand, or yearly | Two secrets valid at once during rotation; requests carry both signatures |
+| Reverse proxy key (`MDM_DEVICE_PROXY_KEYS`, lets a proxy pass on device certificates) | Yearly, or at once if exposed | Several valid at once: add the new one, change the proxy, remove the old one |
 | Emergency account password (`admin_users.break_glass`) | Until used; reminder after `auth.break_glass_max_age_days` (default 365) | **Replace password** in the console: a new printed sheet, the old password and its sessions end at once (no overlap, one account). Only the Argon2id hash is stored |
 | API tokens | Expiry required (default 1 year) | Rotate by issuing a new token with an overlap, then revoking the old one |
 | Console session signing key | Monthly, automatic | Two keys valid during overlap |

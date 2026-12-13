@@ -14,28 +14,35 @@
 //! What proves the origin of a program:
 //! - Linux: it belongs, unchanged (the package database's checksum), to the package and version
 //!   the agent installed;
-//! - Windows: it lies in the folder the app was installed to (registry). Only folders of its own
-//!   below Program Files count, where standard users can't write; an administrator could add
-//!   files. Or the app's installer wrote it, wherever it lies, and it is unchanged since: its
-//!   hash is in the install's trace (crate::install_trace, `app-traces.json`).
+//! - Windows: it was in the app's own folder right after the install (crate::app_files), or the
+//!   app's installer wrote it elsewhere (crate::install_trace), and it is unchanged since: path and
+//!   hash are in `app-traces.json`. Only folders of its own below Program Files count (registry),
+//!   where standard users can't write. Where the folder couldn't be looked through completely, every
+//!   program in it counts.
 //!
 //! Anything unclear has no origin ("not reported"), and app control falls back to the signer.
 
+use crate::app_files::Found;
 use crate::install_trace::Traced;
 use crate::sys::Sys;
 use chrono::{DateTime, Utc};
 use mdm_core::app_control::{InstallChannel, Origin, ProgramIdentity};
 use mdm_core::policy::MergedPolicy;
+use mdm_core::provenance::Signed;
 use mdm_core::Platform;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use uuid::Uuid;
 
 pub const FILE: &str = "app-origins.json";
 /// The programs each app's install wrote; its own file, since an app can have thousands.
 pub const TRACES: &str = "app-traces.json";
+/// Apps the agent installed that were updated by something else since.
+pub const FORMER: &str = "app-former.json";
+/// How often an app's folders are looked through for changes.
+const LOOK_MINUTES: i64 = 60;
 
 /// One install's trace: for that version and package only.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -43,6 +50,133 @@ pub struct AppTrace {
     pub version: Option<String>,
     pub sha256: Option<String>,
     pub files: Vec<Traced>,
+    /// `files` holds every program that was in the app's folders after the install, so only those
+    /// are the app's. False: not looked yet, or it couldn't all be read; the folder counts then.
+    #[serde(default)]
+    pub hashed: bool,
+    /// What is in the folders now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub now: Vec<Found>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub looked_at: Option<DateTime<Utc>>,
+    /// Signer and product of its programs, by SHA-256.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub signed: BTreeMap<String, Signed>,
+}
+
+impl AppTrace {
+    fn due(&self, at: DateTime<Utc>) -> bool {
+        self.looked_at
+            .is_none_or(|l| (at - l).num_minutes().abs() >= LOOK_MINUTES)
+    }
+
+    /// Programs added to the folders or changed there since the install.
+    pub fn later(&self) -> Vec<&Traced> {
+        self.later_found().into_iter().map(|f| &f.file).collect()
+    }
+
+    pub fn later_found(&self) -> Vec<&Found> {
+        if !self.hashed {
+            return vec![];
+        }
+        let known: BTreeSet<(String, &str)> = self
+            .files
+            .iter()
+            .map(|f| (lower(&f.path), f.sha256.as_str()))
+            .collect();
+        self.now
+            .iter()
+            .filter(|f| !known.contains(&(lower(&f.file.path), f.file.sha256.as_str())))
+            .collect()
+    }
+
+    /// Looks through the folders: the first time to approve what is there, later to find changes.
+    /// With `started`, when the installer began, a program that lay there before and that it left
+    /// alone is approved only if it was the app's already (`known`): an update must not approve
+    /// what somebody put into the folder.
+    fn look(
+        &mut self,
+        folders: &[String],
+        at: DateTime<Utc>,
+        started: Option<DateTime<Utc>>,
+        known: &[Traced],
+    ) {
+        if folders.is_empty() || self.version.is_none() || !self.due(at) {
+            return;
+        }
+        let first = self.looked_at.is_none();
+        self.looked_at = Some(at);
+        let Some(found) = crate::app_files::scan(folders, &self.now) else {
+            return;
+        };
+        if first {
+            let old = started
+                .map(|s| crate::app_files::untouched(&found, s))
+                .unwrap_or_default();
+            let known: BTreeSet<(String, &str)> = known
+                .iter()
+                .chain(&self.files)
+                .map(|f| (lower(&f.path), f.sha256.as_str()))
+                .collect();
+            let came: Vec<Traced> = found
+                .iter()
+                .map(|f| &f.file)
+                .filter(|f| {
+                    !old.contains(f.path.as_str())
+                        || known.contains(&(lower(&f.path), f.sha256.as_str()))
+                })
+                .cloned()
+                .collect();
+            self.files.retain(|f| !inside(&f.path, folders));
+            self.files.extend(came);
+            self.hashed = true;
+        }
+        if self.hashed {
+            self.now = found;
+        }
+        // Files as they are now, and what the install wrote outside the folders.
+        let mut all: Vec<Traced> = self.now.iter().map(|f| f.file.clone()).collect();
+        all.extend(
+            self.files
+                .iter()
+                .filter(|f| !inside(&f.path, folders))
+                .cloned(),
+        );
+        crate::app_files::sign(&mut self.signed, &all);
+    }
+
+    /// Has the files the approval doesn't cover scanned for malware.
+    fn scan(&mut self, sys: &dyn Sys, folders: &[String], at: DateTime<Utc>) {
+        let open: BTreeSet<String> = self.later().iter().map(|f| lower(&f.path)).collect();
+        crate::app_files::malware_scan(sys, folders, &mut self.now, &open, at);
+    }
+}
+
+/// An app the agent installed that something else updated: its folders are still looked through,
+/// so admins see, and lists can learn, all programs of the new version.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Former {
+    pub app: Installed,
+    /// The programs approved with the agent's own install.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Traced>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub now: Vec<Found>,
+    /// The last look found everything.
+    #[serde(default)]
+    pub complete: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub looked_at: Option<DateTime<Utc>>,
+    /// As in [`AppTrace`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub signed: BTreeMap<String, Signed>,
+}
+
+fn inside(path: &str, folders: &[String]) -> bool {
+    let path = lower(path);
+    folders
+        .iter()
+        .any(|f| path.starts_with(&format!("{}\\", lower(f))))
 }
 
 /// One app this agent installed (or upgraded) from the content store.
@@ -70,10 +204,26 @@ pub struct Installed {
     /// Windows: the folders it was installed to ([`app_folder`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<String>,
+    /// Windows: small libraries its installer unpacked and removed again. Allowed only for
+    /// apps that may update themselves; kept after something else updated the app.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub helpers: Vec<Traced>,
+    /// Windows: when its installer started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<DateTime<Utc>>,
 }
 
 impl Installed {
-    fn named(&self, name: &str) -> bool {
+    /// Windows: whether this entry of the app list is the app, whatever its version.
+    pub fn is(&self, app_key: &str, name: &str) -> bool {
+        self.named(name)
+            || self
+                .product_code
+                .as_deref()
+                .is_some_and(|c| app_key.eq_ignore_ascii_case(&format!("win:{c}")))
+    }
+
+    pub fn named(&self, name: &str) -> bool {
         let name = name.trim().to_lowercase();
         self.display_names.iter().any(|d| {
             let d = d.trim().to_lowercase();
@@ -96,6 +246,12 @@ pub struct Origins {
     pub packages: Vec<(String, Uuid)>,
     /// Programs the installs wrote (Windows).
     pub traces: BTreeMap<Uuid, Vec<Traced>>,
+    /// Apps whose traces hold every program of their folders: the folder alone proves nothing.
+    pub hashed: BTreeSet<Uuid>,
+    /// Helper libraries per app ([`Installed::helpers`]), also of apps updated since.
+    pub helpers: BTreeMap<Uuid, Vec<Traced>>,
+    /// Programs in app folders that no install explains: an approval by hash needs their digests.
+    pub unexplained: Vec<Traced>,
 }
 
 /// The same version; one app without a version is found as an empty one by the plugins.
@@ -128,14 +284,35 @@ impl Origins {
         }
         packages.sort();
         packages.dedup();
+        let traces = read_traces(dir);
+        let former = read_former(dir);
+        let apps: Vec<Installed> = read(dir).into_values().collect();
         Origins {
             platform: Some(platform),
-            apps: read(dir).into_values().collect(),
-            packages,
-            traces: read_traces(dir)
-                .into_iter()
-                .map(|(id, t)| (id, t.files))
+            helpers: former
+                .values()
+                .map(|f| &f.app)
+                .chain(&apps)
+                .filter(|a| !a.helpers.is_empty())
+                .map(|a| (a.app_id, a.helpers.clone()))
                 .collect(),
+            apps,
+            packages,
+            hashed: traces
+                .iter()
+                .filter(|(_, t)| t.hashed)
+                .map(|(id, _)| *id)
+                .collect(),
+            unexplained: traces
+                .values()
+                .flat_map(|t| t.later().into_iter().cloned())
+                .chain(
+                    former
+                        .into_values()
+                        .flat_map(|f| f.now.into_iter().map(|x| x.file)),
+                )
+                .collect(),
+            traces: traces.into_iter().map(|(id, t)| (id, t.files)).collect(),
         }
     }
 
@@ -170,7 +347,11 @@ impl Origins {
                     .filter(|(f, _)| path.starts_with(&format!("{f}\\")))
                     .max_by_key(|(f, _)| f.len())
                 {
-                    return mdm(app);
+                    if !self.hashed.contains(&app) {
+                        return mdm(app);
+                    }
+                    // Too large or in use when it started: unknown, not "from elsewhere".
+                    p.sha256.as_deref()?;
                 }
                 // Written by the app's installer, wherever it lies, and unchanged since.
                 if let Some(sha) = p.sha256.as_deref() {
@@ -219,12 +400,12 @@ impl Origins {
     }
 
     /// Windows: what an allowed catalog app may run from, for the OS's own policies: its folders
-    /// and its cached packages.
+    /// (unless their programs are known by hash) and its cached packages.
     pub fn places(&self, app: Uuid) -> (Vec<String>, Vec<String>) {
         (
             self.apps
                 .iter()
-                .filter(|a| a.app_id == app)
+                .filter(|a| a.app_id == app && !self.hashed.contains(&app))
                 .flat_map(|a| a.folders.iter().cloned())
                 .collect(),
             self.packages
@@ -302,6 +483,74 @@ fn read_traces(dir: &Path) -> BTreeMap<Uuid, AppTrace> {
         .unwrap_or_default()
 }
 
+fn read_former(dir: &Path) -> BTreeMap<Uuid, Former> {
+    std::fs::read(dir.join(FORMER))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// Apps the agent installed that something else updated.
+pub fn former(dir: &Path) -> Vec<Former> {
+    read_former(dir).into_values().collect()
+}
+
+fn update_former(
+    dir: &Path,
+    sys: &dyn Sys,
+    before: &BTreeMap<Uuid, Installed>,
+    traces: &BTreeMap<Uuid, AppTrace>,
+    now: &BTreeMap<Uuid, Installed>,
+    at: DateTime<Utc>,
+) -> Vec<String> {
+    let old = read_former(dir);
+    let mut all = old.clone();
+    for (id, a) in before {
+        if !now.contains_key(id) && !a.folders.is_empty() {
+            all.insert(
+                *id,
+                Former {
+                    app: a.clone(),
+                    files: traces.get(id).map(|t| t.files.clone()).unwrap_or_default(),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    // Gone from the disk, or installed by the agent again.
+    all.retain(|id, f| {
+        !now.contains_key(id) && f.app.folders.iter().any(|d| Path::new(d).is_dir())
+    });
+    for f in all.values_mut() {
+        if f.looked_at
+            .is_some_and(|l| (at - l).num_minutes().abs() < LOOK_MINUTES)
+        {
+            continue;
+        }
+        f.looked_at = Some(at);
+        let there: Vec<String> = f
+            .app
+            .folders
+            .iter()
+            .filter(|d| Path::new(d).is_dir())
+            .cloned()
+            .collect();
+        let found = crate::app_files::scan(&there, &f.now);
+        f.complete = found.is_some();
+        if let Some(found) = found {
+            f.now = found;
+            let all: Vec<Traced> = f.now.iter().map(|x| x.file.clone()).collect();
+            crate::app_files::sign(&mut f.signed, &all);
+            let open = f.now.iter().map(|x| lower(&x.file.path)).collect();
+            crate::app_files::malware_scan(sys, &there, &mut f.now, &open, at);
+        }
+    }
+    if all == old {
+        return vec![];
+    }
+    save(dir, FORMER, &all)
+}
+
 fn save<T: Serialize>(dir: &Path, name: &str, what: &T) -> Vec<String> {
     let write = || -> std::io::Result<()> {
         let tmp = dir.join(format!("{name}.tmp"));
@@ -315,9 +564,15 @@ fn save<T: Serialize>(dir: &Path, name: &str, what: &T) -> Vec<String> {
 }
 
 /// Keeps the traces of the installs that are still there, and takes over new ones.
-fn update_traces(dir: &Path, now: &BTreeMap<Uuid, Installed>) -> Vec<String> {
+fn update_traces(
+    dir: &Path,
+    sys: &dyn Sys,
+    now: &BTreeMap<Uuid, Installed>,
+    at: DateTime<Utc>,
+) -> Vec<String> {
     let before = read_traces(dir);
-    let mut out = BTreeMap::new();
+    let former = read_former(dir);
+    let mut out: BTreeMap<Uuid, AppTrace> = BTreeMap::new();
     for (id, a) in now {
         if let Some(files) = a.sha256.as_deref().and_then(crate::install_trace::take) {
             out.insert(
@@ -326,6 +581,7 @@ fn update_traces(dir: &Path, now: &BTreeMap<Uuid, Installed>) -> Vec<String> {
                     version: a.version.clone(),
                     sha256: a.sha256.clone(),
                     files,
+                    ..Default::default()
                 },
             );
         } else if let Some(t) = before.get(id).filter(|t| t.sha256 == a.sha256) {
@@ -339,6 +595,19 @@ fn update_traces(dir: &Path, now: &BTreeMap<Uuid, Installed>) -> Vec<String> {
                     },
                 );
             }
+        }
+        if !a.folders.is_empty() && a.version.is_some() {
+            let t = out.entry(*id).or_insert_with(|| AppTrace {
+                version: a.version.clone(),
+                sha256: a.sha256.clone(),
+                ..Default::default()
+            });
+            let known = (before.get(id).map(|t| &t.files))
+                .or_else(|| former.get(id).map(|f| &f.files))
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            t.look(&a.folders, at, a.started, known);
+            t.scan(sys, &a.folders, at);
         }
     }
     if out == before {
@@ -356,6 +625,21 @@ pub fn update(dir: &Path, sys: &dyn Sys, applied: &BTreeMap<String, Value>) -> V
         if let Ok(o) = serde_json::from_value::<Installed>(rec["origin"].clone()) {
             now.insert(o.app_id, o);
         }
+    }
+    for a in now.values_mut() {
+        let Some(sha) = a.sha256.as_deref() else {
+            continue;
+        };
+        a.helpers = crate::install_trace::take_helpers(sha)
+            .or_else(|| {
+                let old = before.get(&a.app_id)?;
+                (old.sha256 == a.sha256).then(|| old.helpers.clone())
+            })
+            .unwrap_or_default();
+        a.started = crate::install_trace::take_started(sha).or_else(|| {
+            let old = before.get(&a.app_id)?;
+            (old.sha256 == a.sha256).then_some(old.started)?
+        });
     }
     for (id, old) in &before {
         match now.get_mut(id) {
@@ -390,22 +674,42 @@ pub fn update(dir: &Path, sys: &dyn Sys, applied: &BTreeMap<String, Value>) -> V
             }
         }
     }
-    let mut problems = update_traces(dir, &now);
+    let at = Utc::now();
+    let traces = read_traces(dir);
+    let mut problems = update_traces(dir, sys, &now, at);
+    if sys.platform() == Platform::Windows {
+        problems.extend(update_former(dir, sys, &before, &traces, &now, at));
+    }
     if now != before {
         problems.extend(save(dir, FILE, &now));
     }
     problems
 }
 
-/// What this agent installed, each with the programs its installer wrote (Windows).
-pub fn installs(dir: &Path) -> BTreeMap<Uuid, (Installed, Vec<Traced>)> {
+/// Programs no install explains, and whether the malware scan found something in them. When this
+/// changes the inventory goes out at once: an admin decides about a blocked program.
+pub fn deviations(dir: &Path) -> BTreeSet<(String, String, bool)> {
+    let one = |f: &Found| {
+        let found = f.scan.as_ref().is_some_and(|s| s.found.is_some());
+        (lower(&f.file.path), f.file.sha256.clone(), found)
+    };
+    read_traces(dir)
+        .values()
+        .flat_map(|t| t.later_found().into_iter().map(one).collect::<Vec<_>>())
+        .chain(
+            read_former(dir)
+                .values()
+                .flat_map(|f| f.now.iter().map(one)),
+        )
+        .collect()
+}
+
+/// What this agent installed, each with its programs (Windows).
+pub fn installs(dir: &Path) -> BTreeMap<Uuid, (Installed, AppTrace)> {
     let mut traces = read_traces(dir);
     read(dir)
         .into_iter()
-        .map(|(id, a)| {
-            let files = traces.remove(&id).map(|t| t.files).unwrap_or_default();
-            (id, (a, files))
-        })
+        .map(|(id, a)| (id, (a, traces.remove(&id).unwrap_or_default())))
         .collect()
 }
 
@@ -721,6 +1025,7 @@ mod tests {
                     t(r"C:\Program Files\App\app.exe", "b"),
                 ],
             )]),
+            ..Default::default()
         };
         let at = |path: &str, sha: &str| ProgramIdentity {
             path: Some(path.into()),
@@ -734,10 +1039,27 @@ mod tests {
         // Only what the folder rule doesn't cover needs a hash rule.
         let hashed: Vec<&str> = o.traced(APP).map(|t| t.path.as_str()).collect();
         assert_eq!(hashed, [r"C:\Tools\App\app.exe"]);
+
+        // Once every program of the folder is known, only those are the app's.
+        let o = Origins {
+            hashed: [APP].into(),
+            ..o
+        };
+        let app = |p| o.of(&p).unwrap().app_id;
+        assert_eq!(app(at(r"C:\Program Files\App\app.exe", "b")), Some(APP));
+        assert_eq!(app(at(r"C:\Program Files\App\app.exe", "c")), None);
+        assert_eq!(app(at(r"C:\Program Files\App\new.exe", "b")), None);
+        let no_hash = ProgramIdentity {
+            path: Some(r"C:\Program Files\App\app.exe".into()),
+            ..Default::default()
+        };
+        assert_eq!(o.of(&no_hash), None);
+        assert_eq!((o.places(APP).0.len(), o.traced(APP).count()), (0, 2));
     }
 
     #[test]
     fn a_trace_belongs_to_one_install() {
+        let sys = crate::sys::FakeSys::new(Platform::Windows);
         let dir = std::env::temp_dir().join(format!("mdm-traces-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let pkg = "trace-test-package";
@@ -760,8 +1082,8 @@ mod tests {
         };
         crate::install_trace::put(pkg, files.clone());
         // A restart finishes the install: the version comes a round later.
-        assert!(update_traces(&dir, &app(None, pkg)).is_empty());
-        assert!(update_traces(&dir, &app(Some("1.0"), pkg)).is_empty());
+        assert!(update_traces(&dir, &sys, &app(None, pkg), Utc::now()).is_empty());
+        assert!(update_traces(&dir, &sys, &app(Some("1.0"), pkg), Utc::now()).is_empty());
         assert_eq!(read_traces(&dir)[&APP].files, files);
         // Another version of it, or another package: what the trace says no longer holds.
         for other in [
@@ -769,13 +1091,89 @@ mod tests {
             app(Some("1.0"), "x"),
             BTreeMap::new(),
         ] {
-            assert!(update_traces(&dir, &app(Some("1.0"), pkg)).is_empty());
+            assert!(update_traces(&dir, &sys, &app(Some("1.0"), pkg), Utc::now()).is_empty());
             crate::install_trace::put(pkg, files.clone());
-            update_traces(&dir, &app(Some("1.0"), pkg));
-            update_traces(&dir, &other);
+            update_traces(&dir, &sys, &app(Some("1.0"), pkg), Utc::now());
+            update_traces(&dir, &sys, &other, Utc::now());
             assert!(read_traces(&dir).is_empty(), "{other:?}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_comes_into_the_folder_later_is_not_the_apps() {
+        use crate::app_files::tests::program;
+        let sys = crate::sys::FakeSys::new(Platform::Windows);
+        let dir = std::env::temp_dir().join(format!("mdm-later-{}", Uuid::new_v4()));
+        let folder = dir.join("App");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("app.exe"), program(1)).unwrap();
+        let installed = BTreeMap::from([(
+            APP,
+            Installed {
+                app_id: APP,
+                version: Some("1.0".into()),
+                sha256: Some("later-test-package".into()),
+                folders: vec![folder.to_string_lossy().to_string()],
+                helpers: vec![Traced {
+                    path: r"C:\Program Files\MyDM\unpack\System.dll".into(),
+                    sha256: "a".repeat(64),
+                    authenticode: "b".repeat(64),
+                    authenticode_sha1: "b".repeat(40),
+                }],
+                ..Default::default()
+            },
+        )]);
+        let at = Utc::now();
+        assert!(update_traces(&dir, &sys, &installed, at).is_empty());
+        let t = read_traces(&dir).remove(&APP).unwrap();
+        assert!(t.hashed && t.files.len() == 1 && t.later().is_empty());
+
+        std::fs::write(folder.join("plugin.dll"), program(2)).unwrap();
+        // Looked through again only after a while.
+        update_traces(&dir, &sys, &installed, at);
+        assert!(read_traces(&dir)[&APP].later().is_empty() && deviations(&dir).is_empty());
+        let next = at + chrono::Duration::minutes(LOOK_MINUTES);
+        update_traces(&dir, &sys, &installed, next);
+        let t = read_traces(&dir).remove(&APP).unwrap();
+        assert_eq!((t.files.len(), t.later().len()), (1, 1));
+        assert_eq!(deviations(&dir).len(), 1);
+
+        // Something else updated the app: every program in its folder is named.
+        update_traces(&dir, &sys, &BTreeMap::new(), next);
+        let none = BTreeMap::new();
+        let traces = BTreeMap::from([(APP, t)]);
+        assert!(update_former(&dir, &sys, &installed, &traces, &none, next).is_empty());
+        let f = former(&dir);
+        assert!(f[0].complete && f[0].now.len() == 2 && f[0].files.len() == 1);
+        // Its next update needs the same helper libraries.
+        let known = Origins::load(
+            &dir,
+            Platform::Windows,
+            &MergedPolicy {
+                settings: vec![],
+                overridden: vec![],
+            },
+        );
+        assert_eq!(known.helpers[&APP].len(), 1);
+        // Installed by the agent again: what the installer left alone and wasn't the app's before
+        // stays unapproved.
+        std::fs::write(folder.join("same.dll"), program(3)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut again = installed.clone();
+        again.get_mut(&APP).unwrap().started = Some(Utc::now());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::fs::write(folder.join("new.exe"), program(4)).unwrap();
+        std::fs::write(folder.join("same.dll"), program(3)).unwrap();
+        update_traces(&dir, &sys, &again, next);
+        let t = read_traces(&dir).remove(&APP).unwrap();
+        let late: Vec<&str> = t.later().iter().map(|f| f.path.as_str()).collect();
+        assert!(t.files.len() == 3 && late.len() == 1, "{t:?}");
+        assert!(late[0].ends_with("plugin.dll"));
+        // No longer former.
+        update_former(&dir, &sys, &none, &BTreeMap::new(), &again, next);
+        assert!(former(&dir).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

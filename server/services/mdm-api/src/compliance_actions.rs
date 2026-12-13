@@ -48,6 +48,9 @@ pub enum Action {
     Notify,
     Quarantine,
     Lock,
+    /// Android: suspend the work apps until the device is compliant again (other platforms:
+    /// the step is skipped and recorded as such).
+    PauseWorkApps,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -115,6 +118,8 @@ fn done_of(v: Option<&Value>) -> Vec<usize> {
 pub struct Round {
     pub notified: u32,
     pub quarantined: u32,
+    pub apps_paused: u32,
+    pub apps_resumed: u32,
     pub locked: u32,
     pub released: u32,
     pub failed: u32,
@@ -151,11 +156,13 @@ pub async fn run_once(st: &AppState, actor: &str) -> ApiResult<Round> {
                     if done.contains(&i) || now < since + Duration::hours(step.after_hours as i64) {
                         continue;
                     }
-                    match carry_out(st, actor, c.device_id, i, step, since).await {
+                    match carry_out(st, actor, c.device_id, &c.platform, i, step, since).await {
                         Ok(()) => match step.action {
                             Action::Notify => r.notified += 1,
                             Action::Quarantine => r.quarantined += 1,
                             Action::Lock => r.locked += 1,
+                            Action::PauseWorkApps if c.platform == "android" => r.apps_paused += 1,
+                            Action::PauseWorkApps => {}
                         },
                         Err(e) => {
                             r.failed += 1;
@@ -168,6 +175,22 @@ pub async fn run_once(st: &AppState, actor: &str) -> ApiResult<Round> {
             Some("compliant") if c.has_row => {
                 let mut tx = st.pool.begin().await?;
                 let was_quarantined = c.quarantined_at.is_some();
+                let resumed = if c.apps_paused_at.is_some() {
+                    let cmd = crate::policy::issue_command(
+                        st,
+                        &mut tx,
+                        c.device_id,
+                        CommandType::PauseWorkApps,
+                        &json!({"paused": false}),
+                        COMMAND_TTL,
+                    )
+                    .await?;
+                    db::set_apps_paused(&mut tx, c.device_id, None).await?;
+                    r.apps_resumed += 1;
+                    Some(cmd.id)
+                } else {
+                    None
+                };
                 if c.quarantine_source.as_deref() == Some("manual") {
                     // Compliant again, but a quarantine set by hand stays until released.
                     sqlx::query(
@@ -190,7 +213,8 @@ pub async fn run_once(st: &AppState, actor: &str) -> ApiResult<Round> {
                     "compliance.compliant_again",
                     &format!("device:{}", c.device_id),
                     json!({"since": c.since, "released": was_quarantined
-                            && c.quarantine_source.as_deref() != Some("manual")}),
+                            && c.quarantine_source.as_deref() != Some("manual"),
+                           "apps_resumed_command": resumed}),
                 )
                 .await?;
                 tx.commit().await?;
@@ -206,6 +230,7 @@ async fn carry_out(
     st: &AppState,
     actor: &str,
     device_id: Uuid,
+    platform: &str,
     i: usize,
     step: &Step,
     since: DateTime<Utc>,
@@ -241,6 +266,22 @@ async fn carry_out(
                 COMMAND_TTL,
             )
             .await?;
+            detail["command_id"] = json!(c.id);
+        }
+        Action::PauseWorkApps if platform != "android" => {
+            detail["skipped"] = json!("work apps are paused on Android only");
+        }
+        Action::PauseWorkApps => {
+            let c = crate::policy::issue_command(
+                st,
+                &mut tx,
+                device_id,
+                CommandType::PauseWorkApps,
+                &json!({"paused": true}),
+                COMMAND_TTL,
+            )
+            .await?;
+            db::set_apps_paused(&mut tx, device_id, Some(Utc::now())).await?;
             detail["command_id"] = json!(c.id);
         }
         Action::Quarantine => {
@@ -355,7 +396,7 @@ pub async fn put_plan(
         return Err(ApiError::Forbidden {
             code: "forbidden",
             message:
-                "notify and lock steps send commands to devices: your role needs device.command",
+                "notify, lock and pause steps send commands to devices: your role needs device.command",
         });
     }
     if steps.iter().any(|s| s.action != Action::Quarantine) {

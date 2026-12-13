@@ -17,6 +17,7 @@ import com.github.openjson.JSONObject;
 import net.yplo.mydm.agent.AdminReceiver;
 import net.yplo.mydm.agent.AgentStore;
 import net.yplo.mydm.agent.R;
+import net.yplo.mydm.agent.location.LocationReporter;
 import net.yplo.mydm.agent.net.HttpClient;
 import net.yplo.mydm.agent.sync.ResetTokenVault;
 import net.yplo.mydm.agent.ui.Notifications;
@@ -53,6 +54,7 @@ public final class DpcBackend implements PolicyBackend {
     private final KioskManager kiosk;
     private final SigninManager signin;
     private final AppControlManager appControl;
+    private final WorkAppsPause workApps;
     private final BrandingManager branding;
     private final WorkProfileManager workProfile;
     /** Set by runCommand when a wipe, profile removal or work-profile unenroll was acked done. */
@@ -73,6 +75,7 @@ public final class DpcBackend implements PolicyBackend {
         this.kiosk = new KioskManager(this.ctx, dpm, admin);
         this.signin = new SigninManager(this.ctx, dpm, admin);
         this.appControl = new AppControlManager(this.ctx, dpm, admin);
+        this.workApps = new WorkAppsPause(this.ctx, dpm, admin);
         this.branding = new BrandingManager(this.ctx, http);
         this.workProfile = new WorkProfileManager(this.ctx, dpm, admin);
         this.http = http;
@@ -205,6 +208,7 @@ public final class DpcBackend implements PolicyBackend {
         int scheduleIndex = -1, downloadsIndex = -1;
         // Restrictions and DPM switches the agent turned on; undone when no policy asks for them any more.
         JSONObject wantRestrictions = new JSONObject();
+        boolean sawLocation = false;
         boolean sawPassword = false, sawScreenLock = false, sawUpdate = false, sawKioskUnlock = false, sawKiosk = false, sawBranding = false, sawOfflineCodes = false, sawSources = false;
         // The parent profile (scope personal on work-profile phones), undone separately.
         boolean sawParentPassword = false, sawParentScreenLock = false, sawWorkProfile = false;
@@ -343,6 +347,9 @@ public final class DpcBackend implements PolicyBackend {
                             } else if (signinPending) {
                                 sawKiosk = true;
                                 r = new Result("pending", "waits for the first person to sign in");
+                            } else if (LostModeManager.active(ctx)) {
+                                sawKiosk = true;
+                                r = new Result("pending", "waits until lost mode ends");
                             } else {
                                 sawKiosk = true;
                                 r = kiosk.apply((JSONObject) s.value, bs);
@@ -482,6 +489,14 @@ public final class DpcBackend implements PolicyBackend {
                             r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
                             if (s.major() == 1) downloadsIndex = out.size();
                             break;
+                        case "mdm.location":
+                            if (s.major() != 1) {
+                                r = unsupportedMajor(s);
+                            } else {
+                                sawLocation = true;
+                                r = location((JSONObject) s.value, mode);
+                            }
+                            break;
                         case "android.user_sync":
                             // Read by the My settings screen (ui/SyncActivity) from the merged policy.
                             if (s.major() == 1) userSyncValue = (JSONObject) s.value;
@@ -514,6 +529,13 @@ public final class DpcBackend implements PolicyBackend {
             for (int i : appControlIndexes) out.set(i, ac);
         } catch (RuntimeException e) {
             for (int i : appControlIndexes) out.set(i, new Result("failed", e.toString()));
+        }
+        // A compliance plan's pause of work apps holds until the server lifts it; apps installed
+        // since are paused too.
+        try {
+            if (WorkAppsPause.paused(bs)) workApps.enforce(bs, mode, AppControlManager.suspendedBy(bs));
+        } catch (RuntimeException e) {
+            android.util.Log.w("mydm", "pausing work apps: " + e);
         }
         // Undo what the agent set earlier but no setting asks for now.
         try {
@@ -583,13 +605,46 @@ public final class DpcBackend implements PolicyBackend {
             bs.remove(KioskManager.STATE);
             kiosk.release(true);
         }
+        if (!sawLocation) {
+            try {
+                LocationReporter.configure(ctx, null, ManagementMode.FULLY_MANAGED.equals(mode));
+            } catch (RuntimeException ignored) {
+                // retried next round
+            }
+        }
         bs.put("apps", managedApps);
         bs.put("app_names", appNames);
         bs.put("wifi", wifiState);
         bs.put("ca_certs", certState);
         bs.put("apps_state", appState);
         store.saveBackendState(bs);
+        // Lost mode holds the screen whatever this round changed (lock task, restrictions, home app).
+        LostModeManager.enforce(ctx);
         return out;
+    }
+
+    // ---- mdm.location@1 (contract §42.1) ----
+
+    private Result location(JSONObject v, String mode) {
+        boolean managed = ManagementMode.FULLY_MANAGED.equals(mode);
+        LocationReporter.configure(ctx, v, managed);
+        if (ManagementMode.BYOD.equals(mode)) return new Result("not_allowed", "a personal phone never reports its location");
+        if (!managed) return new Result("not_allowed", "a company-owned work profile reports its location only in lost mode");
+        if (!v.optBoolean("enabled", true)) return Result.of("compliant");
+        boolean changed = false;
+        if (ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                || (Build.VERSION.SDK_INT >= 29 && ctx.checkSelfPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED)) {
+            LostModeManager.grantLocation(dpm, admin, ctx.getPackageName());
+            changed = true;
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.location.LocationManager lm = ctx.getSystemService(android.location.LocationManager.class);
+            if (!lm.isLocationEnabled()) {
+                dpm.setLocationEnabled(admin, true);
+                changed = true;
+            }
+        }
+        return Result.of(changed ? "applied" : "compliant");
     }
 
     private static Result unsupportedMajor(PolicyMerge.Setting s) {
@@ -877,11 +932,32 @@ public final class DpcBackend implements PolicyBackend {
                 }
                 case "sync":
                     return Result.of("done"); // the sync that delivered it is the sync
+                case "start_lost_mode":
+                    return LostModeManager.start(ctx, c);
+                case "stop_lost_mode":
+                    // Already off is fine: the admin's intent holds.
+                    return LostModeManager.stop(ctx, "admin") ? Result.of("done") : new Result("done", "lost mode was not on");
+                case "locate": {
+                    String mode = currentMode(ctx);
+                    boolean lost = LostModeManager.active(ctx);
+                    if (ManagementMode.BYOD.equals(mode) || (ManagementMode.COPE.equals(mode) && !lost)) {
+                        return new Result("not_allowed", "this management mode doesn't allow location reports");
+                    }
+                    LocationReporter.locate(ctx, c.optString("command_id", null));
+                    return Result.of("done");
+                }
                 case "message":
                     Notifications.message(ctx, c.optJSONObject("params"));
                     return Result.of("done");
                 case "reset_password":
                     return resetPasscode();
+                case "pause_work_apps": {
+                    if (!isDeviceOwner() && !isProfileOwner()) return new Result("not_allowed", "needs device or profile owner");
+                    JSONObject bs = store.backendState();
+                    Result r = workApps.command(bs, currentMode(ctx), c.optJSONObject("params"), AppControlManager.suspendedBy(bs));
+                    store.saveBackendState(bs);
+                    return r;
+                }
                 case "pause_kiosk": {
                     // The remote twin of the exit_kiosk unlock code: KioskManager suspends the
                     // kiosk until then (0 ends a pause now); the next apply acts on it.

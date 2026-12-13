@@ -64,8 +64,34 @@ export interface EffectivePolicy {
   group_name?: string | null;
   /** Group view: active devices per platform. */
   device_counts?: Record<string, number>;
+  /** Group view: which merged policy the group's devices of this platform hold. */
+  devices?: Holding;
   /** Device view: the hash the device last reported and whether it matches. */
   device?: { id: string; platform: string; merged_policy_sha256?: string | null; in_sync: boolean | null; last_report_at?: string | null };
+}
+
+/** Group view: the devices of the platform by the merged policy they last reported. */
+export interface Holding {
+  in_sync: number;
+  not_yet_applied: number;
+  not_reported: number;
+  /** One entry per reported hash: the current one first, then the most held; no hash last. */
+  held: HeldHash[];
+}
+
+export interface HeldHash {
+  merged_policy_sha256: string | null;
+  current: boolean;
+  count: number;
+  /** Only with the permission to view devices; at most 50. */
+  devices?: { id: string; hostname?: string | null; last_report_at?: string | null }[];
+}
+
+/** What a held hash is: the current merged policy, an older one (by its hash's start) or none reported. */
+export function heldLabel(h: HeldHash): string {
+  if (h.current) return t("Current merged policy");
+  if (!h.merged_policy_sha256) return t("Not reported");
+  return t("Older merged policy {hash}", { hash: h.merged_policy_sha256.slice(0, 16) });
 }
 
 /** "Baseline v3", or the id's start when the policy has no name. */

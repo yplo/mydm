@@ -67,8 +67,11 @@ public final class Inventory {
         mdm.put("agent_flavor", BuildConfig.FLAVOR);
         mdm.put("management_mode", mode);
         mdm.put("backend", "dpc");
-        mdm.put("capabilities", new JSONArray(java.util.Arrays.asList(
-                "app_control", "app_control_train", "app_control_allow", "app_control_suspend", "work_profile")));
+        JSONArray caps = new JSONArray(java.util.Arrays.asList(
+                "app_control", "app_control_train", "app_control_allow", "app_control_suspend", "work_profile"));
+        // Location reports and lost mode (contract §42.3): never on a personal phone.
+        if (!ManagementMode.BYOD.equals(ManagementMode.normalize(mode))) caps.put("location").put("lost_mode");
+        mdm.put("capabilities", caps);
         s.put("mdm", mdm);
         ManagementMode.stripInventory(mode, s);
         return s;

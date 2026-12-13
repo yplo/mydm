@@ -29,7 +29,7 @@ use mdm_core::app_control::{
     DESKTOP_SETTING,
 };
 use mdm_core::policy::Setting;
-use mdm_core::provenance::{Channel, Fact, FactKind, Sample, Trace};
+use mdm_core::provenance::{Channel, Fact, FactKind, FileScan, Sample, Trace};
 use mdm_db::trace_learning::{self as db, Learnt, Program};
 use mdm_db::{app_control as lists, audit, policies};
 use mdm_http::{ApiError, ApiResult};
@@ -46,7 +46,10 @@ pub(crate) const SOURCE: &str = "auto:trace";
 const KEEP: usize = 2;
 /// The most versions followed per app, and files per version.
 const MAX_VERSIONS: usize = 20;
-const MAX_FILES: usize = 40;
+const MAX_FILES: usize = mdm_core::provenance::MAX_PROGRAMS;
+/// Programs taken from an install MyDM made: the app's approval covers them already, so a few are
+/// enough to recognise the version. What came into the app's folder later is always taken.
+const OWN_FILES: usize = 20;
 /// A version nobody reports any more and that was never learnt is forgotten after this.
 const FORGET_DAYS: i64 = 90;
 
@@ -59,7 +62,72 @@ pub struct Needs {
     pub platform_percent: Option<u32>,
     pub min_percent: u32,
     pub min_days: u32,
+    /// Quarantine after which a clean malware scan is enough.
+    pub scan_days: Option<u32>,
+    /// Devices the server installs the list's apps on, to learn from.
+    pub train_group: Option<Uuid>,
     pub update_policies: bool,
+}
+
+/// What else decides about files: admins' refusals and VirusTotal.
+#[derive(Default)]
+struct Known {
+    /// [`file_key`]s an admin refused.
+    refused: BTreeSet<String>,
+    /// [`file_key`]s an admin approved.
+    approved: BTreeSet<String>,
+    /// Hash -> an earlier warning. A later clean scan doesn't take it back; an admin does.
+    warned: HashMap<String, String>,
+    /// Hash -> VirusTotal's last answer.
+    lookups: HashMap<String, db::Lookup>,
+    virustotal: bool,
+}
+
+/// What the devices report about one file of a version.
+#[derive(Default)]
+struct Reported {
+    path: String,
+    devices: u32,
+    /// The newest clean scans and any detection by the devices' own anti-malware.
+    clean: Vec<FileScan>,
+    found: Option<String>,
+    /// Somewhere it came after the install.
+    later: bool,
+}
+
+impl Reported {
+    fn malware(&self, lookup: Option<&db::Lookup>) -> Option<String> {
+        let vt = lookup.filter(|l| l.verdict.as_deref() == Some("detected"));
+        self.found.clone().or_else(|| {
+            let names = vt?.names.0.join(", ");
+            Some(format!("VirusTotal: {names}").chars().take(300).collect())
+        })
+    }
+
+    /// The quarantine of `days` is over, a scan after it is clean, and none has warned. With a
+    /// VirusTotal key its answer must be from after the quarantine too; a file it doesn't know
+    /// needs the clean scan of a device.
+    fn released(
+        &self,
+        first_seen: DateTime<Utc>,
+        days: u32,
+        lookup: Option<&db::Lookup>,
+        virustotal: bool,
+        now: DateTime<Utc>,
+    ) -> bool {
+        let over = first_seen + Duration::days(days.into());
+        if now < over || self.malware(lookup).is_some() {
+            return false;
+        }
+        let answer = lookup
+            .filter(|l| l.checked_at.is_some_and(|c| c >= over))
+            .and_then(|l| l.verdict.as_deref());
+        if virustotal && !matches!(answer, Some("clean" | "unknown")) {
+            return false;
+        }
+        (virustotal && answer == Some("clean"))
+            || self.clean.iter().any(|s| s.clean_since(over, now))
+    }
 }
 
 /// `percent` of `devices`, rounded up. Never one device alone, however small the fleet.
@@ -76,12 +144,16 @@ async fn needs(conn: &mut sqlx::PgConnection, list: Uuid) -> sqlx::Result<Option
             platform_percent,
             min_percent,
             min_days,
+            scan_days,
+            train_group,
             update_policies,
         } => Some(Needs {
             min_devices,
             platform_percent,
             min_percent,
             min_days,
+            scan_days,
+            train_group,
             update_policies,
         }),
         _ => None,
@@ -100,35 +172,69 @@ struct Tally {
     last: Option<Uuid>,
     devices: u32,
     delivered: u32,
-    /// Hash -> path and number of devices.
-    programs: HashMap<String, (String, u32)>,
+    /// Every device has it from MyDM, so the app's approval covers it.
+    own: bool,
+    /// Devices where the app has more programs than a trace names.
+    cut: u32,
+    /// By hash.
+    programs: HashMap<String, Reported>,
     keys: BTreeSet<String>,
     sample: Sample,
+    /// This counts the training group's installs only, with every file that came with them.
+    training: bool,
+    /// The same for the installs the server made on the training group.
+    trained: Option<Box<Tally>>,
 }
 
 impl Tally {
     /// Adds a trace; a device counts once, and only when it names the hash of a program.
     fn add(&mut self, device: Uuid, t: &Trace, delivered: bool) {
-        let hashes: BTreeMap<String, &str> = t
+        let mut own = 0;
+        let training = self.training;
+        let hashes: BTreeMap<String, &mdm_core::provenance::Program> = t
             .programs
             .iter()
             .flatten()
-            .filter_map(|p| Some((p.sha256.as_deref()?.to_ascii_lowercase(), p.path.as_str())))
+            .filter(|p| {
+                own += usize::from(!p.later);
+                if training {
+                    return !p.later;
+                }
+                t.channel != Channel::Mdm || p.later || own <= OWN_FILES
+            })
+            .filter_map(|p| Some((p.sha256.as_deref()?.to_ascii_lowercase(), p)))
             .filter(|(h, _)| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
             .collect();
         if hashes.is_empty() || self.last == Some(device) {
             return;
         }
+        self.own = t.channel == Channel::Mdm && (self.own || self.last.is_none());
         self.last = Some(device);
         self.devices += 1;
         self.delivered += u32::from(delivered);
+        self.cut +=
+            u32::from(t.programs_total.is_some() && (training || t.channel != Channel::Mdm));
         self.keys.insert(t.app_key.clone());
         self.sample.add(t);
-        for (h, path) in hashes {
-            self.programs
-                .entry(h)
-                .or_insert_with(|| (path.chars().take(300).collect(), 0))
-                .1 += 1;
+        for (h, p) in hashes {
+            let r = self.programs.entry(h).or_default();
+            if r.path.is_empty() {
+                r.path = p.path.chars().take(300).collect();
+            }
+            r.devices += 1;
+            r.later |= p.later;
+            match &p.scan {
+                Some(FileScan { found: Some(f), .. }) => {
+                    r.found = Some(f.chars().take(300).collect());
+                }
+                // A few are enough: any of them releases the file.
+                Some(s) => {
+                    r.clean.push(s.clone());
+                    r.clean.sort_by_key(|s| std::cmp::Reverse(s.at));
+                    r.clean.truncate(5);
+                }
+                None => {}
+            }
         }
     }
 }
@@ -139,22 +245,40 @@ fn share(n: u32, of: u32, percent: u32) -> bool {
 
 /// Brings a version that isn't decided yet up to date with what the devices report now. True: the
 /// programs enough devices agree on were all first seen long enough ago.
-fn train(r: &mut Learnt, t: &Tally, n: Needs, now: DateTime<Utc>) -> bool {
+fn train(r: &mut Learnt, t: &Tally, n: Needs, known: &Known, now: DateTime<Utc>) -> bool {
     let seen: HashMap<&str, DateTime<Utc>> = r
         .programs
         .0
         .iter()
         .map(|p| (p.sha256.as_str(), p.first_seen))
         .collect();
+    let mut released: BTreeSet<String> = BTreeSet::new();
     let mut programs: Vec<Program> = t
         .programs
         .iter()
-        .map(|(h, (path, devices))| Program {
-            first_seen: seen.get(h.as_str()).copied().unwrap_or(now),
-            sha256: h.clone(),
-            path: path.clone(),
-            devices: *devices,
-            agreed: *devices >= n.min_devices && share(*devices, t.devices, n.min_percent),
+        .map(|(h, p)| {
+            let first_seen = seen.get(h.as_str()).copied().unwrap_or(now);
+            let lookup = known.lookups.get(h);
+            let warning = p.malware(lookup).or_else(|| known.warned.get(h).cloned());
+            let key = file_key(r.app_id, h);
+            let refused = known.refused.contains(&key);
+            let decided = refused || known.approved.contains(&key);
+            let scanned = n
+                .scan_days
+                .is_some_and(|d| p.released(first_seen, d, lookup, known.virustotal, now));
+            if scanned {
+                released.insert(h.clone());
+            }
+            let common = p.devices >= n.min_devices && share(p.devices, t.devices, n.min_percent);
+            Program {
+                first_seen,
+                sha256: h.clone(),
+                path: p.path.clone(),
+                devices: p.devices,
+                // One warning is enough to leave the file to an admin.
+                agreed: warning.is_none() && !refused && (common || scanned),
+                malware: warning.filter(|_| !decided),
+            }
         })
         .collect();
     programs.sort_by(|a, b| {
@@ -164,9 +288,24 @@ fn train(r: &mut Learnt, t: &Tally, n: Needs, now: DateTime<Utc>) -> bool {
             .then_with(|| a.sha256.cmp(&b.sha256))
     });
     programs.truncate(MAX_FILES);
+    // A warning outlives the file's disappearance.
+    let gone = |p: &&Program| {
+        let key = file_key(r.app_id, &p.sha256);
+        p.malware.is_some()
+            && !t.programs.contains_key(&p.sha256)
+            && !known.refused.contains(&key)
+            && !known.approved.contains(&key)
+    };
+    let gone: Vec<Program> = r.programs.0.iter().filter(gone).take(50).cloned().collect();
+    programs.extend(gone.into_iter().map(|p| Program {
+        devices: 0,
+        agreed: false,
+        ..p
+    }));
     let old_enough = now - Duration::days(n.min_days.into());
     let mut agreed = programs.iter().filter(|p| p.agreed).peekable();
-    let ready = agreed.peek().is_some() && agreed.all(|p| p.first_seen <= old_enough);
+    let ready = agreed.peek().is_some()
+        && agreed.all(|p| p.first_seen <= old_enough || released.contains(&p.sha256));
     r.programs.0 = programs;
     r.facts.0 = t
         .sample
@@ -183,6 +322,51 @@ fn train(r: &mut Learnt, t: &Tally, n: Needs, now: DateTime<Utc>) -> bool {
         .collect();
     r.delivered = share(t.delivered, t.devices, n.min_percent);
     ready
+}
+
+/// [`train`], or the training group: the package of its installs is approved, so one install is
+/// enough for the files that came with it. Files from elsewhere then wait for [`grown`].
+fn learn(r: &mut Learnt, t: &Tally, n: Needs, known: &Known, now: DateTime<Utc>) -> bool {
+    let ready = train(r, t, n, known, now);
+    let Some(own) = &t.trained else {
+        return ready;
+    };
+    let mut x = r.clone();
+    let one = Needs {
+        min_devices: 1,
+        min_percent: 1,
+        min_days: 0,
+        scan_days: None,
+        ..n
+    };
+    if !train(&mut x, own, one, known, now) {
+        return ready;
+    }
+    for p in &mut r.programs.0 {
+        p.agreed = false;
+    }
+    for p in x.programs.0.into_iter().filter(|p| p.agreed) {
+        match r.programs.0.iter_mut().find(|o| o.sha256 == p.sha256) {
+            Some(o) => o.agreed = o.malware.is_none(),
+            None => r.programs.0.push(p),
+        }
+    }
+    r.facts.0 = own
+        .sample
+        .typical(n.min_percent)
+        .values
+        .into_iter()
+        .map(|(f, _)| f)
+        .filter(|f| matches!(f.kind, FactKind::AppSigner | FactKind::Channel))
+        .collect();
+    r.delivered = true;
+    r.programs.0.iter().any(|p| p.agreed)
+}
+
+/// Whether the file came with an install on the training group.
+fn trained(t: &Tally, sha256: &str) -> bool {
+    let own = t.trained.as_ref();
+    own.is_some_and(|own| own.programs.contains_key(sha256))
 }
 
 /// Signers, channels and origins that are usual for an app: of the versions learnt before, else
@@ -203,6 +387,12 @@ fn usual(rows: &[Learnt], app: Uuid, n: Needs) -> BTreeSet<Fact> {
             && r.state != "refused"
             && u32::try_from(r.most_devices).is_ok_and(|d| d >= n.min_devices)
     })
+}
+
+/// A malware warning about a file devices have.
+fn warned(r: &Learnt) -> bool {
+    let mut programs = r.programs.0.iter();
+    programs.any(|p| p.malware.is_some() && p.devices > 0)
 }
 
 /// Why a version waits for an admin; empty = it may be learnt.
@@ -253,6 +443,9 @@ fn reasons(r: &Learnt, usual: &BTreeSet<Fact>, app: &str, block: &[Rule]) -> Vec
             ..Default::default()
         })
         .collect();
+    if warned(r) {
+        out.push("malware");
+    }
     if programs.iter().any(is_remote_access) {
         out.push("remote_access");
     }
@@ -260,6 +453,71 @@ fn reasons(r: &Learnt, usual: &BTreeSet<Fact>, app: &str, block: &[Rule]) -> Vec
         out.push("blocked");
     }
     out.into_iter().map(String::from).collect()
+}
+
+/// The key of an admin's decision about one file of an app.
+pub(crate) fn file_key(app: Uuid, sha256: &str) -> String {
+    format!("file:{app}:{}", sha256.to_ascii_lowercase())
+}
+
+/// Programs that came to a version already on the list, for example plugins: those enough devices
+/// have had for long enough, or whose quarantine ended with a clean scan.
+fn grown(r: &Learnt, t: &Tally, n: Needs, known: &Known, now: DateTime<Utc>) -> Option<Learnt> {
+    let mut next = r.clone();
+    let mut fresh = r.clone();
+    train(&mut fresh, t, n, known, now);
+    // Files of the training group's installs that the count above leaves out.
+    for (h, f) in t.trained.iter().flat_map(|own| &own.programs) {
+        if !fresh.programs.0.iter().any(|p| p.sha256 == *h) {
+            fresh.programs.0.push(Program {
+                sha256: h.clone(),
+                path: f.path.clone(),
+                devices: f.devices,
+                first_seen: now,
+                agreed: false,
+                malware: f
+                    .malware(known.lookups.get(h))
+                    .or_else(|| known.warned.get(h).cloned()),
+            });
+        }
+    }
+    let old_enough = now - Duration::days(n.min_days.into());
+    for p in fresh.programs.0 {
+        let released = n.scan_days.is_some_and(|d| {
+            t.programs.get(&p.sha256).is_some_and(|f| {
+                let lookup = known.lookups.get(&p.sha256);
+                f.released(p.first_seen, d, lookup, known.virustotal, now)
+            })
+        });
+        let came_with = trained(t, &p.sha256)
+            && p.malware.is_none()
+            && !known.warned.contains_key(&p.sha256)
+            && !known.refused.contains(&file_key(r.app_id, &p.sha256));
+        let ready = came_with || (p.agreed && (p.first_seen <= old_enough || released));
+        let room = next.programs.0.len() < 2 * MAX_FILES;
+        match next.programs.0.iter_mut().find(|o| o.sha256 == p.sha256) {
+            Some(o) if o.agreed => o.malware = p.malware,
+            Some(o) => {
+                *o = Program { agreed: ready, ..p };
+            }
+            None if room => {
+                next.programs.0.push(Program { agreed: ready, ..p });
+            }
+            None => {}
+        }
+    }
+    // Forgotten once no device has it and it was never approved.
+    next.programs.0.retain(|p| {
+        p.agreed
+            || p.malware.is_some()
+            || t.programs.contains_key(&p.sha256)
+            || trained(t, &p.sha256)
+    });
+    let count = |r: &Learnt| r.programs.0.iter().filter(|p| p.agreed).count();
+    (next.programs.0 != r.programs.0).then(|| {
+        debug_assert!(count(&next) >= count(r));
+        next
+    })
 }
 
 fn rule(app: Uuid, sha256: &str) -> Rule {
@@ -367,7 +625,18 @@ pub async fn round(st: &AppState, list: &lists::AppList) -> ApiResult<usize> {
     let Some(n) = needs(&mut conn, list.id).await? else {
         return Ok(0);
     };
-    let removed = removed_apps(&lists::decisions(&mut conn, list.id).await?);
+    let decisions = lists::decisions(&mut conn, list.id).await?;
+    let removed = removed_apps(&decisions);
+    let mut known = Known::default();
+    for d in decisions {
+        if d.identity_key.starts_with("file:") {
+            match d.state.as_str() {
+                "ignored" => known.refused.insert(d.identity_key),
+                "approved" => known.approved.insert(d.identity_key),
+                _ => false,
+            };
+        }
+    }
     let approved: BTreeSet<Uuid> = lists::entries(&mut conn, list.id)
         .await?
         .iter()
@@ -390,6 +659,12 @@ pub async fn round(st: &AppState, list: &lists::AppList) -> ApiResult<usize> {
         .map(|a| (a.id, a))
         .collect();
     let ids: Vec<Uuid> = apps.keys().copied().collect();
+    let training: BTreeSet<Uuid> = match n.train_group {
+        Some(g) => db::group_devices(&st.pool, st.tenant_id, g).await?,
+        None => vec![],
+    }
+    .into_iter()
+    .collect();
     let packages = db::delivered_packages(&st.pool, st.tenant_id, &ids).await?;
     let mut tallies: BTreeMap<(Uuid, String), Tally> = BTreeMap::new();
     db::each_trace(
@@ -398,6 +673,7 @@ pub async fn round(st: &AppState, list: &lists::AppList) -> ApiResult<usize> {
         &list.platform,
         &ids,
         &keys.into_iter().collect::<Vec<_>>(),
+        None,
         |device, app, t| {
             let Some(version) = t
                 .version
@@ -411,10 +687,17 @@ pub async fn round(st: &AppState, list: &lists::AppList) -> ApiResult<usize> {
                     .as_ref()
                     .and_then(|i| i.sha256.as_ref())
                     .is_some_and(|s| packages.contains(&(app, s.to_ascii_lowercase())));
-            tallies
-                .entry((app, version))
-                .or_default()
-                .add(device, &t, delivered);
+            let tally = tallies.entry((app, version)).or_default();
+            tally.add(device, &t, delivered);
+            if delivered && training.contains(&device) {
+                let own = tally.trained.get_or_insert_with(|| {
+                    Box::new(Tally {
+                        training: true,
+                        ..Default::default()
+                    })
+                });
+                own.add(device, &t, true);
+            }
         },
     )
     .await?;
@@ -444,6 +727,11 @@ pub async fn round(st: &AppState, list: &lists::AppList) -> ApiResult<usize> {
         .into_iter()
         .map(|e| e.id)
         .collect();
+    known.warned = rows
+        .iter()
+        .flat_map(|r| &r.programs.0)
+        .filter_map(|p| Some((p.sha256.clone(), p.malware.clone()?)))
+        .collect();
     let mut changed: BTreeSet<Uuid> = BTreeSet::new();
     for r in &mut rows {
         // An entry somebody removed stays removed.
@@ -459,20 +747,57 @@ pub async fn round(st: &AppState, list: &lists::AppList) -> ApiResult<usize> {
         }
     }
 
+    if n.scan_days.is_some() {
+        known.virustotal = db::has_virustotal(&mut tx, st.tenant_id).await?;
+    }
+    if known.virustotal {
+        // Only files nothing approves yet, so that the few requests of a free key are enough.
+        let agreed: BTreeSet<(Uuid, &str, &str)> = rows
+            .iter()
+            .filter(|r| r.on_list())
+            .flat_map(|r| {
+                let of = (r.app_id, r.version.as_str());
+                let programs = r.programs.0.iter().filter(|p| p.agreed);
+                programs.map(move |p| (of.0, of.1, p.sha256.as_str()))
+            })
+            .collect();
+        let open: BTreeSet<String> = tallies
+            .iter()
+            .flat_map(|((app, version), t)| {
+                let agreed = &agreed;
+                t.programs
+                    .iter()
+                    .filter(move |(h, p)| {
+                        (p.later || !t.own)
+                            && !agreed.contains(&(*app, version.as_str(), h.as_str()))
+                    })
+                    .map(|(h, _)| h.clone())
+            })
+            .collect();
+        let open: Vec<String> = open.into_iter().collect();
+        db::want_lookups(&mut tx, st.tenant_id, &open).await?;
+        known.lookups = db::lookups(&mut tx, st.tenant_id, &open)
+            .await?
+            .into_iter()
+            .map(|l| (l.sha256.clone(), l))
+            .collect();
+    }
+
     // What the devices report now, the most common versions first.
     let mut per_app: HashMap<Uuid, usize> = HashMap::new();
     for r in &rows {
         *per_app.entry(r.app_id).or_default() += 1;
     }
     let mut ready: Vec<usize> = vec![];
+    let mut more = vec![];
     let mut order: Vec<(&(Uuid, String), &Tally)> =
         tallies.iter().filter(|(_, t)| t.devices > 0).collect();
     order.sort_by_key(|(_, t)| std::cmp::Reverse(t.devices));
     for ((app, version), t) in order {
-        let known = rows
+        let row = rows
             .iter()
             .position(|r| r.app_id == *app && r.version == *version);
-        let i = match known {
+        let i = match row {
             Some(i) => i,
             None => {
                 let count = per_app.entry(*app).or_default();
@@ -501,6 +826,7 @@ pub async fn round(st: &AppState, list: &lists::AppList) -> ApiResult<usize> {
                 rows.len() - 1
             }
         };
+        let before = usual(&rows, *app, n);
         let r = &mut rows[i];
         r.devices = t.devices.try_into().unwrap_or(i32::MAX);
         r.most_devices = r.most_devices.max(r.devices);
@@ -509,10 +835,73 @@ pub async fn round(st: &AppState, list: &lists::AppList) -> ApiResult<usize> {
         keys.extend(t.keys.iter().cloned());
         r.app_keys = keys.into_iter().take(MAX_FILES).collect();
         changed.insert(r.id);
+        if r.on_list() {
+            let Some(mut next) = grown(r, t, n, &known, now) else {
+                continue;
+            };
+            let added = |p: &&Program| {
+                p.agreed
+                    && !r
+                        .programs
+                        .0
+                        .iter()
+                        .any(|o| o.agreed && o.sha256 == p.sha256)
+            };
+            let a = &apps[app];
+            // Files from another publisher or source than the app's wait for an admin, however
+            // many devices have them.
+            let mut seen = r.clone();
+            train(&mut seen, t, n, &known, now);
+            seen.programs.0 = vec![];
+            if !reasons(&seen, &before, &a.name, &[]).is_empty() {
+                for p in &mut next.programs.0 {
+                    p.agreed = p.agreed && (!added(&&*p) || trained(t, &p.sha256));
+                }
+            }
+            let new: Vec<Program> = next.programs.0.iter().filter(added).cloned().collect();
+            let only_new = Learnt {
+                programs: sqlx::types::Json(new.clone()),
+                ..next.clone()
+            };
+            // A warning about a new file leaves it to an admin.
+            let warned = app_blocked(a)
+                || reasons(
+                    &only_new,
+                    &next.facts.0.iter().cloned().collect(),
+                    &a.name,
+                    &block,
+                )
+                .iter()
+                .any(|w| matches!(w.as_str(), "remote_access" | "blocked" | "malware"));
+            if warned {
+                for p in &mut next.programs.0 {
+                    p.agreed &= !new.iter().any(|n| n.sha256 == p.sha256);
+                }
+            }
+            r.programs = next.programs;
+            if let (Some(e), false, false) = (&r.entry_id, new.is_empty(), warned) {
+                // The entry's own first hash stays the first: only its links grow.
+                let links: Vec<Rule> = r
+                    .programs
+                    .0
+                    .iter()
+                    .filter(|p| p.agreed)
+                    .skip(1)
+                    .map(|p| rule(r.app_id, &p.sha256))
+                    .collect();
+                lists::set_links(&mut tx, list.id, e, &links).await?;
+                r.state = "learnt".into();
+                r.changed_at = now;
+                more.push(json!({"app_id": a.id, "name": a.name, "version": r.version,
+                    "devices": r.devices,
+                    "files": new.iter().map(|p| json!({"path": p.path, "sha256": p.sha256})).collect::<Vec<_>>()}));
+            }
+            continue;
+        }
         if !matches!(r.state.as_str(), "training" | "held") {
             continue;
         }
-        if train(r, t, n, now) {
+        if learn(r, t, n, &known, now) || warned(r) {
             ready.push(i);
         } else if r.state == "held" {
             r.state = "training".into();
@@ -529,6 +918,14 @@ pub async fn round(st: &AppState, list: &lists::AppList) -> ApiResult<usize> {
         let mut why = reasons(&rows[i], &usual(&rows, app.id, n), &app.name, &block);
         if app_blocked(app) && !why.iter().any(|w| w == "blocked") {
             why.push("blocked".into());
+        }
+        // Some of its libraries would stay blocked.
+        if tallies
+            .get(&(app.id, rows[i].version.clone()))
+            .map(|t| t.trained.as_deref().unwrap_or(t))
+            .is_some_and(|t| share(t.cut, t.devices, 50))
+        {
+            why.push("too_many_files".into());
         }
         let r = &mut rows[i];
         let about = json!({"app_id": app.id, "name": app.name, "version": r.version,
@@ -576,14 +973,14 @@ pub async fn round(st: &AppState, list: &lists::AppList) -> ApiResult<usize> {
             db::save(&mut tx, st.tenant_id, list.id, r).await?;
         }
     }
-    if !(learnt.is_empty() && held.is_empty() && dropped.is_empty()) {
+    if !(learnt.is_empty() && held.is_empty() && dropped.is_empty() && more.is_empty()) {
         audit::append(
             &mut tx,
             st.tenant_id,
             ACTOR,
             "app_list.trace_learn",
             &format!("app_list:{}", list.id),
-            json!({"learnt": learnt, "held": held, "dropped": dropped}),
+            json!({"learnt": learnt, "held": held, "dropped": dropped, "files_added": more}),
         )
         .await?;
     }
@@ -591,7 +988,7 @@ pub async fn round(st: &AppState, list: &lists::AppList) -> ApiResult<usize> {
 
     if n.update_policies {
         publish(st, list.id).await?;
-    } else if list.publish_mode == "auto" && !learnt.is_empty() {
+    } else if list.publish_mode == "auto" && !(learnt.is_empty() && more.is_empty()) {
         let mut tx = st.pool.begin().await?;
         publish_list(st, &mut tx, list.id).await?;
         tx.commit().await?;
@@ -927,6 +1324,8 @@ mod tests {
         platform_percent: None,
         min_percent: 80,
         min_days: 3,
+        scan_days: None,
+        train_group: None,
         update_policies: false,
     };
     const APP: Uuid = Uuid::from_u128(7);
@@ -945,6 +1344,7 @@ mod tests {
             devices: 5,
             first_seen: Utc::now(),
             agreed: true,
+            malware: None,
         }
     }
 
@@ -991,13 +1391,220 @@ mod tests {
         t.add(Uuid::from_u128(9), &none, false);
         assert_eq!(t.devices, 4);
         let mut r = row("2", "training", None, vec![]);
-        assert!(!train(&mut r, &t, N, now), "only just seen");
+        assert!(
+            !train(&mut r, &t, N, &Known::default(), now),
+            "only just seen"
+        );
         assert!(r.programs.0[0].agreed);
-        assert!(train(&mut r, &t, N, now + Duration::days(3)));
+        assert!(train(
+            &mut r,
+            &t,
+            N,
+            &Known::default(),
+            now + Duration::days(3)
+        ));
         // Another file on two of six: no agreement any more.
         t.add(Uuid::from_u128(10), &trace('b'), false);
         t.add(Uuid::from_u128(11), &trace('b'), false);
-        assert!(!train(&mut r, &t, N, now + Duration::days(9)));
+        assert!(!train(
+            &mut r,
+            &t,
+            N,
+            &Known::default(),
+            now + Duration::days(9)
+        ));
+    }
+
+    #[test]
+    fn a_learnt_version_takes_new_files_most_devices_have() {
+        let now = Utc::now();
+        let mut t = Tally::default();
+        for i in 0..5 {
+            let mut x = trace('a');
+            let p = x.programs.as_mut().unwrap();
+            p.push(mdm_core::provenance::Program {
+                path: r"C:\Program Files\Tool\plugin.dll".into(),
+                sha256: Some("b".repeat(64)),
+                later: true,
+                scan: None,
+                signed: None,
+            });
+            t.add(Uuid::from_u128(i), &x, true);
+        }
+        let r = row("2", "in_policy", Some("e"), vec![program('a')]);
+        let none = Known::default();
+        let agreed = |r: &Learnt| r.programs.0.iter().filter(|p| p.agreed).count();
+        let seen = grown(&r, &t, N, &none, now).unwrap();
+        assert_eq!((seen.programs.0.len(), agreed(&seen)), (2, 1), "just seen");
+        let later = now + Duration::days(3);
+        assert_eq!(agreed(&grown(&seen, &t, N, &none, later).unwrap()), 2);
+        let refused = Known {
+            refused: BTreeSet::from([file_key(APP, &"B".repeat(64))]),
+            ..Default::default()
+        };
+        assert!(grown(&seen, &t, N, &refused, later).is_none_or(|r| agreed(&r) == 1));
+    }
+
+    #[test]
+    fn a_clean_scan_after_the_quarantine_releases_a_file_one_device_has() {
+        let first = Utc::now();
+        let day = |d: i64| first + Duration::days(d);
+        let n = Needs {
+            scan_days: Some(7),
+            ..N
+        };
+        let report = |scan: Option<(i64, i64, Option<&str>)>| {
+            let mut x = trace('a');
+            x.programs.as_mut().unwrap()[0].scan = scan.map(|(at, signatures, found)| FileScan {
+                at: day(at),
+                signatures: day(signatures),
+                found: found.map(Into::into),
+            });
+            let mut t = Tally::default();
+            t.add(Uuid::from_u128(1), &x, false);
+            t
+        };
+        let learn = |t: &Tally, n: Needs, known: &Known, at: i64| {
+            let mut p = program('a');
+            p.first_seen = first;
+            let mut r = row("2", "training", None, vec![p]);
+            train(&mut r, t, n, known, day(at))
+        };
+        let none = Known::default();
+        let clean = report(Some((7, 6, None)));
+        assert!(learn(&clean, n, &none, 8));
+        assert!(!learn(&clean, N, &none, 8), "off by default");
+        assert!(
+            !learn(&report(Some((6, 6, None))), n, &none, 8),
+            "scanned too early"
+        );
+        assert!(
+            !learn(&report(Some((7, 1, None))), n, &none, 8),
+            "old signatures"
+        );
+        assert!(
+            !learn(&report(Some((9, 9, None))), n, &none, 8),
+            "from the future"
+        );
+        assert!(!learn(&report(None), n, &none, 30), "never scanned");
+        assert!(!learn(&report(Some((7, 7, Some("Eicar")))), n, &none, 8));
+
+        // With a key, VirusTotal has to have been asked after the quarantine too.
+        let vt = |verdict: &str, at: i64| Known {
+            virustotal: true,
+            lookups: HashMap::from([(
+                "a".repeat(64),
+                db::Lookup {
+                    sha256: "a".repeat(64),
+                    checked_at: Some(day(at)),
+                    verdict: Some(verdict.into()),
+                    names: sqlx::types::Json(vec![]),
+                },
+            )]),
+            ..Default::default()
+        };
+        assert!(learn(&clean, n, &vt("unknown", 7), 8));
+        assert!(!learn(&clean, n, &vt("clean", 6), 8));
+        assert!(!learn(&clean, n, &vt("detected", 7), 8));
+        assert!(learn(&report(None), n, &vt("clean", 7), 8));
+        assert!(!learn(&report(None), n, &vt("unknown", 7), 8));
+
+        // One warning also stops what enough devices agree on.
+        let mut t = Tally::default();
+        for i in 0..9 {
+            t.add(Uuid::from_u128(i), &trace('a'), false);
+        }
+        assert!(learn(&t, N, &none, 4));
+        let mut bad = trace('a');
+        bad.programs.as_mut().unwrap()[0].scan = Some(FileScan {
+            at: day(1),
+            signatures: day(1),
+            found: Some("Eicar".into()),
+        });
+        t.add(Uuid::from_u128(10), &bad, false);
+        assert!(!learn(&t, N, &none, 4));
+
+        // It stays after a clean scan and while no device has the file, until an admin decides.
+        let mut p = program('a');
+        p.first_seen = first;
+        p.malware = Some("Eicar".into());
+        let mut r = row("2", "held", None, vec![p]);
+        let mut known = Known {
+            warned: HashMap::from([("a".repeat(64), "Eicar".to_string())]),
+            ..Default::default()
+        };
+        assert!(!train(&mut r, &clean, n, &known, day(8)) && warned(&r));
+        let mut other = Tally::default();
+        other.add(Uuid::from_u128(1), &trace('b'), false);
+        train(&mut r, &other, n, &known, day(9));
+        assert!(!warned(&r), "nobody has it");
+        assert!(r.programs.0.iter().any(|p| p.malware.is_some()));
+        assert!(grown(&r, &other, n, &known, day(9)).is_none_or(|r| r.programs.0.len() == 2));
+        known.refused.insert(file_key(APP, &"a".repeat(64)));
+        train(&mut r, &clean, n, &known, day(9));
+        assert!(!warned(&r) && !r.programs.0[0].agreed);
+    }
+
+    #[test]
+    fn one_install_on_the_training_group_is_enough_for_the_files_that_came_with_it() {
+        let now = Utc::now();
+        let hash = |c: char| c.to_string().repeat(64);
+        let mut mdm = trace('a');
+        mdm.channel = Channel::Mdm;
+        let plugin = mdm_core::provenance::Program {
+            path: r"C:\Program Files\Tool\plugin.dll".into(),
+            sha256: Some(hash('b')),
+            later: true,
+            scan: None,
+            signed: None,
+        };
+        mdm.programs.as_mut().unwrap().push(plugin);
+        // Many devices have other files from elsewhere.
+        let mut t = Tally::default();
+        for i in 10..20 {
+            let mut x = trace('c');
+            x.app_signer = serde_json::from_value(json!({"by": "Somebody"})).unwrap();
+            t.add(Uuid::from_u128(i), &x, false);
+        }
+        t.add(Uuid::from_u128(1), &mdm, true);
+        let mut own = Tally {
+            training: true,
+            ..Default::default()
+        };
+        own.add(Uuid::from_u128(1), &mdm, true);
+        t.trained = Some(Box::new(own));
+        let agreed = |r: &Learnt| -> Vec<String> {
+            let programs = r.programs.0.iter().filter(|p| p.agreed);
+            programs.map(|p| p.sha256.clone()).collect()
+        };
+        let mut r = row("2", "training", None, vec![]);
+        let none = Known::default();
+        assert!(learn(&mut r, &t, N, &none, now));
+        assert_eq!(agreed(&r), [hash('a')]);
+        let usual = BTreeSet::from([fact(FactKind::AppSigner, "by tool ltd")]);
+        assert!(r.facts.0.contains(usual.first().unwrap()), "{:?}", r.facts);
+        assert!(reasons(&r, &usual, "Tool", &[]).is_empty());
+        let old = row("2", "learnt", Some("e"), vec![program('d')]);
+        let next = grown(&old, &t, N, &none, now).unwrap();
+        assert_eq!(agreed(&next).len(), 2, "a and d");
+
+        // It doesn't override a refusal or a warning.
+        for known in [
+            Known {
+                refused: BTreeSet::from([file_key(APP, &hash('a'))]),
+                ..Default::default()
+            },
+            Known {
+                warned: HashMap::from([(hash('a'), "Eicar".into())]),
+                ..Default::default()
+            },
+        ] {
+            let mut r = row("2", "training", None, vec![]);
+            learn(&mut r, &t, N, &known, now);
+            assert!(!agreed(&r).contains(&hash('a')));
+            let next = grown(&old, &t, N, &known, now).unwrap();
+            assert_eq!(agreed(&next), [hash('d')]);
+        }
     }
 
     #[test]

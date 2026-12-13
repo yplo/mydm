@@ -679,7 +679,7 @@ async fn windows_install_from_registered_hardware(opts: PgPoolOptions, connect: 
     let fb = get(&lab, &format!("/boot/v1/s/{key}/firstboot.ps1"), ip).await;
     let token = format!(
         "mdmenr_{}",
-        between(&fb, "-Token mdmenr_", &[' ', '}', '\r', '\n'])
+        between(&fb, "-Token mdmenr_", &[' ', ';', '}', '\r', '\n'])
     );
     // Windows token: not for Linux, only for this serial.
     let (s, _) = send(
@@ -1216,7 +1216,7 @@ async fn windows7_first_boot_gets_its_prerequisites(
     // Enrolled: closed.
     let token = format!(
         "mdmenr_{}",
-        between(&fb, "-Token mdmenr_", &[' ', '}', '\r', '\n', '\''])
+        between(&fb, "-Token mdmenr_", &[' ', ';', '}', '\r', '\n', '\''])
     );
     let (s, t) = send(&lab.device, Method::POST, "/device/v1/enroll", ip, None,
         Some(("application/json", json!({"token": token, "platform": "windows", "serial": "WIN7-SER-0001", "hostname": "win7-pc"}).to_string()))).await;

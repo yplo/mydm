@@ -1115,7 +1115,7 @@
             "freebsd": "—",
             "android": "◐"
           },
-          "notes": "Holds app, OS, driver and agent updates and restarts during business hours or while the user is busy, up to a deadline. Windows: idle time, full screen and calls through the tray. Linux: logind idle and inhibitors. Android: app updates only (screen, calls, battery)"
+          "notes": "Holds app, OS, driver and agent updates and restarts during business hours or while the user is busy, up to a deadline. Windows: idle time, full screen and calls through the tray. Linux: logind idle and idle inhibitors (logind, GNOME and KDE session bus). Android: app updates only (screen, calls, battery)"
         },
         {
           "type": "mdm.install_plan@1",
@@ -1233,6 +1233,22 @@
             "android": "✓"
           },
           "notes": "Managed by the server from the Settings page (`Settings: <group>` policy)"
+        },
+        {
+          "type": "mdm.agent_storage@1",
+          "title": "agent logs and storage budget",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "✓",
+            "freebsd": "✓",
+            "android": "—"
+          },
+          "notes": "Log level with a temporary debug period, log size and retention, and a disk budget within which the agent deletes installers of installed apps and old logs. The log file size applies to the Windows `agent.log`; on Linux and FreeBSD the service logs to the journal or syslog. Android still to come"
         },
         {
           "type": "mdm.agent_ui@1",

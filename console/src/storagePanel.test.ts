@@ -4,7 +4,7 @@
 // When the Settings page warns about storage (storagePanel.tsx).
 
 import { describe, expect, it } from "vitest";
-import { budgetPercent, storageWarnings, type StorageCheck } from "./storagePanel";
+import { budgetPercent, deviceStorageState, storageWarnings, type DeviceStorage, type StorageCheck } from "./storagePanel";
 
 const GB = 1 << 30;
 const base: StorageCheck = {
@@ -45,5 +45,14 @@ describe("storageWarnings", () => {
   it("warns when the volume can't be measured", () => {
     expect(storageWarnings({ ...base, volume: null, budget: null })[0].tone).toBe("info");
     expect(budgetPercent({ ...base, budget: null })).toBeNull();
+  });
+});
+
+describe("deviceStorageState", () => {
+  const d: DeviceStorage = { device_id: "x", platform: "linux", own_bytes: 1, cache_bytes: 0, log_bytes: 1, freed_bytes: 0, still_over: false, low_space: false };
+  it("puts low space before over budget", () => {
+    expect(deviceStorageState(d).value).toBe("compliant");
+    expect(deviceStorageState({ ...d, still_over: true }).value).toBe("stale");
+    expect(deviceStorageState({ ...d, still_over: true, low_space: true }).value).toBe("error");
   });
 });

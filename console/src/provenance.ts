@@ -19,7 +19,14 @@ export interface Trace {
   installer?: { file?: string | null; sha256?: string | null; signer?: Signer } | null;
   programs?: { path: string; sha256?: string | null }[] | null;
   programs_total?: number | null;
+  /** What MyDM installed before something else updated the app. */
+  first?: { app_id: string; version?: string | null; at?: string | null; sha256?: string | null } | null;
+  /** Updates MyDM didn't make, oldest first. */
+  updates?: { from?: string | null; to: string; at: string; same_signer?: boolean | null; signers?: string[] }[];
 }
+
+/** Whether MyDM installed the app, also when something else updated it since. */
+export const fromMydm = (x: Trace) => x.channel === "mdm" || !!x.first;
 
 export interface Chain {
   device_id: string;
@@ -66,5 +73,5 @@ export function matchesSearch(c: Chain, q: string): boolean {
   const s = q.trim().toLowerCase();
   if (!s) return true;
   const x = c.trace;
-  return [x.name, x.app_key, c.policy?.name, c.feed?.package_id, x.installer?.sha256, ...(x.programs ?? []).flatMap((p) => [p.path, p.sha256])].some((v) => v?.toLowerCase().includes(s));
+  return [x.name, x.app_key, c.policy?.name, c.feed?.package_id, x.installer?.sha256, x.first?.sha256, ...(x.programs ?? []).flatMap((p) => [p.path, p.sha256])].some((v) => v?.toLowerCase().includes(s));
 }

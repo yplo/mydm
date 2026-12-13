@@ -23,6 +23,7 @@
 //! The tracker and the hashes are plain Rust, tested on every platform; only the event session is
 //! Windows code. Linux needs none of this: the package database names a package's files.
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
@@ -31,6 +32,24 @@ use std::sync::Mutex;
 pub const MAX_FILES: usize = 4000;
 /// Programs larger than this are not hashed.
 const MAX_SIZE: u64 = 1 << 30;
+
+/// Where the agent's installers unpack their helper programs while a list is enforced: a folder
+/// of the agent's own below Program Files. Only administrators can write there and app control
+/// always allows it; in the shared temporary folder Windows would refuse the helpers. `None`:
+/// the agent isn't installed there (a developer's run), and the installer uses the usual one.
+pub fn unpack_dir(exe: &std::path::Path) -> Option<String> {
+    let dir = exe.parent()?.to_str()?.trim_end_matches('\\');
+    let low = key(dir);
+    [r"c:\program files\", r"c:\program files (x86)\"]
+        .iter()
+        .any(|p| low.starts_with(p))
+        .then(|| format!(r"{dir}\unpack"))
+}
+
+/// Whether the path lies in that folder: gone after the install, so never part of a trace.
+pub fn unpacked(path: &str, dir: Option<&str>) -> bool {
+    dir.is_some_and(|d| key(path).starts_with(&format!(r"{}\", key(d))))
+}
 
 /// One program an installer wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -345,7 +364,6 @@ pub fn authenticode<D: sha2::Digest>(b: &[u8]) -> Option<String> {
 
 /// Hashes a program file; `None` for anything that isn't one.
 pub fn hash(path: &str) -> Option<Traced> {
-    use sha2::{Digest, Sha256};
     use std::io::Read;
     let mut f = std::fs::File::open(path).ok()?;
     let meta = f.metadata().ok()?;
@@ -358,11 +376,16 @@ pub fn hash(path: &str) -> Option<Traced> {
         return None;
     }
     f.read_to_end(&mut b).ok()?;
+    hash_bytes(path, &b)
+}
+
+fn hash_bytes(path: &str, b: &[u8]) -> Option<Traced> {
+    use sha2::{Digest, Sha256};
     Some(Traced {
         path: path.to_string(),
-        sha256: hex(&Sha256::digest(&b)),
-        authenticode: authenticode::<Sha256>(&b)?,
-        authenticode_sha1: authenticode::<sha1::Sha1>(&b)?,
+        sha256: hex(&Sha256::digest(b)),
+        authenticode: authenticode::<Sha256>(b)?,
+        authenticode_sha1: authenticode::<sha1::Sha1>(b)?,
     })
 }
 
@@ -376,6 +399,94 @@ static DONE: Mutex<BTreeMap<String, Vec<Traced>>> = Mutex::new(BTreeMap::new());
 pub fn put(package: &str, files: Vec<Traced>) {
     let mut d = DONE.lock().unwrap_or_else(|e| e.into_inner());
     d.insert(package.to_string(), files);
+}
+
+static HELPERS: Mutex<BTreeMap<String, Vec<Traced>>> = Mutex::new(BTreeMap::new());
+
+/// Keeps the helper libraries that package's installer unpacked until the round's end.
+pub fn put_helpers(package: &str, files: Vec<Traced>) {
+    let mut d = HELPERS.lock().unwrap_or_else(|e| e.into_inner());
+    d.insert(package.to_string(), files);
+}
+
+static STARTED: Mutex<BTreeMap<String, DateTime<Utc>>> = Mutex::new(BTreeMap::new());
+
+/// That package's installer starts now.
+pub fn put_started(package: &str) {
+    let mut d = STARTED.lock().unwrap_or_else(|e| e.into_inner());
+    d.insert(package.to_string(), Utc::now());
+}
+
+/// When that installer started, once.
+pub fn take_started(package: &str) -> Option<DateTime<Utc>> {
+    let mut d = STARTED.lock().unwrap_or_else(|e| e.into_inner());
+    d.remove(package)
+}
+
+/// Those libraries, once.
+pub fn take_helpers(package: &str) -> Option<Vec<Traced>> {
+    let mut d = HELPERS.lock().unwrap_or_else(|e| e.into_inner());
+    d.remove(package)
+}
+
+/// The helper libraries an installer unpacked into the agent's folder while it ran. An app's own
+/// updater often unpacks the same ones into Windows' temporary folder, where an enforced list
+/// refuses them: unsigned, or signed but naming no product (Firefox's). Their hashes let a
+/// self-updating app's updater work. Everything larger is the app itself, not a helper.
+#[derive(Default)]
+pub struct Helpers {
+    seen: HashMap<std::path::PathBuf, (u64, Option<std::time::SystemTime>)>,
+    found: BTreeMap<std::path::PathBuf, Traced>,
+}
+
+impl Helpers {
+    const MAX_SIZE: u64 = 2 << 20;
+    const MAX: usize = 200;
+
+    /// Looks through the folder once; a file still being written is read again later.
+    pub fn look(&mut self, dir: &std::path::Path) {
+        let mut open = vec![dir.to_path_buf()];
+        while let Some(d) = open.pop() {
+            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                let (path, Ok(kind)) = (e.path(), e.file_type()) else {
+                    continue;
+                };
+                if kind.is_dir() {
+                    open.push(path);
+                    continue;
+                }
+                let dll = path
+                    .extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("dll"));
+                let Ok(meta) = e.metadata() else { continue };
+                if !kind.is_file() || !dll || meta.len() > Self::MAX_SIZE {
+                    continue;
+                }
+                let state = (meta.len(), meta.modified().ok());
+                if self.seen.get(&path) == Some(&state) {
+                    continue;
+                }
+                let Ok(b) = std::fs::read(&path) else {
+                    continue;
+                };
+                self.seen.insert(path.clone(), state);
+                self.found.remove(&path);
+                if self.found.len() >= Self::MAX {
+                    continue;
+                }
+                if let Some(t) = hash_bytes(&path.to_string_lossy(), &b) {
+                    self.found.insert(path, t);
+                }
+            }
+        }
+    }
+
+    pub fn done(self) -> Vec<Traced> {
+        let mut v: Vec<Traced> = self.found.into_values().collect();
+        v.sort_by(|a, b| a.sha256.cmp(&b.sha256));
+        v.dedup_by(|a, b| a.sha256 == b.sha256);
+        v
+    }
 }
 
 /// The trace of that package's install, once.
@@ -751,17 +862,87 @@ mod session {
         )
     }
 
+    /// The folder for helper programs, removed again afterwards (what is still in use goes
+    /// before the next install).
+    struct Unpack(Option<String>);
+
+    impl Unpack {
+        fn new() -> Unpack {
+            let dir = std::env::current_exe()
+                .ok()
+                .and_then(|e| super::unpack_dir(&e))
+                .filter(|_| crate::app_control::judging());
+            let Some(d) = dir else { return Unpack(None) };
+            let _ = std::fs::remove_dir_all(&d);
+            match std::fs::create_dir_all(&d) {
+                Ok(()) => Unpack(Some(d)),
+                Err(e) => {
+                    tracing::warn!(error = %e, "no folder for what installers unpack");
+                    Unpack(None)
+                }
+            }
+        }
+    }
+
+    impl Drop for Unpack {
+        fn drop(&mut self) {
+            if let Some(d) = &self.0 {
+                let _ = std::fs::remove_dir_all(d);
+            }
+        }
+    }
+
     /// Runs an installer and traces it. The install never depends on the trace: without one
-    /// (an error in the second value) it ran all the same.
+    /// (an error in the second value) it ran all the same. The third value holds the helper
+    /// libraries it unpacked ([`super::Helpers`]).
     pub fn run(
         program: &str,
         args: &[&str],
     ) -> (
         io::Result<std::process::Output>,
         Result<Vec<Traced>, String>,
+        Vec<Traced>,
     ) {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        let plain = || std::process::Command::new(program).args(args).output();
+        let unpack = Unpack::new();
+        let Some(dir) = unpack.0.clone() else {
+            let (out, trace) = traced_run(program, args, &unpack);
+            return (out, trace, vec![]);
+        };
+        let over = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            // The installer removes them when it ends.
+            let watch = scope.spawn(|| {
+                let mut h = super::Helpers::default();
+                while !over.load(std::sync::atomic::Ordering::Relaxed) {
+                    h.look(std::path::Path::new(&dir));
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                h.done()
+            });
+            let (out, trace) = traced_run(program, args, &unpack);
+            over.store(true, std::sync::atomic::Ordering::Relaxed);
+            (out, trace, watch.join().unwrap_or_default())
+        })
+    }
+
+    fn traced_run(
+        program: &str,
+        args: &[&str],
+        unpack: &Unpack,
+    ) -> (
+        io::Result<std::process::Output>,
+        Result<Vec<Traced>, String>,
+    ) {
+        let command = || {
+            let mut c = std::process::Command::new(program);
+            c.args(args);
+            if let Some(d) = &unpack.0 {
+                c.env("TEMP", d).env("TMP", d);
+            }
+            c
+        };
+        let plain = || command().output();
         let record = last_record();
         let mut session = match start() {
             Ok(s) => s,
@@ -796,8 +977,7 @@ mod session {
         }
         std::thread::scope(|scope| {
             let reader = scope.spawn(|| consume(&state));
-            let child = std::process::Command::new(program)
-                .args(args)
+            let child = command()
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
@@ -823,6 +1003,7 @@ mod session {
             let hashed: Vec<Traced> = made
                 .iter()
                 .filter_map(|p| real(&crate::app_control::windows::dos_path(p)))
+                .filter(|p| !super::unpacked(p, unpack.0.as_deref()))
                 .filter(|p| seen.insert(key(p)))
                 .filter_map(|p| hash(&p))
                 .take(MAX_FILES + 1)
@@ -939,7 +1120,7 @@ mod session {
             let script = format!(
                 r"copy {src} {d}\one.tmp & ren {d}\one.tmp one.exe & cmd /c copy {src} {d}\two.exe & mkdir {d}\sub & copy {src} {d}\sub\three.exe & ren {d}\sub moved & echo x> {d}\text.txt"
             );
-            let (out, trace) = run("cmd.exe", &["/c", &script]);
+            let (out, trace, _) = run("cmd.exe", &["/c", &script]);
             assert!(out.unwrap().status.success());
             let trace = trace.unwrap();
             let mut names: Vec<String> = trace
@@ -957,6 +1138,22 @@ mod session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installers_unpack_into_the_agents_own_folder_only() {
+        let dir = |p: &str| unpack_dir(std::path::Path::new(p));
+        // Windows paths only split on Windows.
+        if cfg!(windows) {
+            let d = dir(r"C:\Program Files\MyDM\mydm-agent.exe");
+            assert_eq!(d.as_deref(), Some(r"C:\Program Files\MyDM\unpack"));
+            assert_eq!(dir(r"D:\src\target\debug\mdm-agent.exe"), None);
+            assert_eq!(dir(r"C:\Program Files Fake\mydm-agent.exe"), None);
+        }
+        let d = Some(r"C:\Program Files\MyDM\unpack");
+        assert!(unpacked(r"c:\program files\mydm\UNPACK\7zS1\setup.exe", d));
+        assert!(!unpacked(r"C:\Program Files\MyDM\unpacked.exe", d));
+        assert!(!unpacked(r"C:\Program Files\MyDM\unpack\a.exe", None));
+    }
 
     const AGENT: u32 = 100;
     const SETUP: u32 = 200;
@@ -1171,6 +1368,29 @@ mod tests {
         b.extend(body);
         b.extend(cert);
         b
+    }
+
+    #[test]
+    fn helper_libraries_are_remembered() {
+        let dir = std::env::temp_dir().join(format!("mdm-helpers-{}", uuid::Uuid::new_v4()));
+        let sub = dir.join("nsx1.tmp");
+        std::fs::create_dir_all(&sub).unwrap();
+        let plain = program(&[7u8; 64], &[]);
+        std::fs::write(sub.join("System.dll"), &plain[..40]).unwrap();
+        std::fs::write(sub.join("Signed.dll"), program(&[8u8; 64], &[1u8; 16])).unwrap();
+        std::fs::write(sub.join("setup.exe"), program(&[9u8; 64], &[])).unwrap();
+        std::fs::write(sub.join("text.dll"), "no program").unwrap();
+        let mut h = Helpers::default();
+        h.look(&dir);
+        // Read again once it is written completely, and kept after the installer removed it.
+        std::fs::write(sub.join("System.dll"), &plain).unwrap();
+        h.look(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        h.look(&dir);
+        let found = h.done();
+        assert_eq!(found.len(), 2, "{found:?}");
+        let digest = authenticode::<sha2::Sha256>(&plain).unwrap();
+        assert!(found.iter().any(|f| f.authenticode == digest));
     }
 
     #[test]

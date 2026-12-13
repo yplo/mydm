@@ -38,7 +38,7 @@ pub use mdm_core::quiet::{Location, StartedAs};
 use mdm_core::Platform;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use uuid::Uuid;
@@ -263,6 +263,8 @@ pub struct Config {
     pub platform: Option<Platform>,
     /// What this agent installed, for `origin` rules (crate::app_origin).
     pub origins: Arc<crate::app_origin::Origins>,
+    /// Apps being installed in this round ([`installing`]).
+    pub installing: BTreeSet<Uuid>,
 }
 
 impl Config {
@@ -920,6 +922,7 @@ pub fn compute(
             .collect(),
         platform: None,
         origins: Default::default(),
+        installing: Default::default(),
     }
 }
 
@@ -930,16 +933,12 @@ fn boot_clock(sys: &dyn Sys) -> Option<(u64, u64)> {
     Some((boot, now.saturating_sub(boot)))
 }
 
-/// After every round (and offline enforcement): what is in force, the OS side (pins, App Control
-/// policies) and the watcher. Returns problems for the round's report.
-pub fn configure(dir: &Path, sys: &dyn Sys, merged: &MergedPolicy) -> Vec<String> {
+/// The configuration the held lists, the book and the installed apps give now.
+fn refresh(dir: &Path, sys: &dyn Sys, merged: &MergedPolicy) -> (Arc<Runtime>, Config) {
     let now = Utc::now();
     let desktop = settings(merged);
     let rt = runtime_for(dir);
     let boot = boot_clock(sys);
-    // Filled only where a watcher exists (Linux, Windows); FreeBSD has none yet.
-    #[cfg_attr(not(any(target_os = "linux", windows)), allow(unused_mut))]
-    let mut problems = vec![];
     let cfg = {
         let mut book = rt.book.lock().unwrap_or_else(|e| e.into_inner());
         book.prune(now);
@@ -953,6 +952,17 @@ pub fn configure(dir: &Path, sys: &dyn Sys, merged: &MergedPolicy) -> Vec<String
         cfg
     };
     *rt.cfg.write().unwrap_or_else(|e| e.into_inner()) = cfg.clone();
+    (rt, cfg)
+}
+
+/// After every round (and offline enforcement): what is in force, the OS side (pins, App Control
+/// policies) and the watcher. Returns problems for the round's report.
+pub fn configure(dir: &Path, sys: &dyn Sys, merged: &MergedPolicy) -> Vec<String> {
+    let (rt, cfg) = refresh(dir, sys, merged);
+    // Filled only where a watcher exists (Linux, Windows); FreeBSD has none yet.
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(unused_mut))]
+    let mut problems = vec![];
+    let _ = &cfg;
     #[cfg(target_os = "linux")]
     if sys.platform() == Platform::Linux {
         problems.extend(linux::configure(&rt, sys, &cfg));
@@ -977,6 +987,80 @@ fn known_dirs() -> Vec<PathBuf> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Before the round installs apps (Windows): the lists and the packages just downloaded, so
+/// [`installing`] knows them. After a restart of the service the OS still has the policy while
+/// the configuration is empty.
+pub fn before_installs(dir: &Path, sys: &dyn Sys, merged: &MergedPolicy) {
+    remember_self_updating(&settings(merged));
+    if sys.platform() != Platform::Windows {
+        return;
+    }
+    let rt = runtime_for(dir);
+    let policy = {
+        let b = rt.book.lock().unwrap_or_else(|e| e.into_inner());
+        !b.wdac_policies.is_empty() || b.applocker.is_some()
+    };
+    if policy || rt.config().blocking() {
+        refresh(dir, sys, merged);
+    }
+}
+
+/// Right before a package is installed (Windows, App Control enforced): the policy gets the
+/// package and, until the round ends, what carries its signer and product and what lies in the
+/// app's folders. Installers start the programs they have just written, whose hashes nobody
+/// knows yet. [`configure`] at the end of the round puts the lasting rules back.
+pub fn installing(sys: &dyn Sys, package: &str) {
+    if sys.platform() != Platform::Windows {
+        return;
+    }
+    for rt in known_dirs().iter().filter_map(|d| runtime(d)) {
+        let mut cfg = rt.config();
+        let app = cfg.origins.packages.iter().find(|(f, _)| f == package);
+        let Some(app) = app.map(|(_, a)| *a) else {
+            continue;
+        };
+        if !cfg.blocking() || cfg.eff.windows == mdm_core::app_control::WindowsMechanism::Applocker
+        {
+            continue;
+        }
+        cfg.installing.insert(app);
+        *rt.cfg.write().unwrap_or_else(|e| e.into_inner()) = cfg.clone();
+        #[cfg(windows)]
+        for p in windows::configure(&rt, sys, &cfg) {
+            tracing::warn!(problem = %p, "app control before an install");
+        }
+    }
+}
+
+thread_local! {
+    static SELF_UPDATING: std::cell::RefCell<BTreeSet<Uuid>> = const { std::cell::RefCell::new(BTreeSet::new()) };
+}
+
+pub(crate) fn remember_self_updating(all: &[DesktopSetting]) {
+    let apps = all
+        .iter()
+        .flat_map(|s| s.entries.iter().chain(&s.always_allow))
+        .filter(|e| e.action == core::Action::Allow)
+        // Linux: the app's package in any version.
+        .filter(|e| e.rule.self_update || e.rule.kind == core::RuleKind::Package)
+        .filter_map(|e| e.rule.app_id)
+        .collect();
+    SELF_UPDATING.with(|s| *s.borrow_mut() = apps);
+}
+
+/// Whether a list held in this round says that this catalog app may update itself (the automatic
+/// rule "Apps that update themselves"). Then its policy never puts an older version back.
+pub fn updates_itself(app: Uuid) -> bool {
+    SELF_UPDATING.with(|s| s.borrow().contains(&app))
+}
+
+/// Whether a list is enforced or audited here now, so what an installer unpacks is judged.
+pub fn judging() -> bool {
+    known_dirs()
+        .iter()
+        .any(|d| runtime(d).is_some_and(|r| matches!(r.config().mode, Mode::Audit | Mode::Enforce)))
 }
 
 /// Unenroll: removes every pin and policy app control added, and stops the watcher.
@@ -1499,6 +1583,56 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    /// An app added while the list is enforced: its installer must be known before it runs.
+    #[test]
+    fn a_new_package_is_known_before_it_is_installed() {
+        let dir = std::env::temp_dir().join(format!("mydm-appctl-{}", Uuid::new_v4()));
+        let content = crate::content::dir(&dir);
+        std::fs::create_dir_all(&content).unwrap();
+        let sha = "ab".repeat(32);
+        std::fs::write(content.join(format!("{sha}.exe")), b"x").unwrap();
+        let app = Uuid::new_v4();
+        let setting = |kind: &str, value: serde_json::Value| mdm_core::policy::MergedSetting {
+            setting: serde_json::from_value(serde_json::json!({"type": kind, "value": value}))
+                .unwrap(),
+            policy_id: Uuid::nil(),
+            policy_version: 1,
+            priority: 0,
+        };
+        let merged = MergedPolicy {
+            settings: vec![
+                setting(
+                    "desktop.app_control@1",
+                    serde_json::to_value(allow_list(Mode::Enforce)).unwrap(),
+                ),
+                setting(
+                    "desktop.applications@1",
+                    serde_json::json!({"format": "exe", "mdm": {"app_id": app, "sha256": sha}}),
+                ),
+            ],
+            overridden: vec![],
+        };
+        let sys = crate::sys::FakeSys::new(Platform::Windows);
+        let held = || runtime_for(&dir).config().origins.packages.len();
+        // Nothing enforced yet: the round configures app control at its end.
+        before_installs(&dir, &sys, &merged);
+        assert_eq!(held(), 0);
+        runtime_for(&dir).cfg.write().unwrap().mode = Mode::Enforce;
+        before_installs(&dir, &sys, &merged);
+        assert_eq!(held(), 1);
+        assert!(runtime_for(&dir).config().blocking());
+        let package = runtime_for(&dir).config().origins.packages[0].0.clone();
+        installing(&sys, "another.exe");
+        assert!(runtime_for(&dir).config().installing.is_empty());
+        installing(&sys, &package);
+        assert!(runtime_for(&dir).config().installing.contains(&app));
+        // The round's end closes it.
+        configure(&dir, &sys, &merged);
+        assert!(runtime_for(&dir).config().installing.is_empty());
+        let _ = teardown(&dir, &sys);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn tool() -> ProgramIdentity {

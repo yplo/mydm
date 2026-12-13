@@ -1649,6 +1649,16 @@ enum StorageCmd {
     Show,
     /// Check now; in `prune` mode this deletes the planned unused files (audited).
     Check,
+    /// What each agent holds on its device (installers, logs, state) as it last reported it,
+    /// devices with low space or over their budget first.
+    Devices {
+        /// Device group (name or ID).
+        #[arg(long)]
+        group: Option<String>,
+        /// At most this many devices (default 50).
+        #[arg(long)]
+        limit: Option<u32>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2165,9 +2175,27 @@ enum AppListsCmd {
         /// Days since the first report.
         #[arg(long, default_value_t = 3)]
         days: u32,
+        /// Also approve a file this many days after its first report, when a malware scan after
+        /// that is clean and none has warned.
+        #[arg(long)]
+        scan_days: Option<u32>,
+        /// Device group (ID) MyDM installs the list's tracked apps on, to learn their files.
+        #[arg(long)]
+        train_group: Option<String>,
         /// Publish the list and the policies that use it without asking.
         #[arg(long)]
         update_policies: bool,
+    },
+    /// Keep the list's apps allowed when they update themselves. Publish the list afterwards.
+    SelfUpdate {
+        list: String,
+        /// Only this catalog app (ID), several times for more; without it everything on the list.
+        #[arg(long)]
+        app: Vec<String>,
+    },
+    /// The folders, files, hashes and other rules each entry comes to.
+    Files {
+        list: String,
     },
     /// The app versions the list learns from install traces, and why one waits.
     Learnt {
@@ -2179,6 +2207,18 @@ enum AppListsCmd {
         version: String,
         #[arg(long)]
         state: String,
+    },
+    /// Approve or refuse files of an app that `files` shows as not approved, by SHA-256:
+    /// `--state approved|refused`.
+    FilesDecide {
+        list: String,
+        /// The catalog app's ID.
+        #[arg(long)]
+        app: String,
+        #[arg(long)]
+        state: String,
+        #[arg(required = true)]
+        sha256: Vec<String>,
     },
     /// Make the next version.
     Publish {
@@ -2695,6 +2735,37 @@ pub async fn run(cli: Cli) -> Result<()> {
             let v = match cmd {
                 StorageCmd::Show => c.get("storage", &[]).await?,
                 StorageCmd::Check => c.post("storage/check", &json!({})).await?,
+                StorageCmd::Devices { group, limit } => {
+                    let mut q = vec![];
+                    if let Some(g) = group {
+                        q.push(("group_id".to_string(), group_id(&c, &g).await?));
+                    }
+                    if let Some(l) = limit {
+                        q.push(("limit".to_string(), l.to_string()));
+                    }
+                    let v = c.get("storage/devices", &q).await?;
+                    eprintln!(
+                        "{} of {} devices report their storage ({} not yet); {} low on space, {} over budget",
+                        v["reporting"], v["devices"], v["not_reporting"], v["low_space"], v["still_over"]
+                    );
+                    ctx.out.list(
+                        &v,
+                        Some("items"),
+                        &[
+                            "hostname",
+                            "platform",
+                            "own_bytes",
+                            "cache_bytes",
+                            "log_bytes",
+                            "free_bytes",
+                            "limit_bytes",
+                            "low_space",
+                            "still_over",
+                            "checked_at",
+                        ],
+                    );
+                    return Ok(());
+                }
             };
             if v["still_over"] == json!(true) {
                 eprintln!("files in use alone pass the storage budget");
@@ -6158,6 +6229,61 @@ async fn scripts(ctx: &Ctx, cmd: ScriptsCmd) -> Result<()> {
     Ok(())
 }
 
+/// One row per file, folder or other rule of `GET /app-lists/{id}/files`.
+fn approved_rows(v: &Value) -> Vec<Value> {
+    let many = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let mut rows = vec![];
+    for e in many(&v["items"]) {
+        for f in many(&e["folders"]) {
+            rows.push(
+                json!({"app": e["name"], "approved_by": if f["whole"] == 0 { "app's folder, files by hash" } else { "app's folder" }, "what": f["path"],
+                             "devices": f["devices"]}),
+            );
+        }
+        for f in many(&e["files"]) {
+            for b in many(&f["builds"]) {
+                let by = match b["by"].as_str() {
+                    Some(by) => by,
+                    None if b["refused"] == true => "refused",
+                    None => "NOT APPROVED",
+                };
+                rows.push(
+                    json!({"app": e["name"], "approved_by": by, "what": f["path"],
+                    "sha256": b["sha256"], "version": b["version"], "devices": b["devices"]}),
+                );
+            }
+        }
+        for r in many(&e["rules"]) {
+            let kind = r["kind"].as_str().unwrap_or_default();
+            if kind == "hash" {
+                continue;
+            }
+            let what: Vec<&str> = [
+                "publisher",
+                "product",
+                "file_name",
+                "min_version",
+                "package_family",
+                "path",
+                "package",
+                "repo_key",
+                "signing_cert_sha256",
+            ]
+            .iter()
+            .filter_map(|k| r[*k].as_str())
+            .collect();
+            let what = if kind == "origin" && what.is_empty() {
+                "installed by MyDM from the catalog".to_string()
+            } else {
+                what.join(" ")
+            };
+            let by = format!("rule: {} {kind}", e["action"].as_str().unwrap_or_default());
+            rows.push(json!({"app": e["name"], "approved_by": by, "what": what}));
+        }
+    }
+    rows
+}
+
 async fn app_lists(ctx: &Ctx, cmd: AppListsCmd) -> Result<()> {
     let c = ctx.client()?;
     let v = match cmd {
@@ -6226,6 +6352,8 @@ async fn app_lists(ctx: &Ctx, cmd: AppListsCmd) -> Result<()> {
             platform_percent,
             percent,
             days,
+            scan_days,
+            train_group,
             update_policies,
         } => {
             let mut rule = json!({"kind": "trace", "min_devices": devices, "min_percent": percent,
@@ -6233,8 +6361,32 @@ async fn app_lists(ctx: &Ctx, cmd: AppListsCmd) -> Result<()> {
             if let Some(p) = platform_percent {
                 rule["platform_percent"] = json!(p);
             }
+            if let Some(d) = scan_days {
+                rule["scan_days"] = json!(d);
+            }
+            if let Some(g) = train_group {
+                rule["train_group"] = json!(g);
+            }
             c.post(&format!("app-lists/{}/rules", seg(&list)), &rule)
                 .await?
+        }
+        AppListsCmd::SelfUpdate { list, app } => {
+            c.post(
+                &format!("app-lists/{}/rules", seg(&list)),
+                &json!({"kind": "self_update", "apps": app}),
+            )
+            .await?
+        }
+        AppListsCmd::Files { list } => {
+            let v = c
+                .get(&format!("app-lists/{}/files", seg(&list)), &[])
+                .await?;
+            ctx.out.list(
+                &json!(approved_rows(&v)),
+                None,
+                &["app", "approved_by", "what", "version", "devices", "sha256"],
+            );
+            return Ok(());
         }
         AppListsCmd::Learnt { list } => {
             let v = c
@@ -6255,6 +6407,18 @@ async fn app_lists(ctx: &Ctx, cmd: AppListsCmd) -> Result<()> {
             c.post(
                 &format!("app-lists/{}/learnt/{}", seg(&list), seg(&version)),
                 &json!({ "state": state }),
+            )
+            .await?
+        }
+        AppListsCmd::FilesDecide {
+            list,
+            app,
+            state,
+            sha256,
+        } => {
+            c.post(
+                &format!("app-lists/{}/files", seg(&list)),
+                &json!({"app_id": app, "files": sha256, "state": state}),
             )
             .await?
         }

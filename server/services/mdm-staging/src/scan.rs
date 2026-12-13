@@ -374,6 +374,45 @@ impl Staging {
     }
 }
 
+impl Staging {
+    /// Asks VirusTotal about files that wait on devices for their approval, by hash only. Without a
+    /// key nothing is asked. A lookup that failed is tried again next round.
+    pub async fn file_lookup_round(&self, limit: i64) -> anyhow::Result<usize> {
+        use mdm_db::trace_learning as files;
+        let due = files::lookups_due(&self.pool, self.tenant_id, limit).await?;
+        if due.is_empty() {
+            return Ok(0);
+        }
+        let cfg = self.scan_config().await?;
+        let Some(vt) = &cfg.vt else { return Ok(0) };
+        let mut done = 0;
+        for sha in due {
+            if !VT_LIMIT.take(cfg.vt_per_minute) {
+                break;
+            }
+            let r = vt.lookup(&sha).await;
+            // Pending with an answer: VirusTotal is still at it. Ask again tomorrow.
+            let answered = r.verdict != Verdict::Pending || r.engines.is_some();
+            if r.verdict == Verdict::Error || !answered {
+                tracing::warn!(detail = ?r.detail, "VirusTotal lookup of a file failed");
+                break;
+            }
+            // An old analysis says nothing about today's signatures, as with a device's scan.
+            let analysed = r.signature_version.as_deref();
+            let analysed = analysed.and_then(|d| d.parse::<i64>().ok()).unwrap_or(0);
+            let oldest = chrono::Utc::now()
+                - chrono::Duration::days(mdm_core::provenance::FileScan::MAX_SIGNATURE_DAYS);
+            let verdict = match r.verdict {
+                Verdict::Clean if analysed < oldest.timestamp() => Verdict::Unknown,
+                v => v,
+            };
+            files::looked_up(&self.pool, self.tenant_id, &sha, verdict.as_str(), &r.names).await?;
+            done += 1;
+        }
+        Ok(done)
+    }
+}
+
 /// The switches of a scan config without its clients (for working out an outcome).
 fn cfg_flags(c: &ScanConfig) -> ScanConfig {
     ScanConfig {

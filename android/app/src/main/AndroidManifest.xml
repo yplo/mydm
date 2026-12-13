@@ -12,6 +12,10 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <!-- Reading saved Wi-Fi networks needs it on Android 10+; the agent grants it to itself as device owner. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Location reports and lost mode (contract §42): granted by the device owner to itself; a
+         company-owned work profile asks the person. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- android.branding@1: home and lock screen wallpaper (a normal permission). -->
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
@@ -79,6 +83,20 @@
 
         <activity
             android:name=".ui.KioskActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:lockTaskMode="if_whitelisted"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Lost mode (contract §42.2): the home app in lock task while the phone is lost. -->
+        <activity
+            android:name=".ui.LostModeActivity"
             android:exported="false"
             android:launchMode="singleTask"
             android:lockTaskMode="if_whitelisted"
@@ -173,6 +191,17 @@
         <receiver
             android:name=".backend.AppControlRequestReceiver"
             android:exported="false" />
+
+        <!-- Location reports (contract §42.1): the alarm, movement, network changes (PendingIntents
+             the agent owns) and shutdown. ACTION_SHUTDOWN is one of the broadcasts a manifest
+             receiver still gets. -->
+        <receiver
+            android:name=".location.LocationReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.ACTION_SHUTDOWN" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".sync.BootReceiver"

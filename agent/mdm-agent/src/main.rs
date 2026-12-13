@@ -369,31 +369,44 @@ fn main() -> ExitCode {
     }
     let args: Vec<String> = std::env::args().collect();
     let service = args.get(1).map(String::as_str) == Some("service");
-    let filter =
-        || tracing_subscriber::EnvFilter::try_from_env("MDM_LOG").unwrap_or_else(|_| "info".into());
+    // `MDM_LOG` (lab runs) wins over the log controls of `mdm.agent_storage@1`.
+    let env_filter = std::env::var("MDM_LOG").ok().filter(|v| !v.is_empty());
+    let filter = || {
+        tracing_subscriber::EnvFilter::try_new(env_filter.as_deref().unwrap_or("info"))
+            .unwrap_or_else(|_| "info".into())
+    };
     if service {
         // A Windows service has no console: log to agent.log in the state directory.
         let dir = state::default_dir();
         let _ = std::fs::create_dir_all(&dir);
         // Size-limited (docs/design/storage-limits-and-logging-controls.md): agent.log rolls over
-        // to agent.log.1..3 at 10 MB instead of growing without bound.
+        // to agent.log.1..3 at 10 MB instead of growing without bound; the log controls change
+        // both numbers (mdm_agent::storage).
         match mdm_core::storage::RotatingLog::open(
-            &dir.join("agent.log"),
+            &dir.join(mdm_agent::storage::LOG_NAME),
             mdm_core::storage::LOG_MAX_BYTES,
             mdm_core::storage::LOG_KEEP,
         ) {
-            Ok(f) => tracing_subscriber::fmt()
-                .with_env_filter(filter())
-                .with_ansi(false)
-                .with_writer(std::sync::Mutex::new(f))
-                .init(),
+            Ok(f) => {
+                let log = mdm_agent::storage::SharedLog::new(f);
+                mdm_agent::storage::register_log(log.clone());
+                let b = tracing_subscriber::fmt()
+                    .with_env_filter(filter())
+                    .with_ansi(false)
+                    .with_writer(log)
+                    .with_filter_reloading();
+                register_reload(env_filter.is_none(), b.reload_handle());
+                b.init();
+            }
             Err(_) => tracing_subscriber::fmt().with_env_filter(filter()).init(),
         }
     } else {
-        tracing_subscriber::fmt()
+        let b = tracing_subscriber::fmt()
             .with_env_filter(filter())
             .with_writer(std::io::stderr)
-            .init();
+            .with_filter_reloading();
+        register_reload(env_filter.is_none(), b.reload_handle());
+        b.init();
     }
     net::install_crypto();
     if service {
@@ -712,6 +725,20 @@ fn enroll_token(token: Option<String>, file: Option<&std::path::Path>) -> anyhow
         anyhow::bail!("no enrollment token given");
     }
     Ok(t)
+}
+
+/// Lets the log controls change the level at run time (not when `MDM_LOG` was set).
+fn register_reload<S: Send + Sync + 'static>(
+    on: bool,
+    h: tracing_subscriber::reload::Handle<tracing_subscriber::EnvFilter, S>,
+) {
+    if on {
+        mdm_agent::storage::register_reload(Box::new(move |f| {
+            tracing_subscriber::EnvFilter::try_new(f)
+                .ok()
+                .is_some_and(|f| h.reload(f).is_ok())
+        }));
+    }
 }
 
 #[cfg(test)]

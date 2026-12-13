@@ -24,6 +24,9 @@ pub struct Program {
     /// Enough devices report the same file.
     #[serde(default)]
     pub agreed: bool,
+    /// What a malware scan found in it, on any device or at VirusTotal. It is never agreed then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub malware: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -121,13 +124,14 @@ pub async fn forget(conn: &mut PgConnection, id: Uuid) -> sqlx::Result<()> {
 /// Calls `each` with every trace that names its programs, of the platform's devices and these
 /// catalog apps, device by device. An app is recognised by the ID the agent installed it for, or
 /// by its key on the device: one that MyDM's own installs of exactly one catalog app have, or one
-/// of `keys` (key, app), remembered from earlier.
+/// of `keys` (key, app), remembered from earlier. `groups`: only devices of these groups.
 pub async fn each_trace(
     pool: &PgPool,
     tenant_id: Uuid,
     platform: &str,
     apps: &[Uuid],
     keys: &[(String, Uuid)],
+    groups: Option<Vec<Uuid>>,
     mut each: impl FnMut(Uuid, Uuid, Trace),
 ) -> sqlx::Result<()> {
     let (known, known_apps): (Vec<String>, Vec<Uuid>) = keys.iter().cloned().unzip();
@@ -150,6 +154,7 @@ pub async fn each_trace(
           WHERE d.tenant_id = $1 AND d.platform = $2 AND d.status <> 'retired'
             AND t.trace ? 'programs' AND t.trace ? 'version'
             AND COALESCE(t.trace->>'app_id', k.app_id) = ANY($3)
+            AND ($6::uuid[] IS NULL OR d.device_group_id = ANY($6))
           ORDER BY d.id"
     );
     let ids: Vec<String> = apps.iter().map(Uuid::to_string).collect();
@@ -159,6 +164,7 @@ pub async fn each_trace(
         .bind(ids)
         .bind(known)
         .bind(known_apps)
+        .bind(groups)
         .fetch(pool);
     while let Some((device, app, trace)) = stream.try_next().await? {
         if let (Ok(app), Ok(trace)) = (app.parse(), serde_json::from_value(trace)) {
@@ -166,6 +172,23 @@ pub async fn each_trace(
         }
     }
     Ok(())
+}
+
+/// App keys remembered for these apps from what the lists learnt: copies that updated themselves
+/// are recognised by them once no device has MyDM's own install any more.
+pub async fn known_keys(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    apps: &[Uuid],
+) -> sqlx::Result<Vec<(String, Uuid)>> {
+    sqlx::query_as(
+        "SELECT DISTINCT k, app_id FROM app_list_learnt, unnest(app_keys) AS k
+          WHERE tenant_id = $1 AND app_id = ANY($2) AND state <> 'refused'",
+    )
+    .bind(tenant_id)
+    .bind(apps)
+    .fetch_all(pool)
+    .await
 }
 
 /// Packages MyDM delivers for these apps: (app, SHA-256) of every approved or uploaded version.
@@ -218,4 +241,162 @@ pub async fn in_use(
     .bind(&r.version)
     .fetch_one(conn)
     .await
+}
+
+/// VirusTotal's last answer about a file.
+#[derive(Debug, Clone, FromRow)]
+pub struct Lookup {
+    pub sha256: String,
+    pub checked_at: Option<DateTime<Utc>>,
+    pub verdict: Option<String>,
+    pub names: Json<Vec<String>>,
+}
+
+pub async fn lookups(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    sha256: &[String],
+) -> sqlx::Result<Vec<Lookup>> {
+    sqlx::query_as(
+        "SELECT sha256, checked_at, verdict, names FROM file_lookups
+          WHERE tenant_id = $1 AND sha256 = ANY($2)",
+    )
+    .bind(tenant_id)
+    .bind(sha256)
+    .fetch_all(conn)
+    .await
+}
+
+/// Asks staging to look these hashes up, or to keep their answers fresh.
+pub async fn want_lookups(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    sha256: &[String],
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO file_lookups (tenant_id, sha256)
+         SELECT $1, s FROM unnest($2::text[]) AS s
+         ON CONFLICT (tenant_id, sha256) DO UPDATE SET wanted_at = now()",
+    )
+    .bind(tenant_id)
+    .bind(sha256)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The policy that installs a list's apps on its training group (`app_training_policies`).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Training {
+    pub list_id: Uuid,
+    /// None: the list has no training group now.
+    pub group_id: Option<Uuid>,
+    pub policy_id: Uuid,
+}
+
+pub async fn training(conn: &mut PgConnection, tenant_id: Uuid) -> sqlx::Result<Vec<Training>> {
+    sqlx::query_as(
+        "SELECT list_id, group_id, policy_id FROM app_training_policies WHERE tenant_id = $1",
+    )
+    .bind(tenant_id)
+    .fetch_all(conn)
+    .await
+}
+
+pub async fn set_training(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    list_id: Uuid,
+    group_id: Option<Uuid>,
+    policy_id: Uuid,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO app_training_policies (tenant_id, list_id, group_id, policy_id)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (tenant_id, list_id) DO UPDATE SET group_id = EXCLUDED.group_id",
+    )
+    .bind(tenant_id)
+    .bind(list_id)
+    .bind(group_id)
+    .bind(policy_id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn is_training_policy(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    policy_id: Uuid,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM app_training_policies
+          WHERE tenant_id = $1 AND policy_id = $2 AND group_id IS NOT NULL)",
+    )
+    .bind(tenant_id)
+    .bind(policy_id)
+    .fetch_one(conn)
+    .await
+}
+
+/// The devices of a group.
+pub async fn group_devices(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    group_id: Uuid,
+) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "SELECT id FROM devices
+          WHERE tenant_id = $1 AND device_group_id = $2 AND status <> 'retired'",
+    )
+    .bind(tenant_id)
+    .bind(group_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// Whether staging has a VirusTotal key.
+pub async fn has_virustotal(conn: &mut PgConnection, tenant_id: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM staging_secrets
+          WHERE tenant_id = $1 AND key IN ('scan.virustotal_api_key', 'scan.virustotal_api_key_next'))",
+    )
+    .bind(tenant_id)
+    .fetch_one(conn)
+    .await
+}
+
+/// For staging: hashes still wanted whose answer is missing or a day old. Those never looked up
+/// come first.
+pub async fn lookups_due(pool: &PgPool, tenant_id: Uuid, limit: i64) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT sha256 FROM file_lookups
+          WHERE tenant_id = $1 AND wanted_at > now() - interval '1 day'
+            AND (checked_at IS NULL OR checked_at < now() - interval '1 day')
+          ORDER BY checked_at NULLS FIRST, sha256 LIMIT $2",
+    )
+    .bind(tenant_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn looked_up(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    sha256: &str,
+    verdict: &str,
+    names: &[String],
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE file_lookups SET checked_at = now(), verdict = $3, names = $4
+          WHERE tenant_id = $1 AND sha256 = $2",
+    )
+    .bind(tenant_id)
+    .bind(sha256)
+    .bind(verdict)
+    .bind(Json(names))
+    .execute(pool)
+    .await?;
+    Ok(())
 }

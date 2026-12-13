@@ -285,4 +285,15 @@
     <string name="pause_3_days">3 天</string>
     <string name="pause_7_days">7 天</string>
     <string name="downloads_pause_limit">你本月的暂停次数已用完</string>
+    <!-- Location and lost mode (contract §42) -->
+    <string name="lost_mode_title">此手机已被报告丢失</string>
+    <string name="lost_mode_call">拨打电话</string>
+    <string name="lost_mode_reporting">此手机正在与其所属组织共享位置。</string>
+    <string name="location_indicator">您的组织可以看到此手机的位置。</string>
+    <string name="unlock_exit_lost_mode">退出丢失模式</string>
+    <string name="unlock_lost_mode_ended">已退出丢失模式。</string>
+    <string name="work_apps_paused_title">工作应用已暂停</string>
+    <string name="work_apps_paused_body">此设备不符合您组织的要求，因此您的工作应用已暂停。打开 MyDM 查看需要修复的内容。</string>
+    <string name="work_apps_resumed_title">工作应用已恢复</string>
+    <string name="work_apps_resumed_body">此设备已再次符合您组织的要求，您的工作应用已恢复。</string>
 </resources>

@@ -88,6 +88,26 @@ public final class AgentStore {
         return open(Files.readAllBytes(f.toPath()));
     }
 
+    /** Location reports waiting to be sent and when the last one was made (contract §42). */
+    public synchronized JSONObject locationState() {
+        JSONObject s = readJson("locations.json");
+        return s == null ? new JSONObject() : s;
+    }
+
+    public synchronized void saveLocationState(JSONObject s) {
+        writeAtomic("locations.json", s.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Lost mode (contract §42.2): kept in its own file so it survives a restart. */
+    public synchronized JSONObject lostMode() {
+        JSONObject s = readJson("lost_mode.json");
+        return s == null ? new JSONObject() : s;
+    }
+
+    public synchronized void saveLostMode(JSONObject s) {
+        writeAtomic("lost_mode.json", s.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
     public synchronized JSONObject pendingEnrollment() {
         return readJson("pending_enroll.json");
     }
@@ -172,7 +192,7 @@ public final class AgentStore {
 
     /** Forget everything (after unenroll). */
     public synchronized void clear() {
-        for (String n : new String[]{"config.json", "state.json", "backend.json", "credential.bin", "offline_secret.bin", "breakglass.bin", "pending_enroll.json", "pending_token.bin", "events.json", "status.json", "app-provenance.json"}) {
+        for (String n : new String[]{"config.json", "state.json", "backend.json", "credential.bin", "offline_secret.bin", "breakglass.bin", "pending_enroll.json", "pending_token.bin", "events.json", "status.json", "app-provenance.json", "locations.json", "lost_mode.json"}) {
             //noinspection ResultOfMethodCallIgnored
             new File(dir, n).delete();
         }

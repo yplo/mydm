@@ -95,6 +95,28 @@ impl Plugin for ContentSources {
     }
 }
 
+/// `mdm.agent_storage@1`: log controls and the storage budget (read by `crate::storage` every
+/// round); reported compliant.
+pub struct AgentStorage;
+
+impl Plugin for AgentStorage {
+    fn name(&self) -> &'static str {
+        crate::storage::TYPE
+    }
+    fn majors(&self) -> &'static [u32] {
+        &[1]
+    }
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Windows, Platform::Linux, Platform::Freebsd]
+    }
+    fn apply(&self, _: &dyn Sys, _: &str, _: &Value, _: Option<&Value>) -> Applied {
+        Applied::ok(false, None)
+    }
+    fn remove(&self, _: &dyn Sys, _: &Value) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 /// Agent numbers from the merged policy, with the schema's defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Numbers {

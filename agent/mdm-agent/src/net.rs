@@ -14,6 +14,7 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
 use serde::{de::DeserializeOwned, Serialize};
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -155,6 +156,34 @@ pub fn time_client_for(st: &crate::state::State, device_key: Option<&str>) -> Re
     Client::with_config(&st.server, cfg, (!with_cert).then(|| st.credential.clone()))
 }
 
+/// Addresses of `host`, or of the console's name when the device address has no DNS record
+/// (`mdm_core::device_address`). Only where to connect: TLS still checks `host`.
+pub async fn resolve(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    if let Some(parent) = mdm_core::device_address::dns_fallback(host) {
+        // With a final dot, so the network's search domain isn't added: a wildcard record there
+        // would answer for a name that has no record.
+        let full = format!("{}.", host.trim_end_matches('.'));
+        for name in [full.as_str(), parent] {
+            if let Ok(a) = tokio::net::lookup_host((name, port)).await {
+                return Ok(a.collect());
+            }
+        }
+    }
+    // Any other name, or one only this machine knows (a hosts file).
+    Ok(tokio::net::lookup_host((host, port)).await?.collect())
+}
+
+struct DeviceDns;
+
+impl reqwest::dns::Resolve for DeviceDns {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let addrs = resolve(name.as_str(), 0).await?;
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
@@ -245,6 +274,7 @@ impl Client {
     pub fn new(base: &str, tls: Option<Tls>, bearer: Option<String>) -> Result<Self> {
         let base = base.trim_end_matches('/').to_string();
         let mut b = reqwest::Client::builder()
+            .dns_resolver(Arc::new(DeviceDns))
             .timeout(Duration::from_secs(60))
             .connect_timeout(Duration::from_secs(15))
             .user_agent(format!("mydm-agent/{AGENT_VERSION}"));
@@ -274,6 +304,7 @@ impl Client {
         bearer: Option<String>,
     ) -> Result<Self> {
         let http = reqwest::Client::builder()
+            .dns_resolver(Arc::new(DeviceDns))
             .timeout(Duration::from_secs(60))
             .connect_timeout(Duration::from_secs(15))
             .user_agent(format!("mydm-agent/{AGENT_VERSION}"))
@@ -471,6 +502,7 @@ pub async fn fetch_pinned_root(base: &str, pin: &str) -> Result<String> {
         .with_custom_certificate_verifier(Arc::new(Capture(seen.clone())))
         .with_no_client_auth();
     let http = reqwest::Client::builder()
+        .dns_resolver(Arc::new(DeviceDns))
         .use_preconfigured_tls(cfg)
         .timeout(Duration::from_secs(20))
         .build()?;

@@ -18,6 +18,10 @@ export interface TraceRule {
   platform_percent?: number | null;
   min_percent: number;
   min_days: number;
+  /** Quarantine after which a clean malware scan is enough. */
+  scan_days?: number | null;
+  /** Device group MyDM installs the list's tracked apps on, to learn their files. */
+  train_group?: string | null;
   update_policies: boolean;
 }
 
@@ -57,6 +61,10 @@ export function reasonText(r: string): string {
       return t("Remote-access tool");
     case "blocked":
       return t("On a block list");
+    case "malware":
+      return t("A malware scan warned about it");
+    case "too_many_files":
+      return t("Has more files than devices report, so some would stay blocked");
     default:
       return r;
   }
@@ -84,7 +92,8 @@ export function stateText(s: string): string {
 const TONE: Record<string, string> = { training: "pending", held: "failed", learnt: "approved", in_policy: "compliant", replaced: "retired", refused: "retired" };
 
 export function TraceRuleFields({ value, onChange }: { value: TraceRule; onChange: (v: TraceRule) => void }) {
-  const num = (key: "min_devices" | "platform_percent" | "min_percent" | "min_days", label: string, min: number, max: number) => (
+  const [groups] = useLoad<{ id: string; name: string }[]>("/device-groups");
+  const num = (key: "min_devices" | "platform_percent" | "min_percent" | "min_days" | "scan_days", label: string, min: number, max: number) => (
     <label>
       {label}
       <input type="number" required min={min} max={max} value={value[key] ?? ""} onChange={(e) => onChange({ ...value, [key]: Number(e.target.value) })} />
@@ -102,6 +111,22 @@ export function TraceRuleFields({ value, onChange }: { value: TraceRule; onChang
       {value.platform_percent == null ? num("min_devices", t("Devices with the same programs"), 2, 1000000) : num("platform_percent", t("Percent of all devices on the platform"), 1, 100)}
       {num("min_percent", t("Percent that agree"), 51, 100)}
       {num("min_days", t("Days since the first report"), 1, 365)}
+      <label className="inline">
+        <input type="checkbox" checked={value.scan_days != null} onChange={(e) => onChange({ ...value, scan_days: e.target.checked ? 7 : undefined })} /> {t("Also approve after a quarantine, when malware scans find nothing")}
+      </label>
+      {value.scan_days != null && num("scan_days", t("Quarantine (days)"), 1, 365)}
+      <label>
+        {t("Training group")}
+        <select value={value.train_group ?? ""} onChange={(e) => onChange({ ...value, train_group: e.target.value || undefined })}>
+          <option value="">{t("None")}</option>
+          {(groups ?? []).map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {value.train_group && <Note>{t("MyDM installs every tracked app on this list that has an approved version on this group's devices, and learns the files that come with it. Choose test devices, not ones people work on.")}</Note>}
       <label className="inline">
         <input type="checkbox" checked={value.update_policies} onChange={(e) => onChange({ ...value, update_policies: e.target.checked })} /> {t("Update policies by itself")}
       </label>

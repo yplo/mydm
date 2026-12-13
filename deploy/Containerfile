@@ -3,7 +3,7 @@
 # Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 # One image for every role (PLAN.md, "Server deployment (Docker)"): mdm-supervisor plus the Rust
 # services and the built web console. Keys and secrets never go in the image.
-#   podman build -f deploy/Containerfile -t mydm/mdm:dev .
+#   podman build -f deploy/Containerfile --build-arg MDM_AGENT_VERSION="$(sh scripts/server-version.sh)" -t mydm/mdm:dev .
 
 FROM docker.io/library/rust:1-bookworm AS server
 WORKDIR /src
@@ -18,8 +18,9 @@ COPY LICENSE LICENSE.GPL-3.0 NOTICE ./
 # CARGO_BUILD_JOBS (build arg, unset = every CPU) limits parallel rustc; lab-container.sh passes
 # MDM_BUILD_JOBS (default 4) so a lab build leaves the dev PC usable (AGENTS.md "Build limits").
 ARG CARGO_BUILD_JOBS
-# The release's version (CI passes it on tags): what the server reports as running and the host
-# updater waits for. Unset or empty: the workspace version.
+# What the server reports as running, compares with the publisher's releases and the host updater
+# waits for: scripts/server-version.sh (CI and lab-container.sh pass it). Unset or empty: the
+# workspace version 0.1.0, to which every release looks newer.
 ARG MDM_AGENT_VERSION
 RUN if [ -z "${MDM_AGENT_VERSION:-}" ]; then unset MDM_AGENT_VERSION; fi; cd server && cargo build ${CARGO_BUILD_JOBS:+-j "$CARGO_BUILD_JOBS"} --release -p mdm-api -p mdm-device -p mdm-broker -p mdm-staging -p mdm-edge -p mdm-supervisor -p mdm-keytool
 

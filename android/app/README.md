@@ -44,6 +44,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `backend/InstallResultReceiver.java` | Result of a silent install or uninstall. |
 | `backend/InstallSource.java` | Where an installed app came from (docs/design/app-provenance-tracing.md, "Step 1"): this agent, Google Play or something else, as Android recorded it, and the catalog app a held setting names for what this agent installed. |
 | `backend/KioskManager.java` | `android.kiosk@1` in offline mode (PLAN.md, "Android kiosk mode and QR provisioning"). |
+| `backend/LostModeManager.java` | Lost mode on the phone (docs/contracts/v1.md §42.2). |
 | `backend/NetworkSettings.java` | `android.wifi@1` (ONC NetworkConfiguration, as in AMAPI openNetworkConfiguration) and `android.ca_certificate@1` in offline mode. |
 | `backend/OfflineCodes.java` | Offline codes on Android without the date and time (docs/contracts/v1.md §27): the kiosk pause and the lockout after wrong codes are counted on the time since boot (`OfflineTimer`), which a wrong or corrected clock never moves. |
 | `backend/PlanGate.java` | Install plans on Android (`mdm.install_plan@1`, docs/contracts/v1.md §38): before the first new APK version of a round is installed, the agent asks the server once about every app the policy names that needs installing (installed version … |
@@ -53,8 +54,12 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `backend/StoreIconOverrides.java` | The admin's own icon pictures and icon package (owner, 5 Dec 2026; `mdm.agent_ui@1 store_icon_overrides` and `store_icon_pack`): each is downloaded by its SHA-256 from the content store during the sync (checked by `HttpClient#download`) … |
 | `backend/UpdateGate.java` | Business hours and activity holds on Android (`mdm.update_schedule@1`; docs/design/business-hours-and-activity-aware-updates.md). |
 | `backend/WebAppShortcuts.java` | `android.web_app@1` in offline mode (contract §28.4): a home screen shortcut with the web app's own icon that opens `WebAppActivity`. |
+| `backend/WorkAppsPause.java` | Pausing work apps while a device is not compliant: the `pause_work_apps` command (docs/design/compliance-configuration.md, "How actions are built"; contract command@1). |
 | `backend/WorkProfileManager.java` | `android.work_profile@1` (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31): copy and paste and sharing between the work profile and the personal side, work contacts on the personal side, the names Android … |
+| `location/LocationReceiver.java` | The location alarm, movement fixes, network changes and shutdown (contract §42.1). |
+| `location/LocationReporter.java` | Location reports on the phone (docs/contracts/v1.md §42): on a schedule (an alarm), after movement (platform location updates with a minimum distance), after a network change, at shutdown, when the battery is nearly empty, after boot, … |
 | `net/DeviceIdentity.java` | The device identity key and certificate (ARCHITECTURE.md §7.2, §8.3: "device identity key ... in Android Keystore (hardware-backed where available)"). |
+| `net/DeviceRoute.java` | Connections to a device address that has no DNS record (`DeviceAddress`): they go to the console's name, while the TLS server name, the certificate check and the `Host` header keep the device's name. |
 | `net/HttpClient.java` | HTTPS to the MDM server. |
 | `provisioning/AdbEnrollActivity.java` | Lab enrollment after `adb shell dpm set-device-owner`: <pre>adb shell am start -n net.yplo.mydm.agent/.provisioning.AdbEnrollActivity \ --es server_url http://10.0.2.2:8081 --es enroll_token mdmenr_… [--es ca_sha256 …]</pre> The manifest … |
 | `provisioning/Enrollment.java` | Token enrollment (ARCHITECTURE.md §7): POST /device/v1/enroll with the token from the QR admin extras (or adb in the lab), check the returned key manifest against the returned trust roots before keeping anything, store the credential and … |
@@ -63,7 +68,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `provisioning/WorkProfileSetup.java` | Work profiles on personal phones (docs/design/android-management-modes.md, "Build spec: work profiles"): whether this copy of the app may start Android's work profile setup, the request that starts it, and the steps the copy inside the new … |
 | `push/MqttLite.java` | The few MQTT 3.1.1 packets the agent needs (PLAN.md, "Messaging and push (MQTT)"): CONNECT, SUBSCRIBE, PUBLISH in (QoS 0/1, acknowledged), PUBLISH out (acks), PINGREQ. |
 | `push/PushService.java` | Keeps the MQTT connection in a foreground service (PLAN.md: "the agent keeps the MQTT connection in a foreground service with a 5–15 minute keep-alive"). |
-| `sync/BootReceiver.java` | After boot or an agent update: re-arm the periodic job and check in once. |
+| `sync/BootReceiver.java` | After boot or an agent update: lost mode back on screen, the periodic job and location alarm re-armed, one check-in. |
 | `sync/BreakglassVault.java` | Break-glass codes in the credential vault (docs/contracts/v1.md §27.3), one per action the held `mdm.offline_codes@1` lists, as accounts `breakglass:<action>`. |
 | `sync/ClockGuard.java` | Wrong clocks on Android (docs/contracts/v1.md §33; rules in `SignedTime`): before each round the clock is checked against the build date and the last-known-good time (the last verified signed time, moved on by the time since boot); while … |
 | `sync/Inventory.java` | Inventory for Android (PLAN.md, "Device inventory and change history"): hardware, OS, apps, security posture, network and MDM facts. |
@@ -76,6 +81,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `ui/KioskActivity.java` | Kiosk home screen (PLAN.md, "Kiosk launcher app"; basic launcher of the month-1 MVP, replaced by the Launcher3 fork in phase 4). |
 | `ui/Labels.java` | Plain-language names for setting types and states, the same words as the Windows and Linux tray (mdm_core::local::setting_title, mdm-ui-core text.rs), in the agent's language (res/values*). |
 | `ui/Lang.java` | The agent's language (PLAN.md, "Languages and translations"): the system language unless the user picks another under Language on the status screen. |
+| `ui/LostModeActivity.java` | The lost-mode screen (docs/contracts/v1.md §42.2): the message from IT, the phone number with a call button, and nothing else. |
 | `ui/Notifications.java` | Native notifications for admin messages (PLAN.md, "Progress and notifications on devices"). |
 | `ui/PasswordChange.java` | Changing the person's own passwords from the status screen (docs/contracts/v1.md §19, 5 Dec 2026): the screen lock goes to Android's own screen (`#screenLock`), and the MyDM password of the person who signed in with `android.user_signin@1` … |
 | `ui/SigninActivity.java` | Sign in with a MyDM account (`android.user_signin@1`; PLAN.md, "User sign-in on enrolled devices and kiosk hardening"). |

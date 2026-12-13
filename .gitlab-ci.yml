@@ -74,6 +74,7 @@ variables:
   - ui/**/*
   - console/**/*
   - schema/**/*
+  - scripts/server-version.sh
   - LICENSE
 
 # Documentation: Markdown anywhere, plus docs/ (screenshots, contracts, the link checker).
@@ -292,7 +293,9 @@ container-image:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes: *changes-image
   script:
-    - buildah bud -f deploy/Containerfile -t mydm/mdm:$CI_COMMIT_SHORT_SHA .
+    - command -v git >/dev/null || dnf install -y git-core
+    - version="$(sh scripts/server-version.sh)"
+    - buildah bud --build-arg MDM_AGENT_VERSION="${version:?no version}" -f deploy/Containerfile -t mydm/mdm:$CI_COMMIT_SHORT_SHA .
     - buildah push mydm/mdm:$CI_COMMIT_SHORT_SHA oci-archive:mdm-image.tar
   artifacts:
     paths: [mdm-image.tar]

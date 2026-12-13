@@ -119,6 +119,75 @@ pub struct Snapshot {
     pub step: Option<Step>,
     pub services: Vec<ServiceView>,
     pub log: Vec<LogLine>,
+    /// How backups stand, once `mdm-api` has said (`MDM-BACKUP` lines, see `parse_backup`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup: Option<BackupView>,
+    /// What the status page should warn about backups (`BackupView::warning`), if anything.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup_warning: Option<String>,
+}
+
+/// How backups stand, as `mdm-api` reports it (docs/design/backup-upgrade-and-rollback.md): only
+/// the state and two times, never the target, a key or an error message, because the status page
+/// is public.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct BackupView {
+    /// `off` (not set up), `none` (set up, nothing finished yet), `done`, `failed` or
+    /// `unverified` (the last finished run). New values may be added.
+    pub state: String,
+    /// Unix seconds when the last run finished (or started, while it has no end time).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_at: Option<u64>,
+    /// Unix seconds when the newest `done` backup finished.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_good_at: Option<u64>,
+}
+
+/// Hours after the last good backup before the status page warns (a nightly run plus slack; the
+/// console's Settings page uses the same figure, `backupsPanel.tsx` `OVERDUE_HOURS`).
+pub const BACKUP_OVERDUE_HOURS: u64 = 36;
+
+impl BackupView {
+    /// The warning for the status page, or `None` when backups look healthy.
+    pub fn warning(&self, now: u64) -> Option<String> {
+        let w = match self.state.as_str() {
+            "off" => {
+                "Backups are off: set MDM_BACKUP_RECIPIENTS and MDM_BACKUP_DIR to turn them on."
+                    .to_string()
+            }
+            "failed" => {
+                "The last backup failed. The web admin's Settings page shows why.".to_string()
+            }
+            "unverified" => {
+                "The last backup could not be restored into a scratch database.".to_string()
+            }
+            "none" => "No backup has been taken yet.".to_string(),
+            _ => match self.last_good_at {
+                None => "No backup has been taken yet.".to_string(),
+                Some(t) if now.saturating_sub(t) > BACKUP_OVERDUE_HOURS * 3600 => {
+                    format!("The last good backup is more than {BACKUP_OVERDUE_HOURS} hours old.")
+                }
+                Some(_) => return None,
+            },
+        };
+        Some(w)
+    }
+}
+
+/// `MDM-BACKUP {"state":"done","last_at":…,"last_good_at":…}` from `mdm-api`'s standard output
+/// (`mdm_api::backups::report_state`). Anything else is `None`.
+pub fn parse_backup(line: &str) -> Option<BackupView> {
+    let json = line.trim().strip_prefix("MDM-BACKUP ")?;
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let state: String = v["state"].as_str()?.chars().take(20).collect();
+    if state.is_empty() || !state.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+        return None;
+    }
+    Some(BackupView {
+        state,
+        last_at: v["last_at"].as_u64(),
+        last_good_at: v["last_good_at"].as_u64(),
+    })
 }
 
 const LOG_LINES: usize = 50;
@@ -138,6 +207,7 @@ struct Inner {
     services: Vec<ServiceView>,
     /// Until when the host updater may read the version without a credential.
     update_until: Option<Instant>,
+    backup: Option<BackupView>,
 }
 
 /// Longest time the version stays readable for a waiting host updater.
@@ -171,6 +241,7 @@ impl Status {
                     })
                     .collect(),
                 update_until: None,
+                backup: None,
             })),
             role: role.to_string(),
             tx,
@@ -196,6 +267,8 @@ impl Status {
             step: i.step.clone(),
             services: i.services.clone(),
             log: i.log.iter().cloned().collect(),
+            backup: i.backup.clone(),
+            backup_warning: i.backup.as_ref().and_then(|b| b.warning(now())),
         }
     }
 
@@ -244,6 +317,17 @@ impl Status {
         self.update(|i| {
             i.step = Some(step);
             push_log(i, line);
+        })
+        .await;
+    }
+
+    /// A backup report from `mdm-api`; logged when the state changes.
+    pub async fn backup(&self, b: BackupView) {
+        self.update(|i| {
+            if i.backup.as_ref().map(|o| &o.state) != Some(&b.state) {
+                push_log(i, format!("Backups: {}", b.state));
+            }
+            i.backup = Some(b);
         })
         .await;
     }
@@ -359,6 +443,44 @@ mod tests {
         assert!(parse_progress("2026-11-30 INFO mdm_api: listening").is_none());
         assert!(parse_progress("MDM-PROGRESS not json").is_none());
         assert!(parse_progress(r#"MDM-PROGRESS {"done":1}"#).is_none());
+    }
+
+    #[test]
+    fn parses_backup_lines_and_warns() {
+        let b = parse_backup(r#"MDM-BACKUP {"state":"done","last_at":1000,"last_good_at":1000}"#)
+            .unwrap();
+        assert_eq!((b.state.as_str(), b.last_good_at), ("done", Some(1000)));
+        assert_eq!(b.warning(1000 + 3600), None);
+        assert!(b
+            .warning(1000 + 37 * 3600)
+            .unwrap()
+            .contains("more than 36 hours"));
+        for (state, words) in [
+            ("off", "Backups are off"),
+            ("failed", "last backup failed"),
+            ("unverified", "scratch database"),
+            ("none", "No backup"),
+        ] {
+            let b = parse_backup(&format!(r#"MDM-BACKUP {{"state":"{state}"}}"#)).unwrap();
+            assert!(b.warning(5).unwrap().contains(words), "{state}");
+        }
+        assert!(parse_backup("MDM-BACKUP {}").is_none());
+        assert!(parse_backup(r#"MDM-BACKUP {"state":"<b>"}"#).is_none());
+        assert!(parse_backup("backup done").is_none());
+    }
+
+    #[tokio::test]
+    async fn backup_report_reaches_the_snapshot() {
+        let st = Status::new("server", &["mdm-api"]);
+        assert!(st.snapshot().await.backup_warning.is_none());
+        st.backup(parse_backup(r#"MDM-BACKUP {"state":"off"}"#).unwrap())
+            .await;
+        let s = st.snapshot().await;
+        assert_eq!(s.backup.unwrap().state, "off");
+        assert!(s.backup_warning.unwrap().contains("off"));
+        assert!(s.log.last().unwrap().text.contains("Backups: off"));
+        let json = serde_json::to_value(st.snapshot().await).unwrap();
+        assert_eq!(json["backup"]["state"], "off");
     }
 
     #[test]

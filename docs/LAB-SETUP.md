@@ -32,6 +32,7 @@ sh server/deploy/lab.sh build <topic>   # builds this worktree's server inside t
 sh server/deploy/lab.sh up <topic>      # starts mydm-lab-<topic>, signs keys, prints the addresses
 sh server/deploy/lab.sh down <topic>    # removes the container; the database and .lab-<topic>/ stay
 sh server/deploy/lab.sh drop <topic>    # the same, and deletes the database
+sh server/deploy/lab.sh restart <topic> # restarts it: periodic rounds run at once
 sh server/deploy/lab.sh logs <topic>    # what it logged
 sh server/deploy/lab.sh list            # every lab container and the worktree it belongs to
 ```

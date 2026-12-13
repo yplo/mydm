@@ -15,7 +15,7 @@ import { Note, Section } from "./ui";
 import { t, tj, tn } from "./i18n";
 import { CleanupReport } from "./cleanup";
 import { BackupsPanel } from "./backupsPanel";
-import { StoragePanel } from "./storagePanel";
+import { DeviceStoragePanel, StoragePanel } from "./storagePanel";
 import { IngestPanel } from "./ingestPanel";
 import { SizingSection } from "./sizingPanel";
 import { BannedClients } from "./bannedClients";
@@ -927,6 +927,7 @@ export function SettingsPage({ section, go, can = () => true }: { section?: stri
           <>
             {card}
             <StoragePanel canRun={canEdit} />
+            {can("device.view") && <DeviceStoragePanel />}
           </>
         );
       case "cleanup":

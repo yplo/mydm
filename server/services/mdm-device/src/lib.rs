@@ -31,6 +31,7 @@ mod install_plans;
 mod locations;
 pub mod pass_through;
 pub mod password_resets;
+pub mod proxy_tls;
 pub mod recover;
 mod scripts;
 mod signin;
@@ -94,6 +95,8 @@ pub struct AppState {
     /// Address of the console as browsers reach it (`MDM_CONSOLE_URL`, else `MDM_PUBLIC_URL`):
     /// sign-in requests point people at `<it>/s/<code>`. `None`: no sign-in requests.
     pub signin_url: Option<String>,
+    /// Device certificates passed on by a reverse proxy (`MDM_DEVICE_PROXY_KEYS`); default none.
+    pub proxy_certs: std::sync::Arc<mdm_http::proxy_cert::ProxyCerts>,
     /// Ingest queue: how full it is, and the worker's wake-up.
     pub ingest: std::sync::Arc<ingest::IngestState>,
 }
@@ -113,6 +116,7 @@ impl AppState {
             wsus_url: None,
             pass_through: None,
             signin_url: None,
+            proxy_certs: Default::default(),
             ingest: Default::default(),
         }
     }
@@ -145,6 +149,11 @@ impl AppState {
     /// Where people open sign-in requests (`<url>/s/<code>`).
     pub fn with_signin_url(mut self, url: &str) -> Self {
         self.signin_url = Some(url.trim_end_matches('/').to_string());
+        self
+    }
+    /// Believe device certificates passed on by this reverse proxy.
+    pub fn with_proxy_certs(mut self, p: mdm_http::proxy_cert::ProxyCerts) -> Self {
+        self.proxy_certs = std::sync::Arc::new(p);
         self
     }
     pub fn with_kek(mut self, kek: mdm_signer::Kek) -> Self {
@@ -187,10 +196,22 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .fallback_service(routes.with_state(state.clone()))
         .layer(middleware::from_fn(mdm_http::guard::hide_405))
-        .layer(middleware::from_fn_with_state(state, shield))
+        .layer(middleware::from_fn_with_state(state.clone(), shield))
+        .layer(middleware::from_fn_with_state(state, proxy_cert))
 }
 
-/// Outermost layer: bans, diagnostics keys and strikes (`mdm_http::guard::shield`), with the
+/// Before everything else: a device certificate passed on by the reverse proxy
+/// (`mdm_http::proxy_cert`), and its headers removed from every request.
+async fn proxy_cert(
+    State(st): State<AppState>,
+    mut req: axum::extract::Request,
+    next: middleware::Next,
+) -> axum::response::Response {
+    st.proxy_certs.apply(&mut req);
+    next.run(req).await
+}
+
+/// Then: bans, diagnostics keys and strikes (`mdm_http::guard::shield`), with the
 /// default tenant's `protection.*` settings (bans are decided before any tenant is known).
 async fn shield(
     State(st): State<AppState>,

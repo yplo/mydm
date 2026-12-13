@@ -631,6 +631,12 @@ pub(crate) async fn refuse_managed(
                 .into(),
         ));
     }
+    if mdm_db::trace_learning::is_training_policy(tx, st.tenant_id, id).await? {
+        return Err(ApiError::Conflict(
+            "this policy is kept by app control (training group); change the app list's rule"
+                .into(),
+        ));
+    }
     Ok(())
 }
 
@@ -1084,6 +1090,19 @@ pub async fn create_command(
         if !ok {
             return Err(ApiError::BadRequest(
                 "`params.minutes` must be 0-1440 (0 ends a pause now)".into(),
+            ));
+        }
+    }
+    if ty == CommandType::PauseWorkApps {
+        // By hand too, e.g. to resume apps on a phone whose plan paused them (`paused: false`).
+        let ok = params.get("paused").is_some_and(|p| p.is_boolean())
+            && params
+                .get("body")
+                .is_none_or(|b| b.as_str().is_some_and(|b| b.chars().count() <= 1000));
+        if !ok {
+            return Err(ApiError::BadRequest(
+                "`params.paused` must be true or false; `params.body` text of at most 1000 characters"
+                    .into(),
             ));
         }
     }

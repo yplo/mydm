@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { describe, expect, it } from "vitest";
-import { changedFields, type EffectivePolicy, effectiveSheet, fieldHistory, filterRows, foldedVersions, reasonText, sameValue, sourceLabel, visibleRows } from "./effectivePolicy";
+import { changedFields, type EffectivePolicy, effectiveSheet, heldLabel, fieldHistory, filterRows, foldedVersions, reasonText, sameValue, sourceLabel, visibleRows } from "./effectivePolicy";
 
 const base = { policy_id: "11111111-0000-0000-0000-000000000000", name: "Baseline", version: 3, priority: 10 };
 const strict = { policy_id: "22222222-0000-0000-0000-000000000000", name: "Strict", version: 7, priority: 20 };
@@ -94,5 +94,12 @@ describe("field history", () => {
     // A new major of the type shows as a change of the type row.
     const major = fieldHistory([v(2, { min_length: 8 }, "desktop.password@2"), v(1, { min_length: 8 })]);
     expect(visibleRows(major, true).map((r) => r.path)).toEqual(["type"]);
+  });
+});
+describe("heldLabel", () => {
+  it("names the current, an older and no merged policy", () => {
+    expect(heldLabel({ merged_policy_sha256: "ab".repeat(32), current: true, count: 3 })).toBe("Current merged policy");
+    expect(heldLabel({ merged_policy_sha256: "0123456789abcdef0123", current: false, count: 1 })).toBe("Older merged policy 0123456789abcdef");
+    expect(heldLabel({ merged_policy_sha256: null, current: false, count: 2 })).toBe("Not reported");
   });
 });

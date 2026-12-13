@@ -20,8 +20,10 @@ pub const SECTION: &str = "app_provenance";
 /// The most traces in one report, and changes in one trace.
 pub const MAX_TRACES: usize = 500;
 pub const MAX_CHANGES: usize = 200;
-/// The most programs in one trace.
-pub const MAX_PROGRAMS: usize = 20;
+/// The most programs in one trace (20 until 7 Dec 2026; older servers keep the first 20).
+pub const MAX_PROGRAMS: usize = 200;
+/// The most updates kept per app.
+pub const MAX_UPDATES: usize = 20;
 /// Longest value taken from a device.
 const MAX_VALUE: usize = 300;
 
@@ -124,12 +126,105 @@ pub struct PolicySource {
     pub setting: String,
 }
 
+/// What the device's own anti-malware said about a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileScan {
+    pub at: chrono::DateTime<chrono::Utc>,
+    /// When its signatures were last updated.
+    pub signatures: chrono::DateTime<chrono::Utc>,
+    /// The name of what it found; absent: nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found: Option<String>,
+}
+
+impl FileScan {
+    /// Signatures older than this at the time of the scan say nothing about new malware.
+    pub const MAX_SIGNATURE_DAYS: i64 = 3;
+
+    /// A clean result that counts for a file whose quarantine ended at `after`.
+    pub fn clean_since(
+        &self,
+        after: chrono::DateTime<chrono::Utc>,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> bool {
+        self.found.is_none()
+            && self.at >= after
+            && self.at <= now + chrono::Duration::hours(1)
+            && self.at - self.signatures <= chrono::Duration::days(Self::MAX_SIGNATURE_DAYS)
+    }
+}
+
 /// A program of the app.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Program {
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
+    /// Added to the app's folder, or changed there, after the agent installed it: the approval of
+    /// the app doesn't cover it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub later: bool,
+    /// Windows, for files the app's approval doesn't cover; absent: not scanned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scan: Option<FileScan>,
+    /// Windows, for programs of apps this agent installed; absent: not reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed: Option<Signed>,
+}
+
+/// Who signed a program, and the product name in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signed {
+    /// Absent: unsigned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product: Option<String>,
+}
+
+/// Windows: where app control finds the programs of an app this agent installed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Places {
+    /// The app's own folders: every program in them counts as the app's, unless `hashed`.
+    #[serde(default)]
+    pub folders: Vec<String>,
+    /// Only the programs that were in the folders right after the install count, by their hashes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hashed: bool,
+    /// Files its installer wrote outside those folders, each recognised by path and hash.
+    #[serde(default)]
+    pub files: u32,
+}
+
+/// What the agent installed before something else (the app's own updater, or a person) updated it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FirstInstall {
+    pub app_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<chrono::DateTime<chrono::Utc>>,
+    /// The package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<PolicySource>,
+}
+
+/// One change of an app's version that MyDM didn't make.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Update {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    pub to: String,
+    /// When the agent saw it.
+    pub at: chrono::DateTime<chrono::Utc>,
+    /// Whether only publishers of the version before signed it; absent: not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_signer: Option<bool>,
+    /// Who signed the new version's programs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signers: Vec<String>,
 }
 
 /// How one app got onto a device.
@@ -170,6 +265,22 @@ pub struct Trace {
     /// How many there are, when that is more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub programs_total: Option<u32>,
+    /// Windows, for what the agent installed: what makes a program the app's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub places: Option<Places>,
+    /// The agent installed it, and something else updated it since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<FirstInstall>,
+    /// Updates MyDM didn't make, oldest first; at most [`MAX_UPDATES`], the newest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub updates: Vec<Update>,
+}
+
+impl Trace {
+    /// The catalog app MyDM installed, also after something else updated it.
+    pub fn catalog_app(&self) -> Option<Uuid> {
+        self.app_id.or(self.first.as_ref().map(|f| f.app_id))
+    }
 }
 
 /// The inventory section.
@@ -199,6 +310,7 @@ pub fn parse(value: &serde_json::Value) -> Result<Section, String> {
         if let Some(p) = &mut t.programs {
             p.truncate(MAX_PROGRAMS);
         }
+        t.updates.truncate(MAX_UPDATES);
         by_key.insert(t.app_key.clone(), t);
     }
     Ok(Section {

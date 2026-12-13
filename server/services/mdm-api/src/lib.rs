@@ -16,6 +16,7 @@ pub mod admin_access;
 pub mod admx;
 pub mod agent_settings;
 pub mod agent_updates;
+pub mod allowed_files;
 pub mod answers;
 pub mod app_approve;
 pub mod app_arch;
@@ -64,6 +65,7 @@ pub mod roles;
 pub mod saml;
 pub mod scripts;
 pub mod security_tools;
+pub mod self_update;
 pub mod services;
 pub mod setting_support;
 pub mod settings;
@@ -78,6 +80,7 @@ pub mod store_requests;
 pub mod token_import;
 mod tokens;
 pub mod trace_learning;
+pub mod training;
 pub mod update_approvals;
 pub mod updates;
 pub mod user_sync;
@@ -597,6 +600,10 @@ fn v1(state: AppState) -> Router<AppState> {
             axum::routing::delete(app_control::remove_rule),
         )
         .route("/app-lists/{id}/decisions", post(app_control::decide))
+        .route(
+            "/app-lists/{id}/files",
+            get(allowed_files::list).post(allowed_files::decide),
+        )
         .route("/app-lists/{id}/learnt", get(trace_learning::list))
         .route("/app-lists/{id}/learnt/{vid}", post(trace_learning::decide))
         .route(
@@ -824,6 +831,7 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/ingest", get(ingest::get))
         .route("/ingest/{id}/retry", post(ingest::retry))
         .route("/storage", get(storage::get))
+        .route("/storage/devices", get(storage::devices))
         .route("/storage/check", post(storage::check_now))
         .route("/drivers", get(drivers::list))
         .route("/drivers/lookups", get(drivers::lookups))
@@ -864,6 +872,7 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/apps/{id}", get(apps::get_app).patch(apps::edit_app))
         .route("/apps/{id}/icon", get(apps::app_icon))
         .route("/apps/{id}/provenance", get(provenance::app))
+        .route("/apps/{id}/files", get(allowed_files::app))
         .route("/devices/{id}/app-provenance", get(provenance::device))
         .route("/apps/{id}/family", put(app_family::set))
         .route("/app-updates/matches", get(app_family::matches))

@@ -93,7 +93,8 @@ pub async fn run_now(State(st): State<AppState>) -> ApiResult<(StatusCode, Json<
     Ok((StatusCode::ACCEPTED, Json(json!({"started": true}))))
 }
 
-/// Background loop: once a day at `backup.hour_utc`, as `system`.
+/// Background loop: once a day at `backup.hour_utc`, as `system`; every five minutes it also tells
+/// the supervisor how backups stand (`report_state`).
 pub fn spawn(st: AppState) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(300));
@@ -102,6 +103,7 @@ pub fn spawn(st: AppState) {
             if let Err(e) = tick(&st, Utc::now()).await {
                 tracing::warn!(error = ?e, "nightly backup failed");
             }
+            report_state(&st).await;
         }
     });
 }
@@ -228,7 +230,49 @@ pub async fn run(st: &AppState, actor: &str, now: DateTime<Utc>) -> ApiResult<Va
         }
     };
     tx.commit().await?;
+    report_state(st).await;
     Ok(out)
+}
+
+/// The backup state the supervisor's public status page shows (`mdm-supervisor` `parse_backup`):
+/// `off`, `none`, or the status of the last finished run, with the times of that run and of the
+/// last good one. Only these: no target, key or error text, since the page needs no sign-in.
+pub fn state_line(configured: bool, runs: &[db::Backup]) -> Value {
+    if !configured {
+        return json!({"state": "off"});
+    }
+    let secs = |b: &db::Backup| b.finished_at.unwrap_or(b.started_at).timestamp().max(0);
+    let last = runs
+        .iter()
+        .find(|r| !matches!(r.status.as_str(), "running" | "skipped"));
+    let good = runs.iter().find(|r| r.status == "done");
+    let mut v = json!({"state": last.map_or("none", |r| r.status.as_str())});
+    if let Some(r) = last {
+        v["last_at"] = json!(secs(r));
+    }
+    if let Some(r) = good {
+        v["last_good_at"] = json!(secs(r));
+    }
+    v
+}
+
+/// Print `MDM-BACKUP {json}` (see `state_line`) for the supervisor when it differs from the last
+/// line printed by this process. Errors reading the runs are only logged.
+pub async fn report_state(st: &AppState) {
+    static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    let runs = match db::list(&st.pool, st.tenant_id, 100).await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!(error = ?e, "reading backup runs for the status page failed");
+            return;
+        }
+    };
+    let line = state_line(config().is_ok(), &runs).to_string();
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_deref() != Some(line.as_str()) {
+        println!("MDM-BACKUP {line}");
+        *last = Some(line);
+    }
 }
 
 async fn recently_verified(pool: &sqlx::PgPool, tenant: uuid::Uuid) -> ApiResult<bool> {
@@ -559,6 +603,50 @@ fn config_note() -> Value {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn state_line_for_the_status_page() {
+        let at = |h: i64| chrono::DateTime::from_timestamp(1_800_000_000 + h * 3600, 0).unwrap();
+        let run = |status: &str, h: i64| db::Backup {
+            id: uuid::Uuid::nil(),
+            backup_id: "b".into(),
+            kind: "full".into(),
+            target: "/secret/path".into(),
+            actor: "system".into(),
+            started_at: at(h),
+            finished_at: (status != "running").then(|| at(h)),
+            status: status.into(),
+            size_bytes: None,
+            files: None,
+            new_blobs: None,
+            manifest_sha256: None,
+            kids: vec![],
+            verified_at: None,
+            detail: json!({"error": "disk full at /secret/path"}),
+        };
+        assert_eq!(
+            state_line(false, &[run("done", 0)]),
+            json!({"state": "off"})
+        );
+        assert_eq!(state_line(true, &[]), json!({"state": "none"}));
+        assert_eq!(
+            state_line(true, &[run("running", 3)]),
+            json!({"state": "none"})
+        );
+        let newest_first = [
+            run("running", 3),
+            run("skipped", 2),
+            run("failed", 1),
+            run("done", 0),
+        ];
+        let v = state_line(true, &newest_first);
+        assert_eq!(v["state"], "failed");
+        assert_eq!(v["last_at"], 1_800_000_000 + 3600);
+        assert_eq!(v["last_good_at"], 1_800_000_000);
+        assert!(!v.to_string().contains("secret"));
+    }
+
     #[test]
     fn password_leaves_the_url() {
         let (u, p) =

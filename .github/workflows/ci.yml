@@ -250,10 +250,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v3
-      # The server reports the release's version; the host updater waits for it.
-      - name: Version from the tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: echo "MDM_AGENT_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      # What the server reports: the release's version on a tag (the host updater waits for it),
+      # else the commit's date and hash.
+      - name: Version
+        run: |
+          version="$(sh scripts/server-version.sh)"
+          echo "MDM_AGENT_VERSION=${version:?no version}" >> "$GITHUB_ENV"
       - uses: docker/metadata-action@v5
         id: meta
         with:
@@ -299,6 +301,8 @@ jobs:
           curl -fsS -o /dev/null -H "Authorization: Bearer $admin" http://127.0.0.1:8080/api/v1/me
           curl -fsS -o /dev/null http://127.0.0.1:8081/device/discovery
           curl -fsS http://127.0.0.1:8080/system/v1/status | grep -q '"state":"running"'   # supervisor's status API
+          curl -fsS -H "Authorization: Bearer $admin" http://127.0.0.1:8080/system/v1/status \
+            | grep -qF "\"version\":\"$MDM_AGENT_VERSION\""      # the image's version, not the workspace's
       - name: Logs on failure
         if: failure()
         run: docker logs mdm || true

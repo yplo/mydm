@@ -934,6 +934,7 @@ pub fn setting_title(setting_type: &str) -> String {
         "linux.kiosk" => "Kiosk",
         "windows.kiosk" => "Kiosk",
         "mdm.agent_protection" => "Agent protection",
+        "mdm.agent_storage" => "Agent logs and storage budget",
         "mdm.content_sources" => "Content sources (branch edges)",
         "mdm.install_plan" => "Install plan check",
         "mdm.offline_codes" => "Offline codes",

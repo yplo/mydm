@@ -1,4 +1,5 @@
 {
+  "Agent logs and storage budget": "Agent-Protokolle und Speicherbudget",
   "{duration} (granted at once)": "{duration} (sofort gewährt)",
   "{from}–{to} of {total}": "{from}–{to} von {total}",
   "{h} h {m} min": "{h} h {m} min",

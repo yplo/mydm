@@ -45,6 +45,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `app_control/linux.rs` | App control on Linux (PLAN.md, "Application allow and block lists (app control)", "Linux enforcement with eBPF"): |
 | `app_control/mod.rs` | App control on Windows and Linux (PLAN.md, "Application allow and block lists (app control)"; setting `desktop.app_control@1`, rules in `mdm_core::app_control`). |
 | `app_control/windows.rs` | App control on Windows (PLAN.md, "Application allow and block lists (app control)"): |
+| `app_files.rs` | The programs in an app's own folders on Windows (docs/design/app-provenance-tracing.md, "Changed and new files"; security path). |
 | `app_origin.rs` | Which installed apps this agent installed itself, and for which catalog app (docs/design/app-provenance-tracing.md, "Step 1: install-origin trust in app control"). |
 | `appstore.rs` | The desktop app store (PLAN.md, "App lifecycle and internal app store"; "Optional settings view and app store (Windows and Linux)"). |
 | `bitlocker.rs` | BitLocker recovery keys in the credential vault (docs/contracts/v1.md §15; PLAN.md, "Remote unlock and password reset", disk recovery key). |
@@ -120,6 +121,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `signin_broker.rs` | `mydm-agent enroll --signin`: enrollment for the person who signs in through the sign-in broker (contract §34; docs/design/identity-sso-and-sign-in-security.md, "Device enrollment"). |
 | `signin_factors.rs` | Second factors at the OS sign-in, the device's part (contract §35; docs/design/identity-sso-and-sign-in-security.md, "Second factors at the OS sign-in", "Lost factors and recovery"). |
 | `state.rs` | What the agent keeps between runs (PLAN.md, "Agent core": local state). |
+| `storage.rs` | The agent's storage budget and log controls (docs/design/storage-limits-and-logging-controls.md, "Agent storage job"; setting `mdm.agent_storage@1`). |
 | `sync.rs` | One sync round (docs/contracts/v1.md §5–7), the Rust twin of the Android `SyncEngine`: verify every envelope against the trust store, refuse downgrades and replays, keep only policies an accepted group manifest references by hash, merge, … |
 | `sys.rs` | The operating system as plugins see it: files, commands and (on Windows) the registry. |
 | `update.rs` | Signed self-update with rollback (README phase 5; docs/contracts/v1.md §14). |

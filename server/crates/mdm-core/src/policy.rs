@@ -325,6 +325,10 @@ pub enum CommandType {
     /// Android (later Windows and Linux): one location report now, where reporting is allowed
     /// (docs/contracts/v1.md §42.2). Older agents acknowledge it `unsupported`.
     Locate,
+    /// Android: pause (`params.paused` true) or resume (false) the work apps, sent by compliance
+    /// plans; optional `params.body` replaces the notification text
+    /// (docs/design/compliance-configuration.md, "How actions are built").
+    PauseWorkApps,
     #[serde(other)]
     Unknown,
 }
@@ -354,6 +358,7 @@ impl CommandType {
             CommandType::ResetSigninFactors => "reset_signin_factors",
             CommandType::RunScript => "run_script",
             CommandType::Locate => "locate",
+            CommandType::PauseWorkApps => "pause_work_apps",
             CommandType::Unknown => "unknown",
         }
     }

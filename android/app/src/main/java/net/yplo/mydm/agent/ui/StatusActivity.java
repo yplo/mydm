@@ -166,6 +166,12 @@ public final class StatusActivity extends AgentActivity {
         words.addView(subline);
         top.addView(words, Ui.weight(1));
         hero.addView(top);
+        // Location reports (contract §42.1, "show_indicator"): the person is told.
+        if (enrolled && net.yplo.mydm.agent.location.LocationReporter.indicator(this)) {
+            TextView loc = Ui.text(this, getString(R.string.location_indicator), false);
+            loc.setPadding(0, Ui.dp(this, 12), 0, 0);
+            hero.addView(loc);
+        }
         if (syncing) {
             LinearProgressIndicator bar = new LinearProgressIndicator(this);
             bar.setIndeterminate(true);

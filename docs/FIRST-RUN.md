@@ -39,7 +39,7 @@ The console's port (8080) is answered by the supervisor while the services start
 
 Open `http://<host>:8080` (or your console address) once the status page says the server runs. A new installation (no console account, device, group or policy) shows the wizard; everything else shows the sign-in page.
 
-1. **Setup code.** The server writes a one-time code to its log at every start until setup is done, in a line like `first-run setup: open the console and enter the setup code ABCD-EFGH-JKLM`. In Podman Desktop or Docker Desktop open the container and its **Logs** tab; on the command line `docker logs mdm` (or `podman logs mdm`). A restart makes a new code. The code never appears on the status page or in an address. For appliances and labs you can preset it with `MDM_SETUP_CODE` (12 to 64 letters or digits) instead. Wrong codes count as failed sign-ins: a few in a row block your address for a while.
+1. **Setup code.** The server writes a one-time code to its log at every start until setup is done, in a line like `first-run setup: open the console and enter the setup code ABCD-EFGH-JKLM`. In Podman Desktop or Docker Desktop open the container and its **Logs** tab; on the command line `docker logs mdm` (or `podman logs mdm`). A restart makes a new code. The code never appears on the status page or in an address. For appliances and labs you can preset it with `MDM_SETUP_CODE` (12 to 64 letters or digits) instead. A preset code is never in the log, and the wizard says so: look it up where it was set, usually the `.env` file beside the compose file. Wrong codes count as failed sign-ins: a few in a row block your address for a while.
 
    ![Step 1, the setup code](images/first-run-1-code.png)
 

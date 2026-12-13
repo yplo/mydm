@@ -82,6 +82,12 @@ public final class AppControlManager {
         return s;
     }
 
+    /** The packages app control holds suspended now. */
+    static Set<String> suspendedBy(JSONObject bs) {
+        JSONObject s = bs.optJSONObject(KEY);
+        return s == null ? new HashSet<>() : set(s, "suspended");
+    }
+
     static Set<String> set(JSONObject s, String k) {
         Set<String> out = new HashSet<>();
         JSONArray a = s.optJSONArray(k);
@@ -181,7 +187,9 @@ public final class AppControlManager {
             Set<String> had = set(s, "suspended");
             List<String> on = new ArrayList<>(), off = new ArrayList<>();
             for (String p : wantSuspended) if (!had.contains(p) || !suspended(p)) on.add(p);
-            for (String p : had) if (!wantSuspended.contains(p)) off.add(p);
+            // A compliance pause of work apps keeps its own suspensions (WorkAppsPause).
+            Set<String> paused = WorkAppsPause.packages(bs);
+            for (String p : had) if (!wantSuspended.contains(p) && !paused.contains(p)) off.add(p);
             if (!on.isEmpty()) dpm.setPackagesSuspended(admin, on.toArray(new String[0]), true);
             if (!off.isEmpty()) dpm.setPackagesSuspended(admin, off.toArray(new String[0]), false);
             for (String p : on) if (!had.contains(p)) newlyBlocked.add(p);

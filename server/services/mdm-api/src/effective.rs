@@ -296,14 +296,86 @@ pub async fn group_effective(
             .find_map(|(p, _)| p.parse().ok())
             .unwrap_or(Platform::Windows),
     };
-    let mut out = match assigned(&st, group_id).await? {
-        Some(a) => explain(&a, platform, &policy_names(&st).await?, None)?.0,
-        None => empty(platform),
+    let (mut out, expected) = match assigned(&st, group_id).await? {
+        Some(a) => {
+            let (v, sha) = explain(&a, platform, &policy_names(&st).await?, None)?;
+            (v, Some(sha))
+        }
+        None => (empty(platform), None),
     };
     out["group_id"] = json!(group_id);
     out["group_name"] = json!(group_name(&st, group_id).await?);
     out["device_counts"] = counts.into_iter().map(|(p, n)| (p, json!(n))).collect();
+    out["devices"] = holding(&st, group_id, platform, expected.as_deref()).await?;
     Ok(Json(out))
+}
+
+/// Devices listed per merged policy hash, at most this many each.
+const HOLDING_LIST_MAX: usize = 50;
+
+/// Which merged policy the group's devices of one platform hold: counts in sync, not yet
+/// applied and not reported, and one entry per reported hash (the current one first, then the
+/// most held). Device names only with `device.view`; the counts need only `group.view`.
+async fn holding(
+    st: &AppState,
+    group_id: Uuid,
+    platform: Platform,
+    expected: Option<&str>,
+) -> ApiResult<Value> {
+    type Row = (Uuid, Option<String>, Option<String>, Option<DateTime<Utc>>);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT id, hostname, merged_policy_sha256, last_report_at FROM devices
+              WHERE tenant_id = $1 AND device_group_id = $2 AND platform = $3
+                AND status <> 'retired'
+              ORDER BY hostname NULLS LAST, id",
+    )
+    .bind(st.tenant_id)
+    .bind(group_id)
+    .bind(platform.as_str())
+    .fetch_all(&st.pool)
+    .await?;
+    let names = rbac::grants("device.view");
+    let (mut in_sync, mut behind, mut unreported) = (0, 0, 0);
+    let mut by_hash: BTreeMap<Option<String>, Vec<Value>> = BTreeMap::new();
+    for (id, hostname, sha, last_report_at) in rows {
+        match (&sha, expected) {
+            (None, _) => unreported += 1,
+            (Some(h), Some(e)) if h == e => in_sync += 1,
+            _ => behind += 1,
+        }
+        by_hash
+            .entry(sha)
+            .or_default()
+            .push(json!({"id": id, "hostname": hostname, "last_report_at": last_report_at}));
+    }
+    let mut held: Vec<(bool, usize, Value)> = by_hash
+        .into_iter()
+        .map(|(sha, list)| {
+            let current = sha.is_some() && sha.as_deref() == expected;
+            let count = list.len();
+            let mut v = json!({"merged_policy_sha256": sha, "current": current, "count": count});
+            if names {
+                v["devices"] = json!(list.into_iter().take(HOLDING_LIST_MAX).collect::<Vec<_>>());
+            }
+            (current, count, v)
+        })
+        .collect();
+    // Current first, then the most held; not reported (no hash) last.
+    held.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then(
+                a.2["merged_policy_sha256"]
+                    .is_null()
+                    .cmp(&b.2["merged_policy_sha256"].is_null()),
+            )
+            .then(b.1.cmp(&a.1))
+    });
+    Ok(json!({
+        "in_sync": in_sync,
+        "not_yet_applied": behind,
+        "not_reported": unreported,
+        "held": held.into_iter().map(|(_, _, v)| v).collect::<Vec<_>>(),
+    }))
 }
 
 /// `GET /devices/{id}/effective-policy`: what the device should hold, each setting traced to its

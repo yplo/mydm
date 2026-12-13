@@ -104,7 +104,8 @@ fn bin_dir() -> PathBuf {
         })
 }
 
-/// Copy a child's output to ours line by line, turning `MDM-PROGRESS` lines into status steps.
+/// Copy a child's output to ours line by line, turning `MDM-PROGRESS` lines into status steps and
+/// `mdm-api`'s `MDM-BACKUP` lines into the status page's backup state.
 fn pump<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     out: R,
     to_stderr: bool,
@@ -122,6 +123,12 @@ fn pump<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
             if let Some(waiting) = status::parse_host_update(&line) {
                 status.host_update(waiting).await;
                 continue;
+            }
+            if !to_stderr && name == "mdm-api" {
+                if let Some(b) = status::parse_backup(&line) {
+                    status.backup(b).await;
+                    continue;
+                }
             }
             if to_stderr && !line.trim().is_empty() {
                 let safe = status::redact(&line);

@@ -1595,6 +1595,15 @@ async fn installed_app_linked_to_a_feed_package(pool: PgPool) {
         (Some(3), Value::Null),
         "{links}"
     );
+    // The catalog app's category comes along, for the console's category filter.
+    assert_eq!(links[0]["category"], Value::Null);
+    sqlx::query("UPDATE apps SET category = 'Office' WHERE id = (SELECT app_id FROM app_sources WHERE id = $1::uuid)")
+        .bind(&sid)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, links) = admin(&app, Method::GET, "/api/v1/installed-apps/links", None).await;
+    assert_eq!(links[0]["category"], "Office", "{links}");
     // Add to policy before any approval: refused, or queued with `when_approved` (the Feeds tab's
     // Add to policy) and added by the engine once a version is approved.
     let (_, early) = admin(

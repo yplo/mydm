@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.agent_storage@1",
+  "title": "Agent logs and storage budget",
+  "description": "How much the MyDM agent logs and how much disk space it may use for its logs and downloaded installers (docs/design/storage-limits-and-logging-controls.md). Omitted values keep the agent's defaults.",
+  "x-category": "Agent",
+  "x-platforms": [
+    "windows",
+    "linux",
+    "freebsd"
+  ],
+  "x-impact": "Changes how detailed the agent's log is and when the agent deletes its old logs and installers of apps that are already installed. Installers it deletes are downloaded again when an app has to be installed again, so a tight budget means more downloads.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not applicable (desktop agents only)"
+  },
+  "type": "object",
+  "properties": {
+    "log_level": {
+      "type": "string",
+      "enum": ["error", "warn", "info", "debug", "trace"],
+      "default": "info",
+      "title": "Log level",
+      "x-enum-descriptions": {
+        "error": "Errors only",
+        "warn": "Errors and warnings",
+        "info": "Normal (errors, warnings and what the agent did)",
+        "debug": "Detailed, for troubleshooting",
+        "trace": "Everything, for troubleshooting with the developers"
+      }
+    },
+    "debug_until": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Detailed logging until",
+      "description": "Temporary troubleshooting: the agent logs at the debug level until this time, then goes back to the log level above by itself. Leave empty for none."
+    },
+    "log_max_mb": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1024,
+      "default": 10,
+      "title": "Largest log file",
+      "description": "Windows: the agent's log (agent.log) starts a new file at this size. On Linux and FreeBSD the service logs to the system journal or syslog, which has its own limits."
+    },
+    "log_keep": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 20,
+      "default": 3,
+      "title": "Old log files kept",
+      "description": "How many full log files are kept beside the current one; 0 keeps none."
+    },
+    "log_retention_days": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3650,
+      "default": 90,
+      "title": "Delete other log files after",
+      "x-unit": "days",
+      "description": "Install and admin-rights logs in the agent's log folder older than this are deleted."
+    },
+    "free_percent": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100,
+      "default": 80,
+      "title": "Share of free disk space the agent may use",
+      "description": "The agent's budget is what it holds now plus this share of the free space above the minimum below."
+    },
+    "fixed_mb": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10485760,
+      "default": 0,
+      "title": "Fixed budget",
+      "description": "A fixed size in MB instead of the share of free space; 0 uses the share."
+    },
+    "min_free_mb": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1048576,
+      "default": 2048,
+      "title": "Free space never used",
+      "description": "In MB. Below this much free space the agent deletes what it can until it is free again."
+    }
+  }
+}

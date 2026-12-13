@@ -36,7 +36,8 @@ build)
   src=$(wslpath_of .)
   # Build limits (AGENTS.md): at most MDM_BUILD_JOBS rustc at once (default 4), at low priority.
   jobs=${MDM_BUILD_JOBS:-4}
-  MSYS_NO_PATHCONV=1 wsl -d "$MACHINE" -u root -- sh -c "cd '$src' && nice -n 10 podman build --build-arg CARGO_BUILD_JOBS='$jobs' -f deploy/Containerfile -t '$IMAGE' ."
+  version=$(sh scripts/server-version.sh)
+  MSYS_NO_PATHCONV=1 wsl -d "$MACHINE" -u root -- sh -c "cd '$src' && nice -n 10 podman build --build-arg CARGO_BUILD_JOBS='$jobs' --build-arg MDM_AGENT_VERSION='$version' -f deploy/Containerfile -t '$IMAGE' ."
   ;;
 up)
   [ -s "$LAB/kek.txt" ] && [ -s "$LAB/admin.txt" ] || { echo "no $LAB/kek.txt or admin.txt (the server's key and admin token)" >&2; exit 1; }

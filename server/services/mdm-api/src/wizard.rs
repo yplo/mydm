@@ -54,6 +54,8 @@ const CODE_LEN: usize = 12;
 #[derive(Default)]
 pub struct Wizard {
     code_hash: Mutex<Option<String>>,
+    /// The code is `MDM_SETUP_CODE`: not in the log, so the page must not send anyone there.
+    preset: std::sync::atomic::AtomicBool,
 }
 
 impl Wizard {
@@ -64,6 +66,15 @@ impl Wizard {
     /// Opens the wizard with this code (tests, and [`open`]).
     pub fn open_with(&self, code: &str) {
         *self.lock() = Some(hash_secret(&normalize(code)));
+    }
+
+    /// Whether the code was set in advance (`MDM_SETUP_CODE`).
+    pub fn is_preset(&self) -> bool {
+        self.preset.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn set_preset(&self, yes: bool) {
+        self.preset.store(yes, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn is_open(&self) -> bool {
@@ -153,11 +164,13 @@ pub async fn open(st: &AppState, preset: Option<String>, demo: bool) -> anyhow::
     tx.commit().await?;
     Ok(match preset {
         Some(code) => {
+            st.wizard.set_preset(true);
             st.wizard.open_with(&code);
             Opened::Preset
         }
         None => {
             let code = new_code();
+            st.wizard.set_preset(false);
             st.wizard.open_with(&code);
             Opened::NewCode(code)
         }
@@ -193,6 +206,8 @@ pub async fn status(State(st): State<AppState>) -> Response {
         .unwrap_or_default();
     Json(json!({
         "open": true,
+        // Where to find the code, never the code itself.
+        "code_preset": st.wizard.is_preset(),
         "regions": settings::REGIONS.iter().filter(|(c, _)| !c.is_empty())
             .map(|(c, n)| json!({"code": c, "name": n})).collect::<Vec<_>>(),
         "region_locked": region_from_env(),

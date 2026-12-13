@@ -5,13 +5,14 @@
 // (docs/design/storage-limits-and-logging-controls.md; mdm-api/src/storage.rs: GET /api/v1/storage,
 // POST /api/v1/storage/check): the content volume, what the MDM holds against its budget, unused
 // files, the database's largest tables, a warning when the budget is reached and Check now.
+// DeviceStoragePanel: what each agent holds on its device (GET /api/v1/storage/devices).
 
 import { useEffect, useState } from "react";
-import { HardDrive, Play, RefreshCw } from "lucide-react";
+import { HardDrive, Laptop, Play, RefreshCw } from "lucide-react";
 import { api } from "./api";
 import { formatBytes } from "./readable";
-import { Note, Section } from "./ui";
-import { fmtDateTime, t } from "./i18n";
+import { Note, PlatformIcon, Section, Status } from "./ui";
+import { fmtDateTime, t, tn } from "./i18n";
 
 export interface StorageCheck {
   at: string;
@@ -160,6 +161,131 @@ export function StoragePanel({ canRun }: { canRun: boolean }) {
                 ))}
               </tbody>
             </table>
+          )}
+        </>
+      )}
+    </Section>
+  );
+}
+
+export interface DeviceStorage {
+  device_id: string;
+  hostname?: string | null;
+  platform: string;
+  checked_at?: string | null;
+  own_bytes: number;
+  cache_bytes: number;
+  log_bytes: number;
+  free_bytes?: number | null;
+  limit_bytes?: number | null;
+  freed_bytes: number;
+  still_over: boolean;
+  low_space: boolean;
+}
+
+export interface DevicesStorage {
+  devices: number;
+  reporting: number;
+  not_reporting: number;
+  low_space: number;
+  still_over: number;
+  own_bytes: number;
+  cache_bytes: number;
+  log_bytes: number;
+  items: DeviceStorage[];
+}
+
+/** The state shown for one device: low space, over its budget, or fine. */
+export function deviceStorageState(d: DeviceStorage): { value: string; text: string } {
+  if (d.low_space) return { value: "error", text: t("Low disk space") };
+  if (d.still_over) return { value: "stale", text: t("Over budget") };
+  return { value: "compliant", text: t("Within budget") };
+}
+
+/** What each agent holds on its device, as the agents report it; low space and over budget first. */
+export function DeviceStoragePanel() {
+  const [data, setData] = useState<DevicesStorage | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const load = () =>
+    api
+      .get<DevicesStorage>("/storage/devices?limit=100")
+      .then((d) => (setData(d), setErr(null)))
+      .catch((x) => setErr((x as Error).message));
+  useEffect(() => {
+    load();
+  }, []);
+  return (
+    <Section
+      title={t("Storage on devices")}
+      icon={Laptop}
+      actions={
+        <button className="secondary" onClick={load}>
+          <RefreshCw size={14} /> {t("Refresh")}
+        </button>
+      }
+    >
+      {err && <Note tone="bad">{err}</Note>}
+      {data === null ? (
+        !err && <p className="muted">{t("Loading…")}</p>
+      ) : (
+        <>
+          <p className="muted">
+            {t("What the MyDM agent keeps on each device (downloaded installers, logs and its own state), as each agent reported it at its last storage check. The agent's budget and log limits are set by the setting Agent logs and storage budget.")}
+          </p>
+          {data.low_space > 0 && <Note tone="bad">{tn(data.low_space, "{n} device is low on disk space.", "{n} devices are low on disk space.")}</Note>}
+          {data.still_over > 0 && (
+            <Note tone="info">{tn(data.still_over, "{n} device is over its agent budget with nothing left the agent may delete.", "{n} devices are over their agent budget with nothing left the agent may delete.")}</Note>
+          )}
+          <dl className="kv">
+            <dt>{t("Reporting")}</dt>
+            <dd>{t("{reporting} of {devices} devices", { reporting: data.reporting, devices: data.devices })}</dd>
+            {data.not_reporting > 0 && (
+              <>
+                <dt>{t("Not reporting")}</dt>
+                <dd>{t("{n} devices (agents without the storage check, or not checked yet)", { n: data.not_reporting })}</dd>
+              </>
+            )}
+            <dt>{t("Held by agents")}</dt>
+            <dd>{t("{total} (installers {cache}, logs {logs})", { total: formatBytes(data.own_bytes), cache: formatBytes(data.cache_bytes), logs: formatBytes(data.log_bytes) })}</dd>
+          </dl>
+          {data.items.length > 0 && (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>{t("Device")}</th>
+                    <th>{t("Held by the agent")}</th>
+                    <th>{t("Installers")}</th>
+                    <th>{t("Logs")}</th>
+                    <th>{t("Free space")}</th>
+                    <th>{t("Budget")}</th>
+                    <th>{t("State")}</th>
+                    <th>{t("Last check")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.items.map((d) => {
+                    const st = deviceStorageState(d);
+                    return (
+                      <tr key={d.device_id}>
+                        <td>
+                          <PlatformIcon platform={d.platform} size={14} /> <a href={`#/device/${d.device_id}`}>{d.hostname ?? d.device_id.slice(0, 8)}</a>
+                        </td>
+                        <td>{formatBytes(d.own_bytes)}</td>
+                        <td>{formatBytes(d.cache_bytes)}</td>
+                        <td>{formatBytes(d.log_bytes)}</td>
+                        <td>{d.free_bytes == null ? "—" : formatBytes(d.free_bytes)}</td>
+                        <td>{d.limit_bytes == null ? "—" : formatBytes(d.limit_bytes)}</td>
+                        <td>
+                          <Status value={st.value} label={st.text} />
+                        </td>
+                        <td>{d.checked_at ? fmtDateTime(d.checked_at) : "—"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </>
       )}

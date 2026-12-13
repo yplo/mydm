@@ -13,7 +13,7 @@ import { Empty, Note, Section } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import { Paged } from "./readable";
 
-export type ActionKind = "notify" | "quarantine" | "lock";
+export type ActionKind = "notify" | "quarantine" | "lock" | "pause_work_apps";
 
 export interface Step {
   after_hours: number;
@@ -51,7 +51,16 @@ export function waitLabel(h: number): string {
 }
 
 export function actionLabel(a: ActionKind): string {
-  return a === "notify" ? t("Tell the user") : a === "quarantine" ? t("Quarantine network") : t("Lock the device");
+  switch (a) {
+    case "notify":
+      return t("Tell the user");
+    case "quarantine":
+      return t("Quarantine network");
+    case "pause_work_apps":
+      return t("Pause work apps (Android)");
+    default:
+      return t("Lock the device");
+  }
 }
 
 /** Problems that stop a plan from being saved (the server checks the same). */
@@ -123,7 +132,7 @@ function PlanEditor({ group, plan, reload }: { group: Group; plan?: Plan; reload
           <label className="field">
             <span className="label">{t("Action")}</span>
             <select value={s.action} onChange={(e) => change(i, { action: e.target.value as ActionKind })}>
-              {(["notify", "quarantine", "lock"] as ActionKind[]).map((a) => (
+              {(["notify", "quarantine", "pause_work_apps", "lock"] as ActionKind[]).map((a) => (
                 <option key={a} value={a}>
                   {actionLabel(a)}
                 </option>
@@ -135,6 +144,9 @@ function PlanEditor({ group, plan, reload }: { group: Group; plan?: Plan; reload
               <span className="label">{t("Message (optional)")}</span>
               <input value={s.message ?? ""} maxLength={1000} onChange={(e) => change(i, { message: e.target.value })} />
             </label>
+          )}
+          {s.action === "pause_work_apps" && (
+            <span className="muted">{t("Android phones only; the apps come back once the phone is compliant again.")}</span>
           )}
           {s.action === "quarantine" && (
             <label className="field">
@@ -178,8 +190,16 @@ export function ComplianceActions() {
 
   async function run() {
     try {
-      const r = await api.post<{ notified: number; quarantined: number; locked: number; released: number; failed: number }>("/compliance/actions/run");
-      setMsg(t("Round done: {notified} told, {quarantined} quarantined, {locked} locked, {released} released, {failed} failed.", { ...r }));
+      const r = await api.post<{ notified: number; quarantined: number; apps_paused?: number; apps_resumed?: number; locked: number; released: number; failed: number }>(
+        "/compliance/actions/run",
+      );
+      setMsg(
+        t("Round done: {notified} told, {quarantined} quarantined, {paused} apps paused, {resumed} apps resumed, {locked} locked, {released} released, {failed} failed.", {
+          ...r,
+          paused: r.apps_paused ?? 0,
+          resumed: r.apps_resumed ?? 0,
+        }),
+      );
       reload();
     } catch (e) {
       setMsg(fail(e));

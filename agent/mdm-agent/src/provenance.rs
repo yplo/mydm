@@ -10,14 +10,14 @@
 //! is guessed: what the system doesn't say stays absent. Everything is read, never changed, and
 //! the snapshot of the sensitive places stays on the device.
 
-use crate::app_origin::Installed;
+use crate::app_origin::{AppTrace, Former, Installed};
 use crate::install_trace::Traced;
 use crate::sys::Sys;
 use chrono::{DateTime, Utc};
 use mdm_core::policy::MergedPolicy;
 use mdm_core::provenance::{
-    Channel, Installer, PolicySource, Program, Signer, Touched, Trace, MAX_CHANGES, MAX_PROGRAMS,
-    MAX_TRACES,
+    Channel, FileScan, FirstInstall, Installer, Places, PolicySource, Program, Signed, Signer,
+    Touched, Trace, Update, MAX_CHANGES, MAX_PROGRAMS, MAX_TRACES, MAX_UPDATES,
 };
 use mdm_core::secrets::sha256_hex;
 use mdm_core::Platform;
@@ -41,6 +41,13 @@ struct Held {
     places: BTreeMap<Place, String>,
     /// Changes of the last look that no install explained: an installer may have been half way.
     unexplained: Vec<Touched>,
+    /// Windows: the last trace of apps the agent installed whose entry is gone while their folder
+    /// is still there. Some updaters write a new entry for each version, and not at once.
+    #[serde(default)]
+    lost: BTreeMap<uuid::Uuid, Trace>,
+    /// Who signed the version before the last update, until the new one's signers are known.
+    #[serde(default)]
+    signers: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// JSON has no tuple keys.
@@ -87,6 +94,9 @@ pub fn observe(
     let held = read(dir);
     let mut next = look(held.clone(), sys, &apps, sensitive_places(sys), now);
     own_installs(&mut next, sys, &crate::app_origin::installs(dir), merged);
+    let former = crate::app_origin::former(dir);
+    updated_since(&mut next, &former);
+    follow(&held, &mut next, &former, sys.platform(), now);
     if next == held {
         return vec![];
     }
@@ -136,11 +146,11 @@ pub fn section(dir: &Path) -> Option<Value> {
 fn own_installs(
     held: &mut Held,
     sys: &dyn Sys,
-    installs: &BTreeMap<uuid::Uuid, (Installed, Vec<Traced>)>,
+    installs: &BTreeMap<uuid::Uuid, (Installed, AppTrace)>,
     merged: &MergedPolicy,
 ) {
     for t in held.traces.values_mut() {
-        let Some((id, (a, files))) = t
+        let Some((id, (a, trace))) = t
             .app_id
             .filter(|_| t.channel == Channel::Mdm)
             .and_then(|id| installs.get_key_value(&id))
@@ -176,31 +186,204 @@ fn own_installs(
                     })
             });
         }
+        let files = &trace.files;
+        if sys.platform() == Platform::Windows {
+            let outside = |f: &&Traced| !a.folders.iter().any(|d| below(&f.path, d));
+            t.places = Some(Places {
+                folders: a.folders.clone(),
+                hashed: trace.hashed,
+                files: files.iter().filter(outside).count() as u32,
+            });
+        }
         if !files.is_empty() {
-            // Programs a person starts before the libraries.
-            let starts = |p: &str| {
-                let p = p.to_lowercase();
-                p.ends_with(".exe") || p.ends_with(".com")
-            };
-            let mut list: Vec<&Traced> = files.iter().filter(|f| starts(&f.path)).collect();
-            if list.is_empty() {
-                list = files.iter().collect();
-            }
-            list.sort_by(|a, b| a.path.cmp(&b.path));
-            set_programs(
-                t,
-                list.iter()
-                    .map(|f| Program {
-                        path: f.path.clone(),
-                        sha256: Some(f.sha256.clone()),
-                    })
+            // What came later first: it is what somebody has to decide about.
+            let later = programs(
+                trace
+                    .later_found()
+                    .into_iter()
+                    .map(|f| (&f.file, f.scan.clone()))
                     .collect(),
+                true,
+                &trace.signed,
             );
+            let replaced: BTreeSet<String> = later.iter().map(|p| p.path.to_lowercase()).collect();
+            let own = files
+                .iter()
+                .filter(|f| !replaced.contains(&f.path.to_lowercase()));
+            let all = later.into_iter().chain(programs(
+                own.map(|f| (f, None)).collect(),
+                false,
+                &trace.signed,
+            ));
+            set_programs(t, all.collect());
         } else if t.programs.is_none() && sys.platform() == Platform::Linux {
             let list = package_programs(sys, &t.app_key);
             set_programs(t, list);
         }
     }
+}
+
+/// Windows: an app the agent installed and something else updated is named with every program in
+/// its folders, so that a list can learn the new version as a whole.
+fn updated_since(held: &mut Held, former: &[Former]) {
+    for t in held
+        .traces
+        .values_mut()
+        .filter(|t| t.channel != Channel::Mdm && t.app_key.starts_with("win:"))
+    {
+        if let Some(f) = former
+            .iter()
+            .find(|f| f.complete && !f.now.is_empty() && f.app.is(&t.app_key, &t.name))
+        {
+            set_programs(
+                t,
+                programs(
+                    f.now.iter().map(|x| (&x.file, x.scan.clone())).collect(),
+                    false,
+                    &f.signed,
+                ),
+            );
+        }
+    }
+}
+
+fn signers(t: &Trace) -> BTreeSet<String> {
+    let by_file = t
+        .programs
+        .iter()
+        .flatten()
+        .filter_map(|p| p.signed.as_ref()?.publisher.clone());
+    let app = match &t.app_signer {
+        Some(Signer::By(s)) => Some(s.clone()),
+        _ => None,
+    };
+    by_file.chain(app).collect()
+}
+
+/// Whether the trace says anything about who signed the app, also "nobody".
+fn signers_known(t: &Trace) -> bool {
+    t.app_signer.is_some() || t.programs.iter().flatten().any(|p| p.signed.is_some())
+}
+
+/// Keeps an app's way when something else than MyDM updates it: what the agent installed, and each
+/// update since with the signers before and after.
+fn follow(old: &Held, next: &mut Held, former: &[Former], platform: Platform, now: DateTime<Utc>) {
+    let ours = |t: &Trace| (t.channel == Channel::Mdm && t.app_id.is_some()) || t.first.is_some();
+    for (k, t) in &old.traces {
+        if let Some(id) = t.catalog_app().filter(|_| ours(t)) {
+            if !next.traces.contains_key(k) {
+                next.lost.insert(id, t.clone());
+            }
+        }
+    }
+    let Held {
+        traces,
+        lost,
+        signers: before,
+        ..
+    } = next;
+    lost.retain(|id, _| former.iter().any(|f| f.app.app_id == *id));
+    before.retain(|k, _| traces.contains_key(k));
+    for (k, t) in traces.iter_mut() {
+        if t.channel == Channel::Mdm {
+            before.remove(k);
+            if let Some(id) = t.app_id {
+                lost.remove(&id);
+            }
+            continue;
+        }
+        let same_entry = old.traces.get(k);
+        let mut moved = || {
+            let f = former.iter().find(|f| f.app.is(k, &t.name))?;
+            lost.remove(&f.app.app_id)
+        };
+        let prev = match same_entry {
+            Some(p) if p.version == t.version && p.channel == t.channel => None,
+            Some(p) => Some(p.clone()),
+            None => moved(),
+        };
+        // Other Linux packages are updated by the system all the time.
+        if let Some(p) = prev.filter(|p| ours(p) || platform == Platform::Windows) {
+            t.first = p.first.clone().or_else(|| {
+                let app_id = p.app_id.filter(|_| p.channel == Channel::Mdm)?;
+                Some(FirstInstall {
+                    app_id,
+                    version: p.version.clone(),
+                    at: p.installed_at,
+                    sha256: p.installer.as_ref().and_then(|i| i.sha256.clone()),
+                    policy: p.policy.clone(),
+                })
+            });
+            t.updates = p.updates.clone();
+            // An entry that is only half written names no version.
+            let from = p
+                .version
+                .clone()
+                .or_else(|| t.updates.last().map(|u| u.to.clone()))
+                .or_else(|| t.first.as_ref()?.version.clone());
+            match &t.version {
+                Some(to) if from.as_ref() != Some(to) => {
+                    t.updates.push(Update {
+                        from,
+                        to: to.clone(),
+                        at: now,
+                        same_signer: None,
+                        signers: vec![],
+                    });
+                    let n = t.updates.len().saturating_sub(MAX_UPDATES);
+                    t.updates.drain(..n);
+                    if !before.contains_key(k) || signers_known(&p) {
+                        before.insert(k.clone(), signers(&p));
+                    }
+                }
+                _ if signers_known(&p) => {
+                    before.insert(k.clone(), signers(&p));
+                }
+                _ => {}
+            }
+        }
+        let known = signers_known(t);
+        let new = signers(t);
+        if let Some(u) = t
+            .updates
+            .last_mut()
+            .filter(|u| u.same_signer.is_none() && known)
+        {
+            if let Some(was) = before.remove(k) {
+                // Nothing known of the version before: the new signers alone.
+                u.same_signer = (!was.is_empty()).then(|| !new.is_empty() && new.is_subset(&was));
+                u.signers = new.into_iter().take(20).collect();
+            }
+        }
+    }
+}
+
+/// Programs a person starts before the libraries, each by path.
+fn programs(
+    mut files: Vec<(&Traced, Option<FileScan>)>,
+    later: bool,
+    signed: &BTreeMap<String, Signed>,
+) -> Vec<Program> {
+    files.sort_by_key(|(f, _)| {
+        let p = f.path.to_lowercase();
+        (!(p.ends_with(".exe") || p.ends_with(".com")), p)
+    });
+    files
+        .into_iter()
+        .map(|(f, scan)| Program {
+            path: f.path.clone(),
+            sha256: Some(f.sha256.clone()),
+            scan,
+            later,
+            signed: signed.get(&f.sha256).cloned(),
+        })
+        .collect()
+}
+
+/// Whether a Windows path lies in a folder, as app control compares them.
+fn below(path: &str, folder: &str) -> bool {
+    let l = |p: &str| p.replace('/', "\\").to_lowercase();
+    l(path).starts_with(&format!("{}\\", l(folder)))
 }
 
 fn set_programs(t: &mut Trace, mut list: Vec<Program>) {
@@ -248,6 +431,9 @@ fn package_programs(sys: &dyn Sys, key: &str) -> Vec<Program> {
             Some(Program {
                 path: p.to_string(),
                 sha256: Some(sha256_hex(&b)),
+                later: false,
+                scan: None,
+                signed: None,
             })
         })
         .collect()
@@ -868,6 +1054,9 @@ mod windows {
                     path: p.clone(),
                     // Not for every app that was there before: that would read gigabytes.
                     sha256: (!first).then(|| file_hash(p)).flatten(),
+                    later: false,
+                    scan: None,
+                    signed: None,
                 }]
             });
             if let Some(i) = &mut t.installer {
@@ -1437,6 +1626,7 @@ mod tests {
             version: Some("1".into()),
             sha256: Some(sha.clone()),
             at: Some(Utc::now()),
+            folders: vec![r"C:\Program Files\A".into()],
             ..Default::default()
         };
         let mut h = Held::default();
@@ -1450,9 +1640,13 @@ mod tests {
                 ..Default::default()
             },
         );
-        let mut files = vec![file(r"C:\A\a.dll"), file(r"C:\A\a.exe")];
+        let trace = |files: Vec<Traced>| AppTrace {
+            files,
+            ..Default::default()
+        };
+        let files = vec![file(r"C:\A\a.dll"), file(r"C:\A\a.exe")];
         let s = FakeSys::new(Platform::Windows);
-        let all = BTreeMap::from([(id, (installed.clone(), files.clone()))]);
+        let all = BTreeMap::from([(id, (installed.clone(), trace(files)))]);
         own_installs(&mut h, &s, &all, &merged(id, 3, &sha));
         // A later version of the policy with the same package didn't bring it.
         own_installs(&mut h, &s, &all, &merged(id, 4, &sha));
@@ -1466,18 +1660,211 @@ mod tests {
             .flatten()
             .map(|p| p.path.as_str())
             .collect();
-        assert_eq!(paths, [r"C:\A\a.exe"]);
+        assert_eq!(paths, [r"C:\A\a.exe", r"C:\A\a.dll"]);
+        let places = t.places.as_ref().unwrap();
+        assert_eq!(
+            (&places.folders[0][..], places.files),
+            (r"C:\Program Files\A", 2)
+        );
+        assert!(below(r"c:\program files\a\x.exe", r"C:\Program Files\A"));
+        assert!(!below(r"C:\Program Files\AB\x.exe", r"C:\Program Files\A"));
         assert_eq!(t.programs_total, None);
 
         // Another package than the one installed isn't its policy; long lists are cut.
         h.traces.get_mut("win:A").unwrap().policy = None;
-        files = (0..30).map(|i| file(&format!(r"C:\A\{i}.exe"))).collect();
-        let all = BTreeMap::from([(id, (installed, files))]);
+        let many = MAX_PROGRAMS as u32 + 10;
+        let files = (0..many).map(|i| file(&format!(r"C:\A\{i}.exe"))).collect();
+        let all = BTreeMap::from([(id, (installed.clone(), trace(files)))]);
         own_installs(&mut h, &s, &all, &merged(id, 5, &"c".repeat(64)));
         let t = &h.traces["win:A"];
         assert_eq!(t.policy, None);
         assert_eq!(t.programs.as_ref().unwrap().len(), MAX_PROGRAMS);
-        assert_eq!(t.programs_total, Some(30));
+        assert_eq!(t.programs_total, Some(many));
+
+        // A file that changed since is named first, once, and marked.
+        let found = |p: &str, c: &str| crate::app_files::Found {
+            file: Traced {
+                sha256: c.repeat(64),
+                ..file(p)
+            },
+            size: 1,
+            modified: 1,
+            scan: None,
+        };
+        let (exe, dll) = (r"C:\Program Files\A\a.exe", r"C:\Program Files\A\z.dll");
+        let changed = AppTrace {
+            hashed: true,
+            now: vec![found(exe, "b"), found(dll, "c")],
+            ..trace(vec![file(exe), file(dll)])
+        };
+        let all = BTreeMap::from([(id, (installed.clone(), changed))]);
+        own_installs(&mut h, &s, &all, &merged(id, 5, &sha));
+        let t = &h.traces["win:A"];
+        assert!(t.places.as_ref().unwrap().hashed);
+        let got: Vec<(&str, bool)> = t
+            .programs
+            .iter()
+            .flatten()
+            .map(|p| (p.path.as_str(), p.later))
+            .collect();
+        assert_eq!(got, [(dll, true), (exe, false)]);
+
+        // Updated by something else: every program in its folder.
+        let t = h.traces.get_mut("win:A").unwrap();
+        (t.channel, t.programs, t.name) = (Channel::UserInstaller, None, "A 2".into());
+        let former = Former {
+            app: Installed {
+                display_names: vec!["A".into()],
+                display_prefix: true,
+                ..installed
+            },
+            now: vec![found(dll, "d")],
+            complete: true,
+            ..Default::default()
+        };
+        updated_since(&mut h, &[former]);
+        let t = &h.traces["win:A"];
+        assert_eq!(t.programs.as_ref().unwrap()[0].sha256, Some("d".repeat(64)));
+    }
+
+    #[test]
+    fn an_update_by_something_else_keeps_the_way_before_it() {
+        let id = uuid::Uuid::from_u128(7);
+        let at = Utc::now();
+        let program = |publisher: Option<&str>| Program {
+            path: r"C:\Program Files\A\a.exe".into(),
+            sha256: None,
+            later: false,
+            scan: None,
+            signed: Some(Signed {
+                publisher: publisher.map(Into::into),
+                product: None,
+            }),
+        };
+        let key = |v: &str| format!("win:A {v}");
+        let held = |v: Option<&str>, t: Trace| Held {
+            traces: v
+                .map(|v| {
+                    let t = Trace {
+                        app_key: key(v),
+                        name: "A".into(),
+                        version: Some(v.into()),
+                        ..t
+                    };
+                    (key(v), t)
+                })
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+        let first = held(
+            Some("1"),
+            Trace {
+                app_id: Some(id),
+                channel: Channel::Mdm,
+                installer: Some(Installer {
+                    sha256: Some("a".repeat(64)),
+                    ..Default::default()
+                }),
+                policy: Some(PolicySource {
+                    policy_id: uuid::Uuid::from_u128(9),
+                    version: 4,
+                    setting: "desktop.applications@1".into(),
+                }),
+                programs: Some(vec![program(Some("A Ltd"))]),
+                ..Default::default()
+            },
+        );
+        let former = [Former {
+            app: Installed {
+                app_id: id,
+                display_names: vec!["A".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        }];
+        let step = |old: &Held, mut next: Held| {
+            (next.lost, next.signers) = (old.lost.clone(), old.signers.clone());
+            follow(old, &mut next, &former, Platform::Windows, at);
+            next
+        };
+        let other = |programs| Trace {
+            channel: Channel::UserInstaller,
+            programs,
+            ..Default::default()
+        };
+        // The old entry goes first, the new one follows a round later, its signers another.
+        let gap = step(&first, held(None, Trace::default()));
+        assert!(gap.lost.contains_key(&id));
+        let h = step(&gap, held(Some("2"), other(None)));
+        let t = &h.traces[&key("2")];
+        assert!(h.lost.is_empty() && t.catalog_app() == Some(id));
+        let f = t.first.clone().unwrap();
+        assert_eq!(
+            (f.version.as_deref(), f.policy.unwrap().version),
+            (Some("1"), 4)
+        );
+        assert_eq!(f.sha256, Some("a".repeat(64)));
+        assert_eq!((t.updates.len(), t.updates[0].same_signer), (1, None));
+        let mut known = h.clone();
+        known.traces.get_mut(&key("2")).unwrap().programs = Some(vec![program(Some("A Ltd"))]);
+        let known = step(&h, known);
+        let u = &known.traces[&key("2")].updates[0];
+        assert_eq!((u.from.as_deref(), u.to.as_str()), (Some("1"), "2"));
+        assert_eq!(
+            (u.same_signer, &u.signers),
+            (Some(true), &vec!["A Ltd".to_string()])
+        );
+        // Nothing new: nothing changes.
+        assert_eq!(step(&known, known.clone()), known);
+        // The next one, by somebody else, and one nobody signed.
+        let h = step(
+            &known,
+            held(Some("3"), other(Some(vec![program(Some("B"))]))),
+        );
+        let t = &h.traces[&key("3")];
+        assert_eq!(
+            (t.updates.len(), t.updates[1].same_signer),
+            (2, Some(false))
+        );
+        assert_eq!(t.first.as_ref().unwrap().version.as_deref(), Some("1"));
+        let h = step(&h, held(Some("4"), other(Some(vec![program(None)]))));
+        assert_eq!(h.traces[&key("4")].updates[2].same_signer, Some(false));
+        // MyDM installs it again: a new beginning.
+        let h = step(&h, first.clone());
+        assert!(h.traces[&key("1")].updates.is_empty() && h.lost.is_empty());
+        // Uninstalled: no folder, nothing to follow.
+        let mut gone = held(None, Trace::default());
+        follow(&first, &mut gone, &[], Platform::Windows, at);
+        assert!(gone.lost.is_empty());
+        // The system's own updates of other Linux packages aren't kept.
+        let deb = |v: &str| {
+            held(Some("x"), Trace::default())
+                .traces
+                .into_values()
+                .map(|t| {
+                    (
+                        "deb:b".to_string(),
+                        Trace {
+                            version: Some(v.into()),
+                            ..t
+                        },
+                    )
+                })
+                .collect()
+        };
+        let (old, mut next) = (
+            Held {
+                traces: deb("1"),
+                ..Default::default()
+            },
+            Held {
+                traces: deb("2"),
+                ..Default::default()
+            },
+        );
+        follow(&old, &mut next, &[], Platform::Linux, at);
+        assert!(next.traces["deb:b"].updates.is_empty());
     }
 
     #[test]

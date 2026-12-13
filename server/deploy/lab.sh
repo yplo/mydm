@@ -10,6 +10,7 @@
 #   sh server/deploy/lab.sh up <topic>      # start mydm-lab-<topic>, sign keys, print the addresses
 #   sh server/deploy/lab.sh down <topic>    # remove the container; database and secrets stay
 #   sh server/deploy/lab.sh drop <topic>    # down, and delete the lab's database
+#   sh server/deploy/lab.sh restart <topic> # restart it (its periodic rounds run at once at a start)
 #   sh server/deploy/lab.sh logs <topic>    # everything the container logged
 #   sh server/deploy/lab.sh list            # every lab container, with the worktree it belongs to
 #
@@ -41,7 +42,7 @@ MYDM_WSL=${MYDM_WSL:-podman-machine-default}
 MYDM_DB_PORT=${MYDM_DB_PORT:-5432}
 RUST_IMAGE=docker.io/library/rust:1-bookworm
 
-usage() { sed -n '10,15s/^#   //p' "$0" >&2; exit 2; }
+usage() { sed -n '9,15s/^#   //p' "$0" >&2; exit 2; }
 die() { echo "lab.sh: $*" >&2; exit 1; }
 LABHOST_IP=${LABHOST_IP:-192.168.243.10}
 LABHOST_KEY=${LABHOST_KEY:-$([ -f .lab/vm_ed25519 ] && echo .lab/vm_ed25519 || echo ../mydm/.lab/vm_ed25519)}
@@ -181,6 +182,10 @@ start() {
   else
     pod run "$@" -v "$VOLUME:/target:ro" --entrypoint /target/debug/mdm-supervisor "$RUST_IMAGE" >/dev/null
   fi
+  ready
+}
+
+ready() {
   for _ in $(seq 90); do
     curl -fsS -o /dev/null "http://$ADDR:$API_PORT/api/versions" 2>/dev/null && return 0
     sleep 1
@@ -246,6 +251,11 @@ drop)
   rm -f "$LAB/vault-user.json"
   note "server and database removed"
   echo "dropped: $NAME and database $DB"
+  ;;
+restart)
+  own
+  pod restart -t 3 "$NAME" >/dev/null
+  ready
   ;;
 logs) pod logs "$NAME" ;;
 *) usage ;;

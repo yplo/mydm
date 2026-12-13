@@ -469,6 +469,11 @@ pub struct Rule {
     /// Origin: how the program must have got onto the device; absent = `mdm`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<InstallChannel>,
+    /// Publisher, allow only: the app updates itself. Windows' own policies then also allow new
+    /// files of the product and the protected folder its programs run from. Older agents ignore
+    /// it and go by the publisher alone.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub self_update: bool,
 }
 
 /// How a program got onto the device, as far as the agent can tell.
@@ -525,6 +530,7 @@ impl Rule {
             signing_cert_sha256: None,
             app_id: None,
             channel: None,
+            self_update: false,
         }
     }
     pub fn publisher(publisher: &str, product: Option<&str>) -> Rule {
@@ -595,6 +601,9 @@ impl Rule {
             if parse_version(v).is_none() {
                 return Err(format!("min_version {v:?} is not a dotted version"));
             }
+        }
+        if self.self_update && !(for_allow && self.kind == RuleKind::Publisher) {
+            return Err("self_update is for allowed publishers only".into());
         }
         match self.kind {
             RuleKind::Publisher => need(&self.publisher, "publisher"),
@@ -1855,11 +1864,46 @@ pub enum AutoRule {
         min_percent: u32,
         #[serde(default = "trace_days")]
         min_days: u32,
+        /// Also approve a file, however few devices have it, this many days after the first
+        /// report, once a malware scan after that is clean and none ever warned about it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scan_days: Option<u32>,
+        /// The server installs the list's tracked apps on this device group by itself. One such
+        /// install is enough to learn the files that came with it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        train_group: Option<uuid::Uuid>,
         #[serde(default, skip_serializing_if = "is_false")]
         update_policies: bool,
     },
+    /// Apps that update themselves: what is signed like the programs their install brought stays
+    /// allowed in every version. The server keeps the entries ([`self_update_rule`]) while the rule
+    /// is there.
+    SelfUpdate {
+        /// Catalog apps on the list; empty = everything on it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        apps: Vec<Uuid>,
+    },
     #[serde(other)]
     Unknown,
+}
+
+/// Windows: the entry that keeps an app allowed when it updates itself, from the signer and product
+/// name of one of its programs. `None` where the product names no app: none, or a part of Windows
+/// that many programs bring along.
+pub fn self_update_rule(app_id: Uuid, publisher: &str, product: &str) -> Option<Rule> {
+    let (publisher, product) = (publisher.trim(), product.trim());
+    let low = product.to_lowercase();
+    if publisher.is_empty()
+        || product.is_empty()
+        || (low.contains("windows") && low.contains("operating system"))
+    {
+        return None;
+    }
+    Some(Rule {
+        app_id: Some(app_id),
+        self_update: true,
+        ..Rule::publisher(publisher, Some(product))
+    })
 }
 
 fn trace_devices() -> u32 {
@@ -1881,6 +1925,7 @@ impl AutoRule {
             AutoRule::AndroidSigner { .. } => "android_signer",
             AutoRule::Spread { .. } => "spread",
             AutoRule::Trace { .. } => "trace",
+            AutoRule::SelfUpdate { .. } => "self_update",
             AutoRule::Unknown => "unknown",
         }
     }
@@ -1954,8 +1999,8 @@ pub fn auto_approve<'a>(
             let days = (s.last_seen - s.first_seen).num_days();
             enough_devices && days >= *min_days as i64
         }
-        // Learnt from traces, not from what programs were seen running.
-        AutoRule::Trace { .. } | AutoRule::Unknown => false,
+        // Learnt from traces, or kept as entries, not from what programs were seen running.
+        AutoRule::Trace { .. } | AutoRule::SelfUpdate { .. } | AutoRule::Unknown => false,
     })
 }
 
@@ -1991,6 +2036,29 @@ mod tests {
             notify_on_use: false,
             notify_on_block: true,
         }
+    }
+
+    #[test]
+    fn an_app_that_updates_itself_stays_allowed_by_signer_and_product() {
+        let app = Uuid::from_u128(7);
+        let r = self_update_rule(app, "Mozilla Corporation", " Firefox ").unwrap();
+        r.validate(true).unwrap();
+        assert!(r.validate(false).is_err(), "never to block");
+        let mut p = firefox();
+        p.version = Some("999.0".into());
+        p.sha256 = Some("b".repeat(64));
+        assert!(r.matches(&p), "a new version, however it got there");
+        p.product = Some("Thunderbird".into());
+        assert!(!r.matches(&p));
+        p.product = Some("Firefox".into());
+        p.signed = false;
+        assert!(!r.matches(&p));
+        let shared = "Microsoft\u{ae} Windows\u{ae} Operating System";
+        assert_eq!(self_update_rule(app, "Microsoft Corporation", shared), None);
+        assert_eq!(self_update_rule(app, "Microsoft Corporation", ""), None);
+        // Agents and servers without the field read and write the same rule.
+        let v = serde_json::to_value(Rule::publisher("A", None)).unwrap();
+        assert!(v.get("self_update").is_none());
     }
 
     #[test]

@@ -19,6 +19,7 @@ import net.yplo.mydm.agent.backend.DpcBackend;
 import net.yplo.mydm.agent.backend.PolicyBackend;
 import net.yplo.mydm.agent.net.DeviceIdentity;
 import net.yplo.mydm.agent.net.HttpClient;
+import net.yplo.mydm.core.LostMode;
 import net.yplo.mydm.core.PolicyMerge;
 import net.yplo.mydm.core.SyncEngine;
 
@@ -174,7 +175,14 @@ public final class SyncJobService extends JobService {
         List<PolicyBackend.Result> results = backend.apply(merged.settings);
 
         List<JSONObject> acks = new ArrayList<>(o.acks);
-        for (JSONObject c : o.commands) {
+        for (JSONObject c : commandsToRun(store, o.commands, now)) {
+            // Lost mode (contract §42.2): only some commands run now; the rest wait, unacknowledged,
+            // until it ends (they stay pending on the server).
+            JSONObject lost = store.lostMode();
+            if (!LostMode.runsNow(lost, c.optString("type")) && LostMode.hold(lost, c)) {
+                store.saveLostMode(lost);
+                continue;
+            }
             PolicyBackend.Result r = backend.runCommand(c);
             acks.add(SyncEngine.ack(c.getString("command_id"), r.state, r.detail, Instant.now()));
         }
@@ -203,6 +211,11 @@ public final class SyncJobService extends JobService {
         net.yplo.mydm.agent.backend.AppControlManager.sync(store, http);
         if (cfg.optBoolean("offline_secret_used", false)) rotateOfflineSecret(store, http);
         try {
+            net.yplo.mydm.agent.location.LocationReporter.send(store, http);
+        } catch (Exception e) {
+            Log.w(TAG, "locations not sent", e); // kept for the next run
+        }
+        try {
             Inventory.sendIfChanged(ctx, store, http, now);
         } catch (Exception e) {
             Log.w(TAG, "inventory not sent", e); // retried on the next run
@@ -219,6 +232,32 @@ public final class SyncJobService extends JobService {
                 Log.w(TAG, "break-glass codes not escrowed; retried next run", e);
             }
         }
+    }
+
+    /**
+     * This round's commands, after those that waited for lost mode to end (unexpired ones only, in
+     * the order they came).
+     */
+    static List<JSONObject> commandsToRun(AgentStore store, List<JSONObject> fresh, Instant now) {
+        List<JSONObject> out = new ArrayList<>();
+        if (!LostMode.active(store.lostMode())) {
+            JSONObject bs = store.backendState();
+            JSONArray w = bs.optJSONArray(net.yplo.mydm.agent.backend.LostModeManager.WAITING);
+            if (w != null) {
+                for (int i = 0; i < w.length(); i++) {
+                    JSONObject c = w.optJSONObject(i);
+                    try {
+                        if (c != null && Instant.parse(c.getString("expires_at")).isAfter(now)) out.add(c);
+                    } catch (RuntimeException ignored) {
+                        // unreadable: dropped
+                    }
+                }
+                bs.remove(net.yplo.mydm.agent.backend.LostModeManager.WAITING);
+                store.saveBackendState(bs);
+            }
+        }
+        out.addAll(fresh);
+        return out;
     }
 
     private static boolean recovered;

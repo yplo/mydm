@@ -1,4 +1,5 @@
 {
+  "Agent logs and storage budget": "エージェントのログとストレージ予算",
   "{duration} (granted at once)": "{duration}（すぐに付与）",
   "{from}–{to} of {total}": "{from}–{to} / {total}",
   "{h} h {m} min": "{h} 時間 {m} 分",

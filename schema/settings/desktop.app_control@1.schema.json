@@ -161,6 +161,11 @@
                   "store": "Google Play (Android)"
                 }
               },
+              "self_update": {
+                "type": "boolean",
+                "title": "Updates itself",
+                "description": "With an allowed publisher: new files of this product, and the protected folder its programs run from, stay allowed."
+              },
               "publisher": {
                 "type": "string",
                 "maxLength": 400,
@@ -325,6 +330,11 @@
                   "mdm": "MyDM",
                   "store": "Google Play (Android)"
                 }
+              },
+              "self_update": {
+                "type": "boolean",
+                "title": "Updates itself",
+                "description": "With an allowed publisher: new files of this product, and the protected folder its programs run from, stay allowed."
               },
               "publisher": {
                 "type": "string",

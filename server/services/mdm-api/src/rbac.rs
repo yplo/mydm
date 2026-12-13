@@ -375,6 +375,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/devices/{id}/apps"
         | "/api/v1/devices/{id}/app-provenance"
         | "/api/v1/apps/{id}/provenance"
+        | "/api/v1/apps/{id}/files"
         | "/api/v1/devices/{id}/reports"
         | "/api/v1/devices/{id}/effective-policy"
         | "/api/v1/devices/{id}/install-plan"
@@ -423,6 +424,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/app-lists/{id}"
         | "/api/v1/app-lists/{id}/versions/{version}"
         | "/api/v1/app-lists/{id}/learnt"
+        | "/api/v1/app-lists/{id}/files"
         | "/api/v1/app-control/catalog"
         | "/api/v1/app-control/suggest"
         | "/api/v1/app-control/replay"
@@ -446,6 +448,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/app-lists/{id}/rules/{rid}"
         | "/api/v1/app-lists/{id}/decisions"
         | "/api/v1/app-lists/{id}/learnt/{vid}"
+        | "/api/v1/app-lists/{id}/files"
         | "/api/v1/app-lists/{id}/auto-approve" => "app_control.manage",
         "/api/v1/devices/{id}/app-control/training"
         | "/api/v1/devices/{id}/app-control/suspend" => "app_control.train",
@@ -705,6 +708,8 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         // Storage budget: reading like settings; a check may delete unused files in prune mode.
         "/api/v1/storage" => "setting.view",
         "/api/v1/storage/check" => "setting.edit",
+        // What each agent holds on its device: like the device list (group scope applies).
+        "/api/v1/storage/devices" => "device.view",
         // Standing approvals: Owner and Admin (as feeds and tracked apps).
         "/api/v1/approval-rules" | "/api/v1/approval-rules/{id}" => {
             if get {

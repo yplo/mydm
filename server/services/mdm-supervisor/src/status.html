@@ -40,6 +40,8 @@
   .pill { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; font-weight:600; }
   .pill.ok { color:var(--ok); border:1px solid var(--ok); } .pill.bad { color:var(--bad); border:1px solid var(--bad); }
   .pill.wait { color:var(--warn); border:1px solid var(--warn); }
+  .card.warn { border-color:var(--warn); }
+  .card.warn h2 { color:var(--warn); }
   .why { font:12.5px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace; color:var(--bad); margin-top:4px; word-break:break-word; }
   h2 { font-size:14px; text-transform:uppercase; letter-spacing:.04em; color:var(--text-2); margin:0 0 10px; }
   ol { list-style:none; margin:0; padding:0; font:12.5px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace; color:var(--text-2);
@@ -59,6 +61,10 @@
     <p class="step-name" id="step"></p>
     <div class="bar unknown" id="bar"><div></div></div>
     <div class="count" id="count"></div>
+  </section>
+  <section class="card warn" id="backupcard" hidden>
+    <h2>Backups</h2>
+    <p class="sub" id="backup"></p>
   </section>
   <section class="card">
     <h2>Services</h2>
@@ -98,6 +104,8 @@
     } else {
       $("stepcard").hidden = true;
     }
+    $("backupcard").hidden = !s.backup_warning;
+    $("backup").textContent = s.backup_warning || "";
     $("services").innerHTML = s.services.map((x) => {
       const pill = x.failing ? '<span class="pill bad">failing</span>' : x.running ? '<span class="pill ok">running</span>' : '<span class="pill wait">starting</span>';
       const extra = x.restarts ? x.restarts + " restart" + (x.restarts === 1 ? "" : "s") : "";

@@ -27,4 +27,19 @@ public final class Notifications {
                 .build();
         ctx.getSystemService(NotificationManager.class).notify((int) (System.currentTimeMillis() & 0x7fffffff), n);
     }
+
+    /**
+     * Work apps paused or resumed by a compliance plan ({@code pause_work_apps}); {@code body}
+     * replaces the default text when the server sends one.
+     */
+    public static void workApps(Context ctx, boolean paused, String body) {
+        Context c = Lang.wrap(ctx);
+        JSONObject p = new JSONObject();
+        p.put("title", c.getString(paused ? net.yplo.mydm.agent.R.string.work_apps_paused_title
+                : net.yplo.mydm.agent.R.string.work_apps_resumed_title));
+        p.put("body", body != null && !body.isEmpty() ? body : c.getString(paused
+                ? net.yplo.mydm.agent.R.string.work_apps_paused_body
+                : net.yplo.mydm.agent.R.string.work_apps_resumed_body));
+        message(ctx, p);
+    }
 }

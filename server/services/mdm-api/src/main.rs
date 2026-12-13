@@ -178,7 +178,7 @@ async fn main() -> anyhow::Result<()> {
         }
         mdm_api::wizard::Opened::Preset => {
             tracing::warn!(
-                "first-run setup: open the console and enter the setup code from MDM_SETUP_CODE"
+                "first-run setup: open the console and enter the setup code set as MDM_SETUP_CODE in the container's environment (usually the .env file beside the compose file); it is never written to this log"
             );
         }
         mdm_api::wizard::Opened::Closed(_) => {}

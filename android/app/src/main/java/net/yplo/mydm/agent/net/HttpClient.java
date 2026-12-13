@@ -260,8 +260,12 @@ public final class HttpClient implements SyncEngine.Http {
         if (!tmp.renameTo(dest)) throw new IOException("cannot move download into place");
     }
 
-    /** TLS sockets with the pinned root and the device certificate (used by the MQTT client). */
-    public static javax.net.ssl.SSLSocketFactory socketFactory(String caSha256) throws IOException {
+    /** A TLS socket to the server with the pinned root and the device certificate (MQTT client). */
+    public static javax.net.ssl.SSLSocket socket(String caSha256, String host, int port) throws IOException {
+        return DeviceRoute.socket(socketFactory(caSha256), host, port, 20_000);
+    }
+
+    private static javax.net.ssl.SSLSocketFactory socketFactory(String caSha256) throws IOException {
         try {
             SSLContext ctx = SSLContext.getInstance("TLS");
             ctx.init(DeviceIdentity.keyManagers(), new TrustManager[]{new PinnedTrust(caSha256.toLowerCase(), false)}, null);
@@ -272,23 +276,25 @@ public final class HttpClient implements SyncEngine.Http {
     }
 
     private HttpURLConnection open(String path) throws IOException {
-        HttpURLConnection c = (HttpURLConnection) new URL(baseUrl + path).openConnection();
+        URL url = new URL(baseUrl + path);
+        javax.net.ssl.SSLSocketFactory tls = null;
+        if ("https".equalsIgnoreCase(url.getProtocol()) && caSha256 != null) {
+            try {
+                // Pinned root, and the device certificate from the Keystore once it has one (mTLS).
+                SSLContext ctx = SSLContext.getInstance("TLS");
+                ctx.init(DeviceIdentity.keyManagers(), new TrustManager[]{new PinnedTrust(caSha256, ignoreDates)}, null);
+                tls = ctx.getSocketFactory();
+            } catch (java.security.GeneralSecurityException e) {
+                throw new IOException(e);
+            }
+        }
+        HttpURLConnection c = DeviceRoute.open(url, tls);
         c.setConnectTimeout(15_000);
         c.setReadTimeout(30_000);
         c.setUseCaches(false);
         c.setRequestProperty("Accept", "application/json");
         c.setRequestProperty("Mdm-Agent-Version", BuildConfig.VERSION_NAME + "; device-api=" + BuildConfig.DEVICE_API);
         if (credential != null) c.setRequestProperty("Authorization", "Bearer " + credential);
-        if (c instanceof HttpsURLConnection && caSha256 != null) {
-            try {
-                // Pinned root, and the device certificate from the Keystore once it has one (mTLS).
-                SSLContext ctx = SSLContext.getInstance("TLS");
-                ctx.init(DeviceIdentity.keyManagers(), new TrustManager[]{new PinnedTrust(caSha256, ignoreDates)}, null);
-                ((HttpsURLConnection) c).setSSLSocketFactory(ctx.getSocketFactory());
-            } catch (java.security.GeneralSecurityException e) {
-                throw new IOException(e);
-            }
-        }
         return c;
     }
 

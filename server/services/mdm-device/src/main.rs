@@ -107,6 +107,23 @@ async fn main() -> anyhow::Result<()> {
     }
     // Reports taken while busy are applied here, on at most a quarter of the connections.
     mdm_device::ingest::spawn(&state, CONNECTIONS / 4);
+    // Devices through a reverse proxy on 443 (docs/design/device-api-behind-a-reverse-proxy.md).
+    if let Some(keys) = env("MDM_DEVICE_PROXY_KEYS") {
+        let trusted = mdm_http::guard::TrustedProxies::from_env();
+        let certs =
+            mdm_http::proxy_cert::ProxyCerts::parse(&keys, trusted).map_err(anyhow::Error::msg)?;
+        state = state.with_proxy_certs(certs);
+        tracing::info!("device certificates passed on by the trusted reverse proxy are accepted");
+    }
+    if let Some(dir) = env("MDM_DEVICE_PROXY_CERT_DIR") {
+        let names = env("MDM_TLS_NAMES")
+            .context("MDM_DEVICE_PROXY_CERT_DIR needs MDM_TLS_NAMES (the names devices use)")?
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        mdm_device::proxy_tls::spawn(state.clone(), dir.into(), names);
+    }
     // HTTPS with optional device client certificates (interim until mdm-gateway; see tls.rs).
     if let Some(tls_listen) = env("MDM_DEVICE_TLS_LISTEN") {
         let (chain, key) = match (env("MDM_TLS_CERT"), env("MDM_TLS_KEY")) {

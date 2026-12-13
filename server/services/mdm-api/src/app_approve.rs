@@ -132,8 +132,12 @@ async fn only_approvals_pending(
         .iter()
         .filter(|e| !published.contains(e))
         .chain(published.iter().filter(|e| !draft.contains(e)))
-        // Versions learnt from traces wait for an admin unless their rule says otherwise.
-        .all(|e| e.rule.app_id.is_some() && e.rule.kind != RuleKind::Hash))
+        // Versions learnt from traces wait for an admin unless their rule says otherwise, and what
+        // lets an app update itself always does.
+        .all(|e| {
+            e.rule.app_id.is_some()
+                && matches!(e.rule.kind, RuleKind::Origin | RuleKind::AndroidPackage)
+        }))
 }
 
 pub(crate) async fn lock(conn: &mut sqlx::PgConnection, list: Uuid) -> sqlx::Result<()> {

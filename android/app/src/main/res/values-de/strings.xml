@@ -300,4 +300,15 @@
     <string name="pause_3_days">3 Tage</string>
     <string name="pause_7_days">7 Tage</string>
     <string name="downloads_pause_limit">Sie haben alle Pausen für diesen Monat aufgebraucht</string>
+    <!-- Location and lost mode (contract §42) -->
+    <string name="lost_mode_title">Dieses Telefon wurde als verloren gemeldet</string>
+    <string name="lost_mode_call">Anrufen</string>
+    <string name="lost_mode_reporting">Dieses Telefon teilt seinen Standort mit seiner Organisation.</string>
+    <string name="location_indicator">Ihre Organisation kann sehen, wo sich dieses Telefon befindet.</string>
+    <string name="unlock_exit_lost_mode">Modus für verlorene Geräte beenden</string>
+    <string name="unlock_lost_mode_ended">Der Modus für verlorene Geräte ist beendet.</string>
+    <string name="work_apps_paused_title">Arbeits-Apps pausiert</string>
+    <string name="work_apps_paused_body">Ihre Arbeits-Apps sind pausiert, weil dieses Gerät die Anforderungen Ihrer Organisation nicht erfüllt. Öffnen Sie MyDM, um zu sehen, was zu beheben ist.</string>
+    <string name="work_apps_resumed_title">Arbeits-Apps fortgesetzt</string>
+    <string name="work_apps_resumed_body">Dieses Gerät erfüllt die Anforderungen Ihrer Organisation wieder, und Ihre Arbeits-Apps sind zurück.</string>
 </resources>

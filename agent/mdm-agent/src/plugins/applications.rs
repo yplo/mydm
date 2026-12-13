@@ -142,6 +142,8 @@ fn origin(value: &Value, a: &App) -> Option<Installed> {
         display_prefix: a.display_prefix,
         at: Some(chrono::Utc::now()),
         folders: vec![],
+        helpers: vec![],
+        started: None,
     })
 }
 
@@ -394,7 +396,16 @@ fn install(sys: &dyn Sys, a: &App) -> Result<Option<String>, String> {
 
 /// Runs a Windows installer; the programs it wrote wait for crate::app_origin, by package.
 fn traced(sys: &dyn Sys, a: &App, program: &str, args: &[&str]) -> std::io::Result<Output> {
-    let (out, trace) = sys.run_installer(program, args)?;
+    if let Some(file) = a.local_path.as_deref() {
+        crate::app_control::installing(sys, file);
+    }
+    if let Some(sha) = &a.sha256 {
+        crate::install_trace::put_started(sha);
+    }
+    let (out, trace, helpers) = sys.run_installer(program, args)?;
+    if let Some(sha) = a.sha256.as_ref().filter(|_| !helpers.is_empty()) {
+        crate::install_trace::put_helpers(sha, helpers);
+    }
     if let (Some(sha), Some(files)) = (&a.sha256, trace) {
         crate::install_trace::put(sha, files);
     }
@@ -633,6 +644,20 @@ impl Plugin for Applications {
         };
         if current {
             return Applied::ok(false, Some(rec));
+        }
+        // An app that may update itself did: its older version isn't put back. What the agent
+        // installed itself follows the policy, also back to an older version.
+        if let (Some(v), Some(w), Some(app)) =
+            (&found, &a.version, crate::app_origin::catalog_app(value))
+        {
+            if version_older(w, v)
+                && rec["origin"].is_null()
+                && crate::app_control::updates_itself(app)
+            {
+                let mut r = Applied::ok(false, Some(rec));
+                r.detail = Some(format!("updated itself to {v}"));
+                return r;
+            }
         }
         // App store: nothing happens until someone on the device asks for it (crate::appstore).
         if a.offer && !a.requested {
@@ -1073,6 +1098,45 @@ mod tests {
         };
         assert_eq!(r.state, SettingState::Pending, "{:?}", r.detail);
         assert_eq!(sys.ran().len(), n, "nothing ran");
+    }
+
+    #[test]
+    fn an_app_that_may_update_itself_is_not_put_back() {
+        use mdm_core::app_control::self_update_rule;
+        let app = uuid::Uuid::from_u128(77);
+        let sys = FakeSys::new(Platform::Windows);
+        let key = format!(r"{UNINSTALL}\{CODE}");
+        let set = |v: &str| {
+            sys.reg_set(&key, "DisplayName", &RegValue::String("7-Zip".into()))
+                .unwrap();
+            sys.reg_set(&key, "DisplayVersion", &RegValue::String(v.into()))
+                .unwrap();
+        };
+        let mut v = msi();
+        v["mdm"]["app_id"] = json!(app);
+        set("24.08");
+        let runs = |prev: Option<&Value>| {
+            let n = sys.ran().len();
+            let r = Applications.apply(&sys, "7zip", &v, prev);
+            (sys.ran().len() > n, r)
+        };
+        // Nobody said it may: the policy's version is put back.
+        crate::app_control::remember_self_updating(&[]);
+        assert!(runs(None).0);
+        let rule = self_update_rule(app, "Igor Pavlov", "7-Zip").unwrap();
+        let list = json!({"mode": "enforce", "list_kind": "allow",
+            "entries": [{"id": "e", "name": "7-Zip", "match": rule}]});
+        crate::app_control::remember_self_updating(&[serde_json::from_value(list).unwrap()]);
+        let (ran, r) = runs(None);
+        assert!(!ran && r.state == SettingState::Compliant, "{:?}", r.detail);
+        assert_eq!(r.detail.as_deref(), Some("updated itself to 24.08"));
+        // A version the agent itself installed goes back when the policy does.
+        let own = json!({"origin": {"app_id": app, "format": "msi", "version": "24.08"}});
+        assert!(runs(Some(&own)).0);
+        // An older one is updated.
+        set("22.00");
+        assert!(runs(None).0);
+        crate::app_control::remember_self_updating(&[]);
     }
 
     #[test]

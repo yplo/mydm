@@ -272,6 +272,8 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         bail!("lab build that never syncs (MDM_AGENT_LAB_FAIL_SYNC)");
     }
     let mut st = store.load()?.context("not enrolled")?;
+    // For troubleshooting (log level debug, mdm.agent_storage@1): one line per round.
+    tracing::debug!(device = %st.device_id, "sync round starting");
     // App control keeps its book next to the state (also for undoing its pins on unenroll).
     crate::app_control::runtime_for(&store.dir);
     let mut key = store.key_of(&st)?;
@@ -412,6 +414,8 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         // Driver offers and downloads depend on this PC's hardware: read it once per process.
         crate::drivers::ensure_read(sys, &m);
         let marked = crate::appstore::mark(&store.dir, &mut m);
+        // Installers deleted for space come back once their setting needs them (crate::storage).
+        crate::storage::settle(&store.dir, &m, &st.last_settings);
         let fetched = crate::content::fetch(&client, &store.dir, &m).await;
         out.problems.extend(fetched);
         crate::content::attach(&store.dir, &mut m);
@@ -428,6 +432,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         let plan = std::sync::Arc::new(
             crate::install_plan::Gate::prepare(&client, &st, &store.dir, &m).await,
         );
+        crate::app_control::before_installs(&store.dir, sys, &m);
         {
             let _current = crate::schedule::enter(gate.clone());
             let _plan = crate::install_plan::enter(plan.clone());
@@ -449,8 +454,13 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
             now.timestamp(),
         ));
         // What this agent installed for which catalog app: app control's origin rules.
+        let before = crate::app_origin::deviations(&store.dir);
         out.problems
             .extend(crate::app_origin::update(&store.dir, sys, &st.applied));
+        if !crate::app_origin::deviations(&store.dir).is_subset(&before) {
+            // A program that came later: the admin hears of it now, not with the next inventory.
+            st.inventory_at = None;
+        }
         // Where new apps came from and what came with them.
         out.problems
             .extend(crate::provenance::observe(&store.dir, sys, &m, now));
@@ -473,6 +483,16 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
             out.problems.push(format!("sign-in factors: {e:#}"));
         }
         crate::content::prune(&store.dir, &m);
+        // Log controls every round, the storage budget at most hourly.
+        crate::storage::apply_logging(&crate::storage::Controls::of(Some(&m)), Utc::now());
+        crate::storage::run(
+            &store.dir,
+            &crate::state::log_dir(),
+            &m,
+            &out.settings,
+            Utc::now(),
+            false,
+        );
     }
     // Scripts: bodies for queued runs and assigned scripts, then finished runs and their acks.
     {
@@ -1186,6 +1206,7 @@ pub fn enforce_offline(
     let gate = std::sync::Arc::new(crate::schedule::Gate::load(&store.dir, sys, &merged));
     // Install plans offline: `require` holds new versions, `prefer` installs them (contract §38).
     let plan = std::sync::Arc::new(crate::install_plan::Gate::offline(&store.dir, &merged));
+    crate::app_control::before_installs(&store.dir, sys, &merged);
     let mut reports = {
         let _current = crate::schedule::enter(gate.clone());
         let _plan = crate::install_plan::enter(plan.clone());

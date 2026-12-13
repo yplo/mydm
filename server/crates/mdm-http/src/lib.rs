@@ -4,6 +4,7 @@
 //! Helpers shared by the HTTP services (`mdm-api`, `mdm-device`).
 
 pub mod guard;
+pub mod proxy_cert;
 pub mod serve;
 pub mod tls;
 
@@ -14,8 +15,10 @@ use axum::{
 };
 use serde_json::json;
 
-/// This server's version: the release's date version in images built from a tag
-/// (`MDM_AGENT_VERSION` at build time), else the workspace version. Only for signed-in callers.
+/// This server's version, set at build time through `MDM_AGENT_VERSION`
+/// (`scripts/server-version.sh`): `26.12.2` in a release's image, the commit's date and hash
+/// (`26.12.12+g81f4f63`) in any other, the workspace version in a plain `cargo build`. Only for
+/// signed-in callers.
 pub const SERVER_VERSION: &str = match option_env!("MDM_AGENT_VERSION") {
     Some(v) => v,
     None => env!("CARGO_PKG_VERSION"),

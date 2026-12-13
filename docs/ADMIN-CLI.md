@@ -121,7 +121,7 @@ device users take a username or ID.
 | Admin rights | `admin-access list`, `approve`, `deny`, `revoke`, `grant <device> --account … --minutes 30` |
 | Server settings | `settings list [--category …]`, `get <key>`, `set key=value …`, `reset <key>`, `history`, `export`, `import <file>`, `requests` |
 | Waiting reports | `ingest show` (device reports that arrived while the server was busy: how many wait, since when, and the ones that could not be applied), `ingest retry <id>` |
-| Storage | `storage show` (content store against its budget, unused files, the database's largest tables), `storage check` (check now; deletes unused files when `storage.mode` is `prune`) |
+| Storage | `storage show` (content store against its budget, unused files, the database's largest tables), `storage check` (check now; deletes unused files when `storage.mode` is `prune`), `storage devices [--group G] [--limit N]` (what each agent holds on its device as it last reported it, low space and over budget first) |
 | Emergency account | `break-glass show` (its password's age and the sign-ins with it), `break-glass confirm <id> --reason "…"` (signed in with your own Owner account, not a token). It is made and its password replaced only in the console |
 | Banned clients | `bans list [--limit n]`, `bans unban <address>` (addresses banned for failed sign-ins or enrollments, or probing) |
 | Compliance and audit | `compliance summary`, `results`, `failing-rules`; `compliance import-baseline <zip>` (a Microsoft security baseline into a policy: preview, `--gpo`, `--release`, `--out`, `--create-policy`); `compliance frameworks [framework] [--release] [--device] [--all]` (devices passing, failing and not reporting per framework, failing controls); `compliance evidence -f report.zip [--group ID] [--profile ID] [--framework cis]` (a signed evidence report for auditors) and `compliance verify-evidence report.zip --root <kid>:<public key>` (checks one offline, needs no server or sign-in); `compliance actions`, `run-actions`, `plan <group> [-d plan.json | --remove]`, `quarantine <device> [--vlan] [--reason]`, `release <device>`, `nac-lookup --mac|--cert-sha256|--serial` (compliance actions and network quarantine); `audit [--limit n]` (warns if the hash chain is broken) |
@@ -272,8 +272,13 @@ mydmctl app-lists add-from-inventory <list> --app <app key>
 mydmctl app-lists add <list> --match '{"kind":"path","path":"C:\\Tools\\"}'
 mydmctl app-control suggest <list> --days 14                       # what training saw
 mydmctl app-lists decide <list> --state approved <key> <key>
+mydmctl app-lists files <list>                                     # file paths per app, and what approves each
+mydmctl app-lists files-decide <list> --app <app id> --state approved <sha256>
 mydmctl app-lists learn <list> --devices 5 --percent 80 --days 3   # learn app updates from devices
 mydmctl app-lists learn <list> --platform-percent 10               # 10 % of all the platform's devices instead of a number
+mydmctl app-lists learn <list> --scan-days 7                        # also after 7 days in quarantine with clean malware scans
+mydmctl app-lists learn <list> --train-group <group-id>             # install the list's tracked apps there and learn their files
+mydmctl app-lists self-update <list> --app <app-id>                 # the app stays allowed when it updates itself
 mydmctl app-lists learnt <list>                                    # learned versions, and why one waits
 mydmctl app-lists learnt-decide <list> <version id> --state approved
 mydmctl app-lists publish <list> --note "first version"

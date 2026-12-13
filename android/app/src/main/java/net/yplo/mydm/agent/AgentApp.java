@@ -27,14 +27,15 @@ public final class AgentApp extends Application {
 
     /**
      * Android 13+ asks before an app may post notifications. As device owner the agent grants
-     * itself the permission, so messages from IT and install progress show without a prompt
+     * itself the permission (profile owner too), so messages from IT and install progress show without a prompt
      * nobody would answer on a managed device (the same way it grants itself location for Wi-Fi).
      */
     public static void allowNotifications(android.content.Context c) {
         if (android.os.Build.VERSION.SDK_INT < 33) return;
         if (c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
         android.app.admin.DevicePolicyManager dpm = c.getSystemService(android.app.admin.DevicePolicyManager.class);
-        if (dpm == null || !dpm.isDeviceOwnerApp(c.getPackageName())) return;
+        // A profile owner (work profile) may grant it too, inside its profile.
+        if (dpm == null || !(dpm.isDeviceOwnerApp(c.getPackageName()) || dpm.isProfileOwnerApp(c.getPackageName()))) return;
         try {
             dpm.setPermissionGrantState(AdminReceiver.component(c), c.getPackageName(),
                     android.Manifest.permission.POST_NOTIFICATIONS, android.app.admin.DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);

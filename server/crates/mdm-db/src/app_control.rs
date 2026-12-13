@@ -185,6 +185,10 @@ pub struct EntryRow {
     pub app_source_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub created_by: String,
+    /// The catalog category of the tracked app the entry came from (`app_source_id`), if any;
+    /// for the console's category filter, never in policies.
+    #[sqlx(default)]
+    pub category: Option<String>,
 }
 
 impl EntryRow {
@@ -215,9 +219,12 @@ impl EntryRow {
 
 pub async fn entries(conn: &mut PgConnection, list_id: Uuid) -> sqlx::Result<Vec<EntryRow>> {
     sqlx::query_as(
-        "SELECT id, name, action, rule, app_key, notify_on_use, notify_on_block, source, links,
-                app_source_id, created_at, created_by
-           FROM app_list_entries WHERE list_id = $1 ORDER BY lower(name), id",
+        "SELECT e.id, e.name, e.action, e.rule, e.app_key, e.notify_on_use, e.notify_on_block,
+                e.source, e.links, e.app_source_id, e.created_at, e.created_by, a.category
+           FROM app_list_entries e
+           LEFT JOIN app_sources s ON s.id = e.app_source_id
+           LEFT JOIN apps a ON a.tenant_id = s.tenant_id AND a.id = s.app_id
+          WHERE e.list_id = $1 ORDER BY lower(e.name), e.id",
     )
     .bind(list_id)
     .fetch_all(conn)
@@ -304,6 +311,22 @@ pub async fn add_with_links(
     .await?;
     touch(conn, list_id).await?;
     Ok(id)
+}
+
+/// Replaces an entry's linked identities, keeping its ID.
+pub async fn set_links(
+    conn: &mut PgConnection,
+    list_id: Uuid,
+    id: &str,
+    links: &[Rule],
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE app_list_entries SET links = $3 WHERE list_id = $1 AND id = $2")
+        .bind(list_id)
+        .bind(id)
+        .bind(Json(links))
+        .execute(&mut *conn)
+        .await?;
+    touch(conn, list_id).await
 }
 
 fn short_id() -> String {

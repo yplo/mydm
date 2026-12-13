@@ -236,7 +236,7 @@ impl Edge {
         let r = self
             .http()
             .post(self.url("/edge/v1/join"))
-            .json(&json!({"token": token, "version": env!("CARGO_PKG_VERSION"), "csr": csr}))
+            .json(&json!({"token": token, "version": mdm_http::SERVER_VERSION, "csr": csr}))
             .send()
             .await
             .context("cannot reach the server to join")?;
@@ -476,7 +476,7 @@ impl Edge {
             )
         };
         json!({
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": mdm_http::SERVER_VERSION,
             "cache_bytes": entries.iter().map(|e| e.1).sum::<u64>(),
             "cache_max_bytes": self.cfg.cache_max,
             "items": entries.len(),

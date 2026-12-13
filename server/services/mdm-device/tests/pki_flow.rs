@@ -252,6 +252,74 @@ async fn device_certificates_and_mtls(opts: PgPoolOptions, connect: PgConnectOpt
             .contains("401")
     );
 
+    // The same login through a reverse proxy that ends TLS and passes the certificate on.
+    const PROXY_KEY: &str = "proxy-key-0123456789abcdef0123456789";
+    let trusted = mdm_http::guard::TrustedProxies::parse("172.27.0.0/16").unwrap();
+    let certs = mdm_http::proxy_cert::ProxyCerts::parse(PROXY_KEY, trusted.clone()).unwrap();
+    // The shield trusts the same proxies, as it does when both read MDM_TRUSTED_PROXIES.
+    let shield = mdm_http::guard::Shield::new(pool.clone(), DEFAULT_TENANT_ID);
+    let behind = dstate.clone().with_shield(shield.with_trusted(trusted));
+    let proxied = mdm_device::router(behind.clone().with_proxy_certs(certs));
+    let without_key = mdm_device::router(behind);
+    let escaped = |der: &[u8]| {
+        mdm_pki::der_to_pem(der)
+            .replace('+', "%2B")
+            .replace('/', "%2F")
+            .replace('=', "%3D")
+            .replace(' ', "%20")
+            .replace('\n', "%0A")
+    };
+    let through = |app: Router, peer: &str, key: &str, der: &[u8], path: &str| {
+        let mut req = Request::builder()
+            .uri(path)
+            .header(mdm_http::proxy_cert::CERT_HEADER, escaped(der))
+            .header(mdm_http::proxy_cert::KEY_HEADER, key)
+            .header("x-forwarded-for", "198.51.100.7")
+            .body(Body::empty())
+            .unwrap();
+        let peer: std::net::SocketAddr = format!("{peer}:4000").parse().unwrap();
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo(peer));
+        async move { app.oneshot(req).await.unwrap().status() }
+    };
+    let sync = "/device/v1/sync";
+    let (proxy, leaf) = ("172.27.0.5", chain[0].as_slice());
+    let s = through(proxied.clone(), proxy, PROXY_KEY, leaf, sync).await;
+    assert_eq!(s, StatusCode::OK);
+    let s = through(proxied.clone(), proxy, PROXY_KEY, fake.der(), sync).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED, "not issued by this CA");
+    // Without the key, or with it from somewhere else, the certificate counts for nothing:
+    // the caller is one without any credential. So it is where no proxy is set up.
+    let s = through(proxied.clone(), proxy, "wrong", leaf, sync).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let s = through(proxied.clone(), "203.0.113.9", PROXY_KEY, leaf, sync).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let s = through(without_key, proxy, PROXY_KEY, leaf, sync).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // Expired-certificate recovery takes the passed-on certificate too.
+    let recover = "/device/v1/recover/commands";
+    let s = through(proxied.clone(), proxy, PROXY_KEY, leaf, recover).await;
+    assert_eq!(s, StatusCode::OK);
+
+    // The certificate the proxy shows: written once, left alone while good, replaced when broken.
+    let dir = std::env::temp_dir().join(format!("mydm-proxy-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&dir).unwrap();
+    let names = ["Devices.example.org".to_string()];
+    let refresh = || mdm_device::proxy_tls::refresh(&dstate, &dir, &names);
+    assert_eq!(refresh().await.unwrap(), ["devices.example.org"]);
+    let crt = dir.join("devices.example.org.crt");
+    let key = dir.join("devices.example.org.key");
+    let (c, _) = mdm_device::tls::from_files(crt.to_str().unwrap(), key.to_str().unwrap()).unwrap();
+    assert_eq!(
+        c.last().unwrap(),
+        &root,
+        "the chain ends in the pinned root"
+    );
+    assert!(refresh().await.unwrap().is_empty());
+    std::fs::write(&crt, "half a file").unwrap();
+    assert_eq!(refresh().await.unwrap().len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+
     // Renewal with a new key over the certificate login.
     let new_key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
     let new_csr = CertificateParams::default()

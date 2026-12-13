@@ -5,7 +5,8 @@
 //! compliant"): a group's plan tells the user at once, quarantines after its wait and locks
 //! later; a RADIUS server or NAC sees the quarantine by MAC, certificate or serial; a device
 //! compliant again is released; a manual quarantine stays until released by hand; a device
-//! that reports nothing is never acted on (rule 5).
+//! that reports nothing is never acted on (rule 5); work apps on Android are paused and
+//! resumed once compliant, even when the plan is gone by then.
 
 use axum::{
     body::Body,
@@ -197,7 +198,7 @@ async fn plan_notifies_quarantines_locks_and_releases(pool: PgPool) {
     assert_eq!(s, StatusCode::OK, "{r}");
     assert_eq!(
         r,
-        json!({"notified": 1, "quarantined": 1, "locked": 0, "released": 0, "failed": 0})
+        json!({"notified": 1, "quarantined": 1, "apps_paused": 0, "apps_resumed": 0, "locked": 0, "released": 0, "failed": 0})
     );
     assert_eq!(commands(&pool, bad).await, ["message"]);
     assert!(commands(&pool, good).await.is_empty());
@@ -321,7 +322,7 @@ async fn plan_notifies_quarantines_locks_and_releases(pool: PgPool) {
     let (_, r) = admin(&api, Method::POST, "/api/v1/compliance/actions/run", None).await;
     assert_eq!(
         r,
-        json!({"notified": 0, "quarantined": 0, "locked": 0, "released": 0, "failed": 0})
+        json!({"notified": 0, "quarantined": 0, "apps_paused": 0, "apps_resumed": 0, "locked": 0, "released": 0, "failed": 0})
     );
     let (_, list) = admin(&api, Method::GET, "/api/v1/compliance/actions", None).await;
     assert_eq!(list["plans"], json!([]));
@@ -333,4 +334,113 @@ async fn plan_notifies_quarantines_locks_and_releases(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(n, 3);
+}
+
+async fn platform(pool: &PgPool, device: Uuid, platform: &str) {
+    sqlx::query("UPDATE devices SET platform = $2 WHERE id = $1")
+        .bind(device)
+        .bind(platform)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn params(pool: &PgPool, device: Uuid) -> Vec<Value> {
+    sqlx::query_scalar(
+        "SELECT params FROM device_commands WHERE device_id = $1 AND type = 'pause_work_apps' ORDER BY id",
+    )
+    .bind(device)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn plan_pauses_work_apps_on_android_and_resumes_them(pool: PgPool) {
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let api = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]).with_kek(kek),
+    );
+    signing(&api).await;
+    let (_, g) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Phones"})),
+    )
+    .await;
+    let group: Uuid = g["id"].as_str().unwrap().parse().unwrap();
+    let plan_url = format!("/api/v1/device-groups/{group}/compliance-actions");
+    let (s, p) = admin(
+        &api,
+        Method::PUT,
+        &plan_url,
+        Some(json!({"steps": [{"after_hours": 4, "action": "pause_work_apps"}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+
+    let phone = device(
+        &pool,
+        group,
+        "phone",
+        "02:00:00:00:10:01",
+        Some("non_compliant"),
+    )
+    .await;
+    platform(&pool, phone, "android").await;
+    let pc = device(
+        &pool,
+        group,
+        "pc",
+        "02:00:00:00:10:02",
+        Some("non_compliant"),
+    )
+    .await;
+    let old = device(&pool, group, "old-phone", "02:00:00:00:10:03", None).await;
+    platform(&pool, old, "android").await;
+
+    // Not before the wait.
+    let (_, r) = admin(&api, Method::POST, "/api/v1/compliance/actions/run", None).await;
+    assert_eq!(r["apps_paused"], 0, "{r}");
+    sqlx::query("UPDATE device_noncompliance SET since = since - interval '5 hours'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, r) = admin(&api, Method::POST, "/api/v1/compliance/actions/run", None).await;
+    assert_eq!(r["apps_paused"], 1, "{r}");
+    assert_eq!(params(&pool, phone).await, [json!({"paused": true})]);
+    assert!(
+        commands(&pool, pc).await.is_empty(),
+        "Android only: skipped on a PC"
+    );
+    assert!(
+        commands(&pool, old).await.is_empty(),
+        "rule 5: nothing reported, nothing done"
+    );
+    let skipped: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'compliance.action' AND detail ? 'skipped'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(skipped, 1);
+    // Once only.
+    let (_, r) = admin(&api, Method::POST, "/api/v1/compliance/actions/run", None).await;
+    assert_eq!(r["apps_paused"], 0, "{r}");
+
+    // The plan goes away, then the phone is compliant again: its apps are still resumed.
+    let (s, _) = admin(&api, Method::DELETE, &plan_url, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    set(&pool, phone, "compliant").await;
+    set(&pool, pc, "compliant").await;
+    let (_, r) = admin(&api, Method::POST, "/api/v1/compliance/actions/run", None).await;
+    assert_eq!(r["apps_resumed"], 1, "{r}");
+    assert_eq!(
+        params(&pool, phone).await,
+        [json!({"paused": true}), json!({"paused": false})]
+    );
+    assert!(commands(&pool, pc).await.is_empty());
+    let (_, r) = admin(&api, Method::POST, "/api/v1/compliance/actions/run", None).await;
+    assert_eq!(r["apps_resumed"], 0, "{r}");
 }

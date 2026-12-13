@@ -33,6 +33,9 @@ services:
     build:
       context: ..
       dockerfile: deploy/Containerfile
+      args:
+        # The version an image built here reports: set it to the output of scripts/server-version.sh
+        MDM_AGENT_VERSION: ${MDM_AGENT_VERSION:-}
     depends_on:
       db:
         condition: service_healthy
@@ -77,6 +80,11 @@ services:
       MDM_CLAMD: ${MDM_CLAMD:-}
       # Names on the server TLS certificate (device HTTPS and MQTT), issued from the server TLS CA.
       MDM_TLS_NAMES: ${MDM_TLS_NAMES:-}
+      # Devices through your own reverse proxy on 443 (docs/REVERSE-PROXY.md): the key it shares with
+      # MyDM and the mounted folder its certificate is written to. Also set MDM_TRUSTED_PROXIES.
+      MDM_TRUSTED_PROXIES: ${MDM_TRUSTED_PROXIES:-}
+      MDM_DEVICE_PROXY_KEYS: ${MDM_DEVICE_PROXY_KEYS:-}
+      MDM_DEVICE_PROXY_CERT_DIR: ${MDM_DEVICE_PROXY_CERT_DIR:-}
       MDM_DEVICE_TLS_LISTEN: ${MDM_DEVICE_TLS_LISTEN:-0.0.0.0:8443}
       # Encrypted backups: off while MDM_BACKUP_RECIPIENTS is empty.
       MDM_BACKUP_RECIPIENTS: ${MDM_BACKUP_RECIPIENTS:-}

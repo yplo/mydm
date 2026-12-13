@@ -88,6 +88,7 @@ export const NAV: NavNode[] = [
         subtitle: t("Which apps may run on your devices: allow and block lists, training, what was blocked and what people ask for."),
         children: [
           part("apps/control", t("Lists"), ListChecks),
+          part("apps/control/files", t("Approved files"), FileCheck),
           part("apps/control/training", t("Training"), GraduationCap),
           part("apps/control/events", t("Events"), Eye),
           { ...part("apps/control/requests", t("Requests"), Inbox), waiting: { path: "/app-control/requests?open=true&limit=200" } },

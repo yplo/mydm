@@ -16,6 +16,7 @@ pub mod backoff;
 pub mod canonical;
 pub mod compliance;
 pub mod containers;
+pub mod device_address;
 pub mod device_sso;
 pub mod directory_signin;
 pub mod disk_encryption;

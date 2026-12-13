@@ -9,13 +9,24 @@ import android.content.Intent;
 
 import net.yplo.mydm.agent.AgentStore;
 
-/** After boot or an agent update: re-arm the periodic job and check in once. */
+/** After boot or an agent update: lost mode back on screen, the periodic job and location alarm re-armed, one check-in. */
 public final class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (AgentStore.get(context).isEnrolled()) {
+            // Lost mode first: its screen is back before the person can use the phone (§42.2).
+            net.yplo.mydm.agent.backend.LostModeManager.enforce(context);
             SyncJobService.schedulePeriodic(context);
             SyncJobService.syncNow(context);
+            PendingResult done = goAsync();
+            Context app = context.getApplicationContext();
+            new Thread(() -> {
+                try {
+                    net.yplo.mydm.agent.location.LocationReporter.boot(app);
+                } finally {
+                    done.finish();
+                }
+            }, "mydm-boot-location").start();
         }
     }
 }

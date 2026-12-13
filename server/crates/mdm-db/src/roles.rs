@@ -21,6 +21,8 @@ const STAGING_WRITE: &[&str] = &[
     "driver_updates",
     "driver_catalog_status",
     "package_scan_requests",
+    // VirusTotal answers about files on devices (staging scan.rs).
+    "file_lookups",
     "content_pass_through_state",
     "boot_image_downloads",
     // Icons of web apps read from their sites (staging web_app_icons.rs).

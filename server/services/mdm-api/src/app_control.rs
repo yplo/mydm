@@ -315,9 +315,12 @@ pub async fn create_list(
     };
     for r in &rules {
         check_auto_rule(r, &b.platform, &b.kind)?;
+        crate::training::check_group(&st, r).await?;
     }
-    if rules.iter().filter(|r| r.name() == "trace").count() > 1 {
-        return Err(bad("a list has one trace rule at most"));
+    for kind in ["trace", "self_update"] {
+        if rules.iter().filter(|r| r.name() == kind).count() > 1 {
+            return Err(bad(format!("a list has one {kind} rule at most")));
+        }
     }
     let me = actor();
     let mut tx = st.pool.begin().await?;
@@ -793,18 +796,38 @@ pub async fn remove_entry(
     let me = actor();
     let mut tx = st.pool.begin().await?;
     let entries = db::entries(&mut tx, id).await?;
-    // A version learnt from traces is refused by its own (`trace_learning`); the app stays.
+    // What other rules keep for an app (a version learnt from traces, its own updates) is removed
+    // by itself; the app stays.
+    let kept = [crate::trace_learning::SOURCE, crate::self_update::SOURCE];
     let app = entries
         .iter()
-        .find(|e| e.id == eid && e.source != crate::trace_learning::SOURCE)
+        .find(|e| e.id == eid && !kept.contains(&e.source.as_str()))
         .and_then(|e| e.rule.0.app_id);
+    if let Some(e) = entries
+        .iter()
+        .find(|e| e.id == eid && e.source == crate::self_update::SOURCE)
+    {
+        let key = crate::self_update::key(&e.rule.0);
+        db::decide(
+            &mut tx,
+            st.tenant_id,
+            id,
+            &key,
+            "ignored",
+            None,
+            "manual",
+            &me,
+        )
+        .await?;
+    }
     if !db::remove_entry(&mut tx, id, &eid).await? {
         return Err(ApiError::NotFound);
     }
     // What was learnt for an app goes with its approval.
-    for e in entries.iter().filter(|e| {
-        app.is_some() && e.rule.0.app_id == app && e.source == crate::trace_learning::SOURCE
-    }) {
+    for e in entries
+        .iter()
+        .filter(|e| app.is_some() && e.rule.0.app_id == app && kept.contains(&e.source.as_str()))
+    {
         db::remove_entry(&mut tx, id, &e.id).await?;
     }
     // A catalog app's approval stays removed: the catalog round doesn't add it again.
@@ -1051,6 +1074,8 @@ fn check_auto_rule(r: &AutoRule, platform: &str, kind: &str) -> ApiResult<()> {
             platform_percent,
             min_percent,
             min_days,
+            scan_days,
+            train_group,
             update_policies,
         } => {
             if kind != "allow" || platform == "android" {
@@ -1061,6 +1086,9 @@ fn check_auto_rule(r: &AutoRule, platform: &str, kind: &str) -> ApiResult<()> {
             if platform_percent.is_some_and(|p| !(1..=100).contains(&p)) {
                 return Err(bad("trace: platform_percent 1-100"));
             }
+            if scan_days.is_some_and(|d| !(1..=365).contains(&d)) {
+                return Err(bad("trace: scan_days 1-365"));
+            }
             if (platform_percent.is_none() && !(2..=1_000_000).contains(min_devices))
                 || !(51..=100).contains(min_percent)
                 || !(1..=365).contains(min_days)
@@ -1069,11 +1097,24 @@ fn check_auto_rule(r: &AutoRule, platform: &str, kind: &str) -> ApiResult<()> {
                     "trace: min_devices from 2, min_percent 51-100, min_days 1-365",
                 ));
             }
-            if *update_policies && !crate::app_approve::may_publish() {
+            if (*update_policies || train_group.is_some()) && !crate::app_approve::may_publish() {
                 return Err(ApiError::Forbidden {
                     code: "forbidden",
-                    message: "a rule that updates policies by itself needs policy.publish and group.assign",
+                    message: "a rule that updates policies by itself or has a training group needs policy.publish and group.assign",
                 });
+            }
+            Ok(())
+        }
+        AutoRule::SelfUpdate { apps } => {
+            if kind != "allow" || platform == "android" {
+                return Err(bad(
+                    "self_update: for allow lists of Windows and Linux (Android apps are approved by their signing certificate)",
+                ));
+            }
+            if apps.len() > 500 {
+                return Err(bad(
+                    "self_update: at most 500 apps; none = everything on the list",
+                ));
             }
             Ok(())
         }
@@ -1089,20 +1130,30 @@ pub async fn add_rule(
     unscoped()?;
     let list = load_list(&st, id).await?;
     check_auto_rule(&rule, &list.platform, &list.kind)?;
+    crate::training::check_group(&st, &rule).await?;
     let me = actor();
     let mut tx = st.pool.begin().await?;
     crate::app_approve::lock(&mut tx, id).await?;
-    if rule.name() == "trace"
+    if ["trace", "self_update"].contains(&rule.name())
         && db::auto_rules(&mut tx, id)
             .await?
             .iter()
-            .any(|r| r.rule.0.name() == "trace")
+            .any(|r| r.rule.0.name() == rule.name())
     {
         return Err(ApiError::Conflict(
-            "the list learns from install traces already: remove that rule first".into(),
+            "the list has a rule of this kind already: remove that one first".into(),
         ));
     }
     let rid = db::add_auto_rule(&mut tx, id, &rule, &me).await?;
+    if rule.name() == "self_update" {
+        // Entries an admin took out under an earlier rule may come again.
+        for d in db::decisions(&mut tx, id).await? {
+            let k = &d.identity_key;
+            if d.state == "ignored" && k.starts_with(crate::self_update::KEY) {
+                db::decide(&mut tx, st.tenant_id, id, k, "pending", None, "manual", &me).await?;
+            }
+        }
+    }
     audit::append(
         &mut tx,
         st.tenant_id,
@@ -1116,6 +1167,9 @@ pub async fn add_rule(
     if rule == AutoRule::Catalog {
         crate::app_approve::after_add(&st).await;
     }
+    if rule.name() == "self_update" {
+        crate::self_update::sync(&st, &list, &me).await?;
+    }
     Ok((StatusCode::CREATED, Json(json!({"id": rid}))))
 }
 
@@ -1124,9 +1178,10 @@ pub async fn remove_rule(
     Path((id, rid)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<StatusCode> {
     unscoped()?;
-    load_list(&st, id).await?;
+    let list = load_list(&st, id).await?;
     let me = actor();
     let mut tx = st.pool.begin().await?;
+    crate::app_approve::lock(&mut tx, id).await?;
     if !db::remove_auto_rule(&mut tx, id, rid).await? {
         return Err(ApiError::NotFound);
     }
@@ -1140,6 +1195,7 @@ pub async fn remove_rule(
     )
     .await?;
     tx.commit().await?;
+    crate::self_update::sync(&st, &list, &me).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -2309,10 +2365,16 @@ pub async fn tick(st: &AppState) -> ApiResult<()> {
             if let Err(e) = run_auto_approve(st, &list, "system").await {
                 tracing::warn!(list = %list.id, error = ?e, "auto-approve failed");
             }
+            if let Err(e) = crate::self_update::sync(st, &list, "system").await {
+                tracing::warn!(list = %list.id, error = ?e, "apps that update themselves not brought up to date");
+            }
             if let Err(e) = crate::trace_learning::round(st, &list).await {
                 tracing::warn!(list = %list.id, error = ?e, "learning from install traces failed");
             }
         }
+    }
+    if let Err(e) = crate::training::round(st).await {
+        tracing::warn!(error = ?e, "training installs failed");
     }
     let v = st.settings.get(&st.pool, st.tenant_id).await?;
     let mut tx = st.pool.begin().await?;

@@ -490,12 +490,12 @@ click one for every rule's result and the value found.
 
 **Security → Compliance → Actions** sets, per device group, what happens to a device that stays
 non-compliant: **Tell the user** (a message on the device, optionally your own text), **Quarantine
-network** (optionally the VLAN to use) and **Lock the device**, each a number of hours after the
+network** (optionally the VLAN to use), **Pause work apps (Android)** and **Lock the device**, each a number of hours after the
 device was first reported non-compliant (0 = at once). A device counts as non-compliant when its
 last policy report or a compliance profile's latest result says so. When it is compliant again it
 leaves a quarantine the plan put it in by itself, and the steps start over the next time. Devices
 that report no compliance, such as an older agent, are never acted on. Notify and lock are the
-usual signed **Message** and **Lock** commands; a plan with them needs a role that may send commands.
+usual signed **Message** and **Lock** commands; a plan with them needs a role that may send commands. Pause work apps suspends the apps a person can open in the work profile (on a fully managed phone, every app that isn't part of the system), never the MyDM app, so the person still sees what to fix; the phone shows a notification, apps installed meanwhile are paused too, and the apps come back by themselves once the phone is compliant again, even if the plan was changed or removed. Windows and Linux devices skip the step. **Pause work apps** and **Resume work apps** on an Android device's page do the same by hand.
 The page also lists the devices non-compliant or in quarantine now, with **Release**, and **Run now**
 (the server runs a round every 5 minutes). Quarantine a single device by hand with
 `mydmctl compliance quarantine <device> [--vlan] [--reason]`; such a quarantine stays until released.
@@ -510,9 +510,10 @@ stateDiagram-v2
     [*] --> counting: since = first report
     counting --> notified: notify step's hours passed
     notified --> quarantined: quarantine step's hours passed
-    quarantined --> locked: lock step's hours passed
+    quarantined --> apps_paused: pause step's hours passed (Android)
+    apps_paused --> locked: lock step's hours passed
   }
-  noncompliant --> compliant: compliant again (a plan's quarantine ends)
+  noncompliant --> compliant: compliant again (quarantine ends, apps resume)
   compliant --> manual_quarantine: quarantine by hand
   noncompliant --> manual_quarantine: quarantine by hand
   manual_quarantine --> compliant: Release, compliant
@@ -520,7 +521,7 @@ stateDiagram-v2
 ```
 
 The steps run in the order of their hours, each once per non-compliant stretch; the figure shows a
-plan with all three. A device that reports no compliance is left where it is.
+plan with all four. A device that reports no compliance is left where it is.
 
 MyDM never reconfigures switches or access points itself. Your RADIUS server or network access
 control (NAC) product asks it, with an API token of the **Read-only** role:
@@ -670,6 +671,10 @@ policies are merged, the same way the devices merge them:
 - On a group, pick **Windows**, **Linux** or **Android** at the top: a policy can mix platforms,
   and each device merges only its own platform's settings. The tab opens on the platform most of
   the group's devices run. Settings for other platforms are listed at the bottom.
+- On a group, **Devices** counts the group's devices of that platform that hold the current
+  merged policy (**In sync**), an older one (**Not yet applied**) or none yet (**Not reported**),
+  and lists the devices by the merged policy they last reported, up to 50 each, with links to
+  them (the names need the permission to view devices).
 - On a device, the merge is for its own platform and group. The **Device** figure says whether the
   device holds this merged policy (**In sync**), still has an older one (**Not yet applied**, it
   picks the new one up at its next sync), or hasn't reported one (**Not reported**, for instance an
@@ -1043,7 +1048,9 @@ VirusTotal; a feed you add yourself with a credential stays private.
 **Installed apps on devices** lists every app the devices report, collated across the fleet and
 split by platform (tabs), with how many devices have it and in which versions; click an app for the
 devices that have it. System packages (the base OS) are hidden unless you tick **include system
-packages**.
+packages**. Once an installed app linked to a tracked app has a catalog category, a **Category**
+list filters by the category of the catalog app each installed app is linked to; apps not linked
+count as **Other** (`GET /api/v1/installed-apps/links` carries it as `category`).
 
 ![Installed apps on devices](images/console-installed-apps.png)
 

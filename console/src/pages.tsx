@@ -11,6 +11,7 @@ import {
   Cog,
   AppWindow,
   Pause,
+  Play,
   Boxes,
   Bot,
   ChevronRight,
@@ -96,6 +97,7 @@ import { EffectivePolicyView } from "./effectivePolicyView";
 import { PolicyApps, PolicyGroups } from "./policyApps";
 import { OTHER, SettingPicker } from "./settingPicker";
 import { PolicyReadiness } from "./readinessView";
+import { appCategoryKey, appCategoryLabel, categoryCounts, ofCategory } from "./packageCategories";
 // ---- small helpers ----
 
 export function useLoad<T>(path: string | null, deps: unknown[] = []): [T | null, string | null, () => void] {
@@ -303,6 +305,8 @@ const COMMANDS: [string, string, LucideIcon, boolean][] = [
   ["message", t("Send message"), MessageSquare, false],
   ["unlock_account", t("Unlock account"), KeyRound, false],
   ["pause_kiosk", t("Pause kiosk"), Pause, false],
+  ["pause_work_apps", t("Pause work apps"), Pause, false],
+  ["resume_work_apps", t("Resume work apps"), Play, false],
   ["wipe", t("Wipe"), Eraser, true],
   ["remove_work_profile", t("Remove work profile"), Briefcase, true],
   ["unenroll", t("Unenroll"), Unlink, true],
@@ -337,6 +341,7 @@ function commandsFor(d: Device): [string, string, LucideIcon, boolean][] {
     if (c === "wipe") return d.management_mode !== "byod_work_profile";
     if (c === "reboot") return !wp;
     if (c === "pause_kiosk") return !wp;
+    if (c === "pause_work_apps" || c === "resume_work_apps") return d.platform === "android";
     return true;
   });
 }
@@ -462,6 +467,11 @@ export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canRe
     if (type === "reboot_when_allowed") {
       type = "reboot";
       params = { when: "allowed" };
+    }
+    if (type === "pause_work_apps" || type === "resume_work_apps") {
+      // One command both ways (compliance plans send it too); the phone shows a notification.
+      params = { paused: type === "pause_work_apps" } as unknown as Record<string, string>;
+      type = "pause_work_apps";
     }
     if (type === "message") {
       const body = prompt(t("Message to show on the device"));
@@ -2282,10 +2292,14 @@ export function InstalledApps({ go }: { go: Go }) {
   // callers without app.view.
   const [links, , reloadLinks] = useLoad<AppLink[]>("/installed-apps/links");
   const [untracked, setUntracked] = useState(false);
+  const [category, setCategory] = useState("");
   const [linking, setLinking] = useState<InstalledApp | null>(null);
   const linkOf = (a: InstalledApp) => links?.find((l) => l.platform === a.platform && l.app_key === a.app_key);
   const linkable = (a: InstalledApp) => a.platform === "windows" || a.platform === "linux";
-  const shown = rows?.filter((a) => !untracked || (linkable(a) && !linkOf(a)));
+  // Category: the linked catalog app's (installed apps carry none of their own); unlinked = Other.
+  const categoryOf = (a: InstalledApp) => appCategoryKey(linkOf(a)?.category);
+  const categories = rows && links?.some((l) => appCategoryKey(l.category)) ? categoryCounts(rows, categoryOf, appCategoryLabel(links, (l) => l.category)) : [];
+  const shown = ofCategory(rows?.filter((a) => !untracked || (linkable(a) && !linkOf(a))) ?? [], categories.length > 0 ? category : "", categoryOf);
   const [holders] = useLoad<{ device_id: string; hostname?: string; platform: string; version?: string }[]>(open ? `/installed-apps/devices?app_key=${encodeURIComponent(open)}` : null);
   const platforms = ["", "android", "windows", "linux"];
   const counts = (p: string) => rows?.filter((r) => !p || r.platform === p).length ?? 0;
@@ -2319,6 +2333,16 @@ export function InstalledApps({ go }: { go: Go }) {
           <label className="check">
             <input type="checkbox" checked={untracked} onChange={(e) => setUntracked(e.target.checked)} /> {t("Only apps not tracked yet")}
           </label>
+        )}
+        {categories.length > 0 && (
+          <select aria-label={t("Category")} value={category} onChange={(e) => setCategory(e.target.value)} title={t("The category of the catalog app an installed app is linked to; apps not linked count as Other.")}>
+            <option value="">{t("All categories")}</option>
+            {categories.map((c) => (
+              <option key={c.category} value={c.category}>
+                {c.label} ({c.count})
+              </option>
+            ))}
+          </select>
         )}
       </div>
       <Err msg={err} />
@@ -2427,6 +2451,8 @@ interface AppLink {
   newest_approved?: string;
   devices: number;
   behind?: number | null;
+  /** The tracked app's catalog category (free text), if it has one. */
+  category?: string | null;
 }
 
 interface FoundPackage {

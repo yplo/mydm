@@ -72,7 +72,10 @@ public final class UnlockActivity extends AgentActivity {
         action = findViewById(R.id.action);
         breakglass = findViewById(R.id.breakglass);
         breakglass.setOnCheckedChangeListener((v, on) -> codeMode(on));
-        List<String> acts = OfflineCodes.allowedActions(store.backendState());
+        List<String> acts = new ArrayList<>(OfflineCodes.allowedActions(store.backendState()));
+        // Lost mode (contract §42.2): its way out is offered while it is on, and first; otherwise never.
+        acts.remove("exit_lost_mode");
+        if (net.yplo.mydm.core.LostMode.active(store.lostMode())) acts.add(0, "exit_lost_mode");
         List<String> labels = new ArrayList<>();
         for (String x : acts) labels.add(actionLabel(x));
         actions = acts;
@@ -104,6 +107,7 @@ public final class UnlockActivity extends AgentActivity {
             case "exit_kiosk": return getString(R.string.unlock_exit_kiosk);
             case "unenroll": return getString(R.string.unlock_unenroll);
             case "reset_passcode": return getString(R.string.unlock_reset_passcode);
+            case "exit_lost_mode": return getString(R.string.unlock_exit_lost_mode);
             default: return a;
         }
     }
@@ -272,6 +276,16 @@ public final class UnlockActivity extends AgentActivity {
                     render(getString(R.string.unlock_passcode_removed));
                 } else {
                     render(getString(R.string.unlock_passcode_no_token));
+                }
+                break;
+            }
+            case "exit_lost_mode": {
+                // Puts back what lost mode changed; commands that waited run at the next sync.
+                if (net.yplo.mydm.agent.backend.LostModeManager.stop(this, "offline_code")) {
+                    render(getString(R.string.unlock_lost_mode_ended));
+                    finish();
+                } else {
+                    render(getString(R.string.unlock_not_available, act));
                 }
                 break;
             }

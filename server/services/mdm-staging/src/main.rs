@@ -296,6 +296,9 @@ async fn main() -> anyhow::Result<()> {
                 if let Err(e) = staging.rescan_round(20).await {
                     tracing::warn!(error = %format!("{e:#}"), "rescan round failed");
                 }
+                if let Err(e) = staging.file_lookup_round(20).await {
+                    tracing::warn!(error = %format!("{e:#}"), "file lookups failed");
+                }
                 // Pass-through: keep the state current, store what an admin asked for, and
                 // everything again once pass-through is off.
                 match staging.pass_through_active(None).await {

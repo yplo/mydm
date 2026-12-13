@@ -34,6 +34,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `AppControl.java` | `android.app_control@1` (PLAN.md, "Application allow and block lists (app control)"): the merge of every held app control setting and the decision for one app. |
 | `B64.java` | base64url without padding, as every binary value in the contract (docs/contracts/v1.md §1). |
 | `Backoff.java` | Shared backoff (ARCHITECTURE.md §9.4; docs/contracts/v1.md §37): from 1 minute, doubling, ±20% jitter, capped at 3 days. |
+| `DeviceAddress.java` | A device address without a DNS record of its own (docs/design/device-api-behind-a-reverse-proxy.md, "One DNS name"). |
 | `Discovery.java` | The signed discovery document (docs/contracts/v1.md §8). |
 | `DiskEncryption.java` | `mdm.disk_encryption@1` on Android (docs/contracts/v1.md §22): phones from Android 10 on use file-based encryption whose credential-encrypted storage is unlocked by the screen lock, so there is no separate pre-boot PIN. |
 | `DownloadRules.java` | `mdm.download_rules@1`: downloads held back while roaming, on metered networks and during a pause the person asked for (docs/contracts/v1.md §45; docs/design/roaming-metered-networks-and-user-pause.md). |
@@ -43,6 +44,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `InstallPlan.java` | Install plans and short-lived approvals (docs/contracts/v1.md §38), the Java twin of `mdm_core::install_plan`: `#namedItems` says which installable items a merged policy names (the same rule as the server's check), `#verify` checks a … |
 | `Jcs.java` | RFC 8785 JSON canonicalization (docs/contracts/v1.md §2). |
 | `KeyRole.java` | Signing-key roles and which payload types each may sign (mirrors mdm_core::keys). |
+| `Location.java` | Location reports (docs/contracts/v1.md §42): the `mdm.location@1` setting, the report JSON sent to `POST /device/v1/locations`, the offline queue and when the next report is due. |
+| `LostMode.java` | Lost mode on the phone (docs/contracts/v1.md §42.2). |
 | `ManagedBookmarks.java` | A person's synced bookmarks as Chrome's managed bookmarks on Android (docs/design/user-settings-sync.md, "Bookmarks on Android"): a read-only folder, filled from the opened `browser.bookmarks@1` items, in Chrome's `ManagedBookmarks` format … |
 | `ManagementMode.java` | Android management modes and where a setting lands (docs/design/android-management-modes.md, "Build spec: work profiles"; contract §31): fully managed, work profile on a personal device (BYOD) and work profile on a company-owned device … |
 | `OfflineTimer.java` | Countdowns for offline codes that never read the date and time (docs/contracts/v1.md §27.1): the challenge's life, the lockout after wrong codes and the kiosk pause are counted on the time since boot (`SystemClock.elapsedRealtime()`), with … |

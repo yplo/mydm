@@ -26,6 +26,14 @@ installer's answer files.** User files are not restored.
 **Contents**
 
 - [What you need](#what-you-need)
+- [Setting up your router](#setting-up-your-router)
+  - [Before you change the router](#before-you-change-the-router)
+  - [UniFi](#unifi)
+  - [pfSense](#pfsense)
+  - [OPNsense](#opnsense)
+  - [OpenWrt](#openwrt)
+  - [MyDM on a NAS or behind a reverse proxy](#mydm-on-a-nas-or-behind-a-reverse-proxy)
+  - [Checking the setup](#checking-the-setup)
 - [The Network boot page](#the-network-boot-page)
 - [A new machine: pairing from the console](#a-new-machine-pairing-from-the-console)
 - [A new machine: enrolment code](#a-new-machine-enrolment-code)
@@ -56,6 +64,8 @@ installer's answer files.** User files are not restored.
 
   Put every loader your machines need in `MDM_NETBOOT_DIR`. A DHCP server that can't choose by
   option 93 can only serve one kind of machine.
+  [Setting up your router](#setting-up-your-router) has the steps for UniFi, pfSense, OPNsense and
+  OpenWrt.
 - Machines set to try the network before their disk, or started once from the firmware's boot menu
   (**EFI Network**).
 - For IPv6: set `MDM_NETBOOT_URL6` to the service's IPv6 address and listen for TFTP on both
@@ -69,6 +79,281 @@ installer's answer files.** User files are not restored.
   rule, time zone, locale, keyboard, local accounts). Use the ISO for the machines' processor: see
   [Processor architectures](#processor-architectures). Viewing the page needs `boot.view`; profiles and
   images need `boot.manage`; approving machines and arming reinstalls need `boot.approve`.
+
+## Setting up your router
+
+MyDM doesn't hand out addresses. Your router, or whatever runs DHCP on the network, has to tell
+machines that start from the network where MyDM is. This section has the settings for
+[UniFi](#unifi), [pfSense](#pfsense), [OPNsense](#opnsense) and [OpenWrt](#openwrt). In every
+example MyDM is at `192.168.1.5`: use the address of your own server.
+
+**Checked on 12 Dec 2026.** The menu names come from each product's documentation and source code.
+The DHCP answers that the pfSense, OPNsense and OpenWrt settings below produce were tested for BIOS,
+x64 UEFI and Arm64 UEFI with the same DHCP servers (dnsmasq and Kea) in containers, not on the
+routers themselves. OpenWrt's command-line steps were also run on its 24.10.4 and 25.12.0 images. The UniFi labels come from guides and the Ubiquiti community, and may differ a
+little in your version.
+
+### Before you change the router
+
+1. **Give MyDM a fixed address** that the machines can reach, and set `MDM_NETBOOT_URL` to it, for
+   example `http://192.168.1.5:8081`. Use the address itself, not the name of a reverse proxy.
+2. **Put the loaders in `MDM_NETBOOT_DIR`.** They are not in the MyDM image. Download them from
+   netboot.xyz and compare their SHA-256 with its list:
+
+   ```sh
+   mkdir -p /srv/mydm/netboot && cd /srv/mydm/netboot
+   for f in netboot.xyz.kpxe netboot.xyz.efi netboot.xyz-arm64.efi; do
+     curl -fLO "https://boot.netboot.xyz/ipxe/$f"
+   done
+   curl -fLO https://boot.netboot.xyz/ipxe/netboot.xyz-sha256-checksums.txt
+   sha256sum netboot.xyz*.kpxe netboot.xyz*.efi
+   grep -E 'netboot\.xyz(\.kpxe|\.efi|-arm64\.efi)' netboot.xyz-sha256-checksums.txt
+   ```
+
+   Keep the file names as they are. The loader looks at its own name to decide whether to ask MyDM
+   for the menu; under another name, or in a sub-folder, it opens netboot.xyz's internet menu.
+3. **Open TFTP.** In a container, let MyDM listen on a port above 1024 and publish it as port 69:
+
+   ```sh
+   -e MDM_NETBOOT_URL=http://192.168.1.5:8081 \
+   -e MDM_NETBOOT_TFTP_LISTEN=0.0.0.0:1069 -p 69:1069/udp \
+   -e MDM_NETBOOT_DIR=/netboot -v /srv/mydm/netboot:/netboot:ro
+   ```
+
+   The container doesn't run as root, so on Podman and on the host's own network it may not open
+   port 69 itself, and the device service then restarts again and again.
+4. **Allow the traffic** from the machines' network to MyDM if a firewall or VLAN sits between them:
+
+   | Port on MyDM | Protocol | Used for |
+   | --- | --- | --- |
+   | 69 | UDP (TFTP) | The loader and the first menu. The answers come from another, high UDP port, so allow replies from any UDP port of the server, or use the firewall's TFTP helper |
+   | 8081 | TCP (HTTP) | The boot menu, the installer, the ISO and the enrollment script |
+   | The port in `MDM_PUBLIC_URL` | TCP (HTTPS) | Enrollment after the install |
+
+5. **Turn Secure Boot off** on the machines for the install. The loaders are not signed for it.
+
+Every router needs the same two facts: the **next server** (MyDM's address) and the **file name** for
+the machine's firmware. "Next server" is a field of its own in the DHCP answer. DHCP options 66 and
+67 are not a replacement: with those alone some machines load the first file, but the loader then asks
+the router for MyDM's menu instead of MyDM.
+
+Leave **UEFI HTTP Boot** addresses empty, and choose the machine's **PXE** entry, not its HTTP entry.
+
+### UniFi
+
+This works when the UniFi gateway is the DHCP server of the network.
+
+1. In UniFi Network open **Settings → Networks** and choose the network the machines start in.
+2. Under **DHCP**, next to **DHCP Server**, show the options (**DHCP Service Management → Show
+   Options** in recent versions; set **Advanced** to **Manual** in older ones).
+3. Turn on **Network Boot** and fill in:
+
+   | Field | Value |
+   | --- | --- |
+   | Server (IP address) | `192.168.1.5` |
+   | File name | `netboot.xyz.efi` |
+
+4. Leave **TFTP Server** (option 66) empty. It isn't the same setting and doesn't set the next server.
+5. Choose **Apply Changes**.
+
+**UniFi holds one file name per network**, so one network serves one kind of firmware. Choose
+`netboot.xyz.efi` for x64 UEFI (most PCs), `netboot.xyz.kpxe` for BIOS or `netboot.xyz-arm64.efi` for
+Arm64. If you need more than one kind:
+
+- make a small install network (VLAN) per kind, each with its own file name, or
+- change the file name for the time of the install, or
+- let another DHCP server that can choose by firmware serve the install network, for example
+  [dnsmasq](#openwrt), with UniFi's DHCP server off for that network.
+
+### pfSense
+
+1. Open **Services → DHCP Server** and the tab of the interface the machines are on.
+2. Find **Network Booting** (choose **Display Advanced** if it is folded) and fill in:
+
+   | Field | Value |
+   | --- | --- |
+   | Enable Network Booting | ticked |
+   | Next Server | `192.168.1.5` |
+   | Default BIOS File Name | `netboot.xyz.kpxe` |
+   | UEFI 32 bit File Name | empty (netboot.xyz has no loader for it) |
+   | UEFI 64 bit File Name | `netboot.xyz.efi` |
+   | ARM 32 bit File Name | empty |
+   | ARM 64 bit File Name | `netboot.xyz-arm64.efi` |
+   | UEFI HTTPBoot URL | empty |
+   | Root Path | empty |
+
+3. Choose **Save**, then **Apply Changes**.
+
+pfSense's own text says every file name is needed. Current versions skip the empty ones, and a machine
+with 32-bit UEFI then gets the BIOS file, which it can't start. If an older version refuses empty
+fields, enter `netboot.xyz.efi` there.
+
+Use pfSense CE 2.8.0 or Plus 24.11 or newer with the Kea DHCP server: older versions with Kea could send
+UEFI machines the wrong file. On an older version choose **ISC DHCP** under **System → Advanced →
+Networking**. If pfSense relays DHCP to another server, set network boot on that server instead.
+
+### OPNsense
+
+OPNsense has two DHCP servers. Use the one that serves your network: look under **Services** which is
+enabled. New installations use Dnsmasq.
+
+**Dnsmasq** (**Services → Dnsmasq DNS & DHCP**):
+
+1. On **DHCP tags** add three tags: `IsBIOS`, `IsEFI64` and `IsARM64`.
+2. On **DHCP options** add one entry per row. **Type** is **Match**, **Option** is
+   **client-arch [93]**, and **Tag [set]** is the tag:
+
+   | Value | Tag [set] |
+   | --- | --- |
+   | `0` | `IsBIOS` |
+   | `7` | `IsEFI64` |
+   | `9` | `IsEFI64` |
+   | `11` | `IsARM64` |
+
+3. On **DHCP boot** add one entry per tag. Fill in **both** Servername and Server address:
+
+   | Tag | Filename | Servername | Server address |
+   | --- | --- | --- | --- |
+   | `IsBIOS` | `netboot.xyz.kpxe` | `192.168.1.5` | `192.168.1.5` |
+   | `IsEFI64` | `netboot.xyz.efi` | `192.168.1.5` | `192.168.1.5` |
+   | `IsARM64` | `netboot.xyz-arm64.efi` | `192.168.1.5` | `192.168.1.5` |
+
+   With an empty Servername, OPNsense writes the address in the wrong place and the machines are sent
+   to the router instead of MyDM.
+4. Choose **Apply**.
+
+**Kea** (**Services → KEA DHCP → KEA DHCPv4**, OPNsense 26.1.6 or newer):
+
+1. On **Options** add one entry per row, each with **Match Code** **client-system [93]**, **Match
+   Encoding** **uint16**, **Set Code** **bootfile-name [67]** and **Set Encoding** **string**:
+
+   | Match Data | Set Data |
+   | --- | --- |
+   | `0` | `netboot.xyz.kpxe` |
+   | `7` | `netboot.xyz.efi` |
+   | `9` | `netboot.xyz.efi` |
+   | `11` | `netboot.xyz-arm64.efi` |
+
+2. On **Subnets** edit the machines' subnet. Under **Boot settings** set **Next server** to
+   `192.168.1.5` and leave **Boot filename** empty. Select the four entries under **Options**. The
+   field **TFTP server** is only option 66 and isn't enough.
+3. Choose **Save**, then **Apply**.
+
+### OpenWrt
+
+OpenWrt uses dnsmasq. Leave its own **TFTP server** off: MyDM has one.
+
+**In LuCI** (25.12 or newer), open **Network → DHCP**:
+
+1. On **Tags → Set Tags** add one entry per row:
+
+   | Match this client option (+value) | Tag to set |
+   | --- | --- |
+   | `option:client-arch,0` | `bios` |
+   | `option:client-arch,7` | `efi64` |
+   | `option:client-arch,9` | `efi64` |
+   | `option:client-arch,11` | `arm64` |
+
+2. On **PXE/TFTP** add one boot entry per tag. Fill in **both** Server name and Server address, or
+   OpenWrt ignores the entry without a message:
+
+   | Filename | Server name | Server address | Match this Tag |
+   | --- | --- | --- | --- |
+   | `netboot.xyz.kpxe` | `mydm` | `192.168.1.5` | `bios` |
+   | `netboot.xyz.efi` | `mydm` | `192.168.1.5` | `efi64` |
+   | `netboot.xyz-arm64.efi` | `mydm` | `192.168.1.5` | `arm64` |
+
+3. Choose **Save & Apply**.
+
+In LuCI 24.10 the page is **Network → DHCP and DNS**. It has **PXE/TFTP** but no tags, so use the
+command line below, or enter a single file name without a tag if all your machines have the same
+firmware.
+
+**On the command line** (UCI, every version), sign in with SSH and run this once:
+
+```sh
+IP=192.168.1.5
+add_match() {
+  uci add dhcp match >/dev/null
+  uci set dhcp.@match[-1].networkid="$1"
+  uci set dhcp.@match[-1].match="option:client-arch,$2"
+}
+add_boot() {
+  uci add dhcp boot >/dev/null
+  uci set dhcp.@boot[-1].networkid="$1"
+  uci set dhcp.@boot[-1].filename="$2"
+  uci set dhcp.@boot[-1].servername='mydm'
+  uci set dhcp.@boot[-1].serveraddress="$IP"
+}
+add_match bios 0
+add_match efi64 7
+add_match efi64 9
+add_match arm64 11
+add_boot bios netboot.xyz.kpxe
+add_boot efi64 netboot.xyz.efi
+add_boot arm64 netboot.xyz-arm64.efi
+uci commit dhcp
+/etc/init.d/dnsmasq restart
+```
+
+`uci show dhcp | grep -E 'match|boot'` lists what is set. Running the commands again adds the entries
+a second time; remove extra ones in `/etc/config/dhcp`. Plain dnsmasq without OpenWrt takes the same
+settings as these lines:
+
+```
+dhcp-match=set:bios,option:client-arch,0
+dhcp-match=set:efi64,option:client-arch,7
+dhcp-match=set:efi64,option:client-arch,9
+dhcp-match=set:arm64,option:client-arch,11
+dhcp-boot=tag:bios,netboot.xyz.kpxe,mydm,192.168.1.5
+dhcp-boot=tag:efi64,netboot.xyz.efi,mydm,192.168.1.5
+dhcp-boot=tag:arm64,netboot.xyz-arm64.efi,mydm,192.168.1.5
+```
+
+### MyDM on a NAS or behind a reverse proxy
+
+A reverse proxy such as Nginx Proxy Manager is fine for the console, but **network boot must reach
+MyDM directly**. The proxy can't carry TFTP, and the boot menu and installers use plain HTTP on port
+8081. So:
+
+- The router's next server is the **NAS's own address**, never the proxy's public name.
+- Publish port 8081 of the container on the NAS, and set `MDM_NETBOOT_URL` to
+  `http://<NAS address>:8081`. Port 8081 also answers other device requests: allow it only from your
+  own network and don't forward it from the internet.
+- `MDM_PUBLIC_URL` must already work for devices. Otherwise the system installs but can't enroll.
+
+**If the NAS's Docker can't publish TFTP.** Some NAS systems run Docker without its firewall rules
+(`--iptables=false`). Docker then passes traffic through a helper program that is expected to drop
+TFTP's answers, because they come from another port. Use the NAS's own TFTP server for the few small
+files instead:
+
+1. In the NAS's settings turn on its TFTP server, read-only, with a folder for it. On ASUSTOR this is
+   **Services → TFTP Server**.
+2. Put the loaders in that folder.
+3. Give MyDM `MDM_NETBOOT_TFTP_LISTEN=0.0.0.0:1069` without publishing that port, restart it, and copy
+   its two menu files into the same folder. On the NAS, as root, with `mydm` as the container's name:
+
+   ```sh
+   cd /path/to/tftp-folder
+   ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' mydm | cut -d' ' -f1)
+   tftp -g -r menu.ipxe "$ip" 1069
+   tftp -g -r local-vars.ipxe "$ip" 1069
+   ```
+
+   Copy them again after you change `MDM_NETBOOT_URL` or update MyDM.
+
+With such a Docker all machines seem to come from one address, so their limits are shared. Install a
+few machines at a time.
+
+### Checking the setup
+
+1. From a PC on the machines' network, open `http://192.168.1.5:8081/healthz`. It must answer.
+2. Fetch the first menu by TFTP and look for MyDM's address in it:
+   `curl -s tftp://192.168.1.5/menu.ipxe`.
+3. Start one machine from the network (**PXE IPv4** in the firmware's boot menu). It shows
+   netboot.xyz's loader for a moment, then MyDM's menu. The first choice is **Boot from the local
+   disk**, so nothing is erased.
+4. The machine now appears on **Devices → Network boot → Hardware**.
 
 ## The Network boot page
 
@@ -444,6 +729,24 @@ BIOS machines always start the 32-bit BIOS loader, so the boot menu asks the CPU
 
 - **The machine shows netboot.xyz's own menu, not MyDM's**: the loader didn't get `local-vars.ipxe`
   from the MDM's TFTP. Check that DHCP's next-server is the MDM and that UDP 69 is open.
+  Options 66 and 67 alone don't set the next-server. On OPNsense's Dnsmasq the **Servername** field
+  must be filled too. The file name must be exactly as in the table, without a folder.
+- **The machine finds no boot file or never gets past "Start PXE over IPv4"**: DHCP answered without
+  network boot settings. Check that you changed the network the machine is on, that only one DHCP server
+  answers there, and on OpenWrt that each boot entry has a **Server name** as well as an address.
+- **TFTP times out**: something between the machine and MyDM blocks UDP 69 or the answers, which come
+  from another port. Allow both on the firewall between the networks. On a NAS, see
+  [MyDM on a NAS or behind a reverse proxy](#mydm-on-a-nas-or-behind-a-reverse-proxy).
+- **MyDM's device service restarts with "Permission denied" after you turned on TFTP**: the container
+  may not open port 69. Listen on 1069 and publish it as 69, as in
+  [Before you change the router](#before-you-change-the-router).
+- **The loader starts but stops at a connection error**: the machine can't reach `MDM_NETBOOT_URL` over
+  TCP 8081, or that address is a reverse proxy. Use the server's own address.
+- **The firmware refuses the loader, or returns to the boot menu at once**: Secure Boot is on, or the
+  file is for other firmware (a BIOS file on a UEFI machine). Turn Secure Boot off for the install and
+  compare the file name with the machine's firmware.
+- **The system installs but doesn't enroll**: the new system can't reach `MDM_PUBLIC_URL` from the
+  install network.
 - **The Ubuntu installer stops with "out of memory"**: the live installer holds the whole ISO in RAM;
   give the machine at least 8 GB.
 - **The answer file is refused**: the installer asks from the machine's address. One address change

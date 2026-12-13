@@ -194,6 +194,8 @@ pub fn plan(
 pub const LOG_MAX_BYTES: u64 = 10 << 20;
 /// Default number of rolled-over files kept beside it.
 pub const LOG_KEEP: usize = 3;
+/// Most rolled-over files the log controls allow (`mdm.agent_storage@1` `log_keep`).
+pub const LOG_KEEP_MAX: usize = 20;
 
 /// A log file with a size limit: once a write would take it past `max_bytes`, `name` becomes
 /// `name.1` (`name.1` becomes `name.2` and so on, the oldest beyond `keep` is deleted) and a new
@@ -218,6 +220,17 @@ impl RotatingLog {
             file: Some(file),
             size,
         })
+    }
+
+    /// New limits from the log controls (`mdm.agent_storage@1`). Rolled-over files beyond the new
+    /// `keep` are deleted at once; a smaller `max_bytes` takes effect at the next write.
+    pub fn set_limits(&mut self, max_bytes: u64, keep: usize) {
+        let keep = keep.min(LOG_KEEP_MAX);
+        for n in keep + 1..=LOG_KEEP_MAX.max(self.keep) {
+            let _ = std::fs::remove_file(self.numbered(n));
+        }
+        self.max_bytes = max_bytes.max(4096);
+        self.keep = keep;
     }
 
     fn numbered(&self, n: usize) -> PathBuf {
@@ -431,6 +444,28 @@ mod tests {
         drop(log);
         assert!(size(&path).unwrap() <= 4096);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn new_limits_drop_extra_old_files() {
+        let dir = std::env::temp_dir().join(format!("mdm-rotlog-limits-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("agent.log");
+        let mut log = RotatingLog::open(&path, 4096, 3).unwrap();
+        for _ in 0..20 {
+            log.write_all(&[b'x'; 1000]).unwrap();
+        }
+        assert!(dir.join("agent.log.3").exists());
+        log.set_limits(8192, 1);
+        assert!(dir.join("agent.log.1").exists());
+        assert!(!dir.join("agent.log.2").exists() && !dir.join("agent.log.3").exists());
+        for _ in 0..20 {
+            log.write_all(&[b'y'; 1000]).unwrap();
+        }
+        assert!(!dir.join("agent.log.2").exists());
+        assert!(std::fs::metadata(&path).unwrap().len() <= 8192);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

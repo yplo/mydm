@@ -48,11 +48,12 @@ export function TrackDialog({ name, matches, onTrack, onClose }: { name: string;
     setTicked(next);
   };
   const chosen = matches.filter((m) => ticked.has(pickKey(m)));
+  const unsure = chosen.filter((m) => m.match === "name").length;
   return (
     <Dialog title={t("Track {name}", { name })} onClose={onClose}>
       <p className="hint">{t("Your other feeds have this app too. Track it on every platform or only where you need it; the catalog shows it as one app, and each feed keeps its own versions and approvals.")}</p>
       <label className="check">
-        <input type="checkbox" checked={allOn} onChange={(e) => set(all, e.target.checked)} /> <strong>{t("All platforms")}</strong>
+        <input type="checkbox" disabled={all.length === 0} checked={allOn} onChange={(e) => set(all, e.target.checked)} /> <strong>{t("All platforms")}</strong>
       </label>
       {byPlatform(matches).map(([platform, list]) => (
         <fieldset key={platform}>
@@ -72,6 +73,7 @@ export function TrackDialog({ name, matches, onTrack, onClose }: { name: string;
           ))}
         </fieldset>
       ))}
+      {unsure > 0 && <Note>{tn(unsure, "{n} ticked package only has the same name. Check that it is the same app before you track it.", "{n} ticked packages only have the same name. Check that they are the same app before you track them.")}</Note>}
       <div className="row">
         <button
           className="primary"

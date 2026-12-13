@@ -285,4 +285,15 @@
     <string name="pause_3_days">3 日</string>
     <string name="pause_7_days">7 日</string>
     <string name="downloads_pause_limit">今月の一時停止回数を使い切りました</string>
+    <!-- Location and lost mode (contract §42) -->
+    <string name="lost_mode_title">このスマートフォンは紛失として報告されています</string>
+    <string name="lost_mode_call">電話をかける</string>
+    <string name="lost_mode_reporting">このスマートフォンは位置情報を組織と共有しています。</string>
+    <string name="location_indicator">組織はこのスマートフォンの位置を確認できます。</string>
+    <string name="unlock_exit_lost_mode">紛失モードを終了</string>
+    <string name="unlock_lost_mode_ended">紛失モードを終了しました。</string>
+    <string name="work_apps_paused_title">仕事用アプリを一時停止しました</string>
+    <string name="work_apps_paused_body">このデバイスが組織の要件を満たしていないため、仕事用アプリは一時停止しています。MyDM を開いて修正が必要な項目を確認してください。</string>
+    <string name="work_apps_resumed_title">仕事用アプリを再開しました</string>
+    <string name="work_apps_resumed_body">このデバイスは再び組織の要件を満たし、仕事用アプリが使えるようになりました。</string>
 </resources>

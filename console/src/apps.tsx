@@ -23,6 +23,7 @@ import { PackageBrowser } from "./packageBrowser";
 import { WebAppsPage } from "./webApps";
 import { AppControlPage } from "./appControl";
 import { AppApprovalSection, type AppApproval, type Install } from "./appApproval";
+import { AppFileTree } from "./appFileTree";
 import { AppProvenanceSection } from "./appProvenance";
 import { PackageName, packageText } from "./feedPackage";
 import { groupApps, type Family } from "./appFamilies";
@@ -662,6 +663,7 @@ export function AppPage({ id, go }: { id: string; go: Go }) {
       </Section>
       {adding && <AddToPolicyDialog app={a} go={go} onClose={() => setAdding(false)} onDone={reload} />}
       <AppApprovalSection app={a} feeds={[...new Set(d.sources.map((s) => s.feed_name))]} installs={d.installs ?? []} approved={d.approved ?? []} removed={d.approval_removed ?? []} onChange={reload} />
+      <AppFileTree appId={a.id} />
       <AppProvenanceSection appId={a.id} />
       {d.versions.length > 0 && (
         <Section title={t("Uploaded versions")} icon={CloudDownload}>

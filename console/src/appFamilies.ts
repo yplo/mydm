@@ -60,22 +60,34 @@ export function open(m: PackageMatch): boolean {
 }
 
 /**
- * What "All platforms" ticks: the package asked about and the sure matches. Linux feeds are each for
- * their own distribution, so one package of each (Alpine has firefox and firefox-esr); Windows and
- * Android need one, and none where one is tracked.
- * Packages that only share the name are left to the admin.
+ * What "All platforms" ticks: the package asked about, and one package for every other place the app
+ * comes from. Linux feeds are each for their own distribution, so one of each feed (Alpine has firefox
+ * and firefox-esr); Windows and Android need one, and none where one is tracked. A package known to be
+ * the app goes before one that only shares the name, and winget before other Windows feeds. Without the
+ * name-only ones the choice would do nothing for most apps, since MyDM knows only some by their
+ * packages; the dialog marks them, and nothing is tracked before the admin confirms.
  */
 export function allPlatforms(list: PackageMatch[]): PackageMatch[] {
-  const sure = list.filter((m) => m.match !== "name");
-  const out: PackageMatch[] = [];
-  for (const m of sure) {
-    if (!open(m)) continue;
-    const same = sure.filter((x) => x.platform === m.platform && (m.platform !== "linux" || x.feed_id === m.feed_id));
-    const best = same.filter(open).find((x) => x.feed_kind.startsWith("winget")) ?? same.find(open);
-    if (m.match !== "asked" && (best !== m || same.some((x) => x.source_id || x.match === "asked"))) continue;
-    out.push(m);
+  const places = new Map<string, PackageMatch[]>();
+  for (const m of list) {
+    const place = m.platform === "linux" ? `linux:${m.feed_id}` : m.platform;
+    places.set(place, [...(places.get(place) ?? []), m]);
   }
-  return out;
+  const picked = new Set<PackageMatch>();
+  for (const all of places.values()) {
+    const asked = all.find((m) => m.match === "asked");
+    if (asked) {
+      if (open(asked)) picked.add(asked);
+      continue;
+    }
+    const sure = all.filter((m) => m.match === "known");
+    const same = sure.length ? sure : all;
+    if (same.some((m) => m.source_id)) continue;
+    const free = same.filter(open);
+    const best = free.find((m) => m.feed_kind.startsWith("winget")) ?? free[0];
+    if (best) picked.add(best);
+  }
+  return list.filter((m) => picked.has(m));
 }
 
 /** Matches by platform, in the order the console lists platforms. */

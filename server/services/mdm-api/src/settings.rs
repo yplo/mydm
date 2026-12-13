@@ -678,6 +678,11 @@ fn server_config(st: &AppState) -> Vec<Value> {
         ("MDM_SUPERVISOR_LISTEN", "Health endpoint", ""),
         ("MDM_TLS_NAMES", "TLS certificate names", ""),
         ("MDM_TLS_CERT", "TLS certificate file", ""),
+        (
+            "MDM_DEVICE_PROXY_CERT_DIR",
+            "Reverse proxy certificate folder",
+            "Where the certificate a reverse proxy shows to devices is written",
+        ),
         ("MDM_CONTENT_DIR", "Content store directory", ""),
         ("MDM_CONSOLE_DIR", "Console files", ""),
         ("MDM_BIN_DIR", "Service binaries", ""),

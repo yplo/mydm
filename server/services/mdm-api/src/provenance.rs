@@ -15,7 +15,7 @@ use crate::AppState;
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use chrono::{DateTime, Utc};
-use mdm_core::provenance::{Channel, Trace, SECTION};
+use mdm_core::provenance::{Channel, PolicySource, Trace, SECTION};
 use mdm_http::{page_limit, ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -97,6 +97,23 @@ struct Row {
     catalog_app_id: Option<Uuid>,
 }
 
+/// The package MyDM installed; after another program updated the app, the one before that.
+fn package(t: &Trace) -> Option<&String> {
+    t.catalog_app()?;
+    match &t.first {
+        Some(f) => f.sha256.as_ref(),
+        None => t.installer.as_ref()?.sha256.as_ref(),
+    }
+}
+
+/// The policy version it did so for.
+fn policy(t: &Trace) -> Option<&PolicySource> {
+    match &t.first {
+        Some(f) => f.policy.as_ref(),
+        None => t.policy.as_ref(),
+    }
+}
+
 async fn build(st: &AppState, rows: Vec<Row>) -> ApiResult<Vec<Chain>> {
     let mut items: Vec<Chain> = rows
         .into_iter()
@@ -131,20 +148,19 @@ async fn build(st: &AppState, rows: Vec<Row>) -> ApiResult<Vec<Chain>> {
 
     let ids: Vec<Uuid> = items
         .iter()
-        .filter_map(|c| c.trace.app_id)
+        .filter_map(|c| c.trace.catalog_app())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
     let hashes: Vec<String> = items
         .iter()
-        .filter(|c| c.trace.app_id.is_some())
-        .filter_map(|c| c.trace.installer.as_ref()?.sha256.clone())
+        .filter_map(|c| package(&c.trace).cloned())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
     let (policies, versions): (Vec<Uuid>, Vec<i64>) = items
         .iter()
-        .filter_map(|c| c.trace.policy.as_ref())
+        .filter_map(|c| policy(&c.trace))
         .map(|p| (p.policy_id, p.version))
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -192,16 +208,18 @@ async fn build(st: &AppState, rows: Vec<Row>) -> ApiResult<Vec<Chain>> {
     .await?;
 
     for c in &mut items {
-        let Some(id) = c.trace.app_id else { continue };
+        let Some(id) = c.trace.catalog_app() else {
+            continue;
+        };
         c.app = apps.iter().find(|a| a.id == id).cloned();
-        if let Some(sha) = c.trace.installer.as_ref().and_then(|i| i.sha256.as_ref()) {
+        if let Some(sha) = package(&c.trace) {
             c.feed = feeds
                 .iter()
                 .find(|f| f.app_id == id && f.sha256 == *sha)
                 .cloned();
             c.package = packages.iter().find(|p| p.sha256 == *sha).cloned();
         }
-        if let Some(w) = &c.trace.policy {
+        if let Some(w) = policy(&c.trace) {
             c.policy = published
                 .iter()
                 .find(|p| p.id == w.policy_id && p.version == w.version)
@@ -249,7 +267,7 @@ pub async fn device(State(st): State<AppState>, Path(id): Path<Uuid>) -> ApiResu
     let mut items = build(&st, rows).await?;
     items.sort_by_key(|c| {
         (
-            c.trace.channel != Channel::Mdm,
+            c.trace.channel != Channel::Mdm && c.trace.first.is_none(),
             c.trace.name.to_lowercase(),
             c.trace.app_key.clone(),
         )
@@ -263,7 +281,8 @@ pub struct AppQuery {
 }
 
 /// `GET /api/v1/apps/{id}/provenance`: how a catalog app got onto the devices MyDM installed it on
-/// (those the caller may see), the newest reports first.
+/// (those the caller may see), also where the app was updated by something else since; the newest
+/// reports first.
 pub async fn app(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
@@ -280,8 +299,9 @@ pub async fn app(
     }
     let limit = page_limit(q.limit);
     let mut rows: Vec<Row> = sqlx::query_as(&format!(
-        "SELECT d.id AS device_id, d.hostname, t.trace, a.app_key, a.name, a.version,
-                a.catalog_app_id
+        "SELECT device_id, hostname, trace, app_key, name, version, catalog_app_id FROM (
+         SELECT d.id AS device_id, d.hostname, t.trace, a.app_key, a.name, a.version,
+                a.catalog_app_id, i.updated_at
            FROM device_apps a
            JOIN devices d ON d.id = a.device_id
            LEFT JOIN device_inventory i ON i.device_id = d.id AND i.section = '{SECTION}'
@@ -290,7 +310,14 @@ pub async fn app(
                  WHERE x->>'app_key' = a.app_key AND x->>'app_id' = $2::text LIMIT 1) t ON true
           WHERE d.tenant_id = $1 AND d.status <> 'retired' AND a.catalog_app_id = $2
             AND a.origin = 'mdm' AND ($3::uuid[] IS NULL OR d.device_group_id = ANY($3))
-          ORDER BY i.updated_at DESC NULLS LAST, d.id, a.app_key
+         UNION ALL
+         SELECT d.id, d.hostname, x, x->>'app_key', x->>'name', x->>'version', $2, i.updated_at
+           FROM devices d
+           JOIN device_inventory i ON i.device_id = d.id AND i.section = '{SECTION}'
+          CROSS JOIN LATERAL jsonb_array_elements(i.data->'apps') x
+          WHERE d.tenant_id = $1 AND d.status <> 'retired' AND x #>> '{{first,app_id}}' = $2::text
+            AND ($3::uuid[] IS NULL OR d.device_group_id = ANY($3))) c
+          ORDER BY updated_at DESC NULLS LAST, device_id, app_key
           LIMIT $4"
     ))
     .bind(st.tenant_id)

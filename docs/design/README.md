@@ -39,6 +39,7 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [USB device control](usb-device-control.md) | — |
 | [Location, lost mode and power-off protection](location-lost-mode-and-power-off-protection.md) | — |
 | [Built-in certificate authority](built-in-certificate-authority.md) | — |
+| [Device API behind a reverse proxy on 443](device-api-behind-a-reverse-proxy.md) | Devices through your own reverse proxy: certificates passed on, the proxy's own certificate (12 Dec 2026) |
 | [Expired certificates and reconnecting](expired-certificates-and-reconnecting.md) | — |
 | [Time synchronization (optional)](time-synchronization-optional.md) | — |
 | [Certificates and WPA-Enterprise (802.1X / RADIUS)](certificates-and-wpa-enterprise-802-1x-radius.md) | — |

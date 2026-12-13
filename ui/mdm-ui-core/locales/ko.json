@@ -1,4 +1,5 @@
 {
+  "Agent logs and storage budget": "에이전트 로그 및 저장소 예산",
   "{duration} (granted at once)": "{duration}(즉시 부여)",
   "{from}–{to} of {total}": "{total}개 중 {from}–{to}",
   "{h} h {m} min": "{h}시간 {m}분",

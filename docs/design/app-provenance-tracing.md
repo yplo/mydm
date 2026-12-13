@@ -62,7 +62,7 @@ flowchart LR
 **The agent's record** (`agent/mdm-agent/src/app_origin.rs`, `app-origins.json` in the state folder): written when the agent's own installer succeeded, upgrades included; it holds for that version only and is dropped when another version or none is installed. Where it came from is asked at each start of a program, never kept with the cached identity.
 
 **What is not built, and why:**
-- **The Windows managed installer (item 1 above).** It trusts every file written by anything the agent installs, for as long as the file exists, so one app's approval couldn't be removed. The folder rule above is per app. The cost: an installer that unpacks and runs unsigned helper programs from a temporary folder can be stopped by an enforced list, and an app outside Program Files depends on its [install trace](#install-trace).
+- **The Windows managed installer (item 1 above).** It trusts every file written by anything the agent installs, for as long as the file exists, so one app's approval couldn't be removed. The folder rule above is per app. The cost: an installer's helper programs need a place they may run from ([below](#installers-under-an-enforced-list)), and an app outside Program Files depends on its [install trace](#install-trace).
 - A Linux package from a repository the device has configured counts as `repository`, not as MyDM's: it is judged by name and repository as before. An `.rpm` with any signature counts as `repository` too, because rpm doesn't keep where a file came from.
 
 **Lab runs** (7 Dec 2026): Ubuntu 24.04 12/12 (`server/deploy/lab-linux-origin-test.py`), Windows 11 10/10 with an enforced App Control policy (`lab-win-origin-test.py`), API 35 emulator 18/18 (`android/scripts/appctl-emulator-test.sh`). On Ubuntu a new program was refused once, in the seconds between its install and the end of the agent's round.
@@ -101,7 +101,15 @@ flowchart TD
 
 **Limits.** An app that updates itself outside MyDM has new programs with other hashes, which the trace doesn't cover. Files unpacked at the first start, not at install, aren't in it either. A hash rule allows the same file anywhere on the device.
 
-**Lab run** (7 Dec 2026): Windows 11 14/14 with an enforced App Control policy (`server/deploy/lab-win-origin-test.py`): the trace named exactly the two programs the MSI wrote, Windows computed the same hash, the one outside Program Files ran, a changed copy was refused. AppLocker's hash rules are covered by unit tests only, and an EXE installer by the test that traces a script (`cargo test -p mdm-agent --lib a_real_session -- --ignored`, as administrator).
+### Installers under an enforced list
+
+Found on the Windows 11 VM (8 Dec 2026): Firefox's EXE installer, approved and added while the list was already enforced, was refused twice. Its package had no rule yet, because the policy was built at the end of the round; and the `setup.exe` it unpacks to the temporary folder has none at all.
+
+- *The package and what it has just written.* Right before an installer starts, `app_control::installing` puts the package into the policy. Installers also start programs they have just written (Firefox's registers its update service), whose hashes nobody knows yet. So until the round ends the policy allows what carries the package's own signer and product, in any version (the numeric version of Firefox's service installer is 1.0.0.0), and what lies in the app's folders where they are known. The policy built at the end of the round has only the lasting rules again. An unsigned installer's freshly written programs stay blocked until then.
+- *What it unpacks.* While a list is enforced or audited, `install_trace::run` gives the installer `<the agent's folder>\unpack` as `TEMP`. Below Program Files only administrators can write, and the agent's folder is always allowed, so no rule is added and nothing in a folder people can write becomes runnable. The folder is removed after the install and never part of a trace.
+- *Limit.* An MSI's custom actions run in the Windows Installer service with its own temporary folder; unsigned ones can still be refused.
+
+**Lab run of the install trace** (7 Dec 2026): Windows 11 14/14 with an enforced App Control policy (`server/deploy/lab-win-origin-test.py`): the trace named exactly the two programs the MSI wrote, Windows computed the same hash, the one outside Program Files ran, a changed copy was refused. AppLocker's hash rules are covered by unit tests only, and an EXE installer by the test that traces a script (`cargo test -p mdm-agent --lib a_real_session -- --ignored`, as administrator).
 
 ### The chain in the console
 
@@ -109,12 +117,14 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-  F[Feed version and who approved it] --> A[Catalog app] --> P[Policy version] --> I[Installer, SHA-256] --> D[Install on the device] --> E[Programs, SHA-256]
+  F[Feed version and who approved it] --> A[Catalog app] --> P[Policy version] --> I[Installer, SHA-256] --> D[Install on the device] --> U[Updates outside MyDM] --> E[Programs, SHA-256]
 ```
 
 The app's page shows it per device (**From policy to program**), the device's page per app (**Where apps came from**, apps MyDM didn't install included). The device reports its end in the optional inventory section `app_provenance` (`mdm_core::provenance::Trace`, agent `provenance.rs`): the policy version that brought the package, its hash and up to 20 programs (Windows: from the install trace, else the program the app's entry names; Linux: the package's commands; Android: the app's package file, whose hash is the installer's). The server adds the feed, app, policy and package it holds itself (`mdm-api/src/provenance.rs`, `GET /api/v1/apps/{id}/provenance`, `GET /api/v1/devices/{id}/app-provenance`, `device.view`). What a device names is only looked up in its own tenant. Account names need `user.view`, and the section is left out of the general inventory answer and of the change history.
 
 On Android (core `Provenance`, `backend/AppProvenance`) the channel comes from the package that started the install, the signer is the certificate's SHA-256, and `touched` lists the dangerous permissions, special access (usage access, installing apps, VPN, drawing over other apps) and roles (accessibility, notification access, device admin, default SMS and phone app) the app gained since its install, also when they were granted later. A work profile shows only its own apps.
+
+**Updates outside MyDM** (owner, 8 Dec 2026: "Add Provenance tracking for self update apps too"; branch `feature/train-installs`). When an app that MyDM installed moves to another version by itself, the agent keeps the way it came: `first` names the catalog app, version, time, installer hash and policy version of MyDM's install, and `updates` lists up to 20 changes since (from, to, when the agent saw it, the signers of the new programs, and whether they are the signers known before). The server shows feed, policy and installer from `first`, then the updates, then the programs on the device now. An unknown signer is left out, never shown as the same. `channel` stays what the device can see (`user_installer`), because learning and app control decide by it; `first` is for showing only and approves nothing. Installing the app through MyDM again starts a new chain. Older agents send neither field.
 
 Devices with an older agent show the app, the device and the version; the other steps say "Not reported by this device's agent".
 
@@ -151,6 +161,76 @@ A version in training or held that no device reports for 90 days is forgotten.
 *Audit.* `app_list.trace_learn` (versions learnt, held and dropped, with devices and reasons), `app_list.trace_publish` (list version and policies) by `system:trace-learning`, and `app_list.trace_decide` by the admin. To undo: refuse the version and publish, or assign the earlier policy version.
 
 Older agents send no traces, so they never teach anything, and they read the entries as ordinary hash rules. Android stays with its signing certificates, which survive updates.
+
+### Approved files
+
+Branch `feature/allowed-files` (owner, 7 Dec 2026: "Provenance should show the merged tree of file paths, versions, etc. App control should show a list of file paths tied to the app." and "These two data should be in sync. There should also be warnings for deviations"). One set of data, two views, so they can't differ (`mdm-api/src/allowed_files.rs`, `merged` and `Covers`):
+
+- The app's page, **Files on all devices** (`GET /api/v1/apps/{id}/files`, `device.view`): every program path the devices report for the app, merged into one tree, with the builds found there (version, SHA-256, signer, who installed it, number of devices). Copies that updated themselves or came from elsewhere count too.
+- App control, **Approved files** (`GET /api/v1/app-lists/{id}/files`, `app_control.view`): the same files for every catalog app of a list, the other entries with their rules, and hashes on the list that no device reports.
+
+Each build says what approves it (`by`): `folder` (in the app's own folder), `hash`, `package` (Linux: an unchanged file of the installed package), `rule` (a signer, path or package entry) or `not_reported` (MyDM installed it, but an older agent doesn't say whether folder or hash decides). Without `by` no entry covers it: a *deviation*, counted and shown as a warning in both views. An enforced allow list already blocks such a file; a list in audit mode only records it.
+
+For this the Windows agent adds `places` to a trace of an app MyDM installed: the app's own folders and the number of files outside them approved by hash. Both views are read-only and change nothing on devices. They answer only for the devices the admin may see.
+
+### Changed and new files
+
+Branch `feature/file-deviations` (owner, 7 Dec 2026: "There should also be warnings for deviations outside of training, which action is to auto block until approved."; security path: what app control allows on Windows, approved by the owner 8 Dec 2026). Until this change every program in the app's own folder was approved with the app, also one that an administrator or another program put there later.
+
+1. *After the install.* The Windows agent looks through the app's own folders at the end of the round that installed it, and hashes every program and library (`agent/mdm-agent/src/app_files.rs`). From then on the app's approval covers exactly those files, and what the installer wrote elsewhere, each by path and hash (App Control and AppLocker hash rules). Apps installed before the agent had this are taken as they are at its first look. If a folder can't be read completely (more than 50,000 files or 4,000 programs, or a program that can't be hashed), the folder counts as a whole as before, and the console says so.
+   When MyDM installs over an app that is there already, a program that lay in the folder before and that the installer didn't touch is approved only if it was the app's before (`app_files::untouched`, by the file system's change time). So an update never approves what somebody put into the folder.
+2. *Later.* Once an hour the agent looks again. A program that is new or has another hash is reported with `later: true`. An enforced list blocks it at once, since no rule covers it; the hour is only about when admins see it. A list in audit mode records it.
+3. *Updated by something else.* The agent's install record holds for one version, so an app that updated itself is no longer covered by its approval. The agent keeps looking through the folders it knew and reports every program of the new version, up to 200.
+4. *Approval.* A deviation is approved by an admin (App control, **Approved files**, Approve: an entry with the file's hash joins the list's draft) or by the learning rule, which also adds files that came to a version already on the list once enough devices have had them for long enough. Refused files stay blocked, are no longer shown as a warning and are never learnt. A version with more files than devices report is held (`too_many_files`): deliver it through MyDM instead.
+
+Code: `allowed_files.rs` `decide` (`POST /api/v1/app-lists/{id}/files`, `app_control.manage`, unscoped admins only; only hashes that a device reports for that app; audited `app_list.files_decide`), `trace_learning.rs` `grown`. A decision about a file is a row of `app_list_decisions` with the key `file:<app>:<sha256>`.
+
+```mermaid
+stateDiagram-v2
+  [*] --> covered: in the folder after the install
+  [*] --> deviation: added or changed later
+  deviation --> approved: an admin approves, the rule learns it, or quarantine and clean scan
+  deviation --> refused: an admin refuses
+  refused --> approved: an admin approves
+  approved --> deviation: its entry is removed
+```
+
+**Quarantine and malware scan** (owner, 7 Dec 2026: "Allow block to end once anti-malware scan passes after x days of quarantine and no malware warning"). The learning rule has the option `scan_days` (1 to 365, off by default). A file that no entry approves, however few devices have it, is then approved when:
+
+1. `scan_days` have passed since a device first reported it for that version (the server's clock);
+2. a scan after that is clean. The Windows agent has Microsoft Defender scan the folders once a day while they hold files no approval covers (`MpCmdRun -Scan -ScanType 3 -DisableRemediation`, which only looks), and reports the result per file with the date of Defender's signatures; signatures more than 3 days old at the scan don't count. Where the server has a VirusTotal key, staging looks the hash up (`file_lookups`, at most once a day, never the file itself). The lookup must then have been answered after the quarantine too: `clean` is enough by itself, `unknown`, and a `clean` from an analysis more than 3 days old, needs the device's clean scan. How many engines make a warning is the setting `scan.virustotal_threshold`;
+3. nothing has ever warned about it. The server remembers a warning per file while it keeps the version's record, so a later clean scan doesn't take it back; an admin's decision about the file does. A warning also keeps a file from being approved by the number of devices, and holds the version (`malware`).
+
+No scan, an error or an unclear answer never counts as clean. Publisher, source, remote-access and block-list checks stay as they are. A device's own scan is as trustworthy as the device: whoever controls an enrolled device can report a clean scan, so with this option one device and the quarantine are enough for a file of an approved app, signed or not as the app's own checks allow. An approved file that is flagged later is shown with the warning; its entry stays until an admin removes it. Linux agents don't scan; there only VirusTotal releases a file.
+
+**Training group** (owner, 7 Dec 2026: "Auto train for approved tracked apps via auto install"; branch `feature/train-installs`, security path, approved by the owner 7 Dec 2026). The learning rule has the option `train_group` (a device group, off by default). `mdm-api/src/training.rs` then keeps one policy `Training: <list>` (`app_training_policies`, migration `20261209000300`), assigned to that group at priority 0:
+
+- It installs every tracked app that is approved on the list and has an approved version, except apps on a block list, halted apps and apps another policy of the group installs already. Apps that leave the list leave the policy. Only the rule changes it; editing it by hand is refused.
+- Newer approved versions come from the app-update engine as for any policy, so trial phases, pins and manual rollout of that group apply. To train before everyone else gets a version, choose the same group as the trial group (`app_rollout.trial_group`).
+- A trace counts as a training install when the device is in the group, MyDM installed the app, and the installer's hash is a package approved for that app. One is enough, at once: the files that came with the install are learned for the version. Files added or changed later (`later`) go through the device count, the quarantine or an admin.
+- A changed publisher, a malware warning, a refusal, remote-access tools and block lists hold it as before.
+- Setting such a rule needs the rights to publish policies and assign groups.
+
+What it trusts: a training device's own report. Who controls one can have its hashes learned for the list's apps, so the group should hold clean test devices.
+
+With it, files that come to a version already on the list must also have the app's usual publisher and source, however many devices have them.
+
+**Apps that update themselves** (owner, 7 Dec 2026: "Also add exclusions for self-update as option, such as all major browsers." and "Exclusion should be generic solution"; branch `feature/train-installs`, security path, approved by the owner 8 Dec 2026). The rule `self_update` (`AutoRule::SelfUpdate`, none by default, one per list) names catalog apps of the list, or none for everything on it. MyDM holds no list of known apps or publishers: what may update itself comes from the app's own install (`mdm-api/src/self_update.rs`).
+
+- *Windows.* After an install the agent reads signer and product name of every `.exe` in the app's folders and of those the installer wrote elsewhere, such as a separate updater (`app_files.rs` `sign`), and reports them with the programs (`signed`). From installs that MyDM made with a package approved for the app, the server takes each pair of publisher and product, if the publisher is the app's own, and keeps a publisher entry for it on the list (source `auto:self_update`, with the new optional field `self_update`). Files that came later, files with a malware warning, remote-access tools, programs without a product name and product names of Windows itself give no entry.
+- *Apps MyDM didn't install,* such as a browser that came with Windows: approve them by publisher as before. With the rule for the whole list, such entries get a copy with `self_update`.
+- *Linux.* A package entry: the unchanged files of the app's package in any version, from the repositories set up on the device.
+- *Reviewing.* The entries join the list's draft and wait for the admin to publish it (a list that publishes automatic approvals at once may publish them with those). Once an app has entries, another publisher is never added, so a changed signer still needs the admin. A removed entry stays removed until the rule is added again; removing the rule or the app's approval removes the entries.
+- *App Control for Business* makes its rules from files. For these entries the agent makes them for the product name (or the publisher, where the entry names no product) instead of the file name, and allows the protected folder below Program Files the programs run from, because libraries often name another product or none. It finds the programs from the running ones, from App Paths in the registry, and from those it knew before (`self-updating.txt`).
+- *AppLocker* checks no libraries, so it gets no folder (`Plan::update_paths`): a program somebody put into the app's folder stays blocked. Found on the Windows 11 VM (9 Dec 2026): the folder was allowed there too, and such a program ran.
+- *What its updater unpacks.* Found on the Windows 11 VM (8 Dec 2026): Firefox updated itself and ran, but its signed `helper.exe`, which finishes the update, unpacks small libraries, signed by Mozilla but naming no product, to `C:\Windows\nsc….tmp`. The list refused them, and Firefox's entry in Windows' app list was left without a version and with a garbled name. Its installer unpacks the same files, so the agent remembers them while it runs an approved installer (`install_trace::Helpers`: DLLs up to 2 MB, 200 at most, in the agent's unpack folder, `Installed::helpers`) and allows exactly those hashes, only for apps with a `self_update` entry that names the app. They are kept after the app updated itself. Not covered: an app installed while no list was audited or enforced (nothing was unpacked there), and a new version whose updater brings other libraries.
+- *The policy's version.* A policy names one version, and a device with another one is normally brought back to it. For an app this rule covers, the agent leaves a newer version alone when it wasn't the agent that installed it (`app_control::updates_itself`), reports the setting compliant with "updated itself to …", and installs only newer ones. Rolling back such an app needs a manual uninstall first. Apps without the rule are put back as before.
+- *What it gives up.* A new file with that signer and product runs without quarantine, scan or approval, and with App Control so does any file an administrator puts into the app's folder. A malware warning about such a file is shown but doesn't stop it. Block lists still win.
+- *Limits.* Unsigned apps can't be excluded this way, nor programs whose product name changes with every version. Apps in a person's profile run, but App Control may block their libraries signed by someone else. Older agents report no `signed`, so at least one device with a new agent must have had the app installed by MyDM; the entries then work on older agents as ordinary publisher entries.
+
+Apps that keep changing their own folder, or update themselves, stop on enforced lists until somebody or the rule approves the new files. That is what the owner asked for; the guide says so. Scripts and other files that aren't Windows programs are not covered by hash rules. On Linux a package's files were always checked against the package's checksums; on Android the signing certificate decides.
+
+Older agents keep approving the folder as a whole (`hashed` absent). An older server keeps the first 20 programs of a trace, which are the deviations.
 
 **What a provenance trace is.** For each installed app (and each new install the agent sees happen) the agent records a *trace*: how it got onto the device, as far as the OS lets it see, with every field optional:
 

@@ -5,7 +5,7 @@
 # Lab only: the branch test server for app control, app origins and install traces (STAGING=1 also runs staging), in the container mydm-lab-appctl. Short for
 # `lab.sh <command> appctl`; ports and options are in labs/appctl.env.
 #
-#   sh server/deploy/lab-appctl-run.sh build | up | down | drop | logs
+#   sh server/deploy/lab-appctl-run.sh build | up | restart | down | drop | logs
 #
 # `down` keeps the database; `drop` deletes it.
 exec sh "$(dirname "$0")/lab.sh" "${1:-}" appctl

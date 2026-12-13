@@ -80,7 +80,15 @@ Scope of the first branch (`feature/backups`), the phase 1 item "Nightly backups
   (5 Dec 2026, `server/deploy/lab-backup-test.sh`): 14/14 (WAL archived, base backup and WAL in
   encrypted backups, the archive emptied, the nightly copy restored into an empty database, a
   full database refused, and `--at` recovering a new data folder to a time between two changes).
-  **Still to do:** the status-page and console warning when backups are off or failed.
+  Warnings: the console's Settings page (`backupsPanel.tsx` `backupWarning`) and the
+  supervisor's status page (branch `feature/backup-status-warning`, 6 Dec 2026): `mdm-api`
+  prints `MDM-BACKUP {"state":…,"last_at":…,"last_good_at":…}` at start, after each run and
+  whenever the state changes (`backups::report_state`, checked every five minutes); the
+  supervisor keeps it (`status::parse_backup`) and adds `backup` and `backup_warning` to
+  `/system/v1/status`. The status page needs no sign-in, so the line carries only the state and
+  two times, never the target, the key IDs or an error message. Both warn when backups are off,
+  the last run failed or was unverified, none was taken yet, or the last good one is more than
+  36 hours old.
 - **Not in this branch:** S3 targets, PKI and signer key backups (they already live encrypted in the database under the KEK; the KEK itself and the offline keys are the admin's), Headscale state, console restore, cluster replicas.
 
 ### Life of a backup run

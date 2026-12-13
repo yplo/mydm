@@ -90,6 +90,7 @@ Lifecycle diagrams by feature: [enrollment and device records](ARCHITECTURE.md#7
 | [Agent and server updates](docs/UPDATES.md) | The publisher's agent index, signed agent releases, rollout per group, trial, A/B test, Promote and stages, server image updates |
 | [Driver updates](docs/DRIVER-UPDATES.md) | Drivers for Windows PCs from the Microsoft Update Catalog through MyDM: approve, offer or roll back per group, add by hand |
 | [Branch sites and edges](docs/BRANCH-SITES.md) | Content caches on branch networks: sites, adding and running an edge, reports from devices and revoking |
+| [Behind your own reverse proxy](docs/REVERSE-PROXY.md) | Console and devices on port 443 through Nginx Proxy Manager |
 | [Web apps](docs/WEB-APPS.md) | Web sites installed as apps: the catalogue, icons, the Web app setting, what devices do |
 | [Scripts and commands](docs/SCRIPTS.md) | The script library with versions and second-admin approval, running scripts and free commands on devices and groups, policy scripts at startup, sign-in or on a schedule, run history and output |
 | [Settings sync](docs/USER-SYNC.md) | Letting people sync their own settings, bookmarks and developer logins between their devices, end-to-end encrypted: policy, linking, limits, conflicts, resets, `mydmctl user-sync` |
@@ -282,11 +283,11 @@ docker run -d --name mydm --network mydm --restart unless-stopped \
   -v mydm-data:/var/lib/mdm ghcr.io/yplo/mydm:latest
 ```
 
-For network boot add `-e MDM_NETBOOT_URL=http://<host>:8081 -e MDM_NETBOOT_TFTP_LISTEN=0.0.0.0:69 -p 69:69/udp`, or run the container with `--network host` (simplest for TFTP). Every variable is listed in [`server/README.md`](server/README.md).
+For network boot add `-e MDM_NETBOOT_URL=http://<host>:8081 -e MDM_NETBOOT_TFTP_LISTEN=0.0.0.0:1069 -p 69:1069/udp -e MDM_NETBOOT_DIR=/netboot -v <folder with the loaders>:/netboot:ro` (the container is not root, so it can't open port 69 itself everywhere); the loaders and the settings for UniFi, pfSense, OPNsense and OpenWrt are in the [network boot guide](docs/NETBOOT.md#setting-up-your-router). Every variable is listed in [`server/README.md`](server/README.md).
 
 ### From this repository
 
-`deploy/compose.yml` builds the image from source (`podman compose -f deploy/compose.yml --env-file deploy/mdm.env up -d`). On the development PC the lab server runs the same image: `sh server/deploy/lab-container.sh build && sh server/deploy/lab-container.sh up`. Building from source: Rust in `server/` (`cargo test --workspace`), the console in `console/` (`npm install && npm test && npm run build`), Android in `android/` (`./gradlew :core:test :app:assembleOfflineDebug` with JDK 17). Details in [`AGENTS.md`](AGENTS.md) §5.
+`deploy/compose.yml` builds the image from source (`MDM_AGENT_VERSION="$(sh scripts/server-version.sh)" podman compose -f deploy/compose.yml --env-file deploy/mdm.env up -d`; the variable is the version the server reports). On the development PC the lab server runs the same image: `sh server/deploy/lab-container.sh build && sh server/deploy/lab-container.sh up`. Building from source: Rust in `server/` (`cargo test --workspace`), the console in `console/` (`npm install && npm test && npm run build`), Android in `android/` (`./gradlew :core:test :app:assembleOfflineDebug` with JDK 17). Details in [`AGENTS.md`](AGENTS.md) §5.
 
 ## Current status
 

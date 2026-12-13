@@ -209,7 +209,7 @@ Install Windows and Linux over the network with the agent, the device's accounts
 
 **Done when:** on the isolated lab network, an empty Rocky VM and an empty Windows 11 VM PXE-boot, are paired from the console and come up enrolled with their accounts and catalog app; a registered Ubuntu VM installs with nobody at the keyboard; an enrolled VM whose disk was wiped boots, is reinstalled after an admin arms it and is compliant again under the same name and group; an unarmed known device boots its local disk.
 
-Progress: 7 of 8 work items done; see [`TODO.md`](TODO.md#phase-15--network-boot-installs-and-recovery-about-3-weeks-after-phase-5).
+Progress: 8 of 9 work items done; see [`TODO.md`](TODO.md#phase-15--network-boot-installs-and-recovery-about-3-weeks-after-phase-5).
 
 ### Phase 16 — Remote assistance (about 6–9 weeks; after phase 7 desktop UIs, Android part after phase 4)
 

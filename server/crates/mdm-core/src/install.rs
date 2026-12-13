@@ -179,9 +179,22 @@ pub fn install_commands(
         "fetch -q -o /tmp/mdm-install.sh {boot}{LINUX_PATH} && sha256 -q -c {sh_hash} /tmp/mdm-install.sh && printf '%s\\n' {token} | sh /tmp/mdm-install.sh --from {boot} --server {server}{sh_ca} --token-stdin"
     );
     // TLS 1.2 first (3072): Windows PowerShell 5.1 on Windows 7 and 8.1 offers only TLS 1.0 by
-    // default, which an HTTPS bootstrap address refuses.
+    // default, which an HTTPS bootstrap address refuses. Then the elevation check, before anything
+    // is downloaded. The script is downloaded into memory, its bytes hashed, and the same bytes run
+    // as a script block: nothing on disk to swap between the check and the run (the user's
+    // unelevated processes can write to the elevated user's TEMP), and no execution policy applies
+    // (it covers script files only, and `-ExecutionPolicy Bypass` loses to a Group Policy setting
+    // such as AllSigned). The token stays inside this PowerShell process: no child process gets it
+    // as an argument. `$LASTEXITCODE` ends 0 on success and 1 on any failure, so scripts that run
+    // the line (network-boot first boot) can retry.
     let windows_powershell = format!(
-        "[Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; $f=\"$env:TEMP\\mdm-install.ps1\"; iwr {boot}{WINDOWS_PATH} -UseBasicParsing -OutFile $f; if((Get-FileHash $f -Algorithm SHA256).Hash -eq '{}'){{ powershell -NoProfile -ExecutionPolicy Bypass -File $f -From {boot} -Server {server}{ps_ca} -Token {token} }} else {{ Write-Error 'MDM install script hash mismatch' }}",
+        "[Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; \
+         if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){{ Write-Error 'mydm: run this in an elevated PowerShell (Run as administrator)'; $global:LASTEXITCODE=1 }} \
+         else {{ try {{ $mydm=(iwr {boot}{WINDOWS_PATH} -UseBasicParsing).RawContentStream.ToArray(); \
+         if(([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($mydm)) -replace '-','') -eq '{}'){{ \
+         & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($mydm).TrimStart([char]0xFEFF))) -From {boot} -Server {server}{ps_ca} -Token {token}; $global:LASTEXITCODE=0 }} \
+         else {{ Write-Error 'MDM install script hash mismatch'; $global:LASTEXITCODE=1 }} }} \
+         catch {{ Write-Error $_; $global:LASTEXITCODE=1 }} }}",
         ps_hash.to_ascii_uppercase()
     );
     Ok(InstallCommands {
@@ -241,7 +254,22 @@ mod tests {
         assert!(c
             .windows_powershell
             .contains(&scripts.windows_sha256().to_ascii_uppercase()));
-        assert!(c.windows_powershell.contains("-Token mdmenr_abc123 }"));
+        assert!(c
+            .windows_powershell
+            .contains("-Token mdmenr_abc123; $global:LASTEXITCODE=0 }"));
+        // Checked and run from memory: no file, no child PowerShell, no execution policy switch.
+        assert!(c.windows_powershell.contains("[scriptblock]::Create("));
+        assert!(
+            !c.windows_powershell.contains("-File") && !c.windows_powershell.contains("$env:TEMP")
+        );
+        assert!(!c.windows_powershell.contains("powershell -"));
+        // Elevation is checked before anything is downloaded.
+        assert!(
+            c.windows_powershell
+                .find("WindowsBuiltInRole]::Administrator")
+                .unwrap()
+                < c.windows_powershell.find("iwr ").unwrap()
+        );
         assert_eq!(
             c.freebsd_sh,
             format!(

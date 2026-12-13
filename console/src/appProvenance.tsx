@@ -5,12 +5,12 @@
 // app, policy version, installer, device and the programs it wrote, on the app's page (per device) and on the
 // device's page (per app).
 import { useState, type ReactNode } from "react";
-import { AppWindow, FileSliders, Globe, HardDriveDownload, MonitorSmartphone, Package, Rss, Route, type LucideIcon } from "lucide-react";
+import { AppWindow, FileSliders, Globe, HardDriveDownload, MonitorSmartphone, Package, RefreshCw, Rss, Route, type LucideIcon } from "lucide-react";
 import { useLoad } from "./pages";
-import { Empty, Note, Section } from "./ui";
+import { Empty, Note, Section, Status } from "./ui";
 import { formatBytes } from "./readable";
 import { fmtDateTime, t, tn } from "./i18n";
-import { installedBy, matchesSearch, programName, signerText, type Chain } from "./provenance";
+import { fromMydm, installedBy, matchesSearch, programName, signerText, type Chain, type Trace } from "./provenance";
 
 function Step({ icon: I, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) {
   return (
@@ -35,7 +35,9 @@ function Hash({ value }: { value?: string | null }) {
 /** One app's steps, first to last. A step nobody reported says so instead of being left out. */
 export function ChainSteps({ c }: { c: Chain }) {
   const x = c.trace;
-  const mdm = x.channel === "mdm";
+  const mdm = fromMydm(x);
+  // MyDM's own installer; whatever brought the version of today is an update.
+  const installer = x.first ? (x.first.sha256 ? { sha256: x.first.sha256 } as NonNullable<Trace["installer"]> : null) : x.installer;
   const unknown = <span className="muted">{c.traced ? t("Not known") : t("Not reported by this device's agent")}</span>;
   const signer = signerText(x.app_signer);
   return (
@@ -81,12 +83,12 @@ export function ChainSteps({ c }: { c: Chain }) {
         </Step>
       )}
       <Step icon={HardDriveDownload} label={t("Installer")}>
-        {x.installer ? (
+        {installer ? (
           <>
-            <strong>{c.package?.filename ?? x.installer.file ?? t("Package")}</strong>
+            <strong>{c.package?.filename ?? installer.file ?? t("Package")}</strong>
             {c.package && <span className="small-text">{formatBytes(c.package.size)}</span>}
-            {x.installer.signer && <span className="small-text">{signerText(x.installer.signer)}</span>}
-            <Hash value={x.installer.sha256} />
+            {installer.signer && <span className="small-text">{signerText(installer.signer)}</span>}
+            <Hash value={installer.sha256} />
           </>
         ) : (
           unknown
@@ -95,10 +97,23 @@ export function ChainSteps({ c }: { c: Chain }) {
       <Step icon={MonitorSmartphone} label={t("Installed")}>
         <a href={`#/device/${c.device_id}/app-origins`}>{c.hostname || c.device_id}</a>
         <span className="small-text">
-          {x.name} {x.version}
+          {x.name} {x.first ? x.first.version : x.version}
         </span>
-        {x.installed_at && <span className="small-text">{fmtDateTime(x.installed_at)}</span>}
+        {(x.first ? x.first.at : x.installed_at) && <span className="small-text">{fmtDateTime((x.first ? x.first.at : x.installed_at)!)}</span>}
       </Step>
+      {!!x.updates?.length && (
+        <Step icon={RefreshCw} label={t("Updated outside MyDM")}>
+          {x.updates.map((u) => (
+            <div key={u.at + u.to}>
+              <strong>{u.from ? t("{from} to {to}", { from: u.from, to: u.to }) : u.to}</strong>
+              <span className="small-text"> {fmtDateTime(u.at)}</span>
+              {!!u.signers?.length && <div className="small-text">{t("Signed by {signer}", { signer: u.signers.join(", ") })}</div>}
+              {u.same_signer === true && <div className="small-text">{t("The same signer as before")}</div>}
+              {u.same_signer === false && <Status value="failed" label={t("Not the same signer as before")} />}
+            </div>
+          ))}
+        </Step>
+      )}
       <Step icon={AppWindow} label={t("Programs")}>
         {x.programs?.length ? (
           <>
@@ -166,7 +181,7 @@ export function DeviceAppProvenance({ deviceId }: { deviceId: string }) {
   if (err) return <Note tone="bad">{err}</Note>;
   if (!d) return <p className="muted">{t("Loading…")}</p>;
   if (d.items.length === 0) return <Empty icon={Route}>{t("This device hasn't reported where its apps came from. Older agents don't.")}</Empty>;
-  const hits = d.items.filter((c) => (!mine || c.trace.channel === "mdm") && matchesSearch(c, q));
+  const hits = d.items.filter((c) => (!mine || fromMydm(c.trace)) && matchesSearch(c, q));
   return (
     <>
       <div className="row">

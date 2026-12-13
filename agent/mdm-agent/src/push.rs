@@ -85,10 +85,10 @@ async fn connect_and_listen(store: &Store, nudge: &Notify) -> Result<()> {
         roots: &st.root_cas,
         identity: Some((&st.cert_chain, &key)),
     })?;
-    let tcp = tokio::time::timeout(
-        Duration::from_secs(20),
-        tokio::net::TcpStream::connect((host.as_str(), st.mqtt_port.unwrap_or(MQTT_PORT))),
-    )
+    let tcp = tokio::time::timeout(Duration::from_secs(20), async {
+        let addrs = net::resolve(&host, st.mqtt_port.unwrap_or(MQTT_PORT)).await?;
+        tokio::net::TcpStream::connect(addrs.as_slice()).await
+    })
     .await??;
     let name = rustls::pki_types::ServerName::try_from(host.clone())?;
     let mut s = tokio_rustls::TlsConnector::from(Arc::new(cfg))

@@ -42,7 +42,7 @@ if [ -n "$KEY" ]; then pk="<ProductKey><Key>$KEY</Key><WillShowUI>Never</WillSho
 sed -e "s/@NAME@/$name/g" -e "s/@PASS@/$pass/g" -e "s|@IMAGE@|$IMAGE|g" -e "s|@LOCALE@|${LOCALE:-en-GB}|g" -e "s|@PRODUCTKEY@|$pk|g" "$ROOT/server/deploy/lab-win-autounattend.xml" > "$dir/config/autounattend.xml"
 
 in_wsl() { printf '/mnt%s' "$1"; }
-MSYS_NO_PATHCONV=1 wsl.exe -d podman-machine-default -u root -- podman run --rm -v "$(in_wsl "$dir"):/vm" \
+MSYS_NO_PATHCONV=1 wsl.exe -d "${MACHINE:-podman-machine-default}" -u root -- podman run --rm -v "$(in_wsl "$dir"):/vm" \
   docker.io/library/debian:bookworm-slim sh -c "apt-get update -qq >/dev/null && apt-get install -y -qq genisoimage >/dev/null 2>&1 &&
   genisoimage -quiet -output /vm/config.iso -volid MDMCONFIG -joliet -rock /vm/config"
 rm -f "$dir/config/autounattend.xml"   # holds the password; the ISO copy is enough

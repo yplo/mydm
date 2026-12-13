@@ -167,6 +167,9 @@ fn trace(platform: &str, o: &Offered, recorded: &[Recorded], at: DateTime<Utc>) 
                 None => Some(vec![Program {
                     path: format!("/usr/bin/{package}"),
                     sha256: None,
+                    later: false,
+                    scan: None,
+                    signed: None,
                 }]),
             },
             ..Default::default()
@@ -235,6 +238,9 @@ fn by_hand(platform: &str, at: DateTime<Utc>) -> Trace {
         programs: Some(vec![Program {
             path: path.into(),
             sha256: Some(sha256_hex(b"demo sample program")),
+            later: false,
+            scan: None,
+            signed: None,
         }]),
         ..Default::default()
     }

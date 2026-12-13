@@ -25,15 +25,24 @@
 //!
 //! The last check is kept in memory per process (`GET /api/v1/storage` runs one when there is
 //! none); deletions are in the audit log.
+//!
+//! **Devices** (`GET /api/v1/storage/devices`, "Agent storage job"): what each agent reported of
+//! its own last storage check in the `storage` field of its `mdm` inventory section, fullest
+//! first. Agents without the storage job leave the field out and are counted as not reporting,
+//! never as full or empty (rule 5).
 
 use crate::AppState;
-use axum::{extract::State, Json};
+use axum::{
+    extract::{Query, State},
+    Json,
+};
 use chrono::{DateTime, Duration, Utc};
 use mdm_core::storage::{plan, BudgetConfig, Category, Item, Usage, GIB};
 use mdm_http::{ApiError, ApiResult};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Mutex;
+use uuid::Uuid;
 
 /// Unused files younger than this are never pruned (an upload not yet in a policy).
 const MIN_AGE_HOURS: i64 = 24;
@@ -275,9 +284,180 @@ pub fn spawn(st: AppState) {
     });
 }
 
+/// One agent's last storage check, as it reported it (`mdm` inventory section, `storage`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+struct Reported {
+    checked_at: Option<DateTime<Utc>>,
+    own_bytes: u64,
+    cache_bytes: u64,
+    log_bytes: u64,
+    free_bytes: Option<u64>,
+    limit_bytes: Option<u64>,
+    freed_bytes: u64,
+    still_over: bool,
+    low_space: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DeviceStorage {
+    pub device_id: Uuid,
+    pub hostname: Option<String>,
+    pub platform: String,
+    pub checked_at: Option<DateTime<Utc>>,
+    /// What the agent holds: its state, downloaded installers and logs.
+    pub own_bytes: u64,
+    pub cache_bytes: u64,
+    pub log_bytes: u64,
+    /// Free space on the volume of the agent's state folder, and the agent's budget.
+    pub free_bytes: Option<u64>,
+    pub limit_bytes: Option<u64>,
+    /// Freed by the agent's last check.
+    pub freed_bytes: u64,
+    pub still_over: bool,
+    pub low_space: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DevicesStorage {
+    /// Devices in scope (not retired), those whose agent reports its storage, and the rest.
+    pub devices: usize,
+    pub reporting: usize,
+    pub not_reporting: usize,
+    pub low_space: usize,
+    pub still_over: usize,
+    /// What all reporting agents hold together.
+    pub own_bytes: u64,
+    pub cache_bytes: u64,
+    pub log_bytes: u64,
+    /// Devices with low space or over budget first, then by what the agent holds; at most `limit`.
+    pub items: Vec<DeviceStorage>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct DevicesQuery {
+    pub limit: Option<i64>,
+    pub group_id: Option<Uuid>,
+}
+
+/// Sum up and order the reports; `rows` is every device in scope, with its report if any.
+fn summarise_devices(rows: Vec<(DeviceStorageKey, Option<Value>)>, limit: usize) -> DevicesStorage {
+    let devices = rows.len();
+    let mut items: Vec<DeviceStorage> = rows
+        .into_iter()
+        .filter_map(|(k, v)| {
+            let r: Reported = serde_json::from_value(v.filter(Value::is_object)?).ok()?;
+            Some(DeviceStorage {
+                device_id: k.0,
+                hostname: k.1,
+                platform: k.2,
+                checked_at: r.checked_at,
+                own_bytes: r.own_bytes,
+                cache_bytes: r.cache_bytes,
+                log_bytes: r.log_bytes,
+                free_bytes: r.free_bytes,
+                limit_bytes: r.limit_bytes,
+                freed_bytes: r.freed_bytes,
+                still_over: r.still_over,
+                low_space: r.low_space,
+            })
+        })
+        .collect();
+    let mut out = DevicesStorage {
+        devices,
+        reporting: items.len(),
+        not_reporting: devices - items.len(),
+        low_space: items.iter().filter(|d| d.low_space).count(),
+        still_over: items.iter().filter(|d| d.still_over).count(),
+        own_bytes: items.iter().map(|d| d.own_bytes).sum(),
+        cache_bytes: items.iter().map(|d| d.cache_bytes).sum(),
+        log_bytes: items.iter().map(|d| d.log_bytes).sum(),
+        items: vec![],
+    };
+    items.sort_by(|a, b| {
+        (b.low_space || b.still_over)
+            .cmp(&(a.low_space || a.still_over))
+            .then(b.own_bytes.cmp(&a.own_bytes))
+            .then(a.hostname.cmp(&b.hostname))
+    });
+    items.truncate(limit);
+    out.items = items;
+    out
+}
+
+type DeviceStorageKey = (Uuid, Option<String>, String);
+
+/// `GET /api/v1/storage/devices?limit=&group_id=`: per-device storage as the agents report it
+/// (device-group scope applies).
+pub async fn devices(
+    State(st): State<AppState>,
+    Query(q): Query<DevicesQuery>,
+) -> ApiResult<Json<DevicesStorage>> {
+    let groups = match (q.group_id, crate::rbac::scope()) {
+        (Some(g), Some(s)) if !s.contains(&g) => return Err(ApiError::NotFound),
+        (Some(g), _) => Some(vec![g]),
+        (None, Some(s)) => Some(s),
+        (None, None) => None,
+    };
+    let rows: Vec<(Uuid, Option<String>, String, Option<Value>)> = sqlx::query_as(
+        "SELECT d.id, d.hostname, d.platform, i.data->'storage'
+           FROM devices d
+           LEFT JOIN device_inventory i ON i.device_id = d.id AND i.section = 'mdm'
+          WHERE d.tenant_id = $1 AND d.status <> 'retired'
+            AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))",
+    )
+    .bind(st.tenant_id)
+    .bind(groups.as_deref())
+    .fetch_all(&st.pool)
+    .await?;
+    let rows = rows
+        .into_iter()
+        .map(|(id, h, p, v)| ((id, h, p), v))
+        .collect();
+    Ok(Json(summarise_devices(
+        rows,
+        mdm_http::page_limit(q.limit) as usize,
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn key(n: &str) -> DeviceStorageKey {
+        (Uuid::new_v4(), Some(n.into()), "windows".into())
+    }
+
+    #[test]
+    fn devices_without_the_storage_job_are_not_reporting() {
+        let rows = vec![
+            (key("old"), None),
+            (key("null"), Some(Value::Null)),
+            (
+                key("small"),
+                Some(json!({"own_bytes": 10, "cache_bytes": 4, "log_bytes": 6})),
+            ),
+            (
+                key("big"),
+                Some(json!({"own_bytes": 900, "cache_bytes": 800, "log_bytes": 100})),
+            ),
+            (
+                key("full"),
+                Some(json!({"own_bytes": 50, "low_space": true, "free_bytes": 1})),
+            ),
+        ];
+        let out = summarise_devices(rows, 2);
+        assert_eq!((out.devices, out.reporting, out.not_reporting), (5, 3, 2));
+        assert_eq!((out.low_space, out.still_over), (1, 0));
+        assert_eq!(out.own_bytes, 960);
+        // Low space first, then by size, cut to the limit.
+        let names: Vec<_> = out
+            .items
+            .iter()
+            .map(|d| d.hostname.clone().unwrap())
+            .collect();
+        assert_eq!(names, ["full", "big"]);
+    }
 
     #[test]
     fn settings_map_to_the_budget() {

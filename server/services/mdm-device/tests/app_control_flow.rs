@@ -1228,7 +1228,7 @@ async fn added_apps_are_approved_by_where_they_come_from(
         Method::POST,
         "/device/v1/inventory",
         Some(&c1),
-        Some(json!({"sections": {"app_provenance": {"apps": [trace, foreign]}}})),
+        Some(json!({"sections": {"app_provenance": {"apps": [trace, &foreign]}}})),
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{v}");
@@ -1248,6 +1248,66 @@ async fn added_apps_are_approved_by_where_they_come_from(
     assert_eq!(chain["items"][0]["traced"], true, "{chain}");
     let chain = get(format!("/api/v1/devices/{d2}/app-provenance")).await;
     assert_eq!(chain["items"], json!([]), "an older agent reports nothing");
+    // Updated by something else since: the way before it stays, and the update is named.
+    let mut updated = trace.clone();
+    for k in ["app_id", "installer", "policy"] {
+        updated.as_object_mut().unwrap().remove(k);
+    }
+    updated["app_key"] = json!("deb:htop-new");
+    updated["channel"] = json!("user_installer");
+    updated["first"] = json!({"app_id": htop, "version": "3.3.0-4", "sha256": "a".repeat(64),
+        "policy": trace["policy"]});
+    updated["updates"] = json!([{"from": "3.3.0-4", "to": "3.4", "at": "2026-12-08T00:00:00Z",
+        "same_signer": true, "signers": ["htop"]}]);
+    let report = |apps: Value| {
+        call(
+            &device,
+            Method::POST,
+            "/device/v1/inventory",
+            Some(&c1),
+            Some(json!({"sections": {"app_provenance": {"apps": apps}}})),
+        )
+    };
+    assert_eq!(report(json!([trace, updated])).await.0, StatusCode::OK);
+    let chain = get(format!("/api/v1/apps/{htop}/provenance")).await;
+    let items = chain["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{chain}");
+    let u = items
+        .iter()
+        .find(|c| c["trace"]["app_key"] == "deb:htop-new")
+        .unwrap();
+    assert_eq!(
+        (&u["app"]["name"], &u["policy"]["version"]),
+        (&json!("htop"), &json!(2))
+    );
+    assert_eq!(u["trace"]["updates"][0]["to"], "3.4");
+    assert_eq!(report(json!([trace, foreign])).await.0, StatusCode::OK);
+    // Merged over the devices: one path with its version.
+    let tree = get(format!("/api/v1/apps/{htop}/files")).await;
+    assert_eq!(tree["devices"], 1, "{tree}");
+    assert_eq!(tree["files"].as_array().unwrap().len(), 1, "{tree}");
+    let f = &tree["files"][0];
+    assert_eq!(
+        (&f["path"], f["builds"].as_array().unwrap().len()),
+        (&json!("/usr/bin/htop"), 1)
+    );
+    assert_eq!(f["builds"][0]["version"], "3.3.0-4");
+    assert_eq!(f["builds"][0]["channel"], "mdm");
+    // What the list's entry comes to: the package's program, from the one device that has it.
+    let files = get(format!("/api/v1/app-lists/{lid}/files")).await;
+    let e = &files["items"][0];
+    assert_eq!(
+        (&e["app_id"], &e["published"]),
+        (&json!(htop), &json!(true))
+    );
+    assert_eq!(e["devices"], 1, "{e}");
+    assert_eq!(e["files"], tree["files"], "one set of data for both views");
+    assert_eq!(e["files"][0]["builds"][0]["sha256"], program);
+    assert_eq!(e["files"][0]["builds"][0]["by"], "package");
+    assert_eq!(
+        (&e["deviations"], &tree["deviations"]),
+        (&json!(0), &json!(0))
+    );
     // Account names stay out of the general inventory and its history.
     let inv = get(format!("/api/v1/devices/{d1}/inventory")).await;
     assert_eq!(inv["sections"]["app_provenance"], Value::Null);
@@ -1632,6 +1692,16 @@ async fn new_versions_are_learnt_from_traces(opts: PgPoolOptions, connect: PgCon
     );
     round().await;
     assert_eq!(assigned().await, 2, "nothing new, nothing signed");
+    let files = get(format!("/api/v1/app-lists/{lid}/files")).await;
+    let e = files["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["app_id"] == json!(app))
+        .unwrap_or_else(|| panic!("{files}"));
+    assert_eq!(e["files"][1]["path"], "/usr/bin/tool", "{e}");
+    assert_eq!(e["files"][1]["builds"][0]["by"], "hash");
+    assert_eq!(e["deviations"], 0, "{e}");
 
     // The app's own updater, the same publisher. Every device moved on, so no trace names the
     // catalog app any more: its key does.
@@ -1642,6 +1712,28 @@ async fn new_versions_are_learnt_from_traces(opts: PgPoolOptions, connect: PgCon
     assert_eq!(learnt("1.1").await["state"], "in_policy");
     assert_eq!(assigned().await, 3);
 
+    // Two devices go back to 1.0: one path in the tree, both versions below it.
+    report("1.0", "mdm", "Tool Ltd", 'b', 2).await;
+    let tree = get(format!("/api/v1/apps/{app}/files")).await;
+    let tool = tree["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "/usr/bin/tool")
+        .unwrap();
+    let builds: Vec<(&str, u64)> = tool["builds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| {
+            (
+                b["version"].as_str().unwrap(),
+                b["devices"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(builds, [("1.1", 1), ("1.0", 2)], "{tree}");
+
     // Another publisher: an admin decides.
     report("1.2", "user_installer", "Somebody", 'd', 3).await;
     round().await;
@@ -1650,6 +1742,17 @@ async fn new_versions_are_learnt_from_traces(opts: PgPoolOptions, connect: PgCon
     let v = learnt("1.2").await;
     assert_eq!(v["state"], "held", "{v}");
     assert_eq!(v["reasons"], json!(["signer_changed"]));
+    // Both views name the one file no entry covers (the helper is the same as before).
+    let tree = get(format!("/api/v1/apps/{app}/files")).await;
+    assert_eq!(tree["deviations"], 1, "{tree}");
+    let files = get(format!("/api/v1/app-lists/{lid}/files")).await;
+    let e = files["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["app_id"] == json!(app))
+        .unwrap();
+    assert_eq!(e["deviations"], 1, "{e}");
     assert_eq!(assigned().await, 3);
     let decide = format!("/api/v1/app-lists/{lid}/learnt/{}", text(&v["id"]));
     let (s, _) = call(
@@ -1765,7 +1868,252 @@ async fn new_versions_are_learnt_from_traces(opts: PgPoolOptions, connect: PgCon
         assert_eq!(learnt("1.5").await["state"], state, "{of} devices");
     }
 
+    // A quarantine: a file only one device has, approved once the days are over and a scan after
+    // them is clean; one with a warning waits for an admin, also after a clean scan.
+    sqlx::query("DELETE FROM app_list_rules WHERE list_id = $1")
+        .bind(lid.parse::<uuid::Uuid>().unwrap())
+        .execute(&raw)
+        .await
+        .unwrap();
+    for bad in [0, 366] {
+        let (s, v) = adm(
+            &admin,
+            Method::POST,
+            &rules,
+            Some(json!({"kind": "trace", "scan_days": bad})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    }
+    post(
+        rules.clone(),
+        json!({"kind": "trace", "min_devices": 2, "scan_days": 3}),
+    )
+    .await;
+    let (plugin, bad) = ("1a".repeat(32), "2b".repeat(32));
+    let later = |found: Option<&str>| {
+        let at = chrono::Utc::now();
+        let scan = |found: Option<&str>| match found {
+            Some(f) => json!({"at": at, "signatures": at, "found": f}),
+            None => json!({"at": at, "signatures": at}),
+        };
+        let body = json!({"sections": {"app_provenance": {"apps": [{
+            "app_key": "deb:tool", "name": "Tool", "version": "1.5", "channel": "user_installer",
+            "app_signer": {"by": "Tool Ltd"},
+            "programs": [{"path": "/usr/bin/tool", "sha256": "7".repeat(64)},
+                {"path": "/opt/tool/plugin", "sha256": plugin, "later": true, "scan": scan(None)},
+                {"path": "/opt/tool/bad", "sha256": bad, "later": true, "scan": scan(found)}]}]}}});
+        let (cred, device) = (creds[0].clone(), device.clone());
+        async move {
+            let (s, v) = call(
+                &device,
+                Method::POST,
+                "/device/v1/inventory",
+                Some(&cred),
+                Some(body),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK, "{v}");
+        }
+    };
+    let entries = || async { get(format!("/api/v1/app-lists/{lid}")).await["entries"].to_string() };
+    later(Some("Eicar")).await;
+    round().await;
+    assert!(!entries().await.contains(&plugin), "in quarantine");
+    age().await;
+    later(None).await;
+    round().await;
+    let e = entries().await;
+    assert!(e.contains(&plugin), "{e}");
+    assert!(!e.contains(&bad), "one warning is enough: {e}");
+
+    // An admin decides about the other one, and only about files a device reports.
+    let files = format!("/api/v1/app-lists/{lid}/files");
+    let decide = |sha: &str, state: &str| json!({"app_id": app, "files": [sha], "state": state});
+    for body in [
+        decide(&"3c".repeat(32), "approved"),
+        decide(&bad, "perhaps"),
+    ] {
+        let (s, v) = adm(&admin, Method::POST, &files, Some(body)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    }
+    let (s, _) = adm(
+        &admin,
+        Method::POST,
+        &files,
+        Some(decide(&plugin, "refused")),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "an entry approves it");
+    post(files.clone(), decide(&bad, "refused")).await;
+    round().await;
+    assert!(!entries().await.contains(&bad));
+    let v = get(files.clone()).await.to_string();
+    assert!(v.contains("\"refused\":true"), "{v}");
+    post(files.clone(), decide(&bad, "approved")).await;
+    assert!(entries().await.contains(&bad));
+
+    // A training group: the server installs the list's tracked apps there, and one install is
+    // enough to learn the files that came with it.
+    sqlx::query("DELETE FROM app_list_rules WHERE list_id = $1")
+        .bind(lid.parse::<uuid::Uuid>().unwrap())
+        .execute(&raw)
+        .await
+        .unwrap();
+    let train =
+        text(&post("/api/v1/device-groups".into(), json!({"name": "Training"})).await["id"]);
+    let rule = |group: &str| json!({"kind": "trace", "min_devices": 50, "train_group": group});
+    let (s, v) = adm(
+        &admin,
+        Method::POST,
+        &rules,
+        Some(rule(&uuid::Uuid::new_v4().to_string())),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    let (s, v) = call(
+        &admin,
+        Method::POST,
+        &rules,
+        Some(&author),
+        Some(rule(&train)),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "it publishes a policy: {v}");
+    sqlx::query(
+        "INSERT INTO app_upstream_versions (tenant_id, source_id, version, status, sha256, setting, approved_by, approved_at)
+         VALUES ($1, $2::uuid, '3.0', 'approved', $3, $4, 't', now())",
+    )
+    .bind(DEFAULT_TENANT_ID)
+    .bind(source["id"].as_str().unwrap())
+    .bind("a".repeat(64))
+    .bind(json!({"format": "deb", "name": "Tool", "package_name": "tool", "version": "3.0",
+        "mdm": {"app_id": app, "sha256": "a".repeat(64), "size": 1, "file_name": "tool.deb"}}))
+    .execute(&raw)
+    .await
+    .unwrap();
+    post(rules.clone(), rule(&train)).await;
+    round().await;
+    let assignments = || async {
+        get(format!("/api/v1/device-groups/{train}/policies")).await["assignments"].clone()
+    };
+    let a = assignments().await;
+    assert_eq!(a.as_array().unwrap().len(), 1, "{a}");
+    let trainer = text(&a[0]["policy_id"]);
+    let v = get(format!(
+        "/api/v1/policies/{trainer}/versions/{}",
+        a[0]["version"]
+    ))
+    .await
+    .to_string();
+    assert!(
+        v.contains(&app) && v.contains("desktop.applications@1"),
+        "{v}"
+    );
+    let (s, v) = adm(
+        &admin,
+        Method::POST,
+        &format!("/api/v1/policies/{trainer}/versions"),
+        Some(json!({"settings": []})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "kept by app control: {v}");
+    round().await;
+    assert_eq!(assignments().await, a, "nothing new, nothing signed");
+
+    let cred = enroll(&admin, &device, "T1", &train).await.1;
+    let (came, after) = ("4d".repeat(32), "5e".repeat(32));
+    let body = json!({"sections": {"app_provenance": {"apps": [{
+        "app_key": "deb:tool", "name": "Tool", "version": "3.0", "channel": "mdm", "app_id": app,
+        "installer": {"sha256": "a".repeat(64)}, "app_signer": {"by": "Tool Ltd"},
+        "programs": [{"path": "/usr/bin/tool", "sha256": came},
+                     {"path": "/opt/tool/after", "sha256": after, "later": true}]}]}}});
+    let (s, v) = call(
+        &device,
+        Method::POST,
+        "/device/v1/inventory",
+        Some(&cred),
+        Some(body),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    round().await;
+    let v = learnt("3.0").await;
+    assert_eq!(v["state"], "learnt", "{v}");
+    let e = entries().await;
+    assert!(e.contains(&came) && !e.contains(&after), "{e}");
+
+    // Without the rule the group loses the policy.
+    sqlx::query("DELETE FROM app_list_rules WHERE list_id = $1")
+        .bind(lid.parse::<uuid::Uuid>().unwrap())
+        .execute(&raw)
+        .await
+        .unwrap();
+    round().await;
+    assert_eq!(assignments().await, json!([]));
+
+    // Apps that update themselves: the entry comes from MyDM's own install of the app.
+    let mine = |v: Value| -> Vec<Value> {
+        let all = v["entries"].as_array().unwrap().iter();
+        all.filter(|e| e["source"] == "auto:self_update")
+            .cloned()
+            .collect()
+    };
+    let self_update = || async { mine(get(format!("/api/v1/app-lists/{lid}")).await) };
+    let body = json!({"kind": "self_update", "apps": [app]});
+    let rid = text(&post(rules.clone(), body.clone()).await["id"]);
+    let e = self_update().await;
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(e[0]["rule"]["package"], "tool");
+    assert_eq!(e[0]["rule"]["app_id"], json!(app));
+    let (s, _) = adm(&admin, Method::POST, &rules, Some(body.clone())).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    // Taken out by hand it stays out, and the app stays approved.
+    let one = format!("/api/v1/app-lists/{lid}/entries/{}", text(&e[0]["id"]));
+    let (s, _) = adm(&admin, Method::DELETE, &one, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    round().await;
+    assert!(self_update().await.is_empty());
+    assert!(entries().await.contains("\"origin\""));
+    let drop_rule = |rid: String| {
+        let (admin, uri) = (admin.clone(), format!("{rules}/{rid}"));
+        async move { adm(&admin, Method::DELETE, &uri, None).await.0 }
+    };
+    assert_eq!(drop_rule(rid).await, StatusCode::NO_CONTENT);
+    // Added again it starts over, and its entries go with it.
+    let rid = text(&post(rules.clone(), body).await["id"]);
+    assert_eq!(self_update().await.len(), 1);
+    assert_eq!(drop_rule(rid).await, StatusCode::NO_CONTENT);
+    assert!(self_update().await.is_empty());
+
     let audit = get("/api/v1/audit?limit=200".into()).await.to_string();
+    assert!(audit.contains("app_list.training"));
+    assert!(audit.contains("app_list.files_decide"));
     assert!(audit.contains("app_list.trace_learn") && audit.contains("app_list.trace_publish"));
     assert!(audit.contains("app_list.trace_decide"));
+
+    // A list's entries carry the category of the catalog app their tracked app belongs to, for
+    // the console's category filter (and none without a tracked app or a category).
+    sqlx::query(
+        "INSERT INTO app_list_entries (list_id, id, name, action, rule, app_source_id, created_by)
+         VALUES ($1::uuid, 'cat-test', 'Tool (category)', 'allow', '{\"kind\": \"path\", \"path\": \"/usr/bin/tool\"}', $2::uuid, 't')",
+    )
+    .bind(&lid)
+    .bind(source["id"].as_str().unwrap())
+    .execute(&raw)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE apps SET category = 'Utilities' WHERE id = $1::uuid")
+        .bind(&app)
+        .execute(&raw)
+        .await
+        .unwrap();
+    let list = get(format!("/api/v1/app-lists/{lid}")).await;
+    let entries = list["entries"].as_array().unwrap();
+    let tagged = entries.iter().find(|e| e["id"] == "cat-test").unwrap();
+    assert_eq!(tagged["category"], "Utilities", "{list}");
+    assert!(entries
+        .iter()
+        .filter(|e| e["app_source_id"].is_null())
+        .all(|e| e["category"].is_null()));
 }

@@ -115,7 +115,7 @@ public final class PushService extends Service {
         String tenant = cfg.getString("tenant_id");
         String device = cfg.getString("device_id");
         // Same pinned TLS and device certificate as the HTTPS client.
-        SSLSocket s = (SSLSocket) HttpClient.socketFactory(cfg.getString("ca_sha256")).createSocket(host, port);
+        SSLSocket s = HttpClient.socket(cfg.getString("ca_sha256"), host, port);
         s.setSoTimeout(KEEPALIVE_SECS * 2 * 1000);
         s.startHandshake();
         MqttLite c = new MqttLite(s);

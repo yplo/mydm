@@ -56,6 +56,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `admx.rs` | Administrative Templates (docs/contracts/v1.md §16; PLAN.md, "Windows group policy without a domain"): import ADMX/ADML files, search the policies they define, and resolve `windows.admin_templates@1` settings into registry values when a … |
 | `agent_settings.rs` | Device-side settings and group levels (PLAN.md, Device-side settings and group levels). |
 | `agent_updates.rs` | Agent and server updates from the console (PLAN.md, "Agent and server updates from the console"; docs/contracts/v1.md §14). |
+| `allowed_files.rs` | An app's files over all devices, and what approves each (docs/design/app-provenance-tracing.md, "Approved files"). |
 | `answers.rs` | Answer types several handlers share. |
 | `app_approve.rs` | Catalog apps approved in app control by where they come from (docs/design/app-provenance-tracing.md, "Step 1: install-origin trust in app control"). |
 | `app_arch.rs` | Processor architectures of app packages, written into the settings at publish (`mdm_core::arch`; PLAN.md, "App catalog": packages for another CPU). |
@@ -106,6 +107,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `saml.rs` | SAML 2.0 sign-in for the console, step-up and the sign-in broker page (docs/design/identity-sso-and-sign-in-security.md, "SAML 2.0"). |
 | `scripts.rs` | Remote commands and scripts (docs/design/remote-commands-and-scripts.md): the script library with versions and two-admin approval, on-demand runs on a device or a group (signed `run_script` commands), free commands, run history and output. |
 | `security_tools.rs` | Security tools across the fleet (PLAN.md, Device inventory and change history: security tools): which anti-malware, EDR, SIEM, vulnerability and NAC agents run where, and whose signatures are stale. |
+| `self_update.rs` | Apps that update themselves (docs/design/app-provenance-tracing.md): while an allow list has the rule `self_update`, it holds entries that keep its apps allowed in every version. |
 | `services.rs` | Windows services across the fleet and the service catalogue (contract §26.4; PLAN.md, Windows service hardening). |
 | `setting_support.rs` | `GET /api/v1/setting-types/support`: which setting types devices can't carry out (PLAN.md "Windows 7, 8 and 8.1 agent"). |
 | `settings.rs` | `/api/v1/settings`: global server settings, including the console's own sign-in settings (PLAN.md, Configurable settings -> Global server settings page). |
@@ -125,6 +127,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `token_import.rs` | Reading hardware OTP token seeds from a vendor file (contract §35.8; docs/design/identity-sso-and-sign-in-security.md, "Add a hardware HOTP or TOTP token"): PSKC (RFC 6030) with plain seeds, seeds encrypted with a pre-shared AES key, or … |
 | `tokens.rs` | `/api/v1/me`, API tokens and the audit view (PLAN.md, "Role-based access control for admins"). |
 | `trace_learning.rs` | New versions of approved catalog apps learnt from install traces (docs/design/ app-provenance-tracing.md, "Learnt traces in policy"; security path: with `update_policies` the server signs policies that allow more programs). |
+| `training.rs` | The training group of an allow list (docs/design/app-provenance-tracing.md, "Training group"; security path: the server publishes and assigns a policy by itself). |
 | `update_approvals.rs` | `/api/v1/update-approvals`: which Windows updates and app versions go to which groups, required or optional, through WSUS or the agent (PLAN.md, "App and update management in the console"). |
 | `updates.rs` | Windows update deferral at publish (docs/contracts/v1.md §17): every approved update in a `windows.updates@1` install list gets `approved_at`, kept from the policy's previous version when the same update was approved there, so republishing … |
 | `user_sync.rs` | `/api/v1/user-sync`: settings sync as admins see it (docs/design/user-settings-sync.md, "Policy, server, API and RBAC"; contract docs/contracts/v1.md §36). |
@@ -254,6 +257,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/app-lists/{id}/rules` | POST | `app_control` | `app_control.manage` |
 | `/api/v1/app-lists/{id}/rules/{rid}` | DELETE | `app_control` | `app_control.manage` |
 | `/api/v1/app-lists/{id}/decisions` | POST | `app_control` | `app_control.manage` |
+| `/api/v1/app-lists/{id}/files` | GET/POST | `allowed_files` | `app_control.view` (GET); `app_control.manage` |
 | `/api/v1/app-lists/{id}/learnt` | GET | `trace_learning` | `app_control.view` (GET) |
 | `/api/v1/app-lists/{id}/learnt/{vid}` | POST | `trace_learning` | `app_control.manage` |
 | `/api/v1/app-lists/{id}/auto-approve` | POST | `app_control` | `app_control.manage` |
@@ -354,6 +358,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/ingest` | GET | `ingest` | `setting.view` |
 | `/api/v1/ingest/{id}/retry` | POST | `ingest` | `setting.edit` |
 | `/api/v1/storage` | GET | `storage` | `setting.view` |
+| `/api/v1/storage/devices` | GET | `storage` | `device.view` |
 | `/api/v1/storage/check` | POST | `storage` | `setting.edit` |
 | `/api/v1/drivers` | GET | `drivers` | `app.view` |
 | `/api/v1/drivers/lookups` | GET | `drivers` | `app.view` |
@@ -376,6 +381,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/apps/{id}` | GET/PATCH | `apps` | `app.view` (GET), `app.upload` (others) |
 | `/api/v1/apps/{id}/icon` | GET | `apps` | `app.view` |
 | `/api/v1/apps/{id}/provenance` | GET | `provenance` | `device.view` |
+| `/api/v1/apps/{id}/files` | GET | `allowed_files` | `device.view` |
 | `/api/v1/devices/{id}/app-provenance` | GET | `provenance` | `device.view` |
 | `/api/v1/apps/{id}/family` | PUT | `app_family` | `app.upload` |
 | `/api/v1/app-updates/matches` | GET | `app_family` | `app.view` |

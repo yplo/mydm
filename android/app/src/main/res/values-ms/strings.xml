@@ -285,4 +285,15 @@
     <string name="pause_3_days">3 hari</string>
     <string name="pause_7_days">7 hari</string>
     <string name="downloads_pause_limit">Anda telah menggunakan semua jeda untuk bulan ini</string>
+    <!-- Location and lost mode (contract §42) -->
+    <string name="lost_mode_title">Telefon ini dilaporkan hilang</string>
+    <string name="lost_mode_call">Panggil</string>
+    <string name="lost_mode_reporting">Telefon ini berkongsi lokasinya dengan organisasinya.</string>
+    <string name="location_indicator">Organisasi anda boleh melihat lokasi telefon ini.</string>
+    <string name="unlock_exit_lost_mode">Keluar mod hilang</string>
+    <string name="unlock_lost_mode_ended">Mod hilang telah tamat.</string>
+    <string name="work_apps_paused_title">Apl kerja dijeda</string>
+    <string name="work_apps_paused_body">Apl kerja anda dijeda kerana peranti ini tidak memenuhi keperluan organisasi anda. Buka MyDM untuk melihat apa yang perlu dibetulkan.</string>
+    <string name="work_apps_resumed_title">Apl kerja disambung semula</string>
+    <string name="work_apps_resumed_body">Peranti ini memenuhi keperluan organisasi anda semula, dan apl kerja anda telah kembali.</string>
 </resources>

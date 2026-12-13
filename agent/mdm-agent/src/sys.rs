@@ -147,6 +147,13 @@ pub const fn this_platform() -> mdm_core::Platform {
     }
 }
 
+/// What [`Sys::run_installer`] gives back: its output, the trace and the helper libraries.
+pub type InstallerRun = (
+    Output,
+    Option<Vec<crate::install_trace::Traced>>,
+    Vec<crate::install_trace::Traced>,
+);
+
 pub trait Sys: Send + Sync {
     fn platform(&self) -> mdm_core::Platform;
     /// When the OS last started (Unix seconds), to tell a reboot happened.
@@ -205,13 +212,10 @@ pub trait Sys: Send + Sync {
     /// argument, which other users could read from the process list.
     fn run_input(&self, program: &str, args: &[&str], input: &[u8]) -> io::Result<Output>;
     /// Runs an app's installer and says which programs it wrote (crate::install_trace); `None`
-    /// where that can't be told. The install itself never depends on the trace.
-    fn run_installer(
-        &self,
-        program: &str,
-        args: &[&str],
-    ) -> io::Result<(Output, Option<Vec<crate::install_trace::Traced>>)> {
-        self.run(program, args).map(|o| (o, None))
+    /// where that can't be told. The install itself never depends on the trace. The last value
+    /// holds the helper libraries it unpacked (crate::install_trace::Helpers).
+    fn run_installer(&self, program: &str, args: &[&str]) -> io::Result<InstallerRun> {
+        self.run(program, args).map(|o| (o, None, vec![]))
     }
     /// Run with extra environment variables: for tools that take secrets only from the
     /// environment (systemd-cryptenroll's `PASSWORD`, `NEWPASSWORD`, `NEWPIN`). The variables are
@@ -529,12 +533,8 @@ impl Sys for OsSys {
         })
     }
     #[cfg(windows)]
-    fn run_installer(
-        &self,
-        program: &str,
-        args: &[&str],
-    ) -> io::Result<(Output, Option<Vec<crate::install_trace::Traced>>)> {
-        let (out, trace) = crate::install_trace::run(program, args);
+    fn run_installer(&self, program: &str, args: &[&str]) -> io::Result<InstallerRun> {
+        let (out, trace, helpers) = crate::install_trace::run(program, args);
         let o = out?;
         let trace = match trace {
             Ok(t) => Some(t),
@@ -550,6 +550,7 @@ impl Sys for OsSys {
                 stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
             },
             trace,
+            helpers,
         ))
     }
     fn run_spawning(&self, program: &str, args: &[&str]) -> io::Result<Output> {

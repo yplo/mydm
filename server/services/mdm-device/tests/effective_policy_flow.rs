@@ -356,6 +356,62 @@ async fn effective_policy_traces_each_setting_to_its_policy_and_version(pool: Pg
         );
     }
 
+    // The group's view: which merged policy its devices hold.
+    let group_uri = format!("/api/v1/device-groups/{gid}/effective-policy?platform=windows");
+    let (_, g) = l.admin(Method::GET, &group_uri, None).await;
+    assert_eq!(g["devices"]["in_sync"], 1, "{g}");
+    assert_eq!(g["devices"]["not_yet_applied"], 0);
+    assert_eq!(g["devices"]["not_reported"], 0);
+    assert_eq!(g["devices"]["held"][0]["current"], true);
+    assert_eq!(g["devices"]["held"][0]["merged_policy_sha256"], g["sha256"]);
+    assert_eq!(g["devices"]["held"][0]["devices"][0]["hostname"], "pc-01");
+    // A second device that never reported, and the first one back on an older hash.
+    let (_, tok2) = l
+        .admin(
+            Method::POST,
+            "/api/v1/enrollment-tokens",
+            Some(json!({"platform": "windows", "device_group_id": gid})),
+        )
+        .await;
+    let (s, e2) = call(
+        &l.device,
+        Method::POST,
+        "/device/v1/enroll",
+        None,
+        Some(json!({"token": tok2["token"], "platform": "windows", "hostname": "pc-02"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{e2}");
+    let (s, _) = call(
+        &l.device,
+        Method::POST,
+        "/device/v1/reports",
+        Some(&cred),
+        Some(json!({"merged_policy_sha256": "11".repeat(32), "settings": [], "events": []})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, g) = l.admin(Method::GET, &group_uri, None).await;
+    let d = &g["devices"];
+    assert_eq!(
+        (&d["in_sync"], &d["not_yet_applied"], &d["not_reported"]),
+        (&json!(0), &json!(1), &json!(1)),
+        "{d}"
+    );
+    assert_eq!(d["held"][0]["merged_policy_sha256"], "11".repeat(32));
+    assert_eq!(d["held"][0]["current"], false);
+    assert_eq!(d["held"][1]["merged_policy_sha256"], Value::Null);
+    assert_eq!(d["held"][1]["devices"][0]["hostname"], "pc-02");
+    // Android: no devices of that platform here.
+    let (_, a) = l
+        .admin(
+            Method::GET,
+            &format!("/api/v1/device-groups/{gid}/effective-policy?platform=android"),
+            None,
+        )
+        .await;
+    assert_eq!(a["devices"]["held"], json!([]));
+
     let (s, _) = l
         .admin(
             Method::GET,

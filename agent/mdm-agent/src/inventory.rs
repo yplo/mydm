@@ -146,6 +146,8 @@ pub fn collect(sys: &dyn Sys) -> BTreeMap<String, Value> {
             "os_build": (sys.platform() == mdm_core::Platform::Windows)
                 .then(|| crate::winver::build(sys))
                 .filter(|b| *b > 0),
+            // The agent's last storage check (crate::storage); older agents leave it out.
+            "storage": crate::storage::last_report(&crate::state::default_dir()),
         }),
     );
     out

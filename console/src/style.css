@@ -3706,6 +3706,16 @@ td.feed-address {
   min-width: 15rem;
 }
 
+/* An app's files (appFileTree.tsx, allowedFiles.tsx) */
+.file-tree {
+  margin-left: 1rem;
+}
+
+.file-line {
+  margin-bottom: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
 /* An app's way onto a device (appProvenance.tsx): steps from left to right, below each other where that is too narrow. */
 .chain {
   display: flex;

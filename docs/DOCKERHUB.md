@@ -150,5 +150,5 @@ docker run -d --name mydm --network mydm --restart unless-stopped \
   -v mydm-data:/var/lib/mdm ghcr.io/yplo/mydm:latest
 ```
 
-For network boot add `-e MDM_NETBOOT_URL=http://<host>:8081 -e MDM_NETBOOT_TFTP_LISTEN=0.0.0.0:69 -p 69:69/udp`, or run the container with `--network host` (simplest for TFTP). Every variable is listed in [`server/README.md`](https://github.com/yplo/mydm/blob/main/server/README.md).
+For network boot add `-e MDM_NETBOOT_URL=http://<host>:8081 -e MDM_NETBOOT_TFTP_LISTEN=0.0.0.0:1069 -p 69:1069/udp -e MDM_NETBOOT_DIR=/netboot -v <folder with the loaders>:/netboot:ro` (the container is not root, so it can't open port 69 itself everywhere); the loaders and the settings for UniFi, pfSense, OPNsense and OpenWrt are in the [network boot guide](https://github.com/yplo/mydm/blob/main/docs/NETBOOT.md#setting-up-your-router). Every variable is listed in [`server/README.md`](https://github.com/yplo/mydm/blob/main/server/README.md).
 

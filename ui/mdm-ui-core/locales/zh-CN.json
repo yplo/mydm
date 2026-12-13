@@ -1,4 +1,5 @@
 {
+  "Agent logs and storage budget": "代理日志和存储预算",
   "{duration} (granted at once)": "{duration}（立即授予）",
   "{from}–{to} of {total}": "第 {from}–{to} 个，共 {total} 个",
   "{h} h {m} min": "{h} 小时 {m} 分钟",

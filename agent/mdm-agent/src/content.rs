@@ -112,12 +112,23 @@ fn listed_files(value: &Value, out: &mut Vec<(String, String)>) {
 }
 
 fn wanted(merged: &MergedPolicy) -> BTreeSet<(String, String)> {
-    let mut out = vec![];
+    wanted_by_setting(merged)
+        .into_iter()
+        .map(|(_, _, sha, name)| (sha, name))
+        .collect()
+}
+
+/// Every cached file a setting needs, with the setting's type and id: `(type, id, sha256, file
+/// name)`. The storage job (crate::storage) uses it to tell which files belong to settings that
+/// are already carried out.
+pub(crate) fn wanted_by_setting(merged: &MergedPolicy) -> Vec<(String, String, String, String)> {
+    let mut all = vec![];
     for m in merged
         .settings
         .iter()
         .filter(|m| for_agent(m.setting.type_name()))
     {
+        let mut out = vec![];
         // The store shows each offer's icon (small, at most `MAX_ICON`), fetched ahead.
         if crate::appstore::is_offer(m.setting.type_name())
             && crate::cpu::fits_here(&m.setting.value)
@@ -127,34 +138,39 @@ fn wanted(merged: &MergedPolicy) -> BTreeSet<(String, String)> {
             }
         }
         // App store offers are fetched only once someone asks for them (crate::appstore).
-        if crate::appstore::is_offer(m.setting.type_name())
-            && m.setting.value.pointer("/mdm/requested") != Some(&Value::Bool(true))
-        {
-            continue;
-        }
-        // Packages for another processor are never installed here, so never downloaded.
-        if !crate::cpu::fits_here(&m.setting.value) {
-            continue;
-        }
-        // Drivers: only those that fit this PC's hardware (most approved drivers don't).
-        if m.setting.type_name() == DRIVERS {
-            out.extend(crate::plugins::driver_updates::wanted_files(
-                &m.setting.value,
-            ));
-            continue;
-        }
-        if let Some(f) = setting_file(m.setting.type_name(), &m.setting.value) {
-            out.push(f);
-        }
-        // Kiosk apps carry their package inside the setting (`apps[].package`).
-        for pkg in m.setting.value["apps"].as_array().into_iter().flatten() {
-            if let Some(f) = file_name(&pkg["package"]) {
-                out.push(f);
+        let skip = (crate::appstore::is_offer(m.setting.type_name())
+            && m.setting.value.pointer("/mdm/requested") != Some(&Value::Bool(true)))
+            // Packages for another processor are never installed here, so never downloaded.
+            || !crate::cpu::fits_here(&m.setting.value);
+        if !skip {
+            // Drivers: only those that fit this PC's hardware (most approved drivers don't).
+            if m.setting.type_name() == DRIVERS {
+                out.extend(crate::plugins::driver_updates::wanted_files(
+                    &m.setting.value,
+                ));
+            } else {
+                if let Some(f) = setting_file(m.setting.type_name(), &m.setting.value) {
+                    out.push(f);
+                }
+                // Kiosk apps carry their package inside the setting (`apps[].package`).
+                for pkg in m.setting.value["apps"].as_array().into_iter().flatten() {
+                    if let Some(f) = file_name(&pkg["package"]) {
+                        out.push(f);
+                    }
+                }
+                listed_files(&m.setting.value, &mut out);
             }
         }
-        listed_files(&m.setting.value, &mut out);
+        all.extend(out.into_iter().map(|(sha, name)| {
+            (
+                m.setting.setting_type.clone(),
+                m.setting.id.clone(),
+                sha,
+                name,
+            )
+        }));
     }
-    out.into_iter().collect()
+    all
 }
 
 /// Set `local_path` on every cached `{sha256, name}` entry of `files` arrays.
@@ -280,9 +296,12 @@ pub async fn fetch(client: &Client, state_dir: &Path, merged: &MergedPolicy) -> 
     let edges = sources(merged);
     let mut bad: std::collections::HashSet<String> = Default::default();
     let mut reports = vec![];
+    // Installers the storage job deleted for space while their app was installed are fetched
+    // again only once a setting needs them (crate::storage).
+    let evicted = crate::storage::evicted(state_dir);
     for (sha, name) in wanted(merged) {
         let file = dir(state_dir).join(&name);
-        if file.exists() {
+        if file.exists() || evicted.contains(&name) {
             continue;
         }
         let mut done = false;

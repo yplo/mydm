@@ -13,6 +13,8 @@ import { fail, Msg, useLoad, type Flash } from "./pages";
 import { Empty, Note, PlatformIcon, Section, Status, platformLabel } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import { usePaged } from "./readable";
+import { appCategoryKey, appCategoryLabel, categoryCounts, ofCategory } from "./packageCategories";
+import { ApprovedFiles } from "./allowedFiles";
 import { LearntVersions, TraceRuleFields, type TraceRule } from "./traceLearning";
 
 // ---------------------------------------------------------------------------------------------
@@ -77,11 +79,13 @@ interface EntryRow {
   app_source_id?: string;
   created_at: string;
   created_by: string;
+  /** The catalog category of the tracked app the entry came from, if any. */
+  category?: string | null;
 }
 
 interface RuleRow {
   id: string;
-  rule: { kind: string; publishers?: string[]; products?: string[]; keys?: string[]; certificates?: string[]; min_devices?: number; platform_percent?: number | null; min_percent?: number; min_days?: number; update_policies?: boolean };
+  rule: { kind: string; apps?: string[]; publishers?: string[]; products?: string[]; keys?: string[]; certificates?: string[]; min_devices?: number; platform_percent?: number | null; min_percent?: number; min_days?: number; scan_days?: number | null; train_group?: string | null; update_policies?: boolean };
 }
 
 interface ListDetail extends AppList {
@@ -236,6 +240,8 @@ export function AppControlPage({ go, args }: { go: (r: string) => void; args: st
       return <Requests go={go} />;
     case "quiet":
       return <QuietReporting go={go} />;
+    case "files":
+      return <ApprovedFiles listId={args[1]} go={go} />;
     default:
       return <Lists go={go} />;
   }
@@ -376,7 +382,7 @@ function ListEditor({ id, go }: { id: string; go: (r: string) => void }) {
       >
         <p>
           <PlatformIcon platform={l.platform} /> {platformLabel(l.platform)} · {l.kind === "allow" ? t("Allow list") : t("Block list")} ·{" "}
-          {l.version ? t("Version {v}", { v: l.version }) : t("not published yet")}
+          {l.version ? t("Version {v}", { v: l.version }) : t("not published yet")} · <a href={`#/apps/control/files/${l.id}`}>{t("See the files it covers")}</a>
         </p>
         <div className="row">
           <label className="inline">
@@ -398,7 +404,7 @@ function ListEditor({ id, go }: { id: string; go: (r: string) => void }) {
       <Entries list={l} entries={detail.entries} onChange={done} />
       <Suggestions list={l} onChange={done} />
       <AddFromInventory list={l} onChange={done} />
-      {l.kind === "allow" && <AutoRules list={l} rules={detail.rules} onChange={done} />}
+      {l.kind === "allow" && <AutoRules list={l} rules={detail.rules} entries={detail.entries} onChange={done} />}
       {l.kind === "allow" && l.platform !== "android" && <LearntVersions listId={l.id} rules={detail.rules.length} onChange={done} />}
       <Replay list={l} />
       <Section title={t("Versions")} icon={RefreshCw}>
@@ -434,7 +440,12 @@ function ListEditor({ id, go }: { id: string; go: (r: string) => void }) {
 }
 
 function Entries({ list, entries, onChange }: { list: AppList; entries: EntryRow[]; onChange: (m: Flash) => void }) {
-  const paged = usePaged(entries, "appListEntries");
+  // Category: the catalog category of the tracked app an entry came from; others count as Other.
+  const [category, setCategory] = useState("");
+  const categoryOf = (e: EntryRow) => appCategoryKey(e.category);
+  const categories = entries.some((e) => categoryOf(e)) ? categoryCounts(entries, categoryOf, appCategoryLabel(entries, (e) => e.category)) : [];
+  const shown = ofCategory(entries, categories.length > 0 ? category : "", categoryOf);
+  const paged = usePaged(shown, "appListEntries");
   const remove = async (e: EntryRow) => {
     try {
       await api.del(`/app-lists/${list.id}/entries/${e.id}`);
@@ -457,6 +468,18 @@ function Entries({ list, entries, onChange }: { list: AppList; entries: EntryRow
         <Empty icon={ListChecks}>{t("Add apps from the suggestions or the apps your devices reported.")}</Empty>
       ) : (
         <>
+          {categories.length > 0 && (
+            <div className="row">
+              <select aria-label={t("Category")} value={category} onChange={(e) => setCategory(e.target.value)}>
+                <option value="">{t("All categories")}</option>
+                {categories.map((c) => (
+                  <option key={c.category} value={c.category}>
+                    {c.label} ({c.count})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <table>
             <thead>
               <tr>
@@ -697,8 +720,12 @@ function AddFromInventory({ list, onChange }: { list: AppList; onChange: (m: Fla
   );
 }
 
-function ruleText(r: RuleRow["rule"]): string {
+function ruleText(r: RuleRow["rule"], entries: EntryRow[]): string {
   switch (r.kind) {
+    case "self_update":
+      return r.apps?.length
+        ? t("Update themselves and stay allowed: {list}", { list: r.apps.map((a) => entries.find((e) => e.rule.app_id === a)?.name ?? a).join(", ") })
+        : t("Every app on this list may update itself");
     case "catalog":
       return t("Apps from the MyDM app catalog and tracked feed packages");
     case "publisher":
@@ -714,6 +741,8 @@ function ruleText(r: RuleRow["rule"]): string {
         (r.platform_percent != null
           ? t("New versions of approved apps that at least {share} % of all devices on the platform report, {percent} % of them with the same programs, for {days} days", { share: r.platform_percent, percent: r.min_percent ?? 0, days: r.min_days ?? 0 })
           : t("New versions of approved apps that at least {devices} devices report, {percent} % of them with the same programs, for {days} days", { devices: r.min_devices ?? 0, percent: r.min_percent ?? 0, days: r.min_days ?? 0 })) +
+        (r.scan_days != null ? " · " + t("or {days} days in quarantine with clean malware scans", { days: r.scan_days }) : "") +
+        (r.train_group ? " · " + t("learns from installs on its training group") : "") +
         " · " +
         (r.update_policies ? t("updates policies by itself") : t("waits for you to publish"))
       );
@@ -722,10 +751,13 @@ function ruleText(r: RuleRow["rule"]): string {
   }
 }
 
-function AutoRules({ list, rules, onChange }: { list: AppList; rules: RuleRow[]; onChange: (m: Flash) => void }) {
+function AutoRules({ list, rules, entries, onChange }: { list: AppList; rules: RuleRow[]; entries: EntryRow[]; onChange: (m: Flash) => void }) {
   const [kind, setKind] = useState("publisher");
   const [values, setValues] = useState("");
   const [trace, setTrace] = useState<TraceRule>({ min_devices: 5, min_percent: 80, min_days: 3, update_policies: false });
+  const apps = entries.filter((e) => e.action === "allow" && e.rule.kind === "origin" && e.rule.app_id);
+  const [every, setEvery] = useState(false);
+  const [chosen, setChosen] = useState<string[]>([]);
   const add = async (e: FormEvent) => {
     e.preventDefault();
     const v = values
@@ -737,6 +769,8 @@ function AutoRules({ list, rules, onChange }: { list: AppList; rules: RuleRow[];
         ? { kind }
         : kind === "trace"
         ? { kind, ...trace }
+        : kind === "self_update"
+        ? { kind, apps: every ? [] : chosen }
         : kind === "publisher"
           ? { kind, publishers: v }
           : kind === "repository"
@@ -747,7 +781,7 @@ function AutoRules({ list, rules, onChange }: { list: AppList; rules: RuleRow[];
     try {
       await api.post(`/app-lists/${list.id}/rules`, body);
       setValues("");
-      onChange(t("Rule added."));
+      onChange(kind === "self_update" ? t("Rule added. Publish the list to put it into effect.") : t("Rule added."));
     } catch (er) {
       onChange(fail(er));
     }
@@ -755,7 +789,7 @@ function AutoRules({ list, rules, onChange }: { list: AppList; rules: RuleRow[];
   const remove = async (r: RuleRow) => {
     try {
       await api.del(`/app-lists/${list.id}/rules/${r.id}`);
-      onChange(t("Rule removed."));
+      onChange(r.rule.kind === "self_update" ? t("Rule removed. Publish the list to put it into effect.") : t("Rule removed."));
     } catch (er) {
       onChange(fail(er));
     }
@@ -768,7 +802,7 @@ function AutoRules({ list, rules, onChange }: { list: AppList; rules: RuleRow[];
         <ul>
           {rules.map((r) => (
             <li key={r.id}>
-              {ruleText(r.rule)}{" "}
+              {ruleText(r.rule, entries)}{" "}
               <button onClick={() => remove(r)} aria-label={t("Remove")}>
                 <Trash2 size={14} aria-hidden="true" />
               </button>
@@ -784,9 +818,24 @@ function AutoRules({ list, rules, onChange }: { list: AppList; rules: RuleRow[];
           <option value="android_signer">{t("Android signers")}</option>
           <option value="spread">{t("Seen on many devices")}</option>
           {list.platform !== "android" && <option value="trace">{t("Learned from install traces")}</option>}
+          {list.platform !== "android" && <option value="self_update">{t("Apps that update themselves")}</option>}
         </select>
         {kind === "trace" && <TraceRuleFields value={trace} onChange={setTrace} />}
-        {kind !== "catalog" && kind !== "trace" && (
+        {kind === "self_update" && (
+          <>
+            <label className="inline">
+              <input type="checkbox" checked={every} onChange={(e) => setEvery(e.target.checked)} /> {t("Every app on this list")}
+            </label>
+            {!every &&
+              apps.map((a) => (
+                <label className="inline" key={a.id}>
+                  <input type="checkbox" checked={chosen.includes(a.rule.app_id!)} onChange={(e) => setChosen(e.target.checked ? [...chosen, a.rule.app_id!] : chosen.filter((x) => x !== a.rule.app_id))} /> {a.name}
+                </label>
+              ))}
+            <Note>{t("MyDM reads who signed the app's programs when it installs the app, and adds entries for that publisher and product. New versions signed the same way then run at once, without quarantine or approval. Block lists still win.")}</Note>
+          </>
+        )}
+        {kind !== "catalog" && kind !== "trace" && kind !== "self_update" && (
           <input
             placeholder={kind === "spread" ? t("devices, percent, days (e.g. 5, 10, 7)") : t("Comma-separated")}
             value={values}
@@ -794,7 +843,9 @@ function AutoRules({ list, rules, onChange }: { list: AppList; rules: RuleRow[];
             onChange={(e) => setValues(e.target.value)}
           />
         )}
-        <button type="submit">{t("Add rule")}</button>
+        <button type="submit" disabled={kind === "self_update" && !every && chosen.length === 0}>
+          {t("Add rule")}
+        </button>
       </form>
     </Section>
   );

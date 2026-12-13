@@ -2750,6 +2750,100 @@
     "x-mydm-permission": "app_control.manage"
    }
   },
+  "/api/v1/app-lists/{id}/files": {
+   "get": {
+    "operationId": "allowed_files.list",
+    "summary": "The files of each app on the list and what approves them, from the same data as the app's own file tree; other entries with their rules.",
+    "tags": [
+     "/api/v1/app-lists"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.allowed_files.AllowedAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app_control.view (GET); app_control.manage"
+   },
+   "post": {
+    "operationId": "allowed_files.decide",
+    "summary": "Approve files of an app that no entry covers (an entry with their hashes joins the list's draft), or refuse them (they stay blocked, and are never learnt).",
+    "tags": [
+     "/api/v1/app-lists"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.allowed_files.DecideBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.allowed_files.DecideAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app_control.view (GET); app_control.manage"
+   }
+  },
   "/api/v1/app-lists/{id}/learnt": {
    "get": {
     "operationId": "trace_learning.list",
@@ -5307,6 +5401,49 @@
     "x-mydm-permission": "app.upload"
    }
   },
+  "/api/v1/apps/{id}/files": {
+   "get": {
+    "operationId": "allowed_files.app",
+    "summary": "The app's programs over all devices the caller may see, merged by path, each with its versions and what approves it.",
+    "tags": [
+     "/api/v1/apps"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.allowed_files.AppFiles"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
   "/api/v1/apps/{id}/icon": {
    "get": {
     "operationId": "apps.app_icon",
@@ -5346,7 +5483,7 @@
   "/api/v1/apps/{id}/provenance": {
    "get": {
     "operationId": "provenance.app",
-    "summary": "How a catalog app got onto the devices MyDM installed it on (those the caller may see), the newest reports first.",
+    "summary": "How a catalog app got onto the devices MyDM installed it on (those the caller may see), also where the app was updated by something else since; the newest reports first.",
     "tags": [
      "/api/v1/apps"
     ],
@@ -12945,7 +13082,7 @@
   "/api/v1/installed-apps/links": {
    "get": {
     "operationId": "app_discovery.list_links",
-    "summary": "Every link with its tracked app, the newest approved version and how many devices (in the caller's scope) run something older.",
+    "summary": "Every link with its tracked app, the newest approved version, how many devices (in the caller's scope) run something older, and the category of the tracked app's catalog entry (for the console's …",
     "tags": [
      "/api/v1/installed-apps"
     ],
@@ -19450,6 +19587,57 @@
     "x-mydm-permission": "setting.edit"
    }
   },
+  "/api/v1/storage/devices": {
+   "get": {
+    "operationId": "storage.devices",
+    "summary": "Per-device storage as the agents report it (device-group scope applies).",
+    "tags": [
+     "/api/v1/storage"
+    ],
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "group_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.storage.DevicesStorage"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
   "/api/v1/store-icons": {
    "get": {
     "operationId": "branding.store_icon_sets",
@@ -21924,6 +22112,308 @@
      "platform",
      "agent_version",
      "devices"
+    ]
+   },
+   "api.allowed_files.Allowed": {
+    "description": "What a list says about one app, or one entry that belongs to no catalog app.",
+    "type": "object",
+    "properties": {
+     "app_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "action": {
+      "type": "string",
+      "description": "`allow` or `block`"
+     },
+     "published": {
+      "type": "boolean",
+      "description": "Every entry is in the list's newest published version."
+     },
+     "rules": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.app_control.Rule"
+      },
+      "description": "The rules of its entries, linked identities included."
+     },
+     "devices": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Devices that name the app's programs."
+     },
+     "folders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.allowed_files.Folder"
+      }
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.allowed_files.AppFile"
+      }
+     },
+     "more_files": {
+      "type": "boolean"
+     },
+     "deviations": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Builds no entry of the list covers: an enforced allow list blocks them."
+     }
+    },
+    "required": [
+     "app_id",
+     "name",
+     "action",
+     "published",
+     "rules",
+     "devices",
+     "folders",
+     "files",
+     "more_files",
+     "deviations"
+    ]
+   },
+   "api.allowed_files.AllowedAnswer": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.allowed_files.Allowed"
+      }
+     }
+    },
+    "required": [
+     "items"
+    ]
+   },
+   "api.allowed_files.AppFile": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Absent: a hash on the list that no device reported."
+     },
+     "builds": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.allowed_files.Build"
+      }
+     }
+    },
+    "required": [
+     "path",
+     "builds"
+    ]
+   },
+   "api.allowed_files.AppFiles": {
+    "type": "object",
+    "properties": {
+     "devices": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Devices that name the app's programs."
+     },
+     "folders": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.allowed_files.Folder"
+      },
+      "description": "The app's own folders on Windows."
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.allowed_files.AppFile"
+      }
+     },
+     "more_files": {
+      "type": "boolean",
+      "description": "The app has more files than the devices report, or than are listed."
+     },
+     "lists": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Allow lists with an entry for the app."
+     },
+     "deviations": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many builds no entry covers; 0 without a list."
+     }
+    },
+    "required": [
+     "devices",
+     "folders",
+     "files",
+     "more_files",
+     "lists",
+     "deviations"
+    ]
+   },
+   "api.allowed_files.Build": {
+    "description": "One build of a file: the devices that have exactly this one.",
+    "type": "object",
+    "properties": {
+     "version": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "sha256": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "signer": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.provenance.Signer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Who signed it, or the app's program where devices report no signer of its own (never for a file that came later); nothing when not reported."
+     },
+     "channel": {
+      "$ref": "#/components/schemas/core.provenance.Channel"
+     },
+     "devices": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "by": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.allowed_files.By"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "What approves it; nothing: no entry covers it."
+     },
+     "later": {
+      "type": "boolean",
+      "description": "It came into the app's folder, or changed there, after the install."
+     },
+     "malware": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "What a device's anti-malware found in it."
+     },
+     "refused": {
+      "type": "boolean",
+      "description": "Of an app list: an admin refused it, so it is no longer a warning."
+     }
+    },
+    "required": [
+     "version",
+     "sha256",
+     "signer",
+     "channel",
+     "devices",
+     "by",
+     "later",
+     "malware",
+     "refused"
+    ]
+   },
+   "api.allowed_files.By": {
+    "description": "What approves a file.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "folder",
+       "hash",
+       "package",
+       "rule",
+       "not_reported"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "api.allowed_files.DecideAnswer": {
+    "type": "object",
+    "properties": {
+     "files": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many files the decision changed."
+     }
+    },
+    "required": [
+     "files"
+    ]
+   },
+   "api.allowed_files.DecideBody": {
+    "type": "object",
+    "properties": {
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "SHA-256 of files devices report for the app."
+     },
+     "state": {
+      "type": "string",
+      "description": "`approved` or `refused`"
+     }
+    },
+    "required": [
+     "app_id",
+     "files",
+     "state"
+    ]
+   },
+   "api.allowed_files.Folder": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "devices": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "whole": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "On how many of them every program in it is approved, not only those of the install."
+     }
+    },
+    "required": [
+     "path",
+     "devices",
+     "whole"
     ]
    },
    "api.app_approve.ApproveBody": {
@@ -25539,7 +26029,8 @@
     "enum": [
      "notify",
      "quarantine",
-     "lock"
+     "lock",
+     "pause_work_apps"
     ]
    },
    "api.compliance_actions.ActionsOverview": {
@@ -25739,6 +26230,14 @@
       "type": "integer",
       "minimum": 0
      },
+     "apps_paused": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "apps_resumed": {
+      "type": "integer",
+      "minimum": 0
+     },
      "locked": {
       "type": "integer",
       "minimum": 0
@@ -25755,6 +26254,8 @@
     "required": [
      "notified",
      "quarantined",
+     "apps_paused",
+     "apps_resumed",
      "locked",
      "released",
      "failed"
@@ -30274,6 +30775,141 @@
      "tables"
     ]
    },
+   "api.storage.DeviceStorage": {
+    "type": "object",
+    "properties": {
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "platform": {
+      "type": "string"
+     },
+     "checked_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "own_bytes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "What the agent holds: its state, downloaded installers and logs."
+     },
+     "cache_bytes": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "log_bytes": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "free_bytes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "Free space on the volume of the agent's state folder, and the agent's budget."
+     },
+     "limit_bytes": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0
+     },
+     "freed_bytes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Freed by the agent's last check."
+     },
+     "still_over": {
+      "type": "boolean"
+     },
+     "low_space": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "device_id",
+     "hostname",
+     "platform",
+     "checked_at",
+     "own_bytes",
+     "cache_bytes",
+     "log_bytes",
+     "free_bytes",
+     "limit_bytes",
+     "freed_bytes",
+     "still_over",
+     "low_space"
+    ]
+   },
+   "api.storage.DevicesStorage": {
+    "type": "object",
+    "properties": {
+     "devices": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Devices in scope (not retired), those whose agent reports its storage, and the rest."
+     },
+     "reporting": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "not_reporting": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "low_space": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "still_over": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "own_bytes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "What all reporting agents hold together."
+     },
+     "cache_bytes": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "log_bytes": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.storage.DeviceStorage"
+      },
+      "description": "Devices with low space or over budget first, then by what the agent holds; at most `limit`."
+     }
+    },
+    "required": [
+     "devices",
+     "reporting",
+     "not_reporting",
+     "low_space",
+     "still_over",
+     "own_bytes",
+     "cache_bytes",
+     "log_bytes",
+     "items"
+    ]
+   },
    "api.storage.Volume": {
     "type": "object",
     "properties": {
@@ -30510,6 +31146,22 @@
       "type": "integer",
       "minimum": 0
      },
+     "scan_days": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "Quarantine after which a clean malware scan is enough."
+     },
+     "train_group": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid",
+      "description": "Devices the server installs the list's apps on, to learn from."
+     },
      "update_policies": {
       "type": "boolean"
      }
@@ -30519,6 +31171,8 @@
      "platform_percent",
      "min_percent",
      "min_days",
+     "scan_days",
+     "train_group",
      "update_policies"
     ]
    },
@@ -31497,6 +32151,22 @@
         "type": "integer",
         "minimum": 0
        },
+       "scan_days": {
+        "type": [
+         "integer",
+         "null"
+        ],
+        "minimum": 0,
+        "description": "Also approve a file, however few devices have it, this many days after the first report, once a malware scan after that is clean and none ever warned about it."
+       },
+       "train_group": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "format": "uuid",
+        "description": "The server installs the list's tracked apps on this device group by itself."
+       },
        "update_policies": {
         "type": "boolean"
        }
@@ -31506,6 +32176,26 @@
        "min_devices",
        "min_percent",
        "min_days"
+      ]
+     },
+     {
+      "description": "Apps that update themselves: what is signed like the programs their install brought stays allowed in every version.",
+      "type": "object",
+      "properties": {
+       "kind": {
+        "const": "self_update"
+       },
+       "apps": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "format": "uuid"
+        },
+        "description": "Catalog apps on the list; empty = everything on it."
+       }
+      },
+      "required": [
+       "kind"
       ]
      },
      {
@@ -31643,8 +32333,44 @@
         "type": "integer",
         "minimum": 0
        },
+       "scan_days": {
+        "type": [
+         "integer",
+         "null"
+        ],
+        "minimum": 0,
+        "description": "Also approve a file, however few devices have it, this many days after the first report, once a malware scan after that is clean and none ever warned about it."
+       },
+       "train_group": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "format": "uuid",
+        "description": "The server installs the list's tracked apps on this device group by itself."
+       },
        "update_policies": {
         "type": "boolean"
+       }
+      },
+      "required": [
+       "kind"
+      ]
+     },
+     {
+      "description": "Apps that update themselves: what is signed like the programs their install brought stays allowed in every version.",
+      "type": "object",
+      "properties": {
+       "kind": {
+        "const": "self_update"
+       },
+       "apps": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "format": "uuid"
+        },
+        "description": "Catalog apps on the list; empty = everything on it."
        }
       },
       "required": [
@@ -32212,6 +32938,10 @@
        }
       ],
       "description": "Origin: how the program must have got onto the device; absent = `mdm`."
+     },
+     "self_update": {
+      "type": "boolean",
+      "description": "Publisher, allow only: the app updates itself."
      }
     },
     "required": [
@@ -32311,6 +33041,10 @@
        }
       ],
       "description": "Origin: how the program must have got onto the device; absent = `mdm`."
+     },
+     "self_update": {
+      "type": "boolean",
+      "description": "Publisher, allow only: the app updates itself."
      }
     },
     "required": [
@@ -33869,6 +34603,75 @@
      }
     ]
    },
+   "core.provenance.FileScan": {
+    "description": "What the device's own anti-malware said about a file.",
+    "type": "object",
+    "properties": {
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "signatures": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When its signatures were last updated."
+     },
+     "found": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The name of what it found; absent: nothing."
+     }
+    },
+    "required": [
+     "at",
+     "signatures"
+    ]
+   },
+   "core.provenance.FirstInstall": {
+    "description": "What the agent installed before something else (the app's own updater, or a person) updated it.",
+    "type": "object",
+    "properties": {
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "version": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "sha256": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The package."
+     },
+     "policy": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.provenance.PolicySource"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "app_id"
+    ]
+   },
    "core.provenance.Installer": {
     "type": "object",
     "properties": {
@@ -33902,6 +34705,32 @@
       "description": "The programs that started it, nearest first (file names only)."
      }
     }
+   },
+   "core.provenance.Places": {
+    "description": "Windows: where app control finds the programs of an app this agent installed.",
+    "type": "object",
+    "properties": {
+     "folders": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "The app's own folders: every program in them counts as the app's, unless `hashed`."
+     },
+     "hashed": {
+      "type": "boolean",
+      "description": "Only the programs that were in the folders right after the install count, by their hashes."
+     },
+     "files": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Files its installer wrote outside those folders, each recognised by path and hash."
+     }
+    },
+    "required": [
+     "folders",
+     "files"
+    ]
    },
    "core.provenance.PolicySource": {
     "description": "The setting that had the agent install the app.",
@@ -33937,11 +34766,56 @@
        "string",
        "null"
       ]
+     },
+     "later": {
+      "type": "boolean",
+      "description": "Added to the app's folder, or changed there, after the agent installed it: the approval of the app doesn't cover it."
+     },
+     "scan": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.provenance.FileScan"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Windows, for files the app's approval doesn't cover; absent: not scanned."
+     },
+     "signed": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.provenance.Signed"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Windows, for programs of apps this agent installed; absent: not reported."
      }
     },
     "required": [
      "path"
     ]
+   },
+   "core.provenance.Signed": {
+    "description": "Who signed a program, and the product name in it.",
+    "type": "object",
+    "properties": {
+     "publisher": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Absent: unsigned."
+     },
+     "product": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
    },
    "core.provenance.Signer": {
     "description": "Who signed a file. \"Not reported\" is the absent field, not a value of this.",
@@ -34096,12 +34970,79 @@
       ],
       "minimum": 0,
       "description": "How many there are, when that is more."
+     },
+     "places": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.provenance.Places"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Windows, for what the agent installed: what makes a program the app's own."
+     },
+     "first": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.provenance.FirstInstall"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The agent installed it, and something else updated it since."
+     },
+     "updates": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.provenance.Update"
+      },
+      "description": "Updates MyDM didn't make, oldest first; at most [`MAX_UPDATES`], the newest."
      }
     },
     "required": [
      "app_key",
      "name",
      "channel"
+    ]
+   },
+   "core.provenance.Update": {
+    "description": "One change of an app's version that MyDM didn't make.",
+    "type": "object",
+    "properties": {
+     "from": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "to": {
+      "type": "string"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the agent saw it."
+     },
+     "same_signer": {
+      "type": [
+       "boolean",
+       "null"
+      ],
+      "description": "Whether only publishers of the version before signed it; absent: not known."
+     },
+     "signers": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Who signed the new version's programs."
+     }
+    },
+    "required": [
+     "to",
+     "at"
     ]
    },
    "core.release.OsRequirement": {
@@ -35100,6 +36041,13 @@
      },
      "created_by": {
       "type": "string"
+     },
+     "category": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The catalog category of the tracked app the entry came from (`app_source_id`), if any; for the console's category filter, never in policies."
      }
     },
     "required": [
@@ -35114,7 +36062,8 @@
      "links",
      "app_source_id",
      "created_at",
-     "created_by"
+     "created_by",
+     "category"
     ]
    },
    "db.app_control.EventRow": {
@@ -41792,6 +42741,13 @@
      "agreed": {
       "type": "boolean",
       "description": "Enough devices report the same file."
+     },
+     "malware": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "What a malware scan found in it, on any device or at VirusTotal."
      }
     },
     "required": [

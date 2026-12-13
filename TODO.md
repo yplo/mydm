@@ -4,7 +4,7 @@ The single list of open work, so any new session or agent can pick it up. **Upda
 
 Finished work leaves this file: what a merged branch built is in main's history (`git log --merges main`), `FEATURES.md` and `AGENTS.md` §8. Phase items keep their ticked checkbox (PLAN.md's progress counts them) but only a short name; partly built items list only what is still open.
 
-_Last updated: 9 Dec 2026 (main at the emergency Owner account merge `0cdee4d4`; open branches checked against GitLab)._
+_Last updated: 12 Dec 2026 (the open branches merged on the owner's instruction, see section 1)._
 
 Status words: **review** = done and tested, waiting for the owner's review and a merge; **in progress** = a thread is working on it; **blocked** = waiting on the owner; **not started** = asked for, no code yet.
 
@@ -62,18 +62,11 @@ Every branch below is pushed to GitLab and has its own folder beside the main ch
 
 | Branch | Folder | What it holds | Status |
 | --- | --- | --- | --- |
-| `feature/staging-remote` | `mydm-staging` | Network edge and staging sites phase 2: staging over HTTPS, bundles | **in progress** |
-| `feature/pause-work-apps` | (GitLab only) | Android: `pause_work_apps`, `pause_kiosk` and app control commands, emulator run | **in progress** |
-| `feature/train-installs` | `mydm-train-installs` | App control: approved files per app, deviations blocked until approved, the training group, apps that update themselves (holds `feature/allowed-files` and `feature/file-deviations`, whose GitLab branches go with it; migrations `20261207001400`, `20261207001500`); up to date with main on 9 Dec 2026, Windows 11 run 9 Dec 2026 | **review** |
-| `feature/readiness-setup` | `mydm-readysetup` | Readiness step 2 (devices check and set up what a setting needs): design only, proposed 9 Dec 2026 | **blocked** (owner's approval; no code before it) |
-| `feature/agent-storage` | `mydm-agent-prune` | Agent storage job and log controls (`mdm.agent_storage@1`, approved 7 Dec 2026), per-device usage on the Storage page | **in progress** (lab VM run, then merge main in: 196 commits behind) |
-| `feature/backup-status-warning` | `mydm-backup-warn` | The supervisor's status page warns when backups are off, failed or overdue | **review** (merge main in first: about 400 commits behind) |
-| `feature/ps-oneliner` | `mydm-ps-oneliner` | Windows one-liner without an execution policy change or swappable files, token off command lines | **review** (security path: enrollment; merge main in first) |
-| `feature/linux-session-inhibitors` | `mydm-inhibitors` | Linux business hours see idle inhibitors on each signed-in desktop user's session bus (GNOME session manager, KDE PowerManagement; `busctl` run as the user through `runuser`, 5-second timeout) | **review**, MR !37 (worth the owner's look: the root agent asks each user's session; lab run on the Ubuntu desktop VM still due, KDE untested) |
-| `feature/effective-policy-devices` | `mydm-effdevices` | Effective policy of a group: which of its devices hold it (counts and devices per merged hash) | **review**, MR !38 |
-| `feature/location-android` | (cloud, transfer repo; not on GitLab yet) | Location agent for Android (contract §42): reports and their queue, lost-mode screen, offline `exit_lost_mode`, `locate`; core `LocationTest` 9/9 | **in progress** (APK build and `android/scripts/location-emulator-test.sh` on the dev PC, then the owner's security review) |
+| `feature/staging-remote` | `mydm-staging` | Network edge and staging sites phase 2: staging over HTTPS, bundles; up to date with the 12 Dec merges, migrations renumbered to `20261209000500` to `000520` | **in progress** (staging's own-database mode, tests, lab run) |
 
-Merged and waiting only for their folders to be removed: `mydm-lab-containers` (9 Dec 2026) and `mydm-download-rules` (11 Dec 2026).
+Merged 13 Dec 2026 on the owner's instruction ("Deploy with this config"): `feature/device-proxy-443` (devices through a reverse proxy on 443, optionally with only the console's name in DNS; guide `docs/REVERSE-PROXY.md`; real agents behind Nginx Proxy Manager 10/10, `server/deploy/lab-proxy443-test.sh`; still to do: an Android device through the proxy) and `feature/wizard-preset-code`.
+
+Merged 12 Dec 2026 on the owner's instruction ("check gitlab for un-merged branches and merge them to main"): `feature/installed-app-categories` (!41), `feature/effective-policy-devices` (!38), `feature/linux-session-inhibitors` (!37), `feature/location-android` (!40), `feature/train-installs` (with `feature/allowed-files` and `feature/file-deviations`; migrations `20261209000200` and `000300`), `feature/ps-oneliner`, `feature/backup-status-warning`, and the design document of `feature/readiness-setup` (still a proposal: no code before the owner approves it). Their lab runs still due are in section 5. Second round the same day: `feature/pause-work-apps` (compliance plans and **Pause work apps** on Android; migration `20261209000400`), `feature/agent-storage` (`mdm.agent_storage@1`: agent storage job and log limits, usage per device) `feature/track-all-platforms` (**All platforms** also takes packages known only by name) and `feature/server-version` (images built from `main` report the commit's date version; goes out with the next GitHub sync).
 
 Merged 10 and 11 Dec 2026 (merge requests on GitLab): !25 contracts §42, §43 and §45, !26 inventory history (§44), !27 replace device (§43), !28 single sign-on console fields, !29 application templates category filter, !30 scripts wait for business hours, !31 Apps catalog and App Store requests category filters, !32 location and lost mode (§42, server side), !33 directory accounts table, !34 device users' identity provider groups, !35 local accounts sent sooner, !36 download rules (§45).
 The folder `E:\Development\mydm-win7` (branch `feature/win7-agent`, merged) is kept until the netboot server in `mdm-labhost` has installed a VM ([`docs/LAB-SETUP.md`](docs/LAB-SETUP.md)).
@@ -143,9 +136,9 @@ Every planned work item, under the phase of [`PLAN.md`](PLAN.md) it belongs to; 
   - [x] Request, query and answer schemas in the generated OpenAPI spec (branch `feature/openapi-schemas`)
   - [x] API documentation page in the console (merged 9 Dec 2026)
   - [x] Typed answers for most handlers that returned free-form JSON (merged 9 Dec 2026; the JSON is unchanged)
-  - [ ] Typed answers for the rest: `app_control`, `app_discovery`, `app_approve` and `policy` (after `feature/train-installs`), `accounts`, `tokens`, `settings`, `agent_settings` and `roles`, `backups` (after `feature/backup-status-warning`), and `effective`, `readiness`, `setting_support`, `app_block` and the two-shaped answers of `baselines` and `play`
+  - [ ] Typed answers for the rest: `app_control`, `app_discovery`, `app_approve` and `policy`, `accounts`, `tokens`, `settings`, `agent_settings` and `roles`, `backups`, and `effective`, `readiness`, `setting_support`, `app_block` and the two-shaped answers of `baselines` and `play`
 - [ ] Nightly backups with WAL archiving and weekly restore test
-  - [ ] The backup warning on the supervisor's status page
+  - [x] The backup warning on the supervisor's status page
 - [ ] Exit test: a test client enrolls, pulls a signed policy, gets a command over MQTT and by polling with the broker stopped, renews an expired certificate through the recovery path; a Read-only token can't publish; a backup restores into a scratch database.
 
 ### Phase 2 — Admin console MVP (weeks 9–10)
@@ -180,7 +173,7 @@ Every planned work item, under the phase of [`PLAN.md`](PLAN.md) it belongs to; 
 ### Phase 4 — Android kiosk, location and app distribution (weeks 16–19), then Android pilot (weeks 20–21)
 
 - [ ] Kiosk launcher (Launcher3 fork): allowed apps only, locked layout, single- and multi-app, admin gesture, timed exit and re-entry, progress banner, optional settings and store buttons
-- [ ] Location (server, console and `mydmctl` merged 11 Dec 2026, MR !32, contract §42; the Android agent (reports and their queue, lost-mode screen, offline `exit_lost_mode`, `locate`) written 11 Dec 2026 on `feature/location-android`, core `LocationTest` 9/9; left: its APK build and emulator run `android/scripts/location-emulator-test.sh` on the dev PC, the owner's security review, and a merge request): GPS and Wi-Fi site mapping, scheduled, shutdown and last-gasp reports, lost mode, power menu hidden in kiosk and lost mode; console map
+- [ ] Location (server, console and `mydmctl` merged 11 Dec 2026, MR !32, contract §42; the Android agent (reports and their queue, lost-mode screen, offline `exit_lost_mode`, `locate`) merged 12 Dec 2026, MR !40; left: the emulator run `android/scripts/location-emulator-test.sh`): GPS and Wi-Fi site mapping, scheduled, shutdown and last-gasp reports, lost mode, power menu hidden in kiosk and lost mode; console map
 - [ ] Shared devices: secondary and ephemeral users on devices that support them, provisioned remotely
 - [ ] Content store and signed bundle import/export
 - [ ] App catalog: APK upload, versions, detection; required and available assignments; update all, update selected, force now, pin, uninstall (allow and block lists are on main)
@@ -317,6 +310,7 @@ Every planned work item, under the phase of [`PLAN.md`](PLAN.md) it belongs to; 
 
 ### Phase 15 — Network boot installs and recovery (about 3 weeks; after phase 5)
 
+- [x] Router setup in the guide: UniFi, pfSense, OPNsense, OpenWrt, NAS and reverse proxy (`docs/NETBOOT.md` "Setting up your router", 12 Dec 2026). DHCP answers tested with dnsmasq and Kea in containers, boot chain in QEMU (BIOS and x64 UEFI). Left: a run on each real router, Arm64
 - [x] `mdm-netboot` TFTP and loaders. Left: optional proxyDHCP
 - [x] `/boot/v1` menu decisions (security review pending, section 1)
 - [x] Boot images from vendor ISOs, boot profiles, sessions with installer progress
@@ -409,6 +403,10 @@ Requests from the owner that have a short description but no phase yet. Each get
 - [ ] **ChromeOS** (owner, 4 Dec 2026): spec in [`docs/design/chromeos.md`](docs/design/chromeos.md), waiting for the owner's approval (four decisions).
 - [ ] **App provenance tracing** (owner, 3 Dec 2026; spec approved 3 Dec 2026, every decision as recommended): where each installed app came from, the usual provenance per app across the fleet, alerts when an install differs and touches sensitive areas. Design: [`docs/design/app-provenance-tracing.md`](docs/design/app-provenance-tracing.md). On main since 7 Dec 2026: install-origin trust in app control, the trace of the agent's own Windows installs, origins of other apps on Windows, Linux and Android, and the chain in the console. Left: the usual provenance, alerts and the activity graph; lab runs of the Linux and Android collectors, AppLocker hash rules and the Windows 7 build. Collector gaps: no account from `dnf history`, no setuid files, WMI subscriptions, local administrators or MSIX apps, no signer for MyDM's own MSI installs.
 - [x] **Learnt traces in policy** (owner, 7 Dec 2026: "allow updated traces to be automatically updated to policy after sufficient training"): merged 8 Dec 2026 (rule `trace`, **Update policies by itself**, console, `mydmctl`, guide; design "Learnt traces in policy" in [`docs/design/app-provenance-tracing.md`](docs/design/app-provenance-tracing.md)). Security review: owner, 7 Dec 2026: "Allow auto approval as option, default off"; both switches are off by default. Not run on lab machines: it is server only, and the hash entries it makes are the ones the Windows 11 and Linux lab runs of app control cover.
+- [x] **Approved files** (owner, 7 Dec 2026: "Provenance should show the merged tree of file paths, versions, etc. App control should show a list of file paths tied to the app."): built on `feature/allowed-files` (both views from one set of data, warnings for files no entry approves; design "Approved files" in `docs/design/app-provenance-tracing.md`). Merged with `feature/train-installs`; contract §24 `places` approved by the owner 8 Dec 2026
+- [x] **Deviations blocked until approved** (owner, 7 Dec 2026: "warnings for deviations outside of training, which action is to auto block until approved"): the agent approves the programs found in an app's folder right after the install by hash instead of the folder as a whole; new or changed files wait for an admin, the learning rule, or (owner, 7 Dec 2026: "Allow block to end once anti-malware scan passes after x days of quarantine and no malware warning") the end of a quarantine with a clean scan. Built on `feature/file-deviations`. Merged with `feature/train-installs`; approved by the owner 8 Dec 2026; Windows 11 run 9 Dec 2026
+- [x] **Training group** (owner, 7 Dec 2026: "Auto train for approved tracked apps via auto install"): built on `feature/train-installs`, on top of `feature/file-deviations` (design "Training group"). Merged with `feature/train-installs`; approved by the owner 8 Dec 2026; Windows 11 run 9 Dec 2026
+- [x] **Apps that update themselves** (owner, 7 Dec 2026: "Also add exclusions for self-update as option, such as all major browsers.", "Exclusion should be generic solution"): built on `feature/train-installs` (design "Apps that update themselves"), for any app, from the signer and product its install reported. Merged with `feature/train-installs`; approved by the owner 8 Dec 2026; Firefox updated itself on Windows 11 under AppLocker (26/26) and App Control, 9 Dec 2026 (`server/deploy/lab-win-files-test.py`)
 - [ ] **Games in the inventory** (owner, 4 Dec 2026): games installed through launchers and stores (Steam, Epic, Battle.net, GOG Galaxy, EA app, Ubisoft Connect, Xbox and Microsoft Store on Windows; Steam, Lutris, Heroic and Flatpak on Linux; Android by Play category) in a new optional inventory section (rule 5), so admins can find and block them. Needs a spec first.
 
 ## 5. Follow-ups from finished features
@@ -417,13 +415,16 @@ What is still missing from features that are otherwise built and on `main`.
 
 ### Lab runs not done yet
 
+- [ ] Android location and lost mode on the emulator (`android/scripts/location-emulator-test.sh`)
+- [ ] The new Windows one-liner (`feature/ps-oneliner`) on the Windows 11 VM after its merge
+- [ ] Desktop apps: an MSI that only runs an EXE and registers no product (Mozilla's Firefox MSI) is installed again in every round, because its product code never shows up; report it instead and fall back to the display name (found on the Windows 11 VM, 8 Dec 2026)
 - [ ] Ubuntu 26.04: TPM unlock of an encrypted drive with dracut (a VM with a virtual TPM and LUKS), and the GNOME desktop with the tray
 - [ ] Compliance enforce mode on a Windows VM
 - [ ] An apt-tracked app installed on a Linux VM
 - [ ] Windows update optional/deadline behaviour on the VM
 - [x] CIS templates of the RHEL 9 family, on Rocky Linux 9 (8 Dec 2026; Red Hat Enterprise Linux and AlmaLinux themselves not run)
 - [ ] Microsoft baseline domain controller template (needs a domain)
-- [ ] Business hours on an Ubuntu desktop VM (an idle inhibitor holds an app upgrade; with MR !37 also a session bus inhibitor, and KDE)
+- [ ] Business hours on an Ubuntu desktop VM (an idle inhibitor holds an app upgrade; also a session bus inhibitor, merged 12 Dec 2026, MR !37, and KDE)
 - [ ] Scripts with `when: allowed` held by the update schedule on the Windows 11 and Ubuntu VMs (MR !30)
 - [ ] Local accounts reaching the console within 10 minutes of a change, on the Windows 11 and Ubuntu VMs (MR !35)
 - [ ] Android passcode reset token (credential vault) on the emulator
@@ -456,7 +457,7 @@ What is still missing from features that are otherwise built and on `main`.
 - [ ] Malware scan: automatic rescans before automatic approval (`scan.max_age_hours`), VirusTotal upload, measure clamd's memory in the lab
 - [ ] Pass-through downloads: Windows update files once staging downloads them; console list of changed upstream items with **Store**, and the `mydmctl` commands
 - [ ] Application templates: Edge and Microsoft 365 Apps catalogue entries if wanted, admin-made templates (later, as decided)
-- [ ] Category filters (owner, 4 Dec 2026): left: installed apps and app lists (Apps catalog and App Store requests merged 11 Dec 2026, MR !31; application templates merged 11 Dec 2026, MR !29)
+- [x] Category filters (owner, 4 Dec 2026): Apps catalog and App Store requests merged 11 Dec 2026 (MR !31), application templates merged 11 Dec 2026 (MR !29); installed apps on devices (the linked catalog app's category, unlinked apps under Other) and app list entries (their tracked app's catalog category) merged 12 Dec 2026 (MR !41)
 - [ ] App versions released as **Urgent** count as security updates (shorter deferral limit): waiting for the owner (needs a new field in `desktop.applications@1`, a frozen contract)
 - [x] App details owned by the app (owner, 6 Dec 2026): name, category, publisher, description and platform kept on the catalog app, package fields (size, architecture, checksum) filled from the upload or feed and read-only in the policy editor; migration and UPGRADING note, device contract unchanged (branch `feature/app-details`)
 - [x] Settings with tree navigation (owner, 6 Dec 2026): every configuration item under Settings, a tree for quick access to each section on every configuration page, old addresses redirect (branch `feature/settings-tree`, 6 Dec 2026: `console/src/settingsTree.ts`, guide WEB-ADMIN "Settings"; screenshots wait for the lab container)
@@ -468,7 +469,7 @@ What is still missing from features that are otherwise built and on `main`.
 
 ### Business hours and update timing
 
-- [ ] Linux: inhibitors on the session bus (GNOME session manager, freedesktop screensaver, KDE) are not seen; only logind's: **review**, MR !37 (lab run on the Ubuntu desktop VM still due; KDE untested)
+- [x] Linux: inhibitors on the session bus (GNOME session manager, freedesktop screensaver, KDE): merged 12 Dec 2026 (MR !37; lab run on the Ubuntu desktop VM still due, KDE untested, see Lab runs)
 - [ ] Android agent self-update, when it exists: ask the gate (kind `agent`)
 - [ ] Install prompts with snoozes ([Progress and notifications on devices](docs/design/progress-and-notifications-on-devices.md)) respect the same schedule
 - [x] Remote scripts: wire `when: allowed` to the gate (merged 11 Dec 2026, MR !30; lab run on the Windows 11 and Ubuntu VMs still due, see Lab runs)
@@ -523,7 +524,7 @@ Design: [`docs/design/identity-sso-and-sign-in-security.md`](docs/design/identit
 - [ ] NIST and PCI DSS templates: lab run on Windows 11, Ubuntu, Rocky and the emulator (control numbers checked against published sources on 7 Dec 2026, see `schema/templates/frameworks/map.mjs`)
 - [x] Platforms of policies and templates (owner, 7 Dec 2026; branch `feature/template-platforms`): a policy shows the platforms its settings are sent to; compliance, CIS and Microsoft baseline templates and demo mode's Workstation security and Phone security name their platforms
 - [ ] Four setting types list FreeBSD in `x-platforms` but their agent plugins run on Windows and Linux only, so FreeBSD devices report them `unsupported`: `mdm.script@1`, `mdm.signed_time@1`, `mdm.content_sources@1`, `desktop.signin_factor@1` (found 7 Dec 2026; `docs/os-support.json` has them right). Turn the plugins on for FreeBSD with a lab run, or drop FreeBSD from the schemas (contract §32 and §35 name it); then let `scripts/os-support.py --check` compare the schemas too. `android.web_app@1` likewise: the Android agent doesn't have it yet
-- [ ] Effective policy fleet view: which devices hold which effective policy (by merged hash): **review**, MR !38; user-group assignments still to come, once they exist
+- [ ] Effective policy fleet view: which devices hold which effective policy (by merged hash): merged for device groups 12 Dec 2026 (MR !38); user-group assignments still to come, once they exist
 - [ ] Policies targeted at a user's devices (needs its own spec: user groups in the manifest merge)
 
 ### Signing
@@ -566,8 +567,8 @@ Nothing waiting: a new ask goes here as a checkbox until it gets a phase, a back
 
 ## 7. Merge hazards
 
-- **Migration numbers:** a new migration takes a number after the highest in `server/crates/mdm-db/migrations/` on main and on the open branches above (check with `git ls-tree` on each); a branch that merges after another with a higher number renumbers its own. sqlx applies a lower, unapplied number too, but keep them in order. Main's highest is `20261209000190_locations`; `feature/train-installs` still carries `20261207001400` and `20261207001500`, so it renumbers them above that before it merges.
-- **Contract section numbers:** §45 roaming, metered networks and user pause is the last on main (§44 inventory history, §43 replace device, §42 location and lost mode). `feature/train-installs` adds to existing sections only. Renumber when branches merge in another order.
+- **Migration numbers:** a new migration takes a number after the highest in `server/crates/mdm-db/migrations/` on main and on the open branches above (check with `git ls-tree` on each); a branch that merges after another with a higher number renumbers its own. sqlx applies a lower, unapplied number too, but keep them in order. Main's highest is `20261209000300_training_installs`; `feature/pause-work-apps` carries `20261209000400` and `feature/staging-remote` `20261209000500` to `000520`.
+- **Contract section numbers:** §45 roaming, metered networks and user pause is the last on main (§44 inventory history, §43 replace device, §42 location and lost mode). Renumber when branches merge in another order.
 - Branches behind main merge main in first (or are merged with a merge commit); re-run `cargo test --workspace`, the Android JVM tests and the console tests after each merge.
 - **Android screens** are Material 3: a branch that changes one uses `AgentActivity` and the `Ui` helpers and keeps every word in `res/values*/strings.xml`.
 - **New console text** must be wrapped in `t()` and translated (`node scripts/i18n-extract.mjs --write`), or the console's `npm test` fails.

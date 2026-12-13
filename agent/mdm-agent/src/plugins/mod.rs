@@ -110,6 +110,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(agent_config::Helpdesk),
         Box::new(crate::schedule::UpdateSchedulePlugin),
         Box::new(agent_config::ContentSources),
+        Box::new(agent_config::AgentStorage),
         Box::new(password::Password),
         Box::new(screen_lock::ScreenLock),
         Box::new(sysctl::Sysctl),

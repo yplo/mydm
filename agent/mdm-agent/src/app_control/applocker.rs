@@ -71,6 +71,16 @@ pub struct Hashed {
     pub path: String,
 }
 
+impl From<&crate::install_trace::Traced> for Hashed {
+    fn from(t: &crate::install_trace::Traced) -> Hashed {
+        Hashed {
+            path: t.path.clone(),
+            authenticode: t.authenticode.clone(),
+            sha1: t.authenticode_sha1.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Input {
     pub allow_list: bool,

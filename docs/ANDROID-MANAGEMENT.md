@@ -17,6 +17,7 @@ phone. Everything below works offline: the phone only needs your server, never t
 - [Work profiles](#work-profiles)
 - [Remote actions](#remote-actions)
 - [Replace a device](#replace-a-device)
+- [Location and lost mode](#location-and-lost-mode)
 - [Offline unlock (no network needed)](#offline-unlock-no-network-needed)
 - [Helpdesk details](#helpdesk-details)
 - [Changing passwords](#changing-passwords)
@@ -247,6 +248,44 @@ stateDiagram-v2
 The new device's change history starts with a **hardware replaced** entry naming the old serial,
 and the audit log records `device.replace`, `device.replaced` and `device.replace_done`.
 
+## Location and lost mode
+
+Turn location reports on with the **Location reporting** setting (`mdm.location@1`, contract §42) in
+a policy. Fully managed phones then report where they are on a schedule (every 15 minutes by
+default), after moving more than the set distance, after a network change, when they shut down,
+when the battery reaches the last-report level, and after a restart. Each report holds the position
+from GPS or the mobile network (when the setting's sources allow them), the Wi-Fi network the phone
+is on and the ones it sees (for sites without coordinates), and the battery level. Reports wait on
+the phone while it is offline (the newest 2000) and are sent oldest first when it reconnects. The
+status screen says **Your organization can see where this phone is** unless the setting turns the
+notice off; phones with a work profile always show it. Company-owned phones with a work profile
+report only in lost mode, and personal phones never do: the setting shows **not allowed** there.
+
+**Lost mode** (on the device's page, or `mydmctl devices lost-mode start`) takes over a fully
+managed phone's screen: your message, a phone number with a **Call** button, and nothing else. The
+power menu, status bar and notifications are hidden, safe boot and airplane mode are blocked,
+location is turned on, and the phone reports where it is every 2 minutes. It survives a restart:
+the screen is back before the person can use the phone. Optionally the phone plays the alarm at
+full volume for 2 minutes, and wipes itself after a number of hours in lost mode (counted by the
+phone's trusted time, so a clock moved back doesn't delay it). While the phone is lost it still
+runs **Stop lost mode**, **Wipe**, **Locate** and messages; other commands wait until lost mode
+ends. **Stop lost mode** puts back what it changed: the kiosk or home screen and any restrictions
+the policy didn't set itself. On a company-owned phone with a work profile, lost mode only turns
+location reports on (Android doesn't let a work profile take over the screen); personal phones
+refuse it.
+
+**Locate** asks for one report now, in any mode where reports are allowed.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Normal
+    Normal --> Lost: start_lost_mode (screen up, acknowledged done)
+    Lost --> Lost: restart (screen back first) / start again (new text, same wipe deadline)
+    Lost --> Normal: stop_lost_mode, or an exit_lost_mode offline code
+    Lost --> Wiped: wipe command, or wipe_after_hours passed
+    Normal --> [*]
+```
+
 ## Offline unlock (no network needed)
 
 When a kiosk must be exited or a device released and the phone is offline:
@@ -256,6 +295,9 @@ When a kiosk must be exited or a device released and the phone is offline:
 2. The user reads both to IT. In the console, on the device's page, choose the action and enter the
    challenge, then **Get code**. The request is audited with your name.
 3. The user types the 8-digit code. Exit kiosk lasts the profile's exit time, then the kiosk returns.
+
+In lost mode the unlock screen opens with seven taps on the title, and offers **Leave lost mode**
+first; a right code ends lost mode as **Stop lost mode** would.
 
 ![Offline unlock screen](images/android-unlock.png)
 
@@ -335,6 +377,6 @@ A clock moved back doesn't extend a pause (the phone keeps the latest time it sa
 
 Pausing compliance while a work profile is turned off, Wi-Fi for work apps only, sign-in with
 single sign-on during work profile setup, WPA-Enterprise and client certificates for Wi-Fi, an online
-passcode reset command and lost mode, location, the Launcher3-based kiosk, AMAPI mode (with silent
+a location map in the console, the Launcher3-based kiosk, AMAPI mode (with silent
 installs from managed Google Play and searching Google Play in the console). See README phases 3, 4
 and 13.

@@ -310,9 +310,11 @@ Firefox for Windows from winget, for Debian from its repository and for Android 
 same app. **Track app** on a package looks for it in your other feeds. When they have it, a dialog
 lists every package by platform:
 
-- **All platforms** ticks one package for Windows, one for Android and one for every Linux distribution you have
-  a feed for. Or tick only the packages you need.
-- Packages marked **Same name only** share the name but may be another app. They are never ticked for you.
+- **All platforms** ticks one package for Windows, one for Android and one from every Linux feed you have. It
+  takes the package MyDM knows to be the app, and otherwise one with the same name. Or tick only the packages
+  you need.
+- Packages marked **Same name only** share the name but may be another app. Only **All platforms** ticks them
+  for you, and the dialog then says how many to check. Untick the ones that are another app.
 
 ![Track Firefox on all platforms or only some](images/console-apps-track-platforms.png)
 

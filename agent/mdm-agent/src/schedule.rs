@@ -224,10 +224,13 @@ pub fn activity(sys: &dyn Sys) -> Activity {
 }
 
 /// Linux: idle time of the active local graphical sessions (logind's idle hint) and whether an
-/// app keeps the screen awake (a blocking `idle` inhibitor of a user's process: video,
-/// presentations, many call apps). No graphical session: nothing known.
+/// app keeps the screen awake: a blocking `idle` inhibitor of a user's process in logind, or an
+/// idle inhibitor on that session's bus (GNOME's session manager, which also takes the
+/// freedesktop screensaver's; KDE's power management). Video, presentations and many call apps
+/// hold one. No graphical session: nothing known.
 pub fn linux_sessions(sys: &dyn Sys, now_secs: i64) -> Activity {
     let mut a = Activity::default();
+    let mut users: Vec<(u32, String)> = Vec::new();
     let Ok(list) = sys.run("loginctl", &["list-sessions", "--no-legend"]) else {
         return a;
     };
@@ -259,6 +262,10 @@ pub fn linux_sessions(sys: &dyn Sys, now_secs: i64) -> Activity {
                 "IdleHint",
                 "-p",
                 "IdleSinceHint",
+                "-p",
+                "User",
+                "-p",
+                "Name",
             ],
         ) else {
             continue;
@@ -290,11 +297,87 @@ pub fn linux_sessions(sys: &dyn Sys, now_secs: i64) -> Activity {
             idle_secs: Some(idle),
             ..Default::default()
         });
+        let uid = p.get("User").and_then(|u| u.parse::<u32>().ok());
+        let name = p.get("Name").copied().filter(|n| plain_user_name(n));
+        if let (Some(uid), Some(name)) = (uid, name) {
+            if (1000..60000).contains(&uid) && !users.iter().any(|(u, _)| *u == uid) {
+                users.push((uid, name.to_string()));
+            }
+        }
     }
     if a.idle_secs.is_some() {
-        a.fullscreen = Some(linux_idle_inhibited(sys));
+        a.fullscreen = Some(
+            linux_idle_inhibited(sys)
+                || users
+                    .iter()
+                    .any(|(uid, name)| session_bus_idle_inhibited(sys, *uid, name)),
+        );
     }
     a
+}
+
+/// A name safe to hand to `runuser -u`: what useradd allows, never an option.
+fn plain_user_name(n: &str) -> bool {
+    !n.is_empty()
+        && !n.starts_with('-')
+        && n.len() <= 64
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+/// Idle inhibitors on a signed-in user's session bus, asked as that user (`runuser`), each
+/// question allowed 5 seconds; a desktop that doesn't offer one answers nothing.
+/// - GNOME: `org.gnome.SessionManager.IsInhibited(8)` (8 = idle). gnome-session also keeps the
+///   inhibitors that apps take through `org.freedesktop.ScreenSaver.Inhibit`.
+/// - KDE Plasma: `org.kde.Solid.PowerManagement.PolicyAgent.HasInhibition(4)` (4 = change screen
+///   settings), which PowerDevil sets for `org.freedesktop.ScreenSaver.Inhibit` too.
+fn session_bus_idle_inhibited(sys: &dyn Sys, uid: u32, name: &str) -> bool {
+    let run = format!("/run/user/{uid}");
+    if !sys.path_exists(&Path::new(&run).join("bus")) {
+        return false;
+    }
+    let xdg = format!("XDG_RUNTIME_DIR={run}");
+    let bus = format!("DBUS_SESSION_BUS_ADDRESS=unix:path={run}/bus");
+    const ASK: [[&str; 6]; 2] = [
+        [
+            "org.gnome.SessionManager",
+            "/org/gnome/SessionManager",
+            "org.gnome.SessionManager",
+            "IsInhibited",
+            "u",
+            "8",
+        ],
+        [
+            "org.kde.Solid.PowerManagement",
+            "/org/kde/Solid/PowerManagement/PolicyAgent",
+            "org.kde.Solid.PowerManagement.PolicyAgent",
+            "HasInhibition",
+            "u",
+            "4",
+        ],
+    ];
+    ASK.iter().any(|q| {
+        let mut args = vec![
+            "-u",
+            name,
+            "--",
+            "env",
+            &xdg,
+            &bus,
+            "busctl",
+            "--user",
+            "--timeout=5",
+            "--json=short",
+            "call",
+        ];
+        args.extend_from_slice(q);
+        let Ok(o) = sys.run("runuser", &args) else {
+            return false;
+        };
+        o.ok()
+            && serde_json::from_str::<serde_json::Value>(o.stdout.trim())
+                .is_ok_and(|v| v["data"][0].as_bool() == Some(true))
+    })
 }
 
 /// A user's process (uid 1000 and up) blocks `idle` through logind.
@@ -535,6 +618,63 @@ mod tests {
             "  7 0 root - pts/0\n",
         );
         assert_eq!(linux_sessions(&sys, 0), Activity::default());
+    }
+
+    #[test]
+    fn linux_idle_inhibitors_on_the_session_bus() {
+        let session = |sys: &FakeSys, name: &str| {
+            sys.answer(
+                "loginctl list-sessions --no-legend",
+                0,
+                "  2 1000 ana seat0 tty2\n",
+            );
+            sys.answer(
+                "loginctl show-session 2 ",
+                0,
+                &format!("Type=x11\nRemote=no\nActive=yes\nClass=user\nIdleHint=no\nIdleSinceHint=0\nUser=1000\nName={name}\n"),
+            );
+            sys.put("/run/user/1000/bus", "");
+        };
+        let ask = "runuser -u ana -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus busctl --user --timeout=5 --json=short call";
+        let gnome = format!("{ask} org.gnome.SessionManager /org/gnome/SessionManager org.gnome.SessionManager IsInhibited u 8");
+        let kde = format!("{ask} org.kde.Solid.PowerManagement /org/kde/Solid/PowerManagement/PolicyAgent org.kde.Solid.PowerManagement.PolicyAgent HasInhibition u 4");
+
+        // GNOME: an app inhibits idle (directly or through org.freedesktop.ScreenSaver).
+        let sys = FakeSys::new(Platform::Linux);
+        session(&sys, "ana");
+        sys.answer(&gnome, 0, r#"{"type":"b","data":[true]}"#);
+        assert_eq!(linux_sessions(&sys, 0).fullscreen, Some(true));
+
+        // KDE Plasma: no GNOME session manager, PowerDevil holds the screen.
+        let sys = FakeSys::new(Platform::Linux);
+        session(&sys, "ana");
+        sys.answer(&gnome, 1, "");
+        sys.answer(&kde, 0, r#"{"type":"b","data":[true]}"#);
+        assert_eq!(linux_sessions(&sys, 0).fullscreen, Some(true));
+
+        // Nobody inhibits: not held.
+        let sys = FakeSys::new(Platform::Linux);
+        session(&sys, "ana");
+        sys.answer(&gnome, 0, r#"{"type":"b","data":[false]}"#);
+        sys.answer(&kde, 1, "");
+        assert_eq!(linux_sessions(&sys, 0).fullscreen, Some(false));
+
+        // A user name that could be read as an option is never handed to runuser.
+        let sys = FakeSys::new(Platform::Linux);
+        session(&sys, "-x");
+        assert_eq!(linux_sessions(&sys, 0).fullscreen, Some(false));
+        assert!(!sys.ran().iter().any(|c| c.starts_with("runuser")));
+
+        // No session bus yet: not asked.
+        let sys = FakeSys::new(Platform::Linux);
+        sys.answer(
+            "loginctl list-sessions --no-legend",
+            0,
+            "  2 1000 ana seat0 tty2\n",
+        );
+        sys.answer("loginctl show-session 2 ", 0, "Type=x11\nRemote=no\nActive=yes\nClass=user\nIdleHint=no\nIdleSinceHint=0\nUser=1000\nName=ana\n");
+        assert_eq!(linux_sessions(&sys, 0).fullscreen, Some(false));
+        assert!(!sys.ran().iter().any(|c| c.starts_with("runuser")));
     }
 
     #[test]

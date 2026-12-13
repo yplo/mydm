@@ -17,6 +17,8 @@ import { browserLanguages, regionFromLanguages } from "./region";
 
 export interface WizardInfo {
   open: boolean;
+  /** The code is MDM_SETUP_CODE, so it is not in the log (absent on older servers). */
+  code_preset?: boolean;
   regions: { code: string; name: string }[];
   /** MDM_REGION fixes the region; the form shows it read-only. */
   region_locked?: string | null;
@@ -110,7 +112,7 @@ export function stepProblems(f: WizardForm, min: number): string[][] {
     accounts.push(...accountProblems(f.second, min));
     if (f.second.username.trim().toLowerCase() === f.owner.username.trim().toLowerCase()) accounts.push(t("The second administrator needs another username"));
   }
-  return [f.code.replace(/[^A-Za-z0-9]/g, "").length >= 12 ? [] : [t("Enter the setup code from the server's log")], accounts, f.organization.name.length > 100 ? [t("At most 100 characters")] : [], [], proxyProblems(f.proxy_url)];
+  return [f.code.replace(/[^A-Za-z0-9]/g, "").length >= 12 ? [] : [t("Enter the setup code")], accounts, f.organization.name.length > 100 ? [t("At most 100 characters")] : [], [], proxyProblems(f.proxy_url)];
 }
 
 /** The proxy address: empty, or http(s):// without a user name or password. */
@@ -145,7 +147,7 @@ export function applyBody(f: WizardForm) {
 async function post(path: string, body: unknown): Promise<unknown> {
   const r = await fetch(`/api/v1${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const v = await r.json().catch(() => ({}));
-  if (r.status === 401) throw new Error(t("That setup code is not right. Copy it from the server's log; each restart makes a new one."));
+  if (r.status === 401) throw new Error(t("That setup code is not right. Check it and try again; a code from the server's log changes at each restart."));
   if (r.status === 404) throw new Error(t("This server no longer waits for setup. Reload the page to sign in."));
   if (!r.ok) throw new Error(v?.error?.message ?? t("HTTP {status}", { status: r.status }));
   return v;
@@ -247,7 +249,9 @@ export function FirstRunWizard({ info, onDone }: { info: WizardInfo; onDone: (us
       body = (
         <>
           <p>{t("Welcome. This server is new: set it up in a few steps. Nothing is saved until you confirm the review.")}</p>
-          <p className="muted">{t("Enter the setup code the server printed in its log (Podman Desktop or Docker Desktop: the container's Logs tab), or the MDM_SETUP_CODE you preset.")}</p>
+          <p className="muted">{info.code_preset
+            ? t("This server's setup code was set in advance, so it is not in the log. Enter the value of MDM_SETUP_CODE from the container's environment, usually the .env file beside the compose file.")
+            : t("Enter the setup code the server printed in its log (Podman Desktop or Docker Desktop: the container's Logs tab), or the MDM_SETUP_CODE you preset.")}</p>
           <input autoFocus autoComplete="off" spellCheck={false} placeholder={CODE_SHAPE} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} />
           {!info.kek && <p className="error">{t("MDM_KEK is not set: the server can't keep second factors yet. Set it and restart before you continue.")}</p>}
         </>

@@ -102,6 +102,7 @@ async fn new_installation_runs_the_wizard(opts: PgPoolOptions, connect: PgConnec
     assert_eq!(s, StatusCode::OK, "{info}");
     assert_eq!(info["open"], true);
     assert_eq!(info["kek"], true);
+    assert_eq!(info["code_preset"], false);
     assert!(info["regions"]
         .as_array()
         .unwrap()
@@ -395,4 +396,20 @@ async fn a_server_set_up_meanwhile_closes_it(opts: PgPoolOptions, connect: PgCon
     assert_eq!(s, StatusCode::CONFLICT);
     let (s, _) = call(&app, Method::GET, "/api/v1/setup/wizard", None).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+/// A code set in advance is not in the log: the page is told so, without the code.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn a_preset_code_is_named_not_shown(pool: PgPool) {
+    let st = state(&pool);
+    let app = mdm_api::router(st.clone());
+    let preset = "LAB1-LAB2-LAB3";
+    let opened = open(&st, Some(preset.into()), false).await.unwrap();
+    assert_eq!(opened, Opened::Preset);
+    let (_, info) = call(&app, Method::GET, "/api/v1/setup/wizard", None).await;
+    assert_eq!(info["code_preset"], true);
+    assert!(!info.to_string().contains("LAB1"));
+    let body = Some(json!({ "code": preset }));
+    let (s, _) = call(&app, Method::POST, "/api/v1/setup/wizard/code", body).await;
+    assert!(s.is_success(), "{s}");
 }

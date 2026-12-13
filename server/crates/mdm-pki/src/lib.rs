@@ -87,6 +87,11 @@ pub fn der_to_pem(der: &[u8]) -> String {
     pem_encode("CERTIFICATE", der)
 }
 
+/// A PKCS#8 private key as PEM.
+pub fn key_to_pem(pkcs8_der: &[u8]) -> String {
+    pem_encode("PRIVATE KEY", pkcs8_der)
+}
+
 fn pem_encode(label: &str, der: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut b64 = String::new();

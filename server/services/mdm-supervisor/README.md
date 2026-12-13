@@ -2,7 +2,7 @@
 
 Starts the services of `MDM_ROLE` (`server`: `mdm-api`, `mdm-device`, `mdm-broker`, and `mdm-staging` with `MDM_STAGING=connected`; `edge`: `mdm-device`; `staging`: `mdm-staging`), restarts them when they exit, and reports health on `MDM_SUPERVISOR_LISTEN` (default `127.0.0.1:8090`).
 
-When `MDM_PUBLIC_LISTEN` is set (the image sets `0.0.0.0:8080`) it owns the console port: while `mdm-api` starts or is down it serves the status page (`status.html`) with the start-up steps services report as `MDM-PROGRESS {json}` lines, `503 starting` for `/api/…`, and always `/system/v1/status`, `/system/v1/events` and `/system/v1/resources` (memory per service, disk space and speed, link speed for the sizing panel). Once the API answers it forwards to it with a fresh per-start `MDM_INTERNAL_KEY`.
+When `MDM_PUBLIC_LISTEN` is set (the image sets `0.0.0.0:8080`) it owns the console port: while `mdm-api` starts or is down it serves the status page (`status.html`) with the start-up steps services report as `MDM-PROGRESS {json}` lines, `503 starting` for `/api/…`, and always `/system/v1/status`, `/system/v1/events` and `/system/v1/resources` (memory per service, disk space and speed, link speed for the sizing panel). `mdm-api` reports how backups stand as `MDM-BACKUP {json}` lines (state `off`, `none`, `done`, `failed` or `unverified` and two times, nothing else since the page is public); the status document carries them as `backup` and `backup_warning`, and the page shows the warning when backups are off, failed, unverified, missing or more than 36 hours old. Once the API answers it forwards to it with a fresh per-start `MDM_INTERNAL_KEY`.
 
 <!-- toc:begin -->
 **Contents**

@@ -62,6 +62,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `main.rs` | Binary entry point: reads the environment and starts the program. |
 | `pass_through.rs` | Pass-through downloads on the device API (PLAN.md, "Pass-through downloads (proxy instead of storing)"): a blob that lives upstream (`content_blobs.location = 'upstream'`) is fetched through staging's fetch endpoint … |
 | `password_resets.rs` | Device side of the remote password reset (docs/contracts/v1.md §40): the answer to `reset_password` moves the reset to `set` or `failed`, and `POST /device/v1/password-resets/report` says what became of the temporary password. |
+| `proxy_tls.rs` | The server certificate a reverse proxy presents to devices when it ends TLS for them (docs/design/device-api-behind-a-reverse-proxy.md): devices trust only the tenant's root CA, so a public certificate doesn't do. |
 | `recover.rs` | The recovery path for expired device certificates and the CRLs (PLAN.md, "Expired certificates and reconnecting" and "Built-in certificate authority"). |
 | `scripts.rs` | Script run results from devices (docs/design/remote-commands-and-scripts.md, "Results and history"): `POST /device/v1/script-runs`, and what a `run_script` ack means for its run. |
 | `signin.rs` | Device side of the sign-in broker (contract §34; docs/design/identity-sso-and-sign-in-security.md, "One web sign-in for every device flow (the sign-in broker)" and "Device enrollment"). |

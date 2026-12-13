@@ -100,6 +100,8 @@ pub struct Candidate {
     pub steps_done: Option<Value>,
     pub quarantined_at: Option<DateTime<Utc>>,
     pub quarantine_source: Option<String>,
+    /// When a plan paused the device's work apps (Android); resumed when compliant again.
+    pub apps_paused_at: Option<DateTime<Utc>>,
     pub has_row: bool,
 }
 
@@ -123,7 +125,7 @@ pub async fn candidates(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Cand
              WHERE d.tenant_id = $1 AND d.status <> 'retired')
          SELECT v.id AS device_id, v.platform, v.device_group_id, v.verdict,
                 p.enabled AS plan_enabled, p.steps, n.since, n.steps_done, n.quarantined_at,
-                n.quarantine_source, n.device_id IS NOT NULL AS has_row
+                n.quarantine_source, n.apps_paused_at, n.device_id IS NOT NULL AS has_row
            FROM v
            LEFT JOIN compliance_action_plans p
                   ON p.tenant_id = $1 AND p.device_group_id = v.device_group_id
@@ -165,6 +167,20 @@ pub async fn step_done(conn: &mut PgConnection, device_id: Uuid, step: usize) ->
     .bind(step as i32)
     .execute(conn)
     .await?;
+    Ok(())
+}
+
+/// Records that a plan paused the device's work apps (`at`), or that they were resumed (None).
+pub async fn set_apps_paused(
+    conn: &mut PgConnection,
+    device_id: Uuid,
+    at: Option<DateTime<Utc>>,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE device_noncompliance SET apps_paused_at = $2, updated_at = now() WHERE device_id = $1")
+        .bind(device_id)
+        .bind(at)
+        .execute(conn)
+        .await?;
     Ok(())
 }
 

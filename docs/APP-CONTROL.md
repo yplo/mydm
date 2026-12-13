@@ -18,6 +18,7 @@ You don't type file hashes or signer names. You pick apps that your devices have
 - [Approving apps](#approving-apps)
   - [Automatic approval](#automatic-approval)
   - [Apps from the catalog](#apps-from-the-catalog)
+  - [Seeing which files are approved](#seeing-which-files-are-approved)
   - [App updates learned from devices](#app-updates-learned-from-devices)
   - [Adding or linking an app by hand](#adding-or-linking-an-app-by-hand)
 - [Keeping listed apps up to date](#keeping-listed-apps-up-to-date)
@@ -140,7 +141,7 @@ The app's page (**Apps → Catalog**, open the app) shows the chain under **App 
 
 ![The App control part of an app's page: its feed, the devices MyDM installed it on and the lists that approve it](images/console-app-control-app.png)
 
-**From policy to program.** Below it, the app's page shows its way onto each device: the feed version and who approved it, the policy version that installed it, the installer with its SHA-256, the install and the programs it wrote. A device's page has the same for all its apps under **Where apps came from**, with a search by app, program or hash. A device with an older agent shows only the app and its version.
+**From policy to program.** Below it, the app's page shows its way onto each device: the feed version and who approved it, the policy version that installed it, the installer with its SHA-256, the install and the programs it wrote. An app that updates itself, such as a browser, keeps that way: **Updated outside MyDM** lists each update since, with its versions, when the device saw it, and whether the same publisher signed it. A device's page has the same for all its apps under **Where apps came from**, with a search by app, program or hash. A device with an older agent shows only the app and its version.
 
 ![Notepad++ from the winget feed through its policy and installer to its programs](images/console-app-origins.png)
 
@@ -149,6 +150,37 @@ The app's page (**Apps → Catalog**, open the app) shows the chain under **App 
 **Remove an approval** on the app's page or in the list. It stays removed until you choose **Approve again**. To approve apps only by hand, remove the **App catalog** rule from the list. On the command line: `mydmctl apps allow <app>` and `mydmctl apps unallow <app>`.
 
 **Name in catalog, installed elsewhere** on a suggestion means a program has a catalog app's name but MyDM didn't install it. It waits for your decision. Agents from before this release don't report how an app was installed, so their programs are still approved by name.
+
+### Seeing which files are approved
+
+**Apps → App control → Approved files** lists, for each app of a list, the file paths your devices report with version and SHA-256, and what approves each file:
+
+| Shown as | What devices check |
+| --- | --- |
+| File hash | The file has exactly this SHA-256: it was there right after MyDM installed the app, or the list has an entry for it |
+| In the app's folder | The program lies in the app's own folder under Program Files, where only administrators can write (Windows; older agents, and folders too large to check file by file) |
+| Unchanged file of the package | The file belongs to the installed package and matches its checksum (Linux) |
+| Another entry | A signer, path or package entry of the list matches |
+| Folder or hash | MyDM installed the app, but the device's agent is too old to say which of the two |
+| Not approved | No entry covers this file. Devices block it where the list is enforced, and only record it in audit mode |
+
+A file name alone never approves anything. Tick **Only files not approved** to see just the deviations.
+
+![Approved files of Firefox on a list, each with its hash, version and signer](images/console-app-control-files.png)
+
+The app's own page (**Apps → Catalog**, then the app) shows the same files as one tree, merged from all devices, under **Files on all devices**, with every version found at each path and how many devices have it:
+
+![The merged file tree of Firefox on its page](images/console-app-files.png)
+
+**Files added or changed after the install** (Windows) are not covered by the app's approval. Devices block them where the list is enforced, and they appear here marked **Added or changed after the install**, usually within about an hour: the agent looks through the folders every hour and reports a new file at once. Click **Approve** to add the file's hash to the list, then publish the list and the policies that use it. **Refuse** keeps it blocked and ends the warning. With the rule **Learned from install traces** (next section), MyDM approves a file itself once enough devices have had it for long enough.
+
+**Ending the block after a quarantine.** When you add the rule **Learned from install traces**, tick **Also approve after a quarantine, when malware scans find nothing** and set the days. MyDM then approves a file, even one that a single device has, once the days have passed and a malware scan after that is clean. The device scans with Microsoft Defender; with a VirusTotal key (Settings → malware scan) MyDM also looks up the file's hash. The file never leaves the device. One warning keeps the file blocked until you decide. So do a file nothing could scan, Defender signatures older than 3 days, and a version from another publisher or source. Devices allow the file after the list and its policies are published, which MyDM does itself only with **Update policies by itself**.
+
+**Training on test devices.** Choose a **Training group** in the same rule to have MyDM install every tracked app on the list that has an approved version on the devices of that group, by itself, and learn the files that come with it. One install is enough, without waiting for the number of devices or days. Newer approved versions follow. Use clean test devices or virtual machines, not devices people work on: the group gets all the apps of the list. MyDM keeps the policy **Training: <list>** for this; to stop, remove the rule, and the policy leaves the group. Files that appear or change after the install aren't learned this way.
+
+An app that updates itself, or downloads plugins into its own folder, therefore stops working after the change until the new files are approved. Turn such an app's own updater off and update it through MyDM, use the learning rule, or exclude it as follows. Try it in audit mode first.
+
+**Excluding apps that update themselves,** such as browsers. Add the automatic rule **Apps that update themselves** to the allow list and tick the apps, or **Every app on this list**. MyDM reads from its own installs who signed the app's programs and which product they belong to, and adds entries for them, usually within a few hours of the first install. Check the entries, then publish the list and the policies that use it. New versions signed the same way then run at once, also when the app downloaded them itself. MyDM no longer puts the policy's older version back over such an update. The new versions skip the quarantine and the malware check, so choose only apps you trust to do that. Some updaters, such as Firefox's, also unpack small libraries that name no product or aren't signed. MyDM allows exactly the ones the app's approved installer unpacked while MyDM installed it under an audited or enforced list. If an updater brings other ones, they are blocked and listed under **App control → Events**, and the app's entry in Windows can be left incomplete. An app signed by someone else than before stays blocked, and a block list still wins. An unsigned app can't be excluded. For an app MyDM didn't install, such as a browser that came with Windows, approve its publisher under **Suggestions** first and use **Every app on this list**. To end it, remove the rule and publish again.
 
 ### App updates learned from devices
 
@@ -183,7 +215,7 @@ The **App catalog** rule approves the copy MyDM installed. Many apps then update
 
 A Windows or Linux package you upload straight into a policy is not in the catalog, so it is not approved by itself: give it an entry.
 
-On Windows, approval covers the app's own folder below Program Files. For programs installed anywhere else, the agent records what the installer wrote and allows exactly those files. An app installed elsewhere that updates itself needs a publisher or path entry, because its new files are not the ones MyDM installed. Some installers run unsigned helper programs from a temporary folder, which an enforced list can stop: try a new app on a device in audit mode first.
+On Windows, approval covers the app's own folder below Program Files. For programs installed anywhere else, the agent records what the installer wrote and allows exactly those files. An app installed elsewhere that updates itself needs a publisher or path entry, because its new files are not the ones MyDM installed. While a list is enforced or audited, installers MyDM starts unpack their helper programs into a folder of the agent's own, which only administrators can write and the list always allows; it is removed after the install. An MSI whose own steps run unsigned programs from Windows' temporary folder can still be stopped: try such an app on a device in audit mode first.
 
 ### Adding or linking an app by hand
 
@@ -210,6 +242,7 @@ When you add an app to an allow list, MyDM looks for the same app in your app fe
 - Choose **Keep updated** to add the app to a policy as an upgrade (installed where an older version is present), or **Offer in the app store** so users can install it.
 - New versions then go through the usual quarantine and approval. An approved new version is allowed by the list too, so an update never gets blocked.
 - An app with no feed match is marked **Updates need a list change** when its rule is a file hash.
+- Once entries are linked to tracked apps whose catalog entry has a category, a **Category** list above the entries filters them by it; entries without one are under **Other** (`GET /api/v1/app-lists/{id}` gives each entry's `category`).
 
 ## Putting a list into a policy
 

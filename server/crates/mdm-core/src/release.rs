@@ -291,6 +291,11 @@ mod tests {
         assert!(!is_newer("0.1.0", "0.1.0"));
         assert!(!is_newer("0.1.0-rc1", "0.1.0"));
         assert!(!is_newer("garbage", "0.1.0"));
+        // A server built from main (scripts/server-version.sh): later releases only, never an
+        // older one, which would be a downgrade.
+        assert!(is_newer("26.12.13", "26.12.12+g81f4f63"));
+        assert!(!is_newer("26.12.2", "26.12.12+g81f4f63"));
+        assert!(!is_newer("26.12.12", "26.12.12+g81f4f63"));
         assert_eq!(parse_version("2.3"), Some((2, 3, 0)));
         assert_eq!(parse_version("1.2.3.4"), None);
     }

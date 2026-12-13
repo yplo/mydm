@@ -321,4 +321,15 @@
     <string name="pause_3_days">3 days</string>
     <string name="pause_7_days">7 days</string>
     <string name="downloads_pause_limit">You have used all pauses for this month</string>
+    <!-- Location and lost mode (contract §42) -->
+    <string name="lost_mode_title">This phone is lost</string>
+    <string name="lost_mode_call">Call</string>
+    <string name="lost_mode_reporting">This phone shares its location with its organization.</string>
+    <string name="location_indicator">Your organization can see where this phone is.</string>
+    <string name="unlock_exit_lost_mode">Leave lost mode</string>
+    <string name="unlock_lost_mode_ended">Lost mode has ended.</string>
+    <string name="work_apps_paused_title">Work apps paused</string>
+    <string name="work_apps_paused_body">Your work apps are paused because this device doesn\'t meet your organization\'s requirements. Open MyDM to see what to fix.</string>
+    <string name="work_apps_resumed_title">Work apps resumed</string>
+    <string name="work_apps_resumed_body">This device meets your organization\'s requirements again, and your work apps are back.</string>
 </resources>

@@ -76,7 +76,7 @@ The main Windows agent: a service with plugins for every Windows setting, the tr
 - **Device:** `desktop.time@1`, `desktop.branding@1`, `windows.kiosk@1` (partly), `windows.registry@1`, `windows.group_policy@1`, `windows.admin_templates@1`
 - **Apps:** `desktop.applications@1`, `desktop.store_app@1`, `desktop.app_upgrade@1`, `desktop.web_app@1`, `desktop.app_control@1`, `windows.remove_apps@1`, `windows.pinned_apps@1`
 - **Updates:** `windows.updates@1`, `windows.update_source@1`, `windows.driver_updates@1`, `mdm.update_schedule@1`, `mdm.install_plan@1`, `windows.service@1`, `mdm.agent_protection@1`
-- **Agent:** `mdm.agent_config@1`, `mdm.agent_ui@1`, `mdm.helpdesk@1`, `mdm.content_sources@1`
+- **Agent:** `mdm.agent_config@1`, `mdm.agent_storage@1`, `mdm.agent_ui@1`, `mdm.helpdesk@1`, `mdm.content_sources@1`
 
 Notes on each setting type: [Setting types by platform](SETTING-TYPES.md).
 
@@ -113,7 +113,7 @@ A separate build of the same agent for Windows releases Microsoft no longer supp
 - **Device:** `desktop.time@1`, `desktop.branding@1`, `windows.registry@1`, `windows.group_policy@1`, `windows.admin_templates@1`
 - **Apps:** `desktop.applications@1`, `desktop.store_app@1`, `desktop.app_upgrade@1`
 - **Updates:** `windows.updates@1`, `windows.update_source@1`, `mdm.update_schedule@1`, `mdm.install_plan@1` (partly), `windows.service@1`, `mdm.agent_protection@1`
-- **Agent:** `mdm.agent_config@1`, `mdm.agent_ui@1`, `mdm.helpdesk@1`, `mdm.content_sources@1`
+- **Agent:** `mdm.agent_config@1`, `mdm.agent_storage@1`, `mdm.agent_ui@1`, `mdm.helpdesk@1`, `mdm.content_sources@1`
 
 Notes on each setting type: [Setting types by platform](SETTING-TYPES.md).
 
@@ -152,7 +152,7 @@ The Linux agent as a .deb package, with the tray in the desktop add-on.
 - **Device:** `desktop.time@1`, `desktop.branding@1` (partly), `linux.sysctl@1`, `linux.kiosk@1` (partly)
 - **Apps:** `desktop.applications@1`, `desktop.store_app@1`, `desktop.app_upgrade@1`, `desktop.web_app@1` (partly), `desktop.app_control@1`
 - **Updates:** `mdm.update_schedule@1`, `mdm.install_plan@1`
-- **Agent:** `mdm.agent_config@1`, `mdm.agent_ui@1`, `mdm.helpdesk@1`, `mdm.content_sources@1`
+- **Agent:** `mdm.agent_config@1`, `mdm.agent_storage@1`, `mdm.agent_ui@1`, `mdm.helpdesk@1`, `mdm.content_sources@1`
 
 Notes on each setting type: [Setting types by platform](SETTING-TYPES.md).
 
@@ -190,7 +190,7 @@ The Linux agent as an .rpm package; image-based Fedora (Fedora Atomic, Bazzite) 
 - **Device:** `desktop.time@1`, `desktop.branding@1` (partly), `linux.sysctl@1`, `linux.kiosk@1` (partly)
 - **Apps:** `desktop.applications@1`, `desktop.store_app@1`, `desktop.app_upgrade@1`, `desktop.web_app@1` (partly), `desktop.app_control@1`
 - **Updates:** `mdm.update_schedule@1`, `mdm.install_plan@1`
-- **Agent:** `mdm.agent_config@1`, `mdm.agent_ui@1`, `mdm.helpdesk@1`, `mdm.content_sources@1`
+- **Agent:** `mdm.agent_config@1`, `mdm.agent_storage@1`, `mdm.agent_ui@1`, `mdm.helpdesk@1`, `mdm.content_sources@1`
 
 Notes on each setting type: [Setting types by platform](SETTING-TYPES.md).
 
@@ -226,7 +226,7 @@ The Linux agent as an .rpm package built for zypper.
 - **Device:** `desktop.time@1`, `desktop.branding@1` (partly), `linux.sysctl@1`, `linux.kiosk@1` (partly)
 - **Apps:** `desktop.applications@1`, `desktop.store_app@1`, `desktop.app_upgrade@1`, `desktop.web_app@1` (partly), `desktop.app_control@1` (partly)
 - **Updates:** `mdm.update_schedule@1`, `mdm.install_plan@1`
-- **Agent:** `mdm.agent_config@1`, `mdm.agent_ui@1`, `mdm.helpdesk@1`, `mdm.content_sources@1`
+- **Agent:** `mdm.agent_config@1`, `mdm.agent_storage@1`, `mdm.agent_ui@1`, `mdm.helpdesk@1`, `mdm.content_sources@1`
 
 Notes on each setting type: [Setting types by platform](SETTING-TYPES.md).
 
@@ -262,7 +262,7 @@ The static Linux agent; apps come from Alpine (apk) feeds.
 - **Device:** `desktop.time@1` (partly), `desktop.branding@1` (partly), `linux.sysctl@1`, `linux.kiosk@1` (partly)
 - **Apps:** `desktop.web_app@1` (partly), `linux.apk_package@1`, `desktop.app_control@1` (partly)
 - **Updates:** `mdm.update_schedule@1` (partly), `mdm.install_plan@1`
-- **Agent:** `mdm.agent_config@1`, `mdm.agent_ui@1`, `mdm.helpdesk@1`, `mdm.content_sources@1`
+- **Agent:** `mdm.agent_config@1`, `mdm.agent_storage@1`, `mdm.agent_ui@1`, `mdm.helpdesk@1`, `mdm.content_sources@1`
 
 Notes on each setting type: [Setting types by platform](SETTING-TYPES.md).
 
@@ -297,7 +297,7 @@ The static Linux agent built into an image with the layer `meta-mydm`; it enroll
 - **Device:** `desktop.time@1` (partly), `desktop.branding@1` (partly), `linux.sysctl@1`, `linux.kiosk@1` (partly)
 - **Apps:** `desktop.applications@1` (partly), `desktop.store_app@1` (partly), `desktop.app_upgrade@1` (partly), `desktop.web_app@1` (partly), `desktop.app_control@1` (partly)
 - **Updates:** `mdm.update_schedule@1` (partly), `mdm.install_plan@1`
-- **Agent:** `mdm.agent_config@1`, `mdm.agent_ui@1`, `mdm.helpdesk@1`, `mdm.content_sources@1`
+- **Agent:** `mdm.agent_config@1`, `mdm.agent_storage@1`, `mdm.agent_ui@1`, `mdm.helpdesk@1`, `mdm.content_sources@1`
 
 Notes on each setting type: [Setting types by platform](SETTING-TYPES.md).
 
@@ -333,7 +333,7 @@ The agent built for FreeBSD: pkg, rc.d, pf and sysctl. No tray yet.
 - **Device:** `desktop.time@1`, `freebsd.sysctl@1`, `freebsd.rc_conf@1`
 - **Apps:** `freebsd.pkg_package@1`
 - **Updates:** `mdm.install_plan@1` (partly), `freebsd.updates@1`
-- **Agent:** `mdm.agent_config@1`, `mdm.agent_ui@1` (partly), `mdm.helpdesk@1` (partly)
+- **Agent:** `mdm.agent_config@1`, `mdm.agent_storage@1`, `mdm.agent_ui@1` (partly), `mdm.helpdesk@1` (partly)
 
 Notes on each setting type: [Setting types by platform](SETTING-TYPES.md).
 

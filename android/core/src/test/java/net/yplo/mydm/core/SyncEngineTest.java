@@ -178,4 +178,13 @@ public class SyncEngineTest {
         assertEquals(1, back.trust.manifestVersion());
         assertNotNull(back.policies.get("p1#1"));
     }
+
+    @Test
+    public void commandsTheAppRunsAreKnown() {
+        // Commands DpcBackend runs must pass the engine's list, or they are acked unsupported
+        // before they reach the backend (pause_kiosk and app control's were, until 6 Dec 2026).
+        for (String t : new String[] {"pause_kiosk", "pause_work_apps", "app_control_train", "app_control_allow", "app_control_suspend"}) {
+            assertTrue(t, SyncEngine.COMMAND_TYPES.contains(t));
+        }
+    }
 }

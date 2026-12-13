@@ -44,16 +44,34 @@ describe("allPlatforms", () => {
     m("fdroid", "fdroid", "android", "known"),
     m("other", "apt", "linux", "name"),
   ];
-  it("takes every distribution, one Windows feed and no name-only match", () => {
-    expect(allPlatforms(list).map((x) => x.feed_id)).toEqual(["debian", "fedora", "winget", "fdroid"]);
+  it("takes every Linux feed and one package each for Windows and Android", () => {
+    expect(allPlatforms(list).map((x) => x.feed_id)).toEqual(["debian", "fedora", "winget", "fdroid", "other"]);
   });
   it("leaves out platforms that are tracked already and blocked packages", () => {
     const l = list.map((x) => (x.feed_id === "choco" ? { ...x, source_id: "s" } : x.feed_id === "fedora" ? { ...x, blocked: "fire*" } : x));
-    expect(allPlatforms(l).map((x) => x.feed_id)).toEqual(["debian", "fdroid"]);
+    expect(allPlatforms(l).map((x) => x.feed_id)).toEqual(["debian", "fdroid", "other"]);
   });
   it("keeps the feed asked for", () => {
     const l = [m("choco", "nuget_v2", "windows", "asked"), m("winget", "winget_github", "windows", "known")];
     expect(allPlatforms(l).map((x) => x.feed_id)).toEqual(["choco"]);
+  });
+  it("reaches the other platforms of an app MyDM only knows by name", () => {
+    // aria2 and htop: no feed's package is in known.json, so every match but the asked one is by name.
+    const l = [
+      m("winget", "winget_github", "windows", "asked", { package_id: "aria2.aria2" }),
+      m("choco", "nuget_v2", "windows", "name"),
+      m("debian", "apt", "linux", "name"),
+      m("fedora", "rpm", "linux", "name"),
+      m("fdroid", "fdroid", "android", "name"),
+    ];
+    expect(allPlatforms(l).map((x) => x.feed_id)).toEqual(["winget", "debian", "fedora", "fdroid"]);
+  });
+  it("prefers a known package to one that only shares the name", () => {
+    const l = [m("debian", "apt", "linux", "asked"), m("winget", "winget_github", "windows", "name", { package_id: "Fork.Firefox" }), m("choco", "nuget_v2", "windows", "known")];
+    expect(allPlatforms(l).map((x) => x.feed_id)).toEqual(["debian", "choco"]);
+  });
+  it("is empty when everything is tracked", () => {
+    expect(allPlatforms([m("debian", "apt", "linux", "asked", { source_id: "a" }), m("winget", "winget_github", "windows", "name", { source_id: "b" })])).toEqual([]);
   });
   it("takes one package of a Linux feed", () => {
     const l = [m("debian", "apt", "linux", "asked"), m("alpine", "alpine", "linux", "known"), m("alpine", "alpine", "linux", "known", { package_id: "firefox-esr" })];

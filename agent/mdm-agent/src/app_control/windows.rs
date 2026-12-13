@@ -976,6 +976,15 @@ pub struct Plan {
     /// Files of `allow_files`/`deny_files` matched by a publisher entry without a product
     /// (AppLocker then allows or blocks any product of that publisher).
     pub wide_files: Vec<String>,
+    /// Programs of apps that update themselves: App Control allows their product (or, with an
+    /// entry for the whole publisher, the signer) in any newer file.
+    pub product_files: Vec<String>,
+    pub publisher_files: Vec<String>,
+    /// Their folders, for App Control only: it checks libraries too, and those often name another
+    /// product or none. AppLocker checks none, so there a folder would only let planted programs run.
+    pub update_paths: Vec<String>,
+    /// Packages being installed: their signer and product are allowed until the round ends.
+    pub installing_files: Vec<String>,
     /// The agent's own folder, always allowed.
     pub own_dir: Option<String>,
     /// Programs that installs of allowed catalog apps wrote outside those folders, by
@@ -1034,26 +1043,53 @@ pub fn plan_from(
                         }
                     }
                 }
-                // Apps MyDM installed: their own folders and packages (crate::app_origin).
+                // Apps MyDM installed: their own programs and packages (crate::app_origin).
                 RuleKind::Origin if allow => {
                     if let Some(app) = e.rule.app_id {
                         let (folders, packages) = cfg.origins.places(app);
                         p.allow_paths
                             .extend(folders.iter().map(|f| format!(r"{f}\*")));
+                        if cfg.installing.contains(&app) {
+                            p.installing_files.extend(packages.iter().cloned());
+                            let known = cfg.origins.apps.iter().filter(|a| a.app_id == app);
+                            p.allow_paths.extend(
+                                known.flat_map(|a| a.folders.iter().map(|f| format!(r"{f}\*"))),
+                            );
+                        }
                         p.allow_files.extend(packages);
-                        p.allow_hashes.extend(cfg.origins.traced(app).map(|t| {
-                            super::applocker::Hashed {
-                                path: t.path.clone(),
-                                authenticode: t.authenticode.clone(),
-                                sha1: t.authenticode_sha1.clone(),
-                            }
-                        }));
+                        p.allow_hashes
+                            .extend(cfg.origins.traced(app).map(super::applocker::Hashed::from));
                     }
                 }
                 RuleKind::Publisher | RuleKind::Hash => {
                     let files = files_for(&e.rule);
+                    // A library, or a program nobody started yet, in an app's folder.
+                    if allow && e.rule.kind == RuleKind::Hash {
+                        let sha = e.rule.sha256.as_deref().unwrap_or_default();
+                        p.allow_hashes.extend(
+                            cfg.origins
+                                .unexplained
+                                .iter()
+                                .filter(|t| t.sha256.eq_ignore_ascii_case(sha))
+                                .map(super::applocker::Hashed::from),
+                        );
+                    }
                     if e.rule.kind == RuleKind::Publisher && e.rule.product.is_none() {
                         p.wide_files.extend(files.iter().cloned());
+                    }
+                    if allow && e.rule.self_update {
+                        // What its updater unpacks, as its approved installer did.
+                        if let Some(h) = e.rule.app_id.and_then(|a| cfg.origins.helpers.get(&a)) {
+                            p.allow_hashes
+                                .extend(h.iter().map(super::applocker::Hashed::from));
+                        }
+                        p.update_paths
+                            .extend(files.iter().filter_map(|f| update_folder(f)));
+                        if e.rule.product.is_some() {
+                            p.product_files.extend(files.iter().cloned());
+                        } else {
+                            p.publisher_files.extend(files.iter().cloned());
+                        }
                     }
                     if allow {
                         p.allow_files.extend(files)
@@ -1091,6 +1127,10 @@ pub fn plan_from(
         &mut p.allow_families,
         &mut p.deny_families,
         &mut p.wide_files,
+        &mut p.product_files,
+        &mut p.publisher_files,
+        &mut p.update_paths,
+        &mut p.installing_files,
     ] {
         v.sort();
         v.dedup();
@@ -1101,12 +1141,77 @@ pub fn plan_from(
     p
 }
 
+/// The folder a self-updating app's program runs from, as an App Control path: only one below
+/// Program Files, which standard users can't write (App Control checks that again).
+fn update_folder(path: &str) -> Option<String> {
+    let dir = path.rsplit_once('\\')?.0;
+    let low = dir.to_ascii_lowercase();
+    let rest = low
+        .strip_prefix(r"c:\program files\")
+        .or_else(|| low.strip_prefix(r"c:\program files (x86)\"))?;
+    let first = rest.split('\\').next().unwrap_or_default();
+    let shared = ["", "common files", "windowsapps"];
+    (!shared.contains(&first)).then(|| format!(r"{dir}\*"))
+}
+
+/// Programs of self-updating apps found earlier, one path per line: App Control's rules are made
+/// from files, and after a restart nobody may have started them yet.
+const UPDATERS: &str = "self-updating.txt";
+
+/// Makes the programs of self-updating apps known before they start.
+fn know_updaters(cfg: &Config) {
+    if !cfg.eff.allow.iter().any(|e| e.rule.self_update) {
+        return;
+    }
+    let mut paths: Vec<String> = std::fs::read_to_string(work_dir().join(UPDATERS))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let root = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
+    if let Ok(apps) = root.open_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths") {
+        for name in apps.enum_keys().flatten() {
+            if let Ok(p) = apps
+                .open_subkey(name)
+                .and_then(|k| k.get_value::<String, _>(""))
+            {
+                paths.push(p.trim().trim_matches('"').to_string());
+            }
+        }
+    }
+    paths.retain(|p| Path::new(p).is_file() && seen_get(p).is_none());
+    paths.sort();
+    paths.dedup();
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf));
+    for info in ps_infos(&paths) {
+        let id = identity_from(&info, sha256_file(Path::new(&info.path)), own.as_deref());
+        SEEN.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(info.path.clone(), id);
+    }
+}
+
 fn plan_policy(_rt: &Runtime, cfg: &Config) -> Plan {
+    know_updaters(cfg);
     let seen = SEEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let own = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(|d| d.to_string_lossy().to_string()));
     let mut p = plan_from(cfg, &seen, own);
+    let found: Vec<&str> = p
+        .product_files
+        .iter()
+        .chain(&p.publisher_files)
+        .map(String::as_str)
+        .collect();
+    if !found.is_empty() {
+        let _ = std::fs::create_dir_all(work_dir());
+        if let Err(e) = std::fs::write(work_dir().join(UPDATERS), found.join("\r\n")) {
+            tracing::warn!(error = %e, "self-updating programs not remembered");
+        }
+    }
     if cfg.mode == Mode::Train {
         // Training: an audit policy that names nothing, so every program outside Windows is logged.
         p.allow_list = true;
@@ -1131,6 +1236,8 @@ Copy-Item (Join-Path $env:windir 'schemas\CodeIntegrity\ExamplePolicies\{templat
 function lines($n) {{ $f = Join-Path $work $n; if (Test-Path -LiteralPath $f) {{ Get-Content -LiteralPath $f | Where-Object {{ $_ }} }} }}
 $rules = @()
 foreach ($f in (lines 'allow-files.txt')) {{ if (Test-Path -LiteralPath $f) {{ $rules += New-CIPolicyRule -DriverFilePath $f -Level FilePublisher -Fallback Hash }} }}
+foreach ($f in (lines 'allow-products.txt')) {{ if (Test-Path -LiteralPath $f) {{ $rules += New-CIPolicyRule -DriverFilePath $f -Level FilePublisher -SpecificFileNameLevel ProductName -Fallback Hash }} }}
+foreach ($f in (lines 'allow-publishers.txt')) {{ if (Test-Path -LiteralPath $f) {{ $rules += New-CIPolicyRule -DriverFilePath $f -Level Publisher -Fallback Hash }} }}
 foreach ($p in (lines 'allow-paths.txt')) {{ $rules += New-CIPolicyRule -FilePathRule $p }}
 foreach ($fam in (lines 'allow-families.txt')) {{ $pkg = Get-AppxPackage -AllUsers | Where-Object PackageFamilyName -eq $fam | Select-Object -First 1; if ($pkg) {{ $rules += New-CIPolicyRule -Package $pkg }} }}
 foreach ($f in (lines 'deny-files.txt')) {{ if (Test-Path -LiteralPath $f) {{ $rules += New-CIPolicyRule -DriverFilePath $f -Level FilePublisher -Fallback Hash -Deny }} }}
@@ -1216,6 +1323,34 @@ pub fn edit_policy_xml(xml: &str, hashes: &[super::applocker::Hashed]) -> Result
 }
 
 /// Adds file rules and their references in a signing scenario (131 kernel, 12 programs).
+/// The rules by product of packages being installed allow any version: makers leave the numeric
+/// version of their helper programs alone (Firefox's service installer says 1.0.0.0).
+pub fn any_version(xml: &str, packages: &[String]) -> String {
+    const MIN: &str = r#"MinimumFileVersion=""#;
+    let names: Vec<String> = packages
+        .iter()
+        .map(|p| format!(r#""{} FileAttribute""#, super::applocker::esc(p)).to_lowercase())
+        .collect();
+    let mut out = String::with_capacity(xml.len());
+    for (i, part) in xml.split("<FileAttrib ").enumerate() {
+        if i > 0 {
+            out.push_str("<FileAttrib ");
+        }
+        let (tag, rest) = part.split_at(part.find('>').unwrap_or(0));
+        let low = tag.to_lowercase();
+        let ours = i > 0 && low.contains("productname=") && names.iter().any(|n| low.contains(n));
+        match tag.split_once(MIN).filter(|_| ours) {
+            Some((before, after)) => {
+                let after = after.split_once('"').map_or("", |x| x.1);
+                out.push_str(&format!(r#"{before}{MIN}0.0.0.0"{after}"#));
+            }
+            None => out.push_str(tag),
+        }
+        out.push_str(rest);
+    }
+    out
+}
+
 fn add_file_rules(x: &mut String, rules: &str, scenario: u32, refs: &str) -> Result<(), String> {
     if let Some(p) = x.find("</FileRules>") {
         x.insert_str(p, rules);
@@ -1271,11 +1406,16 @@ fn deploy(sys: &dyn Sys, plan: &Plan) -> Result<(), String> {
         .clone()
         .map(|d| format!("{}\\*", d.trim_end_matches('\\')));
     let mut allow_paths = plan.allow_paths.clone();
+    allow_paths.extend(plan.update_paths.iter().cloned());
     if plan.allow_list {
         allow_paths.extend(own);
     }
+    let mut products = plan.product_files.clone();
+    products.extend(plan.installing_files.iter().cloned());
     for (name, list) in [
         ("allow-files.txt", &plan.allow_files),
+        ("allow-products.txt", &products),
+        ("allow-publishers.txt", &plan.publisher_files),
         ("allow-paths.txt", &allow_paths),
         ("allow-families.txt", &plan.allow_families),
         ("deny-files.txt", &plan.deny_files),
@@ -1307,6 +1447,7 @@ fn deploy(sys: &dyn Sys, plan: &Plan) -> Result<(), String> {
     let raw = std::fs::read(&xml_path).map_err(|e| e.to_string())?;
     let text = decode_xml(&raw);
     let edited = edit_policy_xml(&text, &plan.allow_hashes)?;
+    let edited = any_version(&edited, &plan.installing_files);
     std::fs::write(&xml_path, edited.as_bytes()).map_err(|e| e.to_string())?;
     ps(&policy_activate_script(plan, &policy_version()))?;
     tracing::info!(
@@ -1734,6 +1875,103 @@ mod tests {
     }
 
     #[test]
+    fn self_updating_apps_keep_their_product_publisher_and_folder() {
+        let app = uuid::Uuid::from_u128(7);
+        let product = mdm_core::app_control::self_update_rule(app, "Google LLC", "Google Chrome");
+        let publisher = Rule {
+            self_update: true,
+            ..Rule::publisher("Opera Norway AS", None)
+        };
+        let entries = [product.unwrap(), publisher]
+            .into_iter()
+            .enumerate()
+            .map(|(i, rule)| Entry {
+                id: i.to_string(),
+                name: i.to_string(),
+                action: Action::Allow,
+                rule,
+                app_key: None,
+                notify_on_use: false,
+                notify_on_block: true,
+            })
+            .collect();
+        let s = DesktopSetting {
+            mode: Mode::Enforce,
+            list_kind: ListKind::Allow,
+            entries,
+            ..Default::default()
+        };
+        let cfg = Config {
+            eff: Effective::merge(&[s], &[], Utc::now()),
+            mode: Mode::Enforce,
+            origins: std::sync::Arc::new(crate::app_origin::Origins {
+                helpers: [(app, "a"), (uuid::Uuid::from_u128(8), "b")]
+                    .into_iter()
+                    .map(|(id, c)| {
+                        let t = crate::install_trace::Traced {
+                            path: r"C:\Program Files\MyDM\unpack\System.dll".into(),
+                            sha256: c.repeat(64),
+                            authenticode: c.repeat(64),
+                            authenticode_sha1: c.repeat(40),
+                        };
+                        (id, vec![t])
+                    })
+                    .collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe";
+        let opera = r"C:\Users\a\AppData\Local\Programs\Opera\opera.exe";
+        let remote = r"C:\Program Files (x86)\Google\Chrome Remote Desktop\remoting_host.exe";
+        let seen: BTreeMap<String, ProgramIdentity> = [
+            (chrome, "Google LLC", "Google Chrome"),
+            (opera, "Opera Norway AS", "Opera Internet Browser"),
+            (remote, "Google LLC", "Chrome Remote Desktop"),
+        ]
+        .into_iter()
+        .map(|(path, publisher, product)| {
+            let id = ProgramIdentity {
+                path: Some(path.into()),
+                signed: true,
+                publisher: Some(publisher.into()),
+                product: Some(product.into()),
+                ..Default::default()
+            };
+            (path.to_string(), id)
+        })
+        .collect();
+        let p = plan_from(&cfg, &seen, None);
+        assert_eq!(p.product_files, [chrome]);
+        let digests: Vec<&str> = p
+            .allow_hashes
+            .iter()
+            .map(|h| &h.authenticode[..1])
+            .collect();
+        assert_eq!(
+            digests,
+            ["a"],
+            "only helpers of apps that update themselves"
+        );
+        assert_eq!(p.publisher_files, [opera]);
+        assert_eq!(
+            p.update_paths,
+            [r"C:\Program Files\Google\Chrome\Application\*"],
+            "never a folder people can write"
+        );
+        assert!(
+            p.allow_paths.is_empty(),
+            "AppLocker gets no folder: a program planted there would run"
+        );
+        assert_eq!(update_folder(r"C:\Program Files\x.exe"), None);
+        assert_eq!(
+            update_folder(r"C:\Program Files\Common Files\X\x.exe"),
+            None
+        );
+        assert!(policy_rules_script(&p).contains("-SpecificFileNameLevel ProductName"));
+    }
+
+    #[test]
     fn plan_allows_the_folders_and_packages_of_catalog_apps_only() {
         let (app, other) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
         let installed = |app_id, folder: &str| crate::app_origin::Installed {
@@ -1784,6 +2022,7 @@ mod tests {
                         )
                     })
                     .collect(),
+                ..Default::default()
             }),
             ..Default::default()
         };
@@ -1799,6 +2038,21 @@ mod tests {
             .map(|h| &h.authenticode[..1])
             .collect();
         assert_eq!(hashes, ["a"]);
+        assert!(p.installing_files.is_empty());
+        // While it is installed: by the package's signer and product. Never an app not listed.
+        let mut now = cfg.clone();
+        now.installing = [app, other].into();
+        let p = plan_from(&now, &BTreeMap::new(), None);
+        assert_eq!(p.installing_files, [r"C:\cache\a.msi"]);
+        assert_ne!(p.key(), plan_from(&cfg, &BTreeMap::new(), None).key());
+    }
+
+    #[test]
+    fn a_package_being_installed_allows_every_version_of_its_product() {
+        let xml = r#"<FileRules><FileAttrib ID="A" FriendlyName="C:\c\a.exe FileAttribute" FileName="7zS.sfx.exe" MinimumFileVersion="18.5.0.0" /><FileAttrib ID="B" FriendlyName="C:\c\a.exe FileAttribute" MinimumFileVersion="18.5.0.0" ProductName="Firefox" /><FileAttrib ID="C" FriendlyName="C:\c\b.exe FileAttribute" MinimumFileVersion="2.0.0.0" ProductName="B" /></FileRules>"#;
+        let want = xml.replace(r#"18.5.0.0" ProductName"#, r#"0.0.0.0" ProductName"#);
+        assert_eq!(any_version(xml, &[r"C:\C\A.exe".into()]), want);
+        assert_eq!(any_version(xml, &[]), xml);
     }
 
     #[test]

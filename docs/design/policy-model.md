@@ -119,6 +119,11 @@ flowchart LR
   nightly cleanup only deletes content-store files that no live version references), so the
   history is always complete.
 - Both respect a token's device-group scope (404 outside it). Read-only and computed per request:
-  no table, no migration, no device or contract change. Not yet: a fleet-wide "which devices hold
-  which effective policy" report, and user-group assignments (when they come, they join the same
-  merge as further manifests).
+  no table, no migration, no device or contract change.
+- The group answer's `devices` says which merged policy the group's devices of that platform hold
+  (11 Dec 2026): counts `in_sync`, `not_yet_applied` and `not_reported`, and `held`, one entry per
+  reported `merged_policy_sha256` (the current one first, then the most held, no hash last) with
+  its count and, with `device.view`, up to 50 devices (id, host name, last report). The server
+  knows only the current merge, so an older hash is shown as older, not traced to a version.
+  Not yet: user-group assignments (when they come, they join the same merge as further
+  manifests).

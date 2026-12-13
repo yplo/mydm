@@ -25,4 +25,9 @@
     <string name="web_app_add_text">Your organisation wants %s on your home screen. Tap to add it.</string>
     <string name="web_app_removed">Your organisation no longer provides this web app.</string>
     <string name="downloads_pause_hint">App installs and updates wait. Your organisation\'s critical updates may still download.</string>
+    <!-- Location and lost mode (contract §42) -->
+    <string name="lost_mode_reporting">This phone shares its location with its organisation.</string>
+    <string name="location_indicator">Your organisation can see where this phone is.</string>
+    <string name="work_apps_paused_body">Your work apps are paused because this device doesn\'t meet your organisation\'s requirements. Open MyDM to see what to fix.</string>
+    <string name="work_apps_resumed_body">This device meets your organisation\'s requirements again, and your work apps are back.</string>
 </resources>

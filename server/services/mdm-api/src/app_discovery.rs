@@ -402,7 +402,8 @@ pub async fn suggest(
 // ---------- links ----------
 
 /// `GET /api/v1/installed-apps/links`: every link with its tracked app, the newest approved
-/// version and how many devices (in the caller's scope) run something older.
+/// version, how many devices (in the caller's scope) run something older, and the category of
+/// the tracked app's catalog entry (for the console's category filter).
 pub async fn list_links(State(st): State<AppState>) -> ApiResult<Json<Vec<Value>>> {
     let links = db::links(&st.pool, st.tenant_id).await?;
     let groups = caller_groups();
@@ -412,6 +413,9 @@ pub async fn list_links(State(st): State<AppState>) -> ApiResult<Json<Vec<Value>
             continue;
         };
         let newest = newest_approved(&st, l.source_id).await?;
+        let category = mdm_db::apps::get_app(&st.pool, st.tenant_id, src.app_id)
+            .await?
+            .and_then(|a| a.category);
         let holders = mdm_db::inventory::devices_with_app(
             &st.pool,
             st.tenant_id,
@@ -438,7 +442,7 @@ pub async fn list_links(State(st): State<AppState>) -> ApiResult<Json<Vec<Value>
             "source_id": l.source_id, "tracked_name": src.name, "package_id": src.package_id,
             "feed_name": src.feed_name, "approval": src.approval,
             "newest_approved": newest, "devices": holders.len(), "behind": behind,
-            "linked_by": l.created_by, "linked_at": l.created_at,
+            "linked_by": l.created_by, "linked_at": l.created_at, "category": category,
         }));
     }
     Ok(Json(out))
@@ -902,7 +906,7 @@ fn rpm_list_name(id: &str) -> &str {
     }
 }
 
-fn platforms_for_format(format: Option<&str>) -> Vec<mdm_core::platform::Platform> {
+pub(crate) fn platforms_for_format(format: Option<&str>) -> Vec<mdm_core::platform::Platform> {
     use mdm_core::platform::Platform;
     match format.map(str::to_ascii_lowercase).as_deref() {
         Some("msi" | "exe" | "msix" | "msp") => vec![Platform::Windows],
