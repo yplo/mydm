@@ -38,6 +38,7 @@ pub const SECTIONS: &[&str] = &[
     crate::password_reset::SECTION,
     crate::provenance::SECTION,
     crate::downloads::SECTION,
+    crate::device_setup::SECTION,
 ];
 
 /// Upper bounds that keep a single report from flooding the database.

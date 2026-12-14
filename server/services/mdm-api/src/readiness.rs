@@ -14,14 +14,15 @@
 use crate::{effective, policy::SETTING_SCHEMAS, rbac, setting_support, AppState};
 use axum::extract::{Path, State};
 use axum::Json;
+use mdm_core::device_setup::Setting as SetupSetting;
 use mdm_core::keys::KeyRole;
 use mdm_core::platform::Platform;
 use mdm_core::policy::Setting;
 use mdm_core::readiness::{self as rd, Check, Device, Outcome, Requirement, State as Rs, Where};
 use mdm_db::{devices, keys, policies};
 use mdm_http::{ApiError, ApiResult};
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 use uuid::Uuid;
@@ -78,6 +79,8 @@ fn server_outcome(id: &str, title: &str, gap: Option<(&str, &str)>) -> Outcome {
         reason: gap.map(|g| g.0.to_string()),
         fix: gap.map(|g| g.1.to_string()).unwrap_or_default(),
         restart: false,
+        recipe: None,
+        recipe_state: None,
     }
 }
 
@@ -268,6 +271,9 @@ fn sections_needed() -> Vec<String> {
         if matches!(r.check, Check::Edition { .. }) {
             s.insert("os".into());
         }
+        if matches!(r.check, Check::Recipe { .. }) {
+            s.insert(mdm_core::device_setup::SECTION.into());
+        }
     }
     s.into_iter().collect()
 }
@@ -328,10 +334,46 @@ async fn load_fleet(
             facts: Device {
                 platform,
                 sections: by.remove(&id).unwrap_or_default(),
+                setup: None,
             },
         })
         .collect();
     Ok((fleet.len(), fleet))
+}
+
+/// The `mdm.device_setup@1` among these settings.
+pub(crate) fn setup_of(settings: &[Setting]) -> Option<SetupSetting> {
+    settings
+        .iter()
+        .find(|s| s.type_name() == mdm_core::device_setup::SETTING_NAME)
+        .map(|s| serde_json::from_value(s.value.clone()).unwrap_or_default())
+}
+
+/// Fill in the automatic setup each Linux device's policy allows: the setting among those being
+/// checked, else the one its group already has. Looked up only where a recipe is asked for.
+async fn add_setup(st: &AppState, settings: &[Setting], fleet: &mut [Fleet]) -> ApiResult<()> {
+    let asked = settings.iter().any(|s| {
+        requirements()
+            .get(&s.setting_type)
+            .is_some_and(|r| r.iter().any(|r| matches!(r.check, Check::Recipe { .. })))
+    });
+    if !asked {
+        return Ok(());
+    }
+    let here = setup_of(settings);
+    let mut by_group: BTreeMap<Option<Uuid>, Option<SetupSetting>> = BTreeMap::new();
+    for d in fleet.iter_mut().filter(|d| d.facts.platform == "linux") {
+        if here.is_some() {
+            d.facts.setup = here.clone();
+            continue;
+        }
+        if let std::collections::btree_map::Entry::Vacant(e) = by_group.entry(d.group_id) {
+            let s = effective::group_settings(st, d.group_id, Platform::Linux).await?;
+            e.insert(setup_of(&s));
+        }
+        d.facts.setup = by_group.get(&d.group_id).cloned().flatten();
+    }
+    Ok(())
 }
 
 /// The platforms a setting reaches: its own list, else its schema's `x-platforms`.
@@ -344,13 +386,99 @@ fn reaches(s: &Setting, platform: &str) -> bool {
         .is_none_or(|p| p.is_empty() || p.iter().any(|x| x == platform))
 }
 
+/// A requirement of a setting, as the report lists it.
+#[derive(Serialize)]
+pub struct RequirementSummary {
+    pub id: String,
+    pub title: String,
+    #[serde(rename = "where")]
+    pub place: Where,
+    pub fix: String,
+    pub setup: rd::Setup,
+    pub restart: bool,
+}
+
+/// How many of the devices a setting reaches are in each state.
+#[derive(Serialize, Default)]
+pub struct Counts {
+    pub ready: usize,
+    pub setup: usize,
+    pub blocked: usize,
+    pub not_reported: usize,
+}
+
+/// A device that is blocked or needs setting up, with the requirements in that state.
+#[derive(Serialize)]
+pub struct ListedDevice {
+    pub device_id: Uuid,
+    pub hostname: Option<String>,
+    pub platform: String,
+    pub group_id: Option<Uuid>,
+    pub requirements: Vec<Outcome>,
+}
+
+/// Readiness of one setting.
+#[derive(Serialize)]
+pub struct SettingReport {
+    #[serde(rename = "type")]
+    pub setting_type: String,
+    pub id: String,
+    pub title: Option<String>,
+    pub requirements: Vec<RequirementSummary>,
+    pub server_state: Rs,
+    pub server: Vec<Outcome>,
+    /// Devices the setting reaches.
+    pub devices: usize,
+    pub counts: Counts,
+    /// Up to `MAX_LISTED` blocked devices.
+    pub blocked: Vec<ListedDevice>,
+    /// Up to `MAX_LISTED` devices that need setting up.
+    pub setup: Vec<ListedDevice>,
+    /// One device only: its state for the setting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<Rs>,
+    /// One device only: every outcome, not only the blocking ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcomes: Option<Vec<Outcome>>,
+}
+
+/// A readiness report.
+#[derive(Serialize)]
+pub struct Report {
+    pub server_state: Rs,
+    /// Gaps first, then the checks that pass.
+    pub server: Vec<Outcome>,
+    pub devices: usize,
+    pub evaluated: usize,
+    /// Over `MAX_DEVICES`: only the server checks were evaluated; ask again for a group.
+    pub too_many_devices: bool,
+    pub settings: Vec<SettingReport>,
+}
+
+/// Answer of `POST /api/v1/readiness`.
+#[derive(Serialize)]
+pub struct PolicyReadiness {
+    #[serde(flatten)]
+    pub report: Report,
+    /// The groups evaluated; `null` = every device in scope.
+    pub group_ids: Option<Vec<Uuid>>,
+}
+
+/// Answer of `GET /api/v1/devices/{id}/readiness`.
+#[derive(Serialize)]
+pub struct DeviceReadiness {
+    #[serde(flatten)]
+    pub report: Report,
+    pub device_id: Uuid,
+}
+
 /// The report for settings over a fleet (pure apart from the server answers; tested below).
 pub fn report(
     settings: &[Setting],
     server: &BTreeMap<String, Outcome>,
     devices: usize,
     fleet: &[Fleet],
-) -> Value {
+) -> Report {
     let empty = vec![];
     let mut items = vec![];
     for s in settings {
@@ -365,13 +493,7 @@ pub fn report(
             })
             .collect();
         let server_state = srv.iter().fold(Rs::Ready, |a, o| a.worst(o.state));
-        let mut counts: BTreeMap<&str, usize> = [
-            ("ready", 0),
-            ("setup", 0),
-            ("blocked", 0),
-            ("not_reported", 0),
-        ]
-        .into();
+        let mut counts = Counts::default();
         let mut blocked = vec![];
         let mut setup = vec![];
         let mut reached = 0;
@@ -384,15 +506,18 @@ pub fn report(
                 Rs::Blocked => "blocked",
                 Rs::NotReported | Rs::Unknown => "not_reported",
             };
-            *counts.entry(key).or_default() += 1;
-            let entry = |want: Rs| {
-                json!({
-                    "device_id": d.id,
-                    "hostname": d.hostname,
-                    "platform": d.facts.platform,
-                    "group_id": d.group_id,
-                    "requirements": outs.iter().filter(|o| o.state == want).collect::<Vec<_>>(),
-                })
+            *match key {
+                "ready" => &mut counts.ready,
+                "setup" => &mut counts.setup,
+                "blocked" => &mut counts.blocked,
+                _ => &mut counts.not_reported,
+            } += 1;
+            let entry = |want: Rs| ListedDevice {
+                device_id: d.id,
+                hostname: d.hostname.clone(),
+                platform: d.facts.platform.clone(),
+                group_id: d.group_id,
+                requirements: outs.iter().filter(|o| o.state == want).cloned().collect(),
             };
             if state == Rs::Blocked && blocked.len() < MAX_LISTED {
                 blocked.push(entry(Rs::Blocked));
@@ -400,35 +525,43 @@ pub fn report(
                 setup.push(entry(Rs::Setup));
             }
         }
-        items.push(json!({
-            "type": s.setting_type,
-            "id": s.id,
-            "title": title_of(&s.setting_type),
-            "requirements": reqs.iter().filter(|r| rd::applies(r, &value)).map(|r| json!({
-                "id": r.id, "title": r.title, "where": r.place, "fix": r.fix,
-                "setup": r.setup, "restart": r.restart,
-            })).collect::<Vec<_>>(),
-            "server_state": server_state,
-            "server": srv,
-            "devices": reached,
-            "counts": counts,
-            "blocked": blocked,
-            "setup": setup,
-        }));
+        items.push(SettingReport {
+            setting_type: s.setting_type.clone(),
+            id: s.id.clone(),
+            title: title_of(&s.setting_type),
+            requirements: reqs
+                .iter()
+                .filter(|r| rd::applies(r, &value))
+                .map(|r| RequirementSummary {
+                    id: r.id.clone(),
+                    title: r.title.clone(),
+                    place: r.place,
+                    fix: r.fix.clone(),
+                    setup: r.setup,
+                    restart: r.restart,
+                })
+                .collect(),
+            server_state,
+            server: srv.into_iter().cloned().collect(),
+            devices: reached,
+            counts,
+            blocked,
+            setup,
+            state: None,
+            outcomes: None,
+        });
     }
     let worst_server = server.values().fold(Rs::Ready, |a, o| a.worst(o.state));
     let mut server_sorted: Vec<&Outcome> = server.values().collect();
     server_sorted.sort_by_key(|o| (o.state != Rs::Blocked, o.id.clone()));
-    json!({
-        "server_state": worst_server,
-        // Gaps first, then the checks that pass.
-        "server": server_sorted,
-        "devices": devices,
-        "evaluated": fleet.len(),
-        // Over MAX_DEVICES: only the server checks were evaluated; ask again for a group.
-        "too_many_devices": fleet.is_empty() && devices > 0,
-        "settings": items,
-    })
+    Report {
+        server_state: worst_server,
+        server: server_sorted.into_iter().cloned().collect(),
+        devices,
+        evaluated: fleet.len(),
+        too_many_devices: fleet.is_empty() && devices > 0,
+        settings: items,
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -451,7 +584,7 @@ pub struct ReadinessRequest {
 pub async fn readiness(
     State(st): State<AppState>,
     Json(req): Json<ReadinessRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<PolicyReadiness>> {
     let scope = rbac::scope();
     let settings: Vec<Setting> = match (req.policy_id, req.version, req.draft, &req.settings) {
         (Some(p), Some(v), false, None) => {
@@ -509,10 +642,13 @@ pub async fn readiness(
         });
     }
     let server = server_checks(&st, &settings).await?;
-    let (devices, fleet) = load_fleet(&st, groups.as_deref(), None).await?;
-    let mut out = report(&settings, &server, devices, &fleet);
-    out["group_ids"] = json!(groups);
-    Ok(Json(out))
+    let (devices, mut fleet) = load_fleet(&st, groups.as_deref(), None).await?;
+    add_setup(&st, &settings, &mut fleet).await?;
+    let report = report(&settings, &server, devices, &fleet);
+    Ok(Json(PolicyReadiness {
+        report,
+        group_ids: groups,
+    }))
 }
 
 fn parse_settings(list: Vec<Value>) -> ApiResult<Vec<Setting>> {
@@ -527,7 +663,7 @@ fn parse_settings(list: Vec<Value>) -> ApiResult<Vec<Setting>> {
 pub async fn device_readiness(
     State(st): State<AppState>,
     Path(device_id): Path<Uuid>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<DeviceReadiness>> {
     let d = devices::get(&st.pool, st.tenant_id, device_id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -539,32 +675,33 @@ pub async fn device_readiness(
     let platform: Platform = d.platform.parse().unwrap_or(Platform::Unknown);
     let settings = effective::group_settings(&st, d.device_group_id, platform).await?;
     let server = server_checks(&st, &settings).await?;
-    let (_, fleet) = load_fleet(&st, None, Some(device_id)).await?;
-    let mut out = report(&settings, &server, fleet.len(), &fleet);
+    let (_, mut fleet) = load_fleet(&st, None, Some(device_id)).await?;
+    add_setup(&st, &settings, &mut fleet).await?;
+    let mut report = report(&settings, &server, fleet.len(), &fleet);
     // One device: every outcome of each setting, not only the blocking ones.
-    if let (Some(dev), Some(items)) = (fleet.first(), out["settings"].as_array_mut()) {
-        for (item, s) in items.iter_mut().zip(&settings) {
+    if let Some(dev) = fleet.first() {
+        for (item, s) in report.settings.iter_mut().zip(&settings) {
             let reqs = requirements()
                 .get(&s.setting_type)
                 .cloned()
                 .unwrap_or_default();
             let (state, outs) =
                 rd::device_setting(&s.setting_type, &reqs, &value_of(s), &dev.facts);
-            item["state"] = json!(if reaches(s, &dev.facts.platform) {
+            item.state = Some(if reaches(s, &dev.facts.platform) {
                 state
             } else {
                 Rs::Ready
             });
-            item["outcomes"] = json!(outs);
+            item.outcomes = Some(outs);
         }
     }
-    out["device_id"] = json!(device_id);
-    Ok(Json(out))
+    Ok(Json(DeviceReadiness { report, device_id }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn every_schema_declares_valid_requirements() {
@@ -588,6 +725,7 @@ mod tests {
             facts: Device {
                 platform: platform.into(),
                 sections: serde_json::from_value(sections).unwrap(),
+                setup: None,
             },
         }
     }
@@ -607,7 +745,7 @@ mod tests {
             device("windows", json!({})),
             device("android", json!({})),
         ];
-        let v = report(&[s], &BTreeMap::new(), 4, &fleet);
+        let v = serde_json::to_value(report(&[s], &BTreeMap::new(), 4, &fleet)).unwrap();
         let item = &v["settings"][0];
         assert_eq!(item["devices"], 4);
         assert_eq!(item["counts"]["ready"], 2, "the phone needs no TPM: {item}");
@@ -628,7 +766,7 @@ mod tests {
             "vault_key".to_string(),
             server_outcome("vault_key", "Vault", Some(("no key", "make one"))),
         );
-        let v = report(&[s], &server, 0, &[]);
+        let v = serde_json::to_value(report(&[s], &server, 0, &[])).unwrap();
         assert_eq!(v["server_state"], "blocked");
         assert_eq!(v["server"][0]["id"], "vault_key");
         assert_eq!(v["settings"][0]["server_state"], "blocked");

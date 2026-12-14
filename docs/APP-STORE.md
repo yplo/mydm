@@ -3,7 +3,7 @@
 MyDM gives every managed device a company app store: you choose which apps are offered, and the
 people using the device install them when they need them, without admin rights. This guide shows
 where apps come from (Chocolatey, NuGet and winget for Windows, apt, yum/dnf (rpm) and Alpine
-(apk) repositories for Linux, F-Droid and Google Play for Android), how to search for them and add them,
+(apk) repositories for Linux, pkg repositories for FreeBSD, F-Droid and Google Play for Android), how to search for them and add them,
 and what users see on each platform while an app installs.
 
 <!-- toc:begin -->
@@ -19,6 +19,7 @@ and what users see on each platform while an app installs.
   - [Searching an apt repository](#searching-an-apt-repository)
   - [Searching a yum or dnf repository](#searching-a-yum-or-dnf-repository)
   - [Searching an Alpine repository](#searching-an-alpine-repository)
+  - [Searching a FreeBSD repository](#searching-a-freebsd-repository)
   - [Searching F-Droid](#searching-f-droid)
   - [Adding Google Play apps](#adding-google-play-apps)
   - [Pasting a list](#pasting-a-list)
@@ -88,6 +89,7 @@ address.
 | apt repository | Linux (Debian, Ubuntu, vendor repositories) | Address, suite, components and architecture as a `sources.list` line names them (`deb https://deb.debian.org/debian bookworm main`), and the repository's signing key (its `.asc` file, for Debian 12 `debian-archive-bookworm-automatic.asc` from `/etc/apt/trusted.gpg.d/` on any Debian 12 system) |
 | RPM repository (yum/dnf) | Linux (Rocky, Alma, RHEL, Fedora, EPEL, vendor repositories) | The repository's `baseurl` as its `.repo` file names it (the folder that holds `repodata/`), the architecture (`x86_64`, `aarch64`) and the repository's signing key (its `gpgkey` file, as in `/etc/pki/rpm-gpg/`); for Fedora and EPEL also tick **Check each package's signature instead** (see [Searching a yum or dnf repository](#searching-a-yum-or-dnf-repository)) |
 | Alpine repository (apk) | Linux (Alpine) | The repository as a line of `/etc/apk/repositories` names it (`https://dl-cdn.alpinelinux.org/alpine/v3.23/main`), the architecture (`x86_64`, `aarch64`, `x86`), the index format (`APKINDEX.tar.gz`, which every Alpine release has, or apk-tools 3's `packages.adb`; an address ending in `.adb` is the index itself) and the repository's public keys (the `.rsa.pub` files of `/etc/apk/keys`). **Start from a preset** fills in Alpine 3.22, 3.23 or edge, `main` or `community`, with Alpine's keys |
+| FreeBSD repository (pkg) | FreeBSD | The repository's `url` as its configuration names it, without `pkg+` (`https://pkg.freebsd.org/${ABI}/quarterly`), the release and processor (`FreeBSD:14:amd64`, `FreeBSD:15:aarch64`) and the fingerprint of the signing key, or the key itself. **Start from a preset** fills in FreeBSD 14 or 15 with FreeBSD's fingerprint |
 | F-Droid repository | Android | Nothing for f-droid.org (its key fingerprint is filled in); for another repository its address and the SHA-256 fingerprint of its signing key as the repository publishes it |
 
 ![Adding the Chocolatey community feed](images/console-store-01-feed-chocolatey.png)
@@ -159,7 +161,7 @@ or once devices report them installed.
 
 ### Filtering by category
 
-On a feed whose index or catalog staging copied (apt, rpm, Alpine, F-Droid, and Chocolatey and
+On a feed whose index or catalog staging copied (apt, rpm, Alpine, FreeBSD, F-Droid, and Chocolatey and
 winget once their catalog is copied), a **Category** list sits beside **Search**: Office,
 Development, Graphics, Audio and video, Internet, Communication, Utilities, Games, Science and the
 rest, each with the number of packages in it, and **Other** for packages that fit none. The server
@@ -263,6 +265,23 @@ waits for review). It reaches devices as an **Alpine package** setting (`linux.a
 to install or remove (not offered in the app store). The agent installs it with `apk add`, its
 dependencies coming from the device's own repositories or mirror; Linux devices without `apk`, and
 agents older than this setting, report it as not supported rather than failed. `apk` pins a package installed this way to that exact file, so `apk upgrade` on the device leaves it where it is: new versions arrive through the feed, after approval.
+
+### Searching a FreeBSD repository
+
+Like apt, the whole signed package list is on the server (FreeBSD 14 quarterly: more than 30,000
+packages), searched by name and description. A feed is one repository for one release and
+processor (its ABI): add one for each your machines run. The presets hold FreeBSD's quarterly
+branch for FreeBSD 14 and 15 on amd64; for arm64 change the ABI to `FreeBSD:14:aarch64`.
+
+Staging reads the list (`packagesite.pkg`) only when it is signed by a key the feed trusts. A
+repository made with `signature_type: fingerprints` is trusted by its key's SHA-256 (the
+`fingerprint` line of its file under `trusted/`), one made with `pubkey` by the key file. A package
+is kept only when it has the checksum the signed list gives.
+
+It reaches devices as a **FreeBSD package** setting (`freebsd.pkg_package@1`), only to install or
+remove, since FreeBSD has no App Store. The agent installs it with `pkg` and locks it, so
+`pkg upgrade` on the machine leaves it alone: new versions arrive through the feed, after approval.
+Its dependencies come from the machine's own repositories.
 
 ### Searching F-Droid
 

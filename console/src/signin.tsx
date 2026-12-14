@@ -79,6 +79,8 @@ interface Challenge {
   webauthn?: any;
   /** The setup may be skipped for now (`auth.require_second_factor` off); absent on older servers. */
   skip_allowed?: boolean;
+  /** The person chose not to be asked to set up a second step again: skip by itself. */
+  skip_remembered?: boolean;
   /** The emergency account: no second step, straight in. */
   break_glass?: boolean;
 }
@@ -111,6 +113,7 @@ export function SignIn({ onDone, username = "" }: { onDone: () => void; /** Fill
   const [ch, setCh] = useState<Challenge | null>(null);
   const [kind, setKind] = useState("totp");
   const [code, setCode] = useState("");
+  const [dontAsk, setDontAsk] = useState(false);
   const [recovery, setRecovery] = useState<string[] | null>(null);
   const [useToken, setUseToken] = useState(false);
   const [tokenText, setT] = useState("");
@@ -231,6 +234,11 @@ export function SignIn({ onDone, username = "" }: { onDone: () => void; /** Fill
           </>
         )}
         {ch.enroll && ch.skip_allowed && (
+          <>
+          <label className="field checkbox">
+            <input type="checkbox" checked={dontAsk} onChange={(e) => setDontAsk(e.target.checked)} />
+            <span>{t("Don't ask me again")}</span>
+          </label>
           <button
             type="button"
             title={t("Sign in without a second step this time. You can set one up later under Your account.")}
@@ -240,6 +248,7 @@ export function SignIn({ onDone, username = "" }: { onDone: () => void; /** Fill
                   challenge: ch.challenge,
                   kind: "skip",
                   code: "",
+                  dont_ask_again: dontAsk,
                 });
                 await finish(v.token);
               } catch (x) {
@@ -249,6 +258,7 @@ export function SignIn({ onDone, username = "" }: { onDone: () => void; /** Fill
           >
             {t("Skip for now")}
           </button>
+          </>
         )}
         <button type="button" onClick={() => setCh(null)}>
           {t("Back")}
@@ -278,6 +288,11 @@ export function SignIn({ onDone, username = "" }: { onDone: () => void; /** Fill
               setErr(null);
               if (c.break_glass) {
                 const v = await post<{ token: string }>("/auth/login/verify", { challenge: c.challenge, kind: "break_glass", code: "" });
+                await finish(v.token);
+                return;
+              }
+              if (c.enroll && c.skip_allowed && c.skip_remembered) {
+                const v = await post<{ token: string }>("/auth/login/verify", { challenge: c.challenge, kind: "skip", code: "" });
                 await finish(v.token);
                 return;
               }

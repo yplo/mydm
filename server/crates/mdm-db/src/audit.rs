@@ -58,6 +58,40 @@ fn entry_hash(
     }
 }
 
+tokio::task_local! {
+    static ACTING_AS: String;
+}
+
+/// Run `f` (one request) with `account` named as `acting_as` in the detail of every entry it
+/// appends: the actor stays the person, who signed in as that account.
+pub async fn acting_as<F: std::future::Future>(account: String, f: F) -> F::Output {
+    ACTING_AS.scope(account, f).await
+}
+
+fn with_acting_as(detail: Value) -> Value {
+    let Ok(who) = ACTING_AS.try_with(|a| a.clone()) else {
+        return detail;
+    };
+    match detail {
+        Value::Object(mut m) => {
+            m.insert("acting_as".into(), who.into());
+            Value::Object(m)
+        }
+        Value::Null => json!({"acting_as": who}),
+        other => json!({"acting_as": who, "detail": other}),
+    }
+}
+
+/// Hold the log still for the rest of the caller's transaction: entries written so far are
+/// visible to it, later ones get a later time.
+pub async fn lock(conn: &mut PgConnection) -> sqlx::Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(AUDIT_LOCK_KEY)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Append an entry inside the caller's transaction, so the audit row commits
 /// or rolls back together with the change it records.
 pub async fn append(
@@ -68,10 +102,8 @@ pub async fn append(
     target: &str,
     detail: Value,
 ) -> sqlx::Result<()> {
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(AUDIT_LOCK_KEY)
-        .execute(&mut *conn)
-        .await?;
+    let detail = with_acting_as(detail);
+    lock(conn).await?;
     let prev_hash: Option<String> = sqlx::query_scalar(
         "SELECT hash FROM audit_log WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1",
     )
@@ -139,7 +171,6 @@ pub async fn verify_chain(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Option
     Ok(None)
 }
 
-/// Newest entries first, for the console's audit view.
 /// Which entries [`recent`] returns; an empty filter means all.
 #[derive(Debug, Clone, Default)]
 pub struct Filter {
@@ -148,23 +179,39 @@ pub struct Filter {
     pub until: Option<DateTime<Utc>>,
 }
 
+/// The filter of [`recent`] and [`count`]: `$1` to `$4`.
+const FILTER: &str = "tenant_id = $1
+            AND ($2::text IS NULL OR actor = $2)
+            AND ($3::timestamptz IS NULL OR at >= $3) AND ($4::timestamptz IS NULL OR at <= $4)";
+
+/// Newest entries first, for the console's audit view.
 pub async fn recent(
     pool: &PgPool,
     tenant_id: Uuid,
     limit: i64,
+    offset: i64,
     f: &Filter,
 ) -> sqlx::Result<Vec<AuditEntry>> {
-    sqlx::query_as(
-        "SELECT * FROM audit_log WHERE tenant_id = $1
-            AND ($3::text IS NULL OR actor = $3)
-            AND ($4::timestamptz IS NULL OR at >= $4) AND ($5::timestamptz IS NULL OR at <= $5)
-          ORDER BY id DESC LIMIT $2",
-    )
+    sqlx::query_as(&format!(
+        "SELECT * FROM audit_log WHERE {FILTER} ORDER BY id DESC LIMIT $5 OFFSET $6"
+    ))
     .bind(tenant_id)
-    .bind(limit)
     .bind(&f.actor)
     .bind(f.from)
     .bind(f.until)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(pool)
     .await
+}
+
+/// How many entries the filter matches.
+pub async fn count(pool: &PgPool, tenant_id: Uuid, f: &Filter) -> sqlx::Result<i64> {
+    sqlx::query_scalar(&format!("SELECT count(*) FROM audit_log WHERE {FILTER}"))
+        .bind(tenant_id)
+        .bind(&f.actor)
+        .bind(f.from)
+        .bind(f.until)
+        .fetch_one(pool)
+        .await
 }

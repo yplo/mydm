@@ -35,10 +35,13 @@ pub async fn page() -> impl IntoResponse {
 }
 
 /// `GET /mdm/byod/app.apk`: the current offline Android agent of the default tenant.
-pub async fn apk(State(st): State<AppState>) -> ApiResult<Response> {
+pub async fn apk(
+    State(st): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> ApiResult<Response> {
     let rel =
         mdm_db::apps::current_release(&st.pool, mdm_core::DEFAULT_TENANT_ID, "android", "offline")
             .await?
             .ok_or(ApiError::NotFound)?;
-    crate::content::serve_apk(&st, &rel.sha256).await
+    crate::content::serve_apk(&st, &rel.sha256, &headers).await
 }

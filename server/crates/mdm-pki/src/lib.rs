@@ -41,6 +41,8 @@ pub enum CaRole {
     /// Branch-site edges (docs/design/network-edge-and-staging-sites.md): their own issuer, so
     /// edges and devices never share one.
     Edge,
+    /// Paired remote staging machines (same design, phase 2): their own issuer too.
+    Staging,
 }
 
 impl CaRole {
@@ -50,6 +52,7 @@ impl CaRole {
             CaRole::ServerTls => "server_tls",
             CaRole::Network => "network",
             CaRole::Edge => "edge",
+            CaRole::Staging => "staging",
         }
     }
     pub fn parse(s: &str) -> Option<CaRole> {
@@ -58,6 +61,7 @@ impl CaRole {
             CaRole::ServerTls,
             CaRole::Network,
             CaRole::Edge,
+            CaRole::Staging,
         ]
         .into_iter()
         .find(|r| r.as_str() == s)
@@ -68,6 +72,7 @@ impl CaRole {
             CaRole::ServerTls => "MyDM Server TLS CA",
             CaRole::Network => "MyDM Network CA",
             CaRole::Edge => "MyDM Edge CA",
+            CaRole::Staging => "MyDM Staging CA",
         }
     }
 }
@@ -246,6 +251,28 @@ pub fn issue_edge_cert(
         tenant_id,
         "edge",
         edge_id,
+        None,
+        days,
+    )
+}
+
+/// Issue a staging machine's certificate from its CSR (the `staging` intermediate): subject CN and
+/// URI SAN (`urn:mydm:staging:<tenant>:<machine>`) carry the server-assigned machine ID.
+pub fn issue_staging_cert(
+    ca_cert_der: &[u8],
+    ca_key_der: &[u8],
+    csr_der: &[u8],
+    tenant_id: &str,
+    staging_id: &str,
+    days: i64,
+) -> Result<Issued, PkiError> {
+    issue_client_cert(
+        ca_cert_der,
+        ca_key_der,
+        csr_der,
+        tenant_id,
+        "staging",
+        staging_id,
         None,
         days,
     )

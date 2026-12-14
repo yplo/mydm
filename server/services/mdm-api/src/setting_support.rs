@@ -18,8 +18,8 @@ use crate::{policy::SETTING_SCHEMAS, AppState};
 use axum::extract::{Query, State};
 use axum::Json;
 use mdm_http::{ApiError, ApiResult};
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 use uuid::Uuid;
@@ -61,8 +61,37 @@ pub struct Reported {
     pub types: BTreeSet<String>,
 }
 
+/// A device that can't run a setting type, as an example.
+#[derive(Serialize)]
+pub struct Example {
+    pub id: Uuid,
+    pub hostname: Option<String>,
+    pub os_version: Option<String>,
+}
+
+/// One setting type: how many devices of its platforms report, and how many of them can't run it.
+#[derive(Serialize)]
+pub struct TypeSupport {
+    #[serde(rename = "type")]
+    pub setting_type: String,
+    pub reporting: usize,
+    pub unsupported: usize,
+    /// A few names for the console's hint; the device list has the rest.
+    pub examples: Vec<Example>,
+}
+
+/// Answer of `GET /api/v1/setting-types/support`.
+#[derive(Serialize)]
+pub struct SupportAnswer {
+    /// Devices in scope.
+    pub devices: usize,
+    /// Of them, the devices that report their setting types.
+    pub reporting: usize,
+    pub items: Vec<TypeSupport>,
+}
+
 /// Count, per setting type, the reporting devices of its platforms that can't run it.
-pub fn summarise(devices: usize, reported: &[Reported]) -> Value {
+pub fn summarise(devices: usize, reported: &[Reported]) -> SupportAnswer {
     let mut items = vec![];
     for (t, plats) in platforms() {
         let applies = |d: &&Reported| plats.is_empty() || plats.contains(&d.platform);
@@ -75,30 +104,33 @@ pub fn summarise(devices: usize, reported: &[Reported]) -> Value {
         if reporting == 0 {
             continue;
         }
-        items.push(json!({
-            "type": t,
-            "reporting": reporting,
-            "unsupported": unable.len(),
-            // A few names for the console's hint; the device list has the rest.
-            "examples": unable.iter().take(5).map(|d| json!({
-                "id": d.id,
-                "hostname": d.hostname,
-                "os_version": d.os_version,
-            })).collect::<Vec<_>>(),
-        }));
+        items.push(TypeSupport {
+            setting_type: t.to_string(),
+            reporting,
+            unsupported: unable.len(),
+            examples: unable
+                .iter()
+                .take(5)
+                .map(|d| Example {
+                    id: d.id,
+                    hostname: d.hostname.clone(),
+                    os_version: d.os_version.clone(),
+                })
+                .collect(),
+        });
     }
-    json!({
-        "devices": devices,
-        "reporting": reported.len(),
-        "items": items,
-    })
+    SupportAnswer {
+        devices,
+        reporting: reported.len(),
+        items,
+    }
 }
 
 /// `GET /api/v1/setting-types/support?group_id=`.
 pub async fn support(
     State(st): State<AppState>,
     Query(q): Query<SupportQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<SupportAnswer>> {
     let groups = match (q.group_id, crate::rbac::scope()) {
         (Some(g), Some(s)) if !s.contains(&g) => return Err(ApiError::NotFound),
         (Some(g), _) => Some(vec![g]),
@@ -141,6 +173,7 @@ pub async fn support(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn dev(platform: &str, types: &[&str]) -> Reported {
         Reported {
@@ -164,7 +197,7 @@ mod tests {
         );
         let win7 = dev("windows", &["desktop.password@1"]);
         let linux = dev("linux", &["desktop.password@1", "desktop.firewall@1"]);
-        let v = summarise(5, &[win10, win7, linux]);
+        let v = serde_json::to_value(summarise(5, &[win10, win7, linux])).unwrap();
         assert_eq!(v["devices"], 5);
         assert_eq!(v["reporting"], 3);
         let item = |t: &str| {

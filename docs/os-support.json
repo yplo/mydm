@@ -121,13 +121,13 @@
       "heading": "FreeBSD",
       "about": "The agent built for FreeBSD: pkg, rc.d, pf and sysctl. No tray yet.",
       "releases": [
-        "FreeBSD 14 and 15, x86_64 and aarch64 (lab: 14.3)"
+        "FreeBSD 14 and 15, x86_64 and aarch64 (lab: 14.5)"
       ],
-      "agent": "`mydm-agent-<version>-freebsd-<arch>.pkg`, built on FreeBSD",
+      "agent": "`mydm-agent-<version>-freebsd-<arch>.pkg`, cross-built for every release",
       "guides": [
         "docs/FREEBSD.md"
       ],
-      "footnote": "³ The FreeBSD agent (14 and 15, x86_64 and aarch64; [guide](docs/FREEBSD.md), [design](docs/design/freebsd-agent.md)), lab-run 49/49 on FreeBSD 14.3 on 5 Dec 2026. No CI build for FreeBSD yet: packages are built on FreeBSD with `agent/packaging/build-freebsd.sh`."
+      "footnote": "³ The FreeBSD agent (14 and 15, x86_64 and aarch64; [guide](docs/FREEBSD.md), [design](docs/design/freebsd-agent.md)), lab-run on FreeBSD 14.3 (5 Dec 2026) and 14.5 (13 Dec 2026, with self-update and rollback, scripts, signed time and business hours). CI cross-builds the packages for x86_64 and aarch64 (`agent/packaging/build-freebsd-cross.sh`); `build-freebsd.sh` still builds on FreeBSD itself."
     },
     {
       "id": "android",
@@ -146,6 +146,11 @@
       ]
     }
   ],
+  "not_yet": {
+    "desktop.signin_factor@1": {
+      "freebsd": "the factor line of pam_mydm is written for Linux-PAM; OpenPAM is planned (TODO.md phase 18)"
+    }
+  },
   "not_in_agent": {
     "desktop.user_sync@1": "read by the settings sync client (`ui/mdm-user-sync`), which the tray starts; the agent only relays its requests"
   },
@@ -153,6 +158,22 @@
     {
       "group": "Security",
       "types": [
+        {
+          "type": "desktop.ransomware_protection@1",
+          "title": "ransomware protection",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "✓",
+            "yocto": "✓",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Ends and blocks programs that destroy many files, with decoy files and an optional network cut-off (Linux: needs `nftables`). Defender's controlled folder access on Windows only"
+        },
         {
           "type": "mdm.script@1",
           "title": "scripts once, at startup, at sign-in or on a schedule",
@@ -164,10 +185,10 @@
             "suse": "✓",
             "alpine": "◐",
             "yocto": "◐",
-            "freebsd": "—",
+            "freebsd": "✓",
             "android": "—"
           },
-          "notes": "Windows PowerShell, PowerShell 7 or cmd; Linux sh, bash or Python 3 (each only if installed). As SYSTEM/root or as each signed-in user. Windows 7 to 8.1 not lab-run yet; not on FreeBSD yet; Alpine and Yocto images often lack bash and Python 3"
+          "notes": "Windows PowerShell, PowerShell 7 or cmd; Linux sh, bash or Python 3 (each only if installed). As SYSTEM/root or as each signed-in user. Windows 7 to 8.1 not lab-run yet; FreeBSD: sh, and bash or Python 3 where installed; Alpine and Yocto images often lack bash and Python 3"
         },
         {
           "type": "desktop.password@1",
@@ -404,10 +425,10 @@
             "suse": "✓",
             "alpine": "✓",
             "yocto": "✓",
-            "freebsd": "—",
+            "freebsd": "✓",
             "android": "✓"
           },
-          "notes": "When the agent may set the clock from the server's signed time: only when it is impossible (default), also when it is off with no time source, or never. Windows: `SetSystemTime`; Linux: `date` and `hwclock`; FreeBSD: not offered yet (the agent can set the clock there with `date -f %s`); Android 9+: as device owner, only with automatic date and time off"
+          "notes": "When the agent may set the clock from the server's signed time: only when it is impossible (default), also when it is off with no time source, or never. Windows: `SetSystemTime`; Linux: `date` and `hwclock`; FreeBSD: `date -f %s`; Android 9+: as device owner, only with automatic date and time off"
         },
         {
           "type": "mdm.location@1",
@@ -421,9 +442,9 @@
             "alpine": "—",
             "yocto": "—",
             "freebsd": "—",
-            "android": "—"
+            "android": "✓"
           },
-          "notes": "Server, console and `mydmctl` built (contract §42); the Android agent's reports and lost-mode screen come next, so devices report it `unsupported` for now. Never on personal phones; company-owned work profiles report in lost mode only"
+          "notes": "Location reports, location sites and the lost-mode screen (contract §42); not run on the emulator yet. Never on personal phones; company-owned work profiles report in lost mode only"
         },
         {
           "type": "android.password@1",
@@ -1046,7 +1067,7 @@
             "freebsd": "✓",
             "android": "—"
           },
-          "notes": "`pkg add` of a package from the content store, locked against `pkg upgrade`"
+          "notes": "A package from the content store (uploaded, or from a FreeBSD repository feed) installed with `pkg`, dependencies from the device's own repositories, locked against `pkg upgrade`"
         }
       ]
     },
@@ -1112,10 +1133,10 @@
             "suse": "✓",
             "alpine": "◐",
             "yocto": "◐",
-            "freebsd": "—",
+            "freebsd": "◐",
             "android": "◐"
           },
-          "notes": "Holds app, OS, driver and agent updates and restarts during business hours or while the user is busy, up to a deadline. Windows: idle time, full screen and calls through the tray. Linux: logind idle and idle inhibitors (logind, GNOME and KDE session bus). Android: app updates only (screen, calls, battery)"
+          "notes": "Holds app, OS, driver and agent updates and restarts during business hours or while the user is busy, up to a deadline. Windows: idle time, full screen and calls through the tray. Linux: logind idle and idle inhibitors (logind, GNOME and KDE session bus). FreeBSD: hours, windows and battery only (no tray to see a user). Android: app updates only (screen, calls, battery)"
         },
         {
           "type": "mdm.install_plan@1",
@@ -1251,6 +1272,22 @@
           "notes": "Log level with a temporary debug period, log size and retention, and a disk budget within which the agent deletes installers of installed apps and old logs. The log file size applies to the Windows `agent.log`; on Linux and FreeBSD the service logs to the journal or syslog. Android still to come"
         },
         {
+          "type": "mdm.device_setup@1",
+          "title": "automatic setup of what settings need",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Installs nftables, tpm2-tools or systemd-cryptsetup where a setting needs them: reports only by default, after an admin's approval, or automatically. Systems built or updated as an image only report"
+        },
+        {
           "type": "mdm.agent_ui@1",
           "title": "agent app on the device",
           "support": {
@@ -1293,10 +1330,10 @@
             "suse": "✓",
             "alpine": "✓",
             "yocto": "✓",
-            "freebsd": "—",
+            "freebsd": "✓",
             "android": "✓"
           },
-          "notes": "Kept by the server from Sites (`Edges: <site>`); devices download content from their site's edges first, then the server; the hash still decides; not on FreeBSD yet"
+          "notes": "Kept by the server from Sites (`Edges: <site>`); devices download content from their site's edges first, then the server; the hash still decides"
         }
       ]
     }
@@ -1673,6 +1710,15 @@
       ]
     },
     {
+      "section": "Automatic setup",
+      "types": [
+        "mdm.device_setup@1"
+      ],
+      "guides": [
+        "docs/WEB-ADMIN.md"
+      ]
+    },
+    {
       "section": "Branding images",
       "types": [
         "desktop.branding@1",
@@ -1914,6 +1960,18 @@
       ],
       "images": [
         "docs/images/console-app-control-list.png"
+      ]
+    },
+    {
+      "section": "Ransomware protection",
+      "types": [
+        "desktop.ransomware_protection@1"
+      ],
+      "guides": [
+        "docs/RANSOMWARE-PROTECTION.md"
+      ],
+      "images": [
+        "docs/images/console-ransomware-incidents.png"
       ]
     },
     {

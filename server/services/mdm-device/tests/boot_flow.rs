@@ -659,6 +659,19 @@ async fn windows_install_from_registered_hardware(opts: PgPoolOptions, connect: 
         .await,
         "MSWIM-boot"
     );
+    // An installer whose connection dropped asks for the rest.
+    let mut req = Request::builder()
+        .uri(format!("/boot/v1/images/{image_id}/sources/install.wim"))
+        .header(header::RANGE, "bytes=6-")
+        .body(Body::empty())
+        .unwrap();
+    let addr: SocketAddr = format!("{ip}:40000").parse().unwrap();
+    req.extensions_mut().insert(ConnectInfo(addr));
+    let resp = lab.device.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(resp.headers()[header::CONTENT_RANGE], "bytes 6-12/13");
+    let rest = resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&rest[..], b"install");
     let key = between(&script, "/boot/v1/s/", &['/']);
     assert!(get(&lab, &format!("/boot/v1/s/{key}/winpeshl.ini"), ip)
         .await
@@ -1376,4 +1389,122 @@ async fn profiles_are_assigned_to_machines_that_already_booted(
         mdm_api::rbac::required(&Method::POST, "/api/v1/boot/hosts/assign"),
         Some("boot.manage")
     );
+}
+
+/// ISOs of the server's mounted folder (`MDM_BOOT_IMAGE_DIR`) become boot images without an
+/// upload: copied into the content store, checked, and never taken by staging.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn images_from_the_servers_folder(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("mdm-boot-folder-{}", uuid::Uuid::now_v7()));
+    let images = dir.join("images");
+    std::fs::create_dir_all(images.join("Linux")).unwrap();
+    let iso = mdm_netboot::iso::testing::build_iso(
+        "casper",
+        &[
+            ("vmlinuz", b"KERNEL".as_slice()),
+            ("initrd", b"INITRD".as_slice()),
+        ],
+    );
+    std::fs::write(images.join("Linux/ubuntu-24.04-live-server.iso"), &iso).unwrap();
+    std::fs::write(images.join("Linux/ubuntu-broken.iso"), b"not an ISO").unwrap();
+    std::fs::write(dir.join("ubuntu-outside.iso"), &iso).unwrap();
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_content(mdm_content::ContentStore::new(dir.join("content")));
+    let call = |app: Router, method: Method, body: Option<Value>| async move {
+        let (s, t) = send(
+            &app,
+            method,
+            "/api/v1/boot/folder",
+            "127.0.0.1",
+            Some(ADMIN),
+            body.map(|b| ("application/json", b.to_string())),
+        )
+        .await;
+        (s, serde_json::from_str::<Value>(&t).unwrap_or(Value::Null))
+    };
+
+    // Without the folder nothing is offered.
+    let app = mdm_api::router(state.clone());
+    let (s, v) = call(app.clone(), Method::GET, None).await;
+    assert_eq!((s, &v["configured"]), (StatusCode::OK, &json!(false)));
+    let (s, _) = call(app, Method::POST, Some(json!({"path": "a.iso"}))).await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+
+    let app = mdm_api::router(state.with_boot_image_dir(&images));
+    let (_, v) = call(app.clone(), Method::GET, None).await;
+    assert_eq!(v["files"].as_array().unwrap().len(), 2, "{v}");
+    assert_eq!(v["files"][0]["path"], "Linux/ubuntu-24.04-live-server.iso");
+    assert_eq!(v["files"][0]["os_family"], "ubuntu");
+    assert!(v["files"][0]["last"].is_null());
+    let outside = json!({"path": "../ubuntu-outside.iso"});
+    let (s, _) = call(app.clone(), Method::POST, Some(outside)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let mut done = vec![];
+    for path in [
+        "Linux/ubuntu-24.04-live-server.iso",
+        "Linux/ubuntu-broken.iso",
+    ] {
+        let (s, d) = call(app.clone(), Method::POST, Some(json!({"path": path}))).await;
+        assert_eq!(s, StatusCode::ACCEPTED, "{d}");
+        for _ in 0..100 {
+            let (_, v) = call(app.clone(), Method::GET, None).await;
+            let files = v["files"].as_array().unwrap();
+            let f = files.iter().find(|f| f["path"] == path).unwrap();
+            if f["last"]["status"] != "downloading" {
+                done.push(f["last"].clone());
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+    assert_eq!(done[0]["status"], "added", "{done:?}");
+    assert_eq!(done[0]["name"], "ubuntu-24.04-live-server");
+    assert_eq!(done[1]["status"], "failed", "{done:?}");
+    let kept = mdm_db::boot::images(&pool, DEFAULT_TENANT_ID)
+        .await
+        .unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(Some(kept[0].sha256.as_str()), done[0]["sha256"].as_str());
+    // The folder itself is untouched.
+    assert_eq!(
+        std::fs::read(images.join("Linux/ubuntu-24.04-live-server.iso")).unwrap(),
+        iso
+    );
+
+    // A copy a restart cut off is failed by mdm-api, never picked up by staging.
+    let mut conn = pool.acquire().await.unwrap();
+    mdm_db::boot_downloads::start_folder_copy(
+        &mut conn,
+        DEFAULT_TENANT_ID,
+        "x",
+        "ubuntu",
+        "folder:x.iso",
+        "test",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    use mdm_db::boot_downloads as dl;
+    assert_eq!(
+        dl::requeue_interrupted(&pool, DEFAULT_TENANT_ID)
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(dl::claim(&pool, DEFAULT_TENANT_ID, 0)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        dl::fail_interrupted_copies(&pool, DEFAULT_TENANT_ID)
+            .await
+            .unwrap(),
+        1
+    );
+    std::fs::remove_dir_all(dir).ok();
 }

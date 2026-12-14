@@ -12,7 +12,7 @@
 import { t } from "./i18n";
 
 /** A configuration page shown as a Settings section. */
-export type SettingsPageId = "accounts" | "roles" | "api-tokens" | "sso" | "sso-apps" | "signing-keys" | "app-feeds" | "agent-server-updates" | "sites" | "export" | "server-config" | "history";
+export type SettingsPageId = "accounts" | "sign-in-as" | "roles" | "api-tokens" | "sso" | "sso-apps" | "signing-keys" | "app-feeds" | "agent-server-updates" | "sites" | "export" | "server-config" | "history";
 
 export interface TreePart {
   id: string;
@@ -52,6 +52,7 @@ export const TREE: TreeGroup[] = [
     label: t("Console and access"),
     nodes: [
       one(page("accounts", t("Console accounts"), "token.manage")),
+      one(page("sign-in-as", t("Sign in as another account"), "user.impersonate")),
       one(page("roles", t("Roles"), "role.manage")),
       one(page("api-tokens", t("API tokens"), "token.manage")),
       one(page("sso", t("Single sign-on"), "token.manage")),

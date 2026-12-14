@@ -57,6 +57,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `content.rs` | Content cache (README phase 5, Core: content cache): packages that desktop, Windows and Linux settings reference by SHA-256 (`value.mdm.sha256`) are downloaded once from `/device/v1/content/{sha256}`, checked against their hash and kept in … |
 | `cpu.rs` | The device's own processor architecture, for packages built for another CPU (`mdm_core::arch`). |
 | `credentials.rs` | Rotating local admin passwords with the credential vault (PLAN.md, "Credential vault: rotating device admin accounts"; docs/contracts/v1.md §13). |
+| `device_setup.rs` | Automatic setup of what a setting needs (`mdm.device_setup@1`, docs/contracts/v1.md §48; `mdm_core::device_setup`). |
 | `device_sso.rs` | Silent single sign-on, the agent's part (contract §41; docs/design/identity-sso-and-sign-in-security.md, "Silent SSO on managed devices (device-bound)" and "The OS sign-in starts the SSO session"). |
 | `discovery.rs` | The signed discovery document (docs/contracts/v1.md §8; docs/design/versioned-apis-and-backward-compatibility.md "Discovery"). |
 | `disk_encryption.rs` | Disk encryption and pre-boot authentication (docs/contracts/v1.md §22; setting `mdm.disk_encryption@1`, rules in `mdm_core::disk_encryption`). |
@@ -110,6 +111,11 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `protection.rs` | Protecting MyDM's own Windows service (contract §26.2; PLAN.md, Windows service hardening, part B). |
 | `provenance.rs` | Where the apps on this device came from (inventory section `app_provenance`, docs/design/app-provenance-tracing.md). |
 | `push.rs` | MQTT push (PLAN.md, "MQTT push"): a TLS connection to the broker with the device certificate, subscribed to the device's own `cmd` and `msg` topics and its groups' `notify` topics. |
+| `ransomware/decoy.rs` | Decoy files of ransomware protection (docs/design/ransomware-protection.md, "Decoy files"; security path: the agent, with full rights, writes into folders people control). |
+| `ransomware/isolate.rs` | Cutting a device off from the network (docs/design/ransomware-protection.md, "What happens to the program", step 5; security path). |
+| `ransomware/linux.rs` | The Linux watcher of ransomware protection (docs/design/ransomware-protection.md). |
+| `ransomware/mod.rs` | Ransomware protection on Windows and Linux (docs/design/ransomware-protection.md; contract §47; security path: the agent ends and blocks programs by itself). |
+| `ransomware/windows.rs` | The Windows watcher of ransomware protection (docs/design/ransomware-protection.md). |
 | `schedule.rs` | Business hours and activity holds on the desktop agent (`mdm.update_schedule@1`; docs/design/business-hours-and-activity-aware-updates.md). |
 | `script_exec.rs` | Starting one script run and collecting its result (docs/design/remote-commands-and-scripts.md, "Running a script on the device"): the interpreter from a fixed list, no shell in between, a clean environment, SYSTEM/root or a signed-in user, … |
 | `scripts.rs` | Remote commands and scripts on Windows, Linux and FreeBSD (docs/design/remote-commands-and-scripts.md): the `run_script` command and the `mdm.script@1` setting become runs in a book kept beside the state (`scripts/book.json`); a watcher … |

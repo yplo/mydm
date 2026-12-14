@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { BreakGlassWarning } from "./breakGlass";
+import { RansomwarePage, RansomwareWarning } from "./ransomware";
+import { ImpersonationBanner } from "./impersonate";
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, getToken, setToken } from "./api";
@@ -30,7 +32,7 @@ import { AppPage, AppsPage, AppUpdateRedirect, appsRedirect } from "./apps";
 import { DriverUpdates } from "./drivers";
 import { PolicyCompare } from "./policyCompare";
 import { DeviceDetail, Devices, Enrollment, Groups, Policies, PolicyEditor } from "./pages";
-import { applySavedTheme, LanguageSwitch, PageHeader, ThemeSwitch } from "./ui";
+import { applySavedTheme, LanguageSwitch, Note, PageHeader, ThemeSwitch } from "./ui";
 import { ServerStatusOverlay } from "./systemStatus";
 import { useNarrowLayout } from "./narrow";
 import "./style.css";
@@ -151,7 +153,7 @@ function App() {
       body = (
         <>
           <PageHeader icon={KeyRound} title={t("Your account")} subtitle={t("Your own sign-in steps: authenticator app, security key, hardware token and recovery codes.")} />
-          <MyFactors />
+          {me?.impersonating ? <Note>{t("Return to your own account to see and change your sign-in steps.")}</Note> : <MyFactors />}
         </>
       );
       break;
@@ -172,7 +174,7 @@ function App() {
       );
       break;
     case "device":
-      body = <DeviceDetail id={arg} tab={route.split("/")[2]} canAssign={can(me, "user.manage")} canSeeUsers={can(me, "user.view")} canResetFactors={can(me, "end_user.factors.manage")} canResetPasswords={can(me, "device.password_reset")} scriptPerms={scriptPerms(me)} canSeeSync={can(me, "user_sync.view")} canManageSync={can(me, "user_sync.manage")} canManageBoot={can(me, "boot.manage")} canLocate={can(me, "device.locate")} canLostMode={can(me, "device.lost_mode")} go={go} />;
+      body = <DeviceDetail id={arg} tab={route.split("/")[2]} canAssign={can(me, "user.manage")} canSeeUsers={can(me, "user.view")} canResetFactors={can(me, "end_user.factors.manage")} canResetPasswords={can(me, "device.password_reset")} scriptPerms={scriptPerms(me)} canSeeSync={can(me, "user_sync.view")} canManageSync={can(me, "user_sync.manage")} canManageBoot={can(me, "boot.manage")} canLocate={can(me, "device.locate")} canLostMode={can(me, "device.lost_mode")} canSetup={can(me, "device.setup")} canSeeRansomware={can(me, "ransomware.view")} canManageRansomware={can(me, "ransomware.manage")} go={go} />;
       break;
     case "user-sync":
       body = <UserSyncPage go={go} canManage={can(me, "user_sync.manage")} canManageApps={can(me, "user_sync.manage_apps")} />;
@@ -231,6 +233,9 @@ function App() {
     case "compliance":
       body = <CompliancePage part={arg} go={go} can={(p) => can(me, p)} />;
       break;
+    case "ransomware":
+      body = <RansomwarePage canManage={can(me, "ransomware.manage")} />;
+      break;
     case "security-tools":
       body = <SecurityToolsPage go={go} />;
       break;
@@ -248,7 +253,7 @@ function App() {
   const info = pageInfo(path);
   // Detail pages (one device, one policy) carry their own title.
   const header = page !== "device" && page !== "policy" && page !== "app-update" && page !== "app" && page !== "end-user" && page !== "account" && page !== "about" && page !== "api-docs";
-  const who = me ? (me.actor.startsWith("user:") ? me.actor.slice(5) : me.actor.split(":")[0]) : "";
+  const who = me?.impersonating ? me.impersonating.username : me ? (me.actor.startsWith("user:") ? me.actor.slice(5) : me.actor.split(":")[0]) : "";
   return (
     <div className="shell">
       <header className="topbar">
@@ -307,7 +312,9 @@ function App() {
         </div>
       </nav>
       <main key={pageKey(route)} ref={content}>
+        {me?.impersonating && <ImpersonationBanner as={me.impersonating} role={me.role_name ?? me.role.replace(/_/g, " ")} />}
         {can(me, "user.break_glass") && <BreakGlassWarning route={route} />}
+        {can(me, "ransomware.view") && <RansomwareWarning route={route} />}
         {header && info && <PageHeader icon={info.icon} title={info.title} subtitle={info.subtitle} trail={info.trail} />}
         {header && <PartStrip path={path} />}
         {body}

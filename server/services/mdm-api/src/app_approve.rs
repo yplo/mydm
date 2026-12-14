@@ -18,7 +18,9 @@
 //! `app:<id>`), so it never comes back by itself; `POST /api/v1/apps/{id}/approve` undoes that.
 //! Security path: this decides what may run on devices.
 
-use crate::app_block::{block_lists, blocks, names_app, package_name, publish_and_move};
+use crate::app_block::{
+    block_lists, blocks, names_app, package_name, publish_and_move, ListChange, ListChanges,
+};
 use crate::app_control::unscoped;
 use crate::rbac::{actor, grants, scope};
 use crate::AppState;
@@ -355,7 +357,7 @@ pub async fn approve_app(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     body: Option<Json<ApproveBody>>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<ListChanges>)> {
     may_approve()?;
     let b = body.map(|Json(b)| b).unwrap_or_default();
     let (app, sources) = load(&st, id).await?;
@@ -414,7 +416,7 @@ pub async fn approve_app(
         tx.commit().await?;
         out.push(finish(&st, &l, clean, &format!("Approved {}", app.name)).await?);
     }
-    Ok((StatusCode::CREATED, Json(json!({ "lists": out }))))
+    Ok((StatusCode::CREATED, Json(ListChanges { lists: out })))
 }
 
 /// `DELETE /api/v1/apps/{id}/approve`: take the app off the allow lists it is approved on (`?list_id=` for one) and keep
@@ -423,7 +425,7 @@ pub async fn unapprove_app(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Query(b): Query<ApproveBody>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ListChanges>> {
     may_approve()?;
     let (app, sources) = load(&st, id).await?;
     let sources: Vec<&Source> = sources.iter().collect();
@@ -478,19 +480,21 @@ pub async fn unapprove_app(
     if out.is_empty() {
         return Err(ApiError::NotFound);
     }
-    Ok(Json(json!({ "lists": out })))
+    Ok(Json(ListChanges { lists: out }))
 }
 
 /// Publishes a list changed by hand where that publishes nothing else.
-async fn finish(st: &AppState, l: &db::AppList, clean: bool, note: &str) -> ApiResult<Value> {
+async fn finish(st: &AppState, l: &db::AppList, clean: bool, note: &str) -> ApiResult<ListChange> {
     let published = clean && may_publish();
     let policies = if published {
         publish_and_move(st, l.id, note).await?
     } else {
         vec![]
     };
-    Ok(
-        json!({"list_id": l.id, "list_name": l.name, "published": published,
-              "policies": policies}),
-    )
+    Ok(ListChange {
+        list_id: l.id,
+        list_name: l.name.clone(),
+        published,
+        policies,
+    })
 }

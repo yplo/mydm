@@ -2858,6 +2858,7 @@ dependencies = [
  "ciborium",
  "ed25519-dalek 2.2.0",
  "flate2",
+ "futures-util",
  "hex",
  "hmac 0.12.1",
  "jsonschema",
@@ -2865,9 +2866,11 @@ dependencies = [
  "mdm-admx",
  "mdm-apk",
  "mdm-backup",
+ "mdm-bundle",
  "mdm-content",
  "mdm-core",
  "mdm-db",
+ "mdm-exchange",
  "mdm-feeds",
  "mdm-http",
  "mdm-netboot",
@@ -2892,6 +2895,7 @@ dependencies = [
  "sqlx",
  "tar",
  "tokio",
+ "tokio-util",
  "tower-http",
  "tracing",
  "url",
@@ -2947,6 +2951,19 @@ dependencies = [
  "tokio-rustls",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "mdm-bundle"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3015,6 +3032,7 @@ dependencies = [
  "argon2",
  "chrono",
  "futures-util",
+ "hex",
  "mdm-core",
  "serde",
  "serde_json",
@@ -3041,9 +3059,11 @@ dependencies = [
  "jsonschema",
  "jsonwebtoken",
  "mdm-api",
+ "mdm-bundle",
  "mdm-content",
  "mdm-core",
  "mdm-db",
+ "mdm-exchange",
  "mdm-feeds",
  "mdm-http",
  "mdm-netboot",
@@ -3106,11 +3126,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "mdm-exchange"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "chrono",
+ "ed25519-dalek 2.2.0",
+ "futures-util",
+ "hex",
+ "mdm-bundle",
+ "mdm-content",
+ "mdm-db",
+ "mdm-http",
+ "mdm-signer",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "mdm-feeds"
 version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "blake2",
  "chrono",
  "flate2",
  "hex",
@@ -3272,23 +3317,29 @@ dependencies = [
  "http-body-util",
  "mdm-api",
  "mdm-apk",
+ "mdm-bundle",
  "mdm-content",
  "mdm-core",
  "mdm-db",
  "mdm-device",
+ "mdm-edge",
  "mdm-feeds",
  "mdm-http",
  "mdm-pkginfo",
+ "mdm-pki",
  "mdm-signer",
  "rand",
+ "rcgen",
  "reqwest",
  "rustls",
+ "serde",
  "serde_json",
  "sha1",
  "sha2 0.10.9",
  "sqlx",
  "sysinfo",
  "tokio",
+ "tokio-util",
  "tower",
  "tracing",
  "url",
@@ -3405,8 +3456,10 @@ dependencies = [
  "axum",
  "clap",
  "ed25519-dalek 2.2.0",
+ "futures-util",
  "hex",
  "mdm-api",
+ "mdm-bundle",
  "mdm-content",
  "mdm-core",
  "mdm-db",

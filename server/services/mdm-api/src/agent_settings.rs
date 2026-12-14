@@ -24,7 +24,7 @@ use mdm_db::{
     settings::{self as reg, Level, Override},
 };
 use mdm_http::{ApiError, ApiResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
@@ -175,13 +175,99 @@ fn check_scope(group_id: Uuid) -> ApiResult<()> {
     }
 }
 
+/// The admin's own policy that carries `mdm.agent_config@1` for the group, winning over the
+/// managed one.
+#[derive(Serialize)]
+pub struct SetByPolicy {
+    pub policy_id: Uuid,
+    pub name: String,
+    pub version: i64,
+    pub priority: i32,
+    pub value: Value,
+}
+
+/// Where a device-side value comes from.
+#[derive(Serialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum ShownLevel {
+    Default,
+    Tenant,
+    Environment,
+    Group,
+    /// An admin's own `mdm.agent_config@1` policy.
+    Policy,
+}
+
+impl From<Level> for ShownLevel {
+    fn from(l: Level) -> Self {
+        match l {
+            Level::Default => Self::Default,
+            Level::Tenant => Self::Tenant,
+            Level::Environment => Self::Environment,
+            Level::Group => Self::Group,
+        }
+    }
+}
+
+/// A device-side setting for a group (or a device without one: only the default).
+#[derive(Serialize)]
+pub struct GroupSetting {
+    #[serde(flatten)]
+    pub def: reg::Description,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tenant_value: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tenant_source: Option<reg::Source>,
+    /// The group's override; `null` when there is none.
+    #[serde(rename = "override", skip_serializing_if = "Option::is_none")]
+    pub override_: Option<Option<Override>>,
+    pub effective: Value,
+    pub level: ShownLevel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_edit: Option<bool>,
+}
+
+/// A device group by id and name.
+#[derive(Serialize)]
+pub struct GroupRef {
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// The policy MyDM keeps for the group's device-side settings.
+#[derive(Serialize)]
+pub struct ManagedRef {
+    pub policy_id: Uuid,
+}
+
+/// The device a view is for.
+#[derive(Serialize)]
+pub struct DeviceRef {
+    pub id: Uuid,
+    pub hostname: Option<String>,
+    pub platform: String,
+}
+
+/// Device-side settings of a group, or of a device (`device`; `group` is `null` outside a group).
+#[derive(Serialize)]
+pub struct GroupView {
+    pub group: Option<GroupRef>,
+    pub settings: Vec<GroupSetting>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub managed_policy: Option<Option<ManagedRef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub set_by_policy: Option<Option<SetByPolicy>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<DeviceRef>,
+}
+
 /// The admin policy whose `mdm.agent_config` wins over the managed one in this group, if any
 /// (contract §5.3: highest priority, then lowest policy id; whole settings, not fields).
 async fn winning_policy(
     st: &AppState,
     group_id: Uuid,
     managed: Option<Uuid>,
-) -> ApiResult<Option<Value>> {
+) -> ApiResult<Option<SetByPolicy>> {
     let mut conn = st.pool.acquire().await?;
     let mut assigned = policies::assignments(&mut conn, st.tenant_id, group_id).await?;
     assigned.sort_by(|a, b| {
@@ -212,16 +298,19 @@ async fn winning_policy(
             if Some(a.policy_id) == managed {
                 return Ok(None);
             }
-            return Ok(Some(json!({
-                "policy_id": a.policy_id, "name": pv.name, "version": a.version,
-                "priority": a.priority, "value": s.value,
-            })));
+            return Ok(Some(SetByPolicy {
+                policy_id: a.policy_id,
+                name: pv.name,
+                version: a.version,
+                priority: a.priority,
+                value: s.value.clone(),
+            }));
         }
     }
     Ok(None)
 }
 
-async fn view(st: &AppState, group_id: Uuid) -> ApiResult<Value> {
+async fn view(st: &AppState, group_id: Uuid) -> ApiResult<GroupView> {
     let name = group_name(st, group_id).await?;
     let values = reg::load(&st.pool, st.tenant_id).await?;
     let ov: Vec<Override> = reg::overrides(&st.pool, st.tenant_id, Some(group_id)).await?;
@@ -229,43 +318,49 @@ async fn view(st: &AppState, group_id: Uuid) -> ApiResult<Value> {
     let managed = reg::managed_policy(&mut conn, st.tenant_id, group_id).await?;
     drop(conn);
     let by_policy = winning_policy(st, group_id, managed.as_ref().map(|m| m.policy_id)).await?;
-    let settings: Vec<Value> = reg::resolve_device(&values, &ov)
+    let settings: Vec<GroupSetting> = reg::resolve_device(&values, &ov)
         .into_iter()
         .map(|(d, value, level)| {
             let (tenant_value, tenant_source) = values.effective(d);
             let o = ov.iter().find(|o| o.key == d.key);
-            let mut out = d.describe();
-            out["tenant_value"] = tenant_value;
-            out["tenant_source"] = json!(tenant_source);
-            out["override"] = json!(o);
-            out["effective"] = value;
-            out["level"] = json!(level);
-            if let Some(p) = &by_policy {
+            let (effective, level) = match &by_policy {
                 // An admin's policy replaces the whole setting; omitted fields keep the agent default.
-                let field = d.device.unwrap_or(d.key);
-                out["effective"] = p["value"]
-                    .get(field)
-                    .cloned()
-                    .unwrap_or_else(|| d.default_value());
-                out["level"] = json!("policy");
+                Some(p) => (
+                    p.value
+                        .get(d.device.unwrap_or(d.key))
+                        .cloned()
+                        .unwrap_or_else(|| d.default_value()),
+                    ShownLevel::Policy,
+                ),
+                None => (value, level.into()),
+            };
+            GroupSetting {
+                def: d.describe(),
+                tenant_value: Some(tenant_value),
+                tenant_source: Some(tenant_source),
+                override_: Some(o.cloned()),
+                effective,
+                level,
+                can_edit: Some(rbac::grants("setting.edit")),
             }
-            out["can_edit"] = json!(rbac::grants("setting.edit"));
-            out
         })
         .collect();
-    Ok(json!({
-        "group": {"id": group_id, "name": name},
-        "settings": settings,
-        "managed_policy": managed.map(|m| json!({"policy_id": m.policy_id})),
-        "set_by_policy": by_policy,
-    }))
+    Ok(GroupView {
+        group: Some(GroupRef { id: group_id, name }),
+        settings,
+        managed_policy: Some(managed.map(|m| ManagedRef {
+            policy_id: m.policy_id,
+        })),
+        set_by_policy: Some(by_policy),
+        device: None,
+    })
 }
 
 /// `GET /api/v1/settings/groups/{id}`: device-side settings for a group, with each value's level.
 pub async fn get_group(
     State(st): State<AppState>,
     Path(group_id): Path<Uuid>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<GroupView>> {
     check_scope(group_id)?;
     Ok(Json(view(&st, group_id).await?))
 }
@@ -282,7 +377,7 @@ pub async fn patch_group(
     State(st): State<AppState>,
     Path(group_id): Path<Uuid>,
     Json(b): Json<GroupPatch>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<GroupView>> {
     check_scope(group_id)?;
     if b.values.is_empty() || b.values.len() > 50 {
         return Err(ApiError::BadRequest(
@@ -346,7 +441,7 @@ pub async fn patch_group(
 pub async fn get_device(
     State(st): State<AppState>,
     Path(device_id): Path<Uuid>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<GroupView>> {
     let dev = devices::get(&st.pool, st.tenant_id, device_id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -359,17 +454,30 @@ pub async fn get_device(
         Some(g) => view(&st, g).await?,
         None => {
             // Not in a group: no policy reaches it, so the agent uses its own defaults.
-            let settings: Vec<Value> = reg::device_settings()
-                .map(|d| {
-                    let mut o = d.describe();
-                    o["effective"] = d.default_value();
-                    o["level"] = json!(Level::Default);
-                    o
+            let settings: Vec<GroupSetting> = reg::device_settings()
+                .map(|d| GroupSetting {
+                    def: d.describe(),
+                    tenant_value: None,
+                    tenant_source: None,
+                    override_: None,
+                    effective: d.default_value(),
+                    level: ShownLevel::Default,
+                    can_edit: None,
                 })
                 .collect();
-            json!({"group": null, "settings": settings})
+            GroupView {
+                group: None,
+                settings,
+                managed_policy: None,
+                set_by_policy: None,
+                device: None,
+            }
         }
     };
-    out["device"] = json!({"id": dev.id, "hostname": dev.hostname, "platform": dev.platform});
+    out.device = Some(DeviceRef {
+        id: dev.id,
+        hostname: dev.hostname,
+        platform: dev.platform,
+    });
     Ok(Json(out))
 }

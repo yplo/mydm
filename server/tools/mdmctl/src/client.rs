@@ -197,6 +197,22 @@ impl Client {
         self.finish(r).await
     }
 
+    /// PUT raw bytes (one part of a multipart upload) with extra headers.
+    pub async fn put_bytes(
+        &self,
+        path: &str,
+        data: impl Into<reqwest::Body>,
+        headers: &[(&str, String)],
+    ) -> Result<Value> {
+        let mut r = self
+            .request(Method::PUT, self.url(path, &[])?)
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream");
+        for (k, v) in headers {
+            r = r.header(*k, v);
+        }
+        self.finish(r.body(data)).await
+    }
+
     /// POST with a JSON body and the raw answer (a file such as a zip).
     pub async fn post_bytes(&self, path: &str, body: &Value) -> Result<Vec<u8>> {
         let r = self.request(Method::POST, self.url(path, &[])?).json(body);

@@ -210,6 +210,14 @@ pub struct Session {
     pub role: String,
     pub device_group_ids: Option<Vec<Uuid>>,
     pub expires_at: DateTime<Utc>,
+    /// The person's own session, when this one has another account's rights (`crate::impersonation`).
+    #[sqlx(default)]
+    pub own_session_id: Option<Uuid>,
+    #[sqlx(default)]
+    pub impersonated_user_id: Option<Uuid>,
+    /// That account's username.
+    #[sqlx(default)]
+    pub impersonated: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -242,8 +250,15 @@ pub async fn create_session(
 
 pub async fn live_session(pool: &PgPool, hashes: &[String]) -> sqlx::Result<Option<Session>> {
     sqlx::query_as(
-        "SELECT id, tenant_id, subject, display, role, device_group_ids, expires_at FROM admin_sessions
-          WHERE token_hash = ANY($1) AND revoked_at IS NULL AND expires_at > now()",
+        "SELECT s.id, s.tenant_id, s.subject, s.display, s.role, s.device_group_ids, s.expires_at,
+                s.own_session_id, s.impersonated_user_id, u.username AS impersonated
+           FROM admin_sessions s
+           LEFT JOIN admin_sessions own ON own.id = s.own_session_id
+           LEFT JOIN admin_users u ON u.id = s.impersonated_user_id
+          WHERE s.token_hash = ANY($1) AND s.revoked_at IS NULL AND s.expires_at > now()
+            AND (s.own_session_id IS NULL
+                 OR (own.revoked_at IS NULL AND own.expires_at > now()
+                     AND u.disabled_at IS NULL AND u.deleted_at IS NULL))",
     )
     .bind(hashes)
     .fetch_optional(pool)
@@ -282,11 +297,16 @@ pub async fn touch_session(pool: &PgPool, id: Uuid, idle_minutes: i64) -> sqlx::
     Ok(alive)
 }
 
+/// Sign out. Signing out while using another account's rights also ends the person's own session.
 pub async fn end_session(pool: &PgPool, hashes: &[String]) -> sqlx::Result<()> {
-    sqlx::query("UPDATE admin_sessions SET revoked_at = now() WHERE token_hash = ANY($1)")
-        .bind(hashes)
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "UPDATE admin_sessions SET revoked_at = now()
+          WHERE revoked_at IS NULL AND (token_hash = ANY($1)
+             OR id IN (SELECT own_session_id FROM admin_sessions WHERE token_hash = ANY($1)))",
+    )
+    .bind(hashes)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

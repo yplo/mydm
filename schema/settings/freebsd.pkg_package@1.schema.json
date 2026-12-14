@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "mdm:setting/freebsd.pkg_package@1",
   "title": "FreeBSD package (pkg)",
-  "description": "Installs, updates or removes one FreeBSD package (.pkg) from the MDM's content store. The agent downloads the package once, checks its SHA-256, installs it with pkg add and locks it, so pkg upgrade on the device leaves it alone and it can be reinstalled with the server unreachable. One setting id per package.",
+  "description": "Installs, updates or removes one FreeBSD package (.pkg) from the MDM's content store, usually one a FreeBSD feed brought in. The agent downloads the package once, checks its SHA-256, installs it with pkg and locks it, so pkg upgrade on the device leaves it alone and it can be reinstalled with the server unreachable. One setting id per package.",
   "x-category": "Apps",
   "x-platforms": [
     "freebsd"
   ],
-  "x-impact": "The package is installed silently with pkg add, its dependencies from the device's own repositories, and reinstalled if someone removes it. With \"remove\", it is removed with pkg delete. Agents too old for this setting report \"unsupported\".",
+  "x-impact": "The package is installed silently, its dependencies from the device's own repositories, and reinstalled if someone removes it. With \"remove\", it is removed with pkg delete. Agents too old for this setting report \"unsupported\".",
   "type": "object",
   "required": [
     "name",
@@ -19,7 +19,8 @@
       "minLength": 1,
       "maxLength": 100,
       "title": "Name",
-      "description": "Shown in reports and the console, e.g. \"htop\"."
+      "description": "Shown in reports and the console, e.g. \"htop\".",
+      "x-from-app": true
     },
     "action": {
       "type": "string",
@@ -55,7 +56,7 @@
     "mdm": {
       "type": "object",
       "title": "Package",
-      "description": "The package in the content store. Filled in by the console.",
+      "description": "The package in the content store. Filled in by the console or a FreeBSD feed.",
       "required": [
         "sha256"
       ],
@@ -63,12 +64,14 @@
         "sha256": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
-          "title": "SHA-256"
+          "title": "SHA-256",
+          "x-from-app": true
         },
         "size": {
           "type": "integer",
           "minimum": 0,
-          "title": "Size in bytes"
+          "title": "Size in bytes",
+          "x-from-app": true
         },
         "app_id": {
           "type": "string",
@@ -94,7 +97,15 @@
             "x86_64": "x64 (64-bit Intel and AMD)",
             "aarch64": "Arm64",
             "i686": "x86 (32-bit)"
-          }
+          },
+          "x-from-app": true
+        },
+        "abi": {
+          "type": "string",
+          "pattern": "^[A-Za-z]{1,16}:[0-9*]{1,3}:[A-Za-z0-9_*]{1,16}$",
+          "title": "FreeBSD release",
+          "description": "The release and processor the package is built for, e.g. FreeBSD:14:amd64. Devices on another release report it as not for this device (not a failure). Empty: not checked. Filled in from the feed's catalogue.",
+          "x-from-app": true
         }
       }
     }

@@ -116,9 +116,9 @@ A **Readiness** panel in the policy editor (shown before **Publish**, and on dra
 
 ## Build spec, step 2: devices check and set up what a setting needs
 
-Status: proposed 9 Dec 2026, waiting for the owner's approval. Nothing of it is built. It becomes contract §42 (additive in v1) when approved. Security path: the agent installs packages and may ask for a restart by itself.
+Status: proposed 9 Dec 2026, approved by the owner 12 Dec 2026 with the defaults in bold below; built on `feature/device-setup` as contract §48 (additive in v1), lab run in containers passed, merged with the owner's security review on 13 Dec 2026. Security path: the agent installs packages and may ask for a restart by itself.
 
-Step 1 predicts from the inventory. Step 2 lets the agent check for itself right before it applies a setting and, where the group allows it, install what is missing. Today a Linux device without `nftables` reports `desktop.firewall@1` as unsupported until somebody installs the package by hand.
+Step 1 predicts from the inventory. Step 2 lets the agent check for itself right before it applies a setting and, where the group allows it, install what is missing. Without it a Linux device that lacks `nftables` reports `desktop.firewall@1` as failed until somebody installs the package by hand.
 
 ### Recipes
 
@@ -155,7 +155,7 @@ Install plans (contract §38) don't apply: they check package versions that a po
 
 ### States
 
-One state per recipe and device. The reported states are the ones below; `unknown` covers later ones.
+One state per recipe and device. The reported states are the ones below (`mdm_core::device_setup::State`, moved by `decide`, `set_up` and `ready` in the agent's `device_setup.rs`), `not_needed` where a recipe would change nothing on the device, and `unknown` for later ones.
 
 ```mermaid
 stateDiagram-v2
@@ -171,6 +171,7 @@ stateDiagram-v2
     setting_up --> failed: package manager failed
     waiting_restart --> ready: restarted and checked
     failed --> setting_up: retry
+    ready --> [*]: no setting needs it, package removed
 ```
 
 ### On the wire
@@ -189,18 +190,21 @@ The device's **Readiness** shows each recipe with its state and, in mode `approv
 - No repository reachable, package unknown, or another package manager running: `failed` with its reason, retried.
 - The package is installed but the check still fails: `failed` ("installed, but the check still fails"); the package is removed again.
 - Two settings need the same recipe: it runs once and stays until neither needs it.
+- A package whose service somebody switched on since stays installed.
 - A read-only system (an image build or an rpm-ostree system): the recipe is never run; the state is `missing` with the reason.
 - A policy that drops `mdm.device_setup@1`: nothing more is installed, and packages stay as long as a setting needs them.
 
 ### Build steps and exit test
 
-1. Contract §42, `mdm_core::device_setup` (recipes, states, wire types) and the setting schema.
+1. Contract §48, `mdm_core::device_setup` (recipes, states, wire types) and the setting schema.
 2. Agent: checks, install, undo, report, command; tests with a fake system for apt, dnf and zypper, an interrupted run, and a package that was there before.
 3. Server: inventory, readiness, endpoint, permission, audit; a test with an agent that doesn't report the section.
 4. Console, `mydmctl`, guide and translations.
 5. Lab: an Ubuntu and a Rocky machine without `nftables`. In mode `report` nothing is installed; in `approve` only after the command; in `auto` the firewall setting becomes compliant in one round; dropping it removes the package.
 
 ### Decisions for the owner (recommended in bold)
+
+Approved 12 Dec 2026 as recommended:
 
 1. Default mode of the setting: **`report`** / `auto`.
 2. Where packages come from: **the repositories the device already uses** / only packages uploaded to MyDM.

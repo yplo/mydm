@@ -107,6 +107,59 @@ pub struct Def {
     pub device: Option<&'static str>,
 }
 
+/// One choice of a `choice` setting.
+#[derive(Debug, Clone, Serialize)]
+pub struct ChoiceOption {
+    pub value: &'static str,
+    pub label: &'static str,
+}
+
+/// What kind of value a setting holds, as the console reads it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum KindView {
+    Integer {
+        min: i64,
+        max: i64,
+        unit: &'static str,
+    },
+    Boolean,
+    Choice {
+        options: Vec<ChoiceOption>,
+    },
+    Text {
+        max: usize,
+    },
+    Multiline {
+        max: usize,
+    },
+    Url,
+    Email,
+    Color,
+    Language,
+    Secret,
+}
+
+/// A setting as the registry describes it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Description {
+    pub key: &'static str,
+    pub category: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    pub kind: KindView,
+    pub default: Value,
+    pub edit_permission: &'static str,
+    pub public: bool,
+    pub secret: bool,
+    pub env: Option<&'static str>,
+    /// `live`, or `planned` until the code that reads it lands (`used_by` names it).
+    pub status: &'static str,
+    pub used_by: Option<&'static str>,
+    /// A device-side setting (a field of `mdm.agent_config@1`).
+    pub device: bool,
+}
+
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Category {
     pub id: &'static str,
@@ -306,8 +359,9 @@ pub const REGISTRY: &[Def] = &[
     def("auth.lockout_failures", "sign_in", "Failed sign-ins before lockout", "Wrong passwords or codes in a row before a local account is locked.", int(3, 100, "attempts"), Default::Int(10), Edit::Owner),
     def("auth.lockout_minutes", "sign_in", "Lockout duration", "How long a locked local account stays locked.", int(1, 1440, "minutes"), Default::Int(15), Edit::Owner),
     def("auth.step_up_minutes", "sign_in", "Second-factor confirmation window", "How long a fresh second-factor check counts for viewing a password or recovery key (used once).", int(1, 15, "minutes"), Default::Int(5), Edit::Owner),
+    def("auth.impersonation_minutes", "sign_in", "Sign in as another account: at most", "How long an Owner or Admin can use the console with another account's rights before returning to their own account by itself. 0 turns signing in as another account off.", int(0, 480, "minutes"), Default::Int(60), Edit::Owner),
     def("auth.break_glass_max_age_days", "sign_in", "Emergency account: replace the password after", "The console reminds Owners to replace the emergency account's printed password once it is older than this. 0 turns the reminder off; the password itself never runs out.", int(0, 3650, "days"), Default::Int(365), Edit::Owner),
-    def("auth.require_second_factor", "sign_in", "Require two-step sign-in", "Local console accounts must set up a second step (authenticator app, hardware token or security key) at their first sign-in. Off: they may skip it and set it up later under Your account; every skip is in the audit log. Accounts that have a second step always use it, and accounts that must use a security key can never skip.", Kind::Boolean, Default::Bool(true), Edit::Owner),
+    def("auth.require_second_factor", "sign_in", "Require two-step sign-in", "Local console accounts must set up a second step (authenticator app, hardware token or security key) at their first sign-in. Off: they may skip it and set it up later under Your account, or choose not to be asked again; every skip is in the audit log. While this is on, that choice doesn't count. Accounts that have a second step always use it, and accounts that must use a security key can never skip.", Kind::Boolean, Default::Bool(true), Edit::Owner),
     // MyDM as an identity provider for web apps (docs/design/identity-sso-and-sign-in-security.md)
     def("sso.mode", "web_sso", "Single sign-on source", "Where the organisation's web apps get single sign-on. Off: MyDM offers none. Upstream: from your own identity provider (apps are registered there; MyDM's SSO addresses stay off). MyDM: MyDM is the identity provider (apps are registered under SSO apps). Turning MyDM off ends every SSO session and revokes every token; registered apps are kept.", Kind::Choice(SSO_MODES), Default::Str("off"), Edit::Owner),
     def("sso.protocols", "web_sso", "Protocols", "Which protocols MyDM's SSO offers apps. SAML follows in a later release.", Kind::Choice(SSO_PROTOCOLS), Default::Str("oidc"), Edit::Owner),
@@ -339,6 +393,7 @@ pub const REGISTRY: &[Def] = &[
     device(def("agent.unlock_failures_before_lockout", "agent_timing", "Wrong unlock codes before a delay", "Wrong offline unlock codes in a row before the device makes the user wait.", int(3, 10, "attempts"), Default::Int(5), Edit::Admin), "unlock_failures_before_lockout"),
     device(def("agent.mqtt_port", "agent_timing", "Push port (MQTT)", "The port devices reach the push broker on. Change it only when the server's 8883 is mapped to another port outside (Docker, firewall, proxy); devices then connect there. Agents too old for this setting keep using 8883 and poll when it is closed.", int(1, 65535, "port"), Default::Int(8883), Edit::Admin), "mqtt_port"),
     device(def("agent.safe_apply_minutes", "agent_timing", "Undo service changes after losing contact for", "If a PC can't reach the server for this long after a Windows service setting changed it, the agent puts the service back (contract §26). 0 turns this off.", int(0, 1440, "minutes"), Default::Int(30), Edit::Admin), "safe_apply_minutes"),
+    device(def("agent.dns_memory_minutes", "agent_timing", "Remember a device address without a DNS record for", "When the device address (mydm-device.<console name>) has no DNS record, agents connect to the console's name instead and remember the missing record this long, so they skip that lookup. 0 looks it up for every connection. A record added later is used once this time has passed.", int(0, 1440, "minutes"), Default::Int(60), Edit::Admin), "dns_memory_minutes"),
     // Changes and approvals
     def("admin_access.two_admin", "admin_access", "Two-admin approval of admin rights", "A request for temporary admin rights, and an admin's own grant from the console, needs the approval of two different admins before the device is told. The first approval keeps the request waiting.", Kind::Boolean, Default::Bool(false), Edit::Owner),
     def("admin_access.max_open_per_device", "admin_access", "Waiting requests per device", "More requests from one device while this many still wait are refused at once (the user is told).", int(1, 50, "requests"), Default::Int(5), Edit::Admin),
@@ -379,6 +434,9 @@ pub const REGISTRY: &[Def] = &[
     def("content.pass_through_auto_below_gb", "content", "Switch pass-through on below", "While the content volume has less than this much free space, pass-through is on whatever the setting above says; it goes off again once free space is 10 % above this. 0 = never.", int(0, 100_000, "GB"), Default::Int(50), Edit::Admin),
     def("content.pass_through_cache_gb", "content", "Pass-through cache", "Recently streamed items kept on disk, so devices installing the same package at once fetch it from the internet once.", int(0, 1000, "GB"), Default::Int(5), Edit::Admin),
     def("edge.revoke_after_mismatch_devices", "content", "Revoke an edge after bad files from", "When this many different devices report, within 24 hours, that a branch edge served a file whose SHA-256 didn't match, the edge is revoked at once (an edge checks every file itself, so this means tampering or a failing disk). 0 = never revoke automatically; the reports are still shown on the Sites page.", int(0, 100, "devices"), Default::Int(3), Edit::Admin),
+    def("staging.bundle_part_mb", "content", "Staging bundle part size", "Results bundles from a remote staging machine are uploaded in parts of exactly this size (the last part holds the rest), so a broken connection only costs the part in flight. Fixed for each upload when it starts; a client may ask for another size up to 4096 MB (4 GiB).", int(1, 4096, "MB"), Default::Int(64), Edit::Admin),
+    def("staging.bundle_max_gb", "content", "Largest staging bundle", "Largest results bundle a remote staging machine may send as a whole (each file inside it is still limited by Largest upload).", int(1, 4096, "GB"), Default::Int(64), Edit::Admin),
+    def("staging.upload_keep_hours", "content", "Keep unfinished staging uploads", "How long the parts of a results bundle upload that hasn't been completed are kept, so it can be resumed. Afterwards they are deleted and the upload starts again.", int(1, 720, "hours"), Default::Int(168), Edit::Admin),
     def("edge.join_token_hours", "content", "Edge join token lifetime", "How long the one-time token for joining a new edge (a branch-site content cache) stays valid.", int(1, 720, "hours"), Default::Int(24), Edit::Admin),
     env(def("content.max_upload_mb", "enrollment", "Largest upload", "Largest app, package or file accepted into the content store.", int(1, 65536, "MB"), Default::Int(4096), Edit::Admin), "MDM_CONTENT_MAX_MB"),
     // Branding
@@ -482,7 +540,16 @@ pub const REGISTRY: &[Def] = &[
     def("backup.verify_every_run", "backup", "Check every backup", "On: every backup is restored into a scratch database before it is encrypted, to prove it can be restored. Off: once a week (the first backup of each week).", Kind::Boolean, Default::Bool(false), Edit::Admin),
     def("backup.base_every_days", "backup", "Base backup every", "With WAL archiving on (MDM_BACKUP_WAL_DIR), how often a backup also takes a physical base backup for point-in-time recovery. Restores to a time start from the newest base backup before it and replay the WAL after it, so more often means faster restores and bigger backups.", int(1, 90, "days"), Default::Int(7), Edit::Owner),
     def("inventory.retention_days", "cleanup", "Keep past inventories for", "How far back a device's inventory can be shown as it was on a past date. Older full copies are dropped by the nightly cleanup; the newest one before the limit is kept so that date still works. The change log itself is kept.", int(30, 3650, "days"), Default::Int(730), Edit::Admin),
+    def("ransomware.retention_days", "cleanup", "Keep resolved ransomware incidents for", "Resolved ransomware incidents older than this are deleted by the nightly cleanup. Open ones stay (docs/contracts/v1.md §47).", int(1, 3650, "days"), Default::Int(365), Edit::Admin),
     def("location.retention_days", "cleanup", "Keep device locations for", "Location reports older than this are deleted by the nightly cleanup (docs/contracts/v1.md §42).", int(1, 3650, "days"), Default::Int(30), Edit::Admin),
+    def("history.report_days", "cleanup", "Keep settings reports for", "Each device's settings reports older than this are deleted by the nightly cleanup; the newest report of each device stays. 0 keeps them all.", int(0, 3650, "days"), Default::Int(90), Edit::Admin),
+    def("history.compliance_days", "cleanup", "Keep compliance results for", "Compliance rule results older than this are deleted; the newest result of each device, setting and rule stays. 0 keeps them all.", int(0, 3650, "days"), Default::Int(365), Edit::Admin),
+    def("history.command_days", "cleanup", "Keep finished commands for", "Commands finished or expired longer ago than this are deleted; commands still waiting stay, and so do those a kept script run or password reset names. 0 keeps them all.", int(0, 3650, "days"), Default::Int(365), Edit::Admin),
+    def("history.script_run_days", "cleanup", "Keep script run records for", "Finished script runs older than this are deleted with any output left. 0 keeps them all.", int(0, 3650, "days"), Default::Int(365), Edit::Admin),
+    def("history.wsus_event_days", "cleanup", "Keep Windows Update events for", "Events from Windows Update clients older than this are deleted. 0 keeps them all.", int(0, 3650, "days"), Default::Int(180), Edit::Admin),
+    def("history.signin_event_days", "cleanup", "Keep device sign-in events for", "MyDM sign-ins at devices older than this are deleted. 0 keeps them all.", int(0, 3650, "days"), Default::Int(365), Edit::Admin),
+    def("history.request_days", "cleanup", "Keep closed requests for", "Admin rights, app control, App Store, password view and sign-in requests and network boot sessions that were decided, ended or expired longer ago than this are deleted; open ones stay. 0 keeps them all.", int(0, 3650, "days"), Default::Int(365), Edit::Admin),
+    def("history.inventory_change_days", "cleanup", "Keep the inventory change log for", "Inventory changes older than this are deleted, and the device timeline then starts there. 0 keeps the whole log.", int(0, 3650, "days"), Default::Int(0), Edit::Admin),
     def("cleanup.hour_utc", "cleanup", "Run at", "Hour of the day (UTC) the cleanup runs.", int(0, 23, "hour (UTC)"), Default::Int(3), Edit::Admin),
     def("storage.mode", "storage", "When the budget is reached", "Report: the Storage panel and the log warn, nothing is deleted. Delete unused files: files no policy, approval, catalog or app version uses, older than a day, are deleted oldest first until usage is at the stop mark (audited as content.deleted). Files in use are never deleted; when they alone pass the budget, the panel says so.", Kind::Choice(STORAGE_MODES), Default::Str("report"), Edit::Owner),
     def("storage.free_percent", "storage", "Share of free space", "The MDM may use what it holds now plus this share of the content volume's free space above the minimum below. Recalculated every hour, so the budget follows the volume.", int(1, 100, "%"), Default::Int(80), Edit::Admin),
@@ -676,43 +743,44 @@ impl Def {
     }
 
     /// Registry entry for the console (no values).
-    pub fn describe(&self) -> Value {
+    pub fn describe(&self) -> Description {
         let kind = match self.kind {
-            Kind::Integer { min, max, unit } => {
-                json!({"type": "integer", "min": min, "max": max, "unit": unit})
-            }
-            Kind::Boolean => json!({"type": "boolean"}),
-            Kind::Choice(o) => {
-                json!({"type": "choice", "options": o.iter().map(|(v, l)| json!({"value": v, "label": l})).collect::<Vec<_>>()})
-            }
-            Kind::Text { max } => json!({"type": "text", "max": max}),
-            Kind::MultiLine { max } => json!({"type": "multiline", "max": max}),
-            Kind::Url => json!({"type": "url"}),
-            Kind::Email => json!({"type": "email"}),
-            Kind::Color => json!({"type": "color"}),
-            Kind::Language => json!({"type": "language"}),
-            Kind::Secret => json!({"type": "secret"}),
-            Kind::AddressList => json!({"type": "text", "max": 2000}),
+            Kind::Integer { min, max, unit } => KindView::Integer { min, max, unit },
+            Kind::Boolean => KindView::Boolean,
+            Kind::Choice(o) => KindView::Choice {
+                options: o
+                    .iter()
+                    .map(|&(value, label)| ChoiceOption { value, label })
+                    .collect(),
+            },
+            Kind::Text { max } => KindView::Text { max },
+            Kind::MultiLine { max } => KindView::Multiline { max },
+            Kind::Url => KindView::Url,
+            Kind::Email => KindView::Email,
+            Kind::Color => KindView::Color,
+            Kind::Language => KindView::Language,
+            Kind::Secret => KindView::Secret,
+            Kind::AddressList => KindView::Text { max: 2000 },
         };
         let (status, used_by) = match self.status {
             Status::Live => ("live", None),
             Status::Planned(by) => ("planned", Some(by)),
         };
-        json!({
-            "key": self.key,
-            "category": self.category,
-            "title": self.title,
-            "description": self.description,
-            "kind": kind,
-            "default": self.default_value(),
-            "edit_permission": self.edit.permission(),
-            "public": self.public,
-            "secret": self.is_secret(),
-            "env": self.env,
-            "status": status,
-            "used_by": used_by,
-            "device": self.device.is_some(),
-        })
+        Description {
+            key: self.key,
+            category: self.category,
+            title: self.title,
+            description: self.description,
+            kind,
+            default: self.default_value(),
+            edit_permission: self.edit.permission(),
+            public: self.public,
+            secret: self.is_secret(),
+            env: self.env,
+            status,
+            used_by,
+            device: self.device.is_some(),
+        }
     }
 }
 

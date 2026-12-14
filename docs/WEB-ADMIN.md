@@ -7,6 +7,7 @@ public admin API (`/api/v1`), so anything it does can also be scripted.
 **Contents**
 
 - [Signing in](#signing-in)
+  - [Signing in as another account (Owner or Admin)](#signing-in-as-another-account-owner-or-admin)
   - [The emergency account (Owner)](#the-emergency-account-owner)
   - [Setting up single sign-on (Owner)](#setting-up-single-sign-on-owner)
   - [Single sign-on for web apps](#single-sign-on-for-web-apps)
@@ -69,6 +70,29 @@ provider (any OIDC or SAML 2.0 provider: Keycloak, Authentik, Entra ID, AD FS, O
 session. Your role comes from your groups there. You can always sign in with a **token** instead (the
 bootstrap token from `MDM_ADMIN_TOKENS`, or an API token). The session lives only in that browser tab;
 **Sign out** ends it on the server too.
+
+**Without a second step:** where two-step sign-in is optional (setting **Require two-step sign-in** off), the console
+offers to set one up after the password and you can skip it. Tick **Don't ask me again** before skipping and your
+account is no longer asked. You can still set one up at any time under **Your account**. If an Owner makes two-step
+sign-in required, you are asked again and can't skip; a password reset also brings the question back.
+
+### Signing in as another account (Owner or Admin)
+
+To see the console as another admin sees it, for example when they miss a page or a device group:
+
+1. Open **Settings → Sign in as another account** and press **Sign in as** beside the account. Owners also find the
+   button under **Settings → Console accounts**. A reason is optional and goes into the audit log.
+2. The console opens with that account's role and device groups. A banner on every page says whose account it is and
+   when it ends.
+3. Press **Return to my account** when you're done. It also ends by itself after an hour (setting
+   **auth.impersonation_minutes**, up to 8 hours; 0 turns the feature off), when you sign out, or when that account
+   is changed, disabled or deleted.
+
+You never see or use the other person's password or second step. What you do is real and is in the audit log under
+**your** name, with the account you used in `acting_as`. While signed in as someone else you can't change accounts,
+roles, API tokens, single sign-on or your own sign-in steps. Owners can use every account; Admins every account except
+those of Owners and other Admins. Nobody can use an account that reaches device groups theirs doesn't. It doesn't work
+with a token or the emergency account, and only for console accounts: people who use single sign-on have no account here to choose.
 
 ### The emergency account (Owner)
 
@@ -324,8 +348,19 @@ At the bottom of the navigation you pick the theme (follow the system, light or 
 your name opens **Your account**, and **About** sits below it. QR codes stay black on white in the dark
 theme too, so phones scan them from any screen.
 
-Long lists are paged: **Rows** under a list picks 25, 50, 100, 500 or 1000 rows per page, and each
-list remembers its choice in your browser.
+Long lists are paged. Under a list are **Previous** and **Next** and the page numbers: the first two, the
+last two and the current page with its neighbours, such as 1 2 … 9 10 11 … 19 20. A phone shows fewer of
+them. **Rows** picks 25, 50, 100, 500 or 1000 rows per page, and each list remembers its choice in your
+browser. Searching a feed that MyDM holds no copy of shows only the pages up to the next one, because the
+feed doesn't say how many results it has.
+
+Where rows can be ticked (**All versions** of app updates, suggested apps in App control, the package
+browser), your selection stays while you move between pages. A bar shows how many rows are selected and how
+many of them are on other pages, with **Clear**. The checkbox in the table's header ticks the page you see;
+once the whole page is ticked, **Select all … matching** ticks every row the filters match (in the package
+browser up to 200, the most that can be tracked at once). Changing a filter in **All versions** clears the
+selection. An action covers the whole selection, and asks first when that reaches beyond the page you see;
+approving many versions that way leaves out those already decided, withdrawn or without a package yet.
 
 ### On a phone or tablet
 
@@ -814,8 +849,34 @@ flowchart TD
 ```
 
 The worst requirement decides the setting's state, in the order blocked, not reported, will be set
-up, ready (`mdm_core::readiness::State::worst`). Automatic setup on the device is not built yet:
-until then, nothing declares it.
+up, ready (`mdm_core::readiness::State::worst`).
+
+#### Automatic setup of what settings need
+
+Some settings need a package that a Linux device may not have: the firewall needs `nftables`, and
+unlocking an encrypted drive with the TPM needs `tpm2-tools` and, on newer Debian and Ubuntu
+releases, `systemd-cryptsetup`. The setting **Automatic setup of what settings need**
+(`mdm.device_setup@1`) decides what the agent does when one is missing:
+
+- **Report it only** (default, also without the setting): nothing is installed. The readiness report
+  names the missing package.
+- **Install it after an admin approved it:** the setting waits as *pending*. On the device, open
+  **Effective policy → Readiness** and choose **Set up**, or run
+  `mydmctl devices setup <device> [--recipe nftables]`. This needs the permission
+  `device.setup`, which Owner and Admin have.
+- **Install it automatically:** the agent installs it within the hours that
+  **Business hours and update timing** allows, then applies the setting in the same round.
+
+The agent knows only these packages. A policy can allow them, never name another one. They come
+from the repositories the device already uses, so an offline site needs its own mirror; without one
+the report shows the package manager's message, and the agent tries again after 1, 4 and then every
+24 hours. Once no setting needs a package any more, the agent removes it again if it installed it and
+nothing else uses it. Packages that were there before are never removed. Systems built or updated as
+an image (Yocto, Bazzite and other bootc systems) are left alone: put the package into the image.
+
+The states a device reports, and what moves them, are drawn in the
+[design](design/dependency-checks-and-automatic-setup.md#states). The audit log has an entry for the
+approval (`device.setup_approved`) and for what the device installed (`device.setup_done`).
 
 #### Compare and merge
 
@@ -1239,7 +1300,7 @@ catalog links to its page and keeps **Add to policy**.
   packages recent searches found and app names devices report (nothing here reaches the internet). Press Enter or click to add a package; pick as many as you like, from any
   feeds, then **Track**. A name devices report without a known package searches the open feed for it.
 - **Packages**: pick a feed in the **Feed** list (grouped by type: Windows, Debian and Ubuntu,
-  RHEL and Fedora, Alpine, Android, then Google Play and Windows Update products), or **All feeds**
+  RHEL and Fedora, Alpine, FreeBSD, Android, then Google Play and Windows Update products), or **All feeds**
   to list and search every feed that keeps a package list at once. Staging copies the catalog of Chocolatey (NuGet v2) feeds and of
   the winget community repository once a day (names, versions, summaries and tags; no packages:
   a few MB), so those tabs list and search everything at once, offline; **Read the index now**

@@ -4,7 +4,8 @@
 //! Boot image downloads (table `boot_image_downloads`): a bundled Linux preset or an extra ISO,
 //! queued by `mdm-api`, fetched and checked by `mdm-staging`, then added as a boot image by
 //! `mdm-api` (docs/design/first-run-setup-recovery-and-system-status-in-the-web-admin.md,
-//! "Demo mode"). Statuses: `queued` → `downloading` → `stored` → `added`, or `failed`.
+//! "Demo mode"). A row whose `source_url` starts with [`FOLDER`] is an ISO `mdm-api` itself copies
+//! from the mounted boot image folder; staging never touches those. Statuses: `queued` → `downloading` → `stored` → `added`, or `failed`.
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -33,6 +34,9 @@ pub struct Download {
 }
 
 const COLS: &str = "id, preset_id, name, os_family, source_url, source_check, status, file_name, iso_url, checksums_url, sha256, size, error, image_id, requested_by, created_at, updated_at";
+
+/// `source_url` prefix of ISOs from the mounted folder (`MDM_BOOT_IMAGE_DIR`): `folder:<path>`.
+pub const FOLDER: &str = "folder:";
 
 /// What to queue: a preset (`preset_id`) or an extra image (`source_url` and `source_check`).
 pub struct NewDownload<'a> {
@@ -69,6 +73,46 @@ pub async fn queue(
     .await
 }
 
+/// Records an ISO of the mounted folder (`source_url`: [`FOLDER`] and its path) that `mdm-api`
+/// copies now: `downloading` from the start, so staging never takes it. `None`: already running.
+pub async fn start_folder_copy(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    name: &str,
+    os_family: &str,
+    source_url: &str,
+    requested_by: &str,
+) -> sqlx::Result<Option<Download>> {
+    sqlx::query_as(&format!(
+        "INSERT INTO boot_image_downloads
+             (tenant_id, name, os_family, source_url, status, requested_by)
+         VALUES ($1, $2, $3, $4, 'downloading', $5)
+         ON CONFLICT DO NOTHING
+         RETURNING {COLS}"
+    ))
+    .bind(tenant_id)
+    .bind(name)
+    .bind(os_family)
+    .bind(source_url)
+    .bind(requested_by)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Folder copies a previous `mdm-api` left half done, marked failed at its start so they can be
+/// added again.
+pub async fn fail_interrupted_copies(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<u64> {
+    Ok(sqlx::query(
+        "UPDATE boot_image_downloads
+         SET status = 'failed', error = 'the server restarted during the copy', updated_at = now()
+         WHERE tenant_id = $1 AND status = 'downloading' AND source_url LIKE 'folder:%'",
+    )
+    .bind(tenant_id)
+    .execute(pool)
+    .await?
+    .rows_affected())
+}
+
 /// Every download, newest first.
 pub async fn list(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Download>> {
     sqlx::query_as(&format!(
@@ -91,6 +135,7 @@ pub async fn claim(
          WHERE id = (
              SELECT id FROM boot_image_downloads
              WHERE tenant_id = $1
+               AND coalesce(source_url, '') NOT LIKE 'folder:%'
                AND (status = 'queued'
                     OR (status = 'downloading' AND updated_at < now() - make_interval(hours => $2)))
              ORDER BY created_at
@@ -109,7 +154,8 @@ pub async fn claim(
 pub async fn requeue_interrupted(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<u64> {
     Ok(sqlx::query(
         "UPDATE boot_image_downloads SET status = 'queued', updated_at = now()
-         WHERE tenant_id = $1 AND status = 'downloading'",
+         WHERE tenant_id = $1 AND status = 'downloading'
+           AND coalesce(source_url, '') NOT LIKE 'folder:%'",
     )
     .bind(tenant_id)
     .execute(pool)

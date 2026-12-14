@@ -157,6 +157,11 @@ pub fn page_limit(limit: Option<i64>) -> i64 {
     limit.unwrap_or(50).clamp(1, 1000)
 }
 
+/// Rows to skip (`offset` query parameter of lists with numbered pages), never negative.
+pub fn page_offset(offset: Option<i64>) -> i64 {
+    offset.unwrap_or(0).max(0)
+}
+
 /// Reject strings over `max` characters with a 400.
 pub fn check_len(field: &str, value: Option<&str>, max: usize) -> ApiResult<()> {
     match value {

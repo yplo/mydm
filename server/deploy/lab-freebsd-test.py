@@ -4,16 +4,20 @@
 """Lab only: the FreeBSD agent end to end on a FreeBSD VM (docs/design/freebsd-agent.md), against
 the branch test server of lab-freebsd-run.sh.
 
-    python server/deploy/lab-freebsd-test.py <vm ip> <mydm-agent-<v>-freebsd-x86_64.pkg> <version>
+    python server/deploy/lab-freebsd-test.py <vm ip> <mydm-agent-<v>-freebsd-x86_64.pkg> <version> \
+        [<newer package> <its version> [<broken package> <its version>]]
 
 Uploads the package as the current pkg-x86_64 agent release, pastes the FreeBSD one-liner into a
 root shell on the VM (script and package hash-checked, pkg add, rc.d service, enrollment over
 HTTPS pinned to the lab root through SSH reverse tunnels), then checks inventory, every FreeBSD
 setting with drift and undo, credential rotation against master.passwd, a package from the
-content store, and unenroll with self-removal. Prints PASS / FAIL lines and a total.
+content store, scripts, a wrong clock, and unenroll with self-removal. With a newer package the
+agent updates itself to it (a release signed offline with a lab key); with a broken one (built with
+MDM_AGENT_LAB_FAIL_SYNC=1, and a version newer still) it goes back after the 10-minute health window. Prints PASS / FAIL lines and a total.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,6 +28,8 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 KEY = os.path.join(ROOT, ".lab", "vm_ed25519")
+if not os.path.exists(KEY):  # a worktree: the key is in the main checkout
+    KEY = os.path.join(ROOT, "..", "mydm", ".lab", "vm_ed25519")
 LAB = os.path.join(ROOT, ".lab-freebsd")
 API = "http://127.0.0.1:18970"
 
@@ -46,8 +52,11 @@ def ok(cond, what):
 
 
 def vm(cmd, timeout=900, stdin=None):
-    r = subprocess.run(SSH + [cmd], capture_output=True, text=True, timeout=timeout, input=stdin)
-    return (r.stdout.strip() or r.stderr.strip())
+    # Bytes, not text: on Windows a text pipe would turn "\n" into "\r\n", and sh then sees "\r".
+    r = subprocess.run(SSH + [cmd], capture_output=True, timeout=timeout,
+                       input=stdin.encode() if stdin is not None else None)
+    out, err = r.stdout.decode(errors="replace").strip(), r.stderr.decode(errors="replace").strip()
+    return out or err
 
 
 def api(path, body=None, method=None, raw=None, ctype="application/json"):
@@ -70,6 +79,48 @@ def assign(group, pol, settings):
     r = api(f"/policies/{pol}/versions", {"settings": settings})
     api(f"/device-groups/{group}/policies",
         {"assignments": [{"policy_id": pol, "version": r["version"], "priority": 10}]}, "PUT")
+
+
+def find(o, key):
+    """Every item of every list called `key`, wherever it is in the answer."""
+    if isinstance(o, dict):
+        return (o[key] if isinstance(o.get(key), list) else []) + [x for v in o.values() for x in find(v, key)]
+    return [x for v in o for x in find(v, key)] if isinstance(o, list) else []
+
+
+def lab(*args):
+    """mdm-keytool inside the lab server's container, where .lab-freebsd is /lab."""
+    r = subprocess.run(["wsl.exe", "-d", os.environ.get("MYDM_WSL", "podman-machine-default"), "-u", "root", "--exec", "podman", "exec",
+                        "mydm-lab-freebsd", "/target/debug/mdm-keytool", *args], capture_output=True, text=True)
+    if r.returncode:
+        print("   keytool:", r.stderr.strip()[-400:], flush=True)
+    return r.returncode == 0
+
+
+def release_key():
+    """An offline release key, registered, in a manifest signed with the lab's trust root, active."""
+    path = os.path.join(LAB, "release-1.json")
+    if not os.path.exists(path):
+        lab("release-key-new", "--version", "1", "--out", "/lab/release-1.json")
+    k = json.load(open(path))
+    if any(x["kid"] == k["kid"] and x["status"] == "active" for x in api("/keys")):
+        return
+    api("/key-manifests/offline-keys", {"role": "release", "public_key": k["public_key"], "kid": k["kid"]})
+    json.dump(api("/key-manifests/draft"), open(os.path.join(LAB, "draft.json"), "w"))
+    lab("manifest-sign", "--key", "/lab/root-1.json", "--in", "/lab/draft.json", "--out", "/lab/signed.json")
+    api("/key-manifests", {"envelope": json.load(open(os.path.join(LAB, "signed.json")))})
+    api(f"/keys/{k['kid']}/activate", method="POST")
+    sync()
+
+
+def wait_version(want, seconds):
+    got, end = "", time.time() + seconds
+    while time.time() < end:
+        got = (vm("mydm-agent --version 2>/dev/null").split() or [""])[-1]
+        if got == want:
+            break
+        time.sleep(10)
+    return got
 
 
 def state_of(out, ty):
@@ -106,6 +157,20 @@ rel = api(f"/agent-releases/desktop?package=pkg&arch=x86_64&version={version}", 
           ctype="application/octet-stream")
 ok(rel.get("platform") == "freebsd", f"agent package registered as pkg-x86_64 {version} for FreeBSD")
 
+# A package that needs another one: the .pkg alone goes through MyDM, its dependency must come from
+# the VM's own repositories.
+vm("sudo pkg delete -y -q jq oniguruma >/dev/null 2>&1; sudo pkg fetch -q -y -o /tmp/mydm-pkgs jq >/dev/null 2>&1; sudo chmod -R a+rX /tmp/mydm-pkgs; true")
+vm("cp \"$(find /tmp/mydm-pkgs -name 'jq-*.pkg' | head -1)\" /tmp/mydm-jq.pkg")
+local_jq = os.path.join(tmp, "jq.pkg")
+subprocess.run(["scp", "-q"] + OPTS + [f"lab@{ip}:/tmp/mydm-jq.pkg", local_jq], check=True)
+jq_version = vm("pkg query -F /tmp/mydm-jq.pkg %v")
+jq_sha = api("/content", raw=open(local_jq, "rb").read(), ctype="application/octet-stream")["sha256"]
+
+# An encrypted filesystem (GELI on a memory disk) for the inventory; the key file is thrown away with it.
+vm("sudo sh -c 'kldload -n geom_eli; mdconfig -a -t swap -s 64m -u 77 && dd if=/dev/random of=/tmp/mydm-geli.key bs=64 count=1 2>/dev/null && "
+   "geli init -P -K /tmp/mydm-geli.key /dev/md77 && geli attach -p -k /tmp/mydm-geli.key /dev/md77 && newfs -U /dev/md77.eli && "
+   "mkdir -p /mnt/mydm-geli && mount /dev/md77.eli /mnt/mydm-geli' >/dev/null 2>&1; true")
+
 group = next((g for g in api("/device-groups") if g["name"] == "FreeBSD lab"), None) or api("/device-groups", {"name": "FreeBSD lab"})
 pol = next((p for p in api("/policies") if p["name"] == "FreeBSD lab"), None) or api("/policies", {"name": "FreeBSD lab"})
 assign(group["id"], pol["id"], [])
@@ -118,8 +183,12 @@ tunnel = subprocess.Popen(["ssh"] + OPTS + ["-N", "-R", "18971:127.0.0.1:18971",
 try:
     time.sleep(3)
     # Pasted into a root shell, exactly as an admin would.
-    out = vm("sudo sh -s", stdin=cmd + "\n", timeout=600)
-    print("  ", out.replace("\n", "\n   "), flush=True)
+    secret = cmd.split("printf '%s\\n' ", 1)[1].split(" ", 1)[0] if "printf '%s\\n' " in cmd else "\0"
+    print("   one-liner:", cmd.replace(secret, "<token>"), flush=True)
+    out = vm("sudo sh -s 2>&1", stdin=cmd + "\n", timeout=600)
+    print("  ", out.replace(secret, "<token>").replace("\n", "\n   "), flush=True)
+    if "mydm: enrolled" not in out:
+        sys.exit("the one-line install failed; stopping here")
     ok("mydm: enrolled" in out, "one-line install and enrollment")
     ok("pkg-x86_64 verified" in out, "the script checked the package's hash")
     ok("is running" in vm("sudo service mydm_agent status 2>&1"), "rc.d service mydm_agent running under daemon(8)")
@@ -141,6 +210,14 @@ try:
     ok('"pkg:' in text, "inventory lists pkg packages")
     ok("securelevel" in text, "inventory reports securelevel")
 
+    sections = inv.get("sections", inv)
+    vols = json.dumps((sections.get("security") or {}).get("data") or sections)
+    ok('"/mnt/mydm-geli", "encrypted": true' in text.replace('"method": "geli", ', "") or
+       any(v.get("mount") == "/mnt/mydm-geli" and v.get("encrypted") for v in find(inv, "volumes")),
+       f"inventory: the GELI filesystem is reported as encrypted ({vols[:200]})")
+    ok(any(v.get("mount") == "/" and v.get("encrypted") is False for v in find(inv, "volumes")), "inventory: / is reported as not encrypted")
+    ok(ip in text, "inventory: the network section has the VM's address")
+
     # Settings.
     ca = vm("cd /tmp && openssl req -x509 -newkey rsa:2048 -nodes -keyout /dev/null -subj '/CN=MyDM FreeBSD Lab CA' "
             "-addext basicConstraints=critical,CA:TRUE -days 2 2>/dev/null | grep -v -- -----")
@@ -157,7 +234,16 @@ try:
         {"type": "desktop.credential_rotation@1", "value": {"account": "mydmadmin", "length": 24, "create_if_missing": True}},
         {"type": "freebsd.pkg_package@1", "id": "tree", "value": {"name": "tree", "package_name": "tree", "version": tree_version,
                                                                  "uninstall_on_removal": True, "mdm": {"sha256": tree_sha}}},
+        {"type": "freebsd.pkg_package@1", "id": "jq", "value": {"name": "jq", "package_name": "jq", "version": jq_version,
+                                                               "uninstall_on_removal": True, "mdm": {"sha256": jq_sha, "abi": "FreeBSD:14:amd64"}}},
+        {"type": "freebsd.pkg_package@1", "id": "other-abi", "value": {"name": "jq for 15", "package_name": "mydm-other-abi", "version": "1",
+                                                                      "mdm": {"sha256": jq_sha, "abi": "FreeBSD:15:aarch64"}}},
         {"type": "freebsd.updates@1", "value": {"base": "off", "packages": "notify", "check_hours": 1}},
+        {"type": "mdm.update_schedule@1", "value": {"business_hours": [
+            {"days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "start": "00:00", "end": "23:59"}]}},
+        {"type": "mdm.signed_time@1", "value": {"set_clock": "impossible_only"}},
+        # An edge that isn't there: downloads fall back to the server.
+        {"type": "mdm.content_sources@1", "value": {"sources": [{"url": "http://127.0.0.1:9"}]}},
     ]
     assign(group["id"], pol["id"], settings)
     out = sync()
@@ -181,6 +267,12 @@ try:
     ok(vm("pkg query %v tree 2>/dev/null") == tree_version, "freebsd.pkg_package: tree installed from the content store")
     ok(vm("pkg query %k tree 2>/dev/null") == "1", "freebsd.pkg_package: locked against pkg upgrade")
     ok("freebsd.updates" in out, "freebsd.updates: reported")
+    ok(vm("pkg query %v jq 2>/dev/null") == jq_version and vm("pkg info -e oniguruma && echo yes") == "yes",
+       "freebsd.pkg_package: jq installed, its dependency from the VM's own repositories")
+    st = vm("sudo mydm-agent status 2>&1")
+    for ty in ["mdm.update_schedule", "mdm.signed_time", "mdm.content_sources"]:
+        ok("unsupported" not in state_of(out, ty).lower() and "failed" not in state_of(out, ty).lower() and ty in out, f"{ty}: carried out ({state_of(out, ty).strip()})")
+    ok("unsupported" in state_of(out, "other-abi").lower(), f"a package for another ABI is unsupported, not failed ({state_of(out, 'other-abi').strip()})")
     # Credential rotation: the escrowed password matches master.passwd.
     env = dict(os.environ, API=API + "/api/v1", MDM_LAB_DIR=LAB)
     pw = ""
@@ -211,6 +303,37 @@ try:
     ok(vm("sudo pfctl -a mydm -s rules 2>/dev/null") != "", "drift: pf anchor reloaded")
     ok(vm("pkg query %v tree 2>/dev/null") == tree_version, "drift: tree reinstalled")
 
+    # Signed time: a clock in 2000 still syncs, and the agent puts it right.
+    # ntpd too: right after the jump ntpq still lists its selected peer, and an agent that sees a
+    # synchronised time source leaves the clock to it (contract §33.3).
+    vm("sudo service mydm_agent stop >/dev/null 2>&1; sudo service vmware-guestd stop >/dev/null 2>&1; "
+       "sudo service ntpd onestop >/dev/null 2>&1; sudo date -u 200001010000 >/dev/null")
+    ok(vm("date -u +%Y") == "2000", "the VM's clock is in 2000")
+    rc = vm("sudo mydm-agent sync >/tmp/mydm-clock.log 2>&1; echo rc=$?")
+    now = int(vm("date -u +%s"))
+    ok(rc == "rc=0", f"a sync with the clock in 2000 works ({rc}; {vm('tail -2 /tmp/mydm-clock.log')[-300:] if rc != 'rc=0' else 'ok'})")
+    ok(abs(now - int(time.time())) < 60, "mdm.signed_time: the agent set the clock to the server's time")
+    vm(f"sudo date -u -f %s {int(time.time())} >/dev/null; sudo service vmware-guestd start >/dev/null 2>&1; sudo service ntpd onestart >/dev/null 2>&1; sudo service mydm_agent start")
+
+    # Scripts.
+    sc = api("/scripts", {"name": f"FreeBSD lab {int(time.time())}", "platform": "freebsd", "interpreter": "sh",
+                          "body": "uname -s\nid -u\necho \"$1\"\necho oops >&2\nexit 3\n"})["script"]["id"]
+    run = api(f"/scripts/{sc}/run", {"device_id": dev, "args": ["a b;c"]})["runs"][0]["run_id"]
+    slow = api("/scripts", {"name": f"FreeBSD slow {int(time.time())}", "platform": "freebsd", "interpreter": "sh",
+                            "body": "sleep 300 &\nsleep 301\n", "timeout_secs": 10})["script"]["id"]
+    slow = api(f"/scripts/{slow}/run", {"device_id": dev})["runs"][0]["run_id"]
+    final = {"succeeded", "failed", "timed_out", "skipped", "expired", "rejected", "unsupported", "cancelled"}
+    for _ in range(20):
+        sync()
+        a, b = api(f"/scripts/runs/{run}"), api(f"/scripts/runs/{slow}")
+        if a["run"]["state"] in final and b["run"]["state"] in final:
+            break
+        time.sleep(5)
+    ok(a["run"]["state"] == "failed" and a["run"].get("exit_code") == 3 and a.get("stdout") == "FreeBSD\n0\na b;c\n"
+       and (a.get("stderr") or "").strip() == "oops", f"a script runs as root with its arguments ({a['run']['state']}, {a.get('stdout')!r})")
+    ok(b["run"]["state"] == "timed_out" and vm("pgrep -f 'sleep 30[01]' | wc -l").strip() in ("0", "1") and
+       vm("ps ax -o command | grep -c '^sleep 30[01]'") == "0", f"a script past its time limit is stopped with its children ({b['run']['state']})")
+
     # Commands.
     api(f"/devices/{dev}/commands", {"type": "message", "params": {"body": "MyDM FreeBSD lab"}})
     api(f"/devices/{dev}/commands", {"type": "lock"})
@@ -235,6 +358,37 @@ try:
     ok("MyDM FreeBSD Lab CA" not in vm("certctl list 2>/dev/null"), "undo: CA certificate removed")
     ok(vm("pkg query %v tree 2>/dev/null") == "", "undo: tree removed (uninstall_on_removal)")
 
+    # Self-update: a release signed with an offline release key, then a broken one rolled back.
+    updates = list(zip(sys.argv[4::2], sys.argv[5::2]))
+    if updates:
+        release_key()
+    for n, (file, ver) in enumerate(updates):
+        before_v = vm("mydm-agent --version").split()[-1]
+        api(f"/agent-releases/desktop?package=pkg&arch=x86_64&version={ver}", raw=open(file, "rb").read(), ctype="application/octet-stream")
+        shutil.copy(file, os.path.join(LAB, "release.pkg"))
+        lab("release-sign", "--key", "/lab/release-1.json", "--tenant", "00000000-0000-0000-0000-000000000001", "--version", ver, "--days", "7",
+            "--package", "pkg-x86_64=/lab/release.pkg", "--os", "pkg-x86_64=freebsd:14", "--headless-only", "--out", "/lab/release.json")
+        api("/agent-releases/signed", {"envelope": json.load(open(os.path.join(LAB, "release.json")))})
+        vm("sudo mydm-agent update 2>&1 | tail -3")
+        got = wait_version(ver, 240)
+        ok(got == ver, f"self-update: {before_v} -> {ver} installed ({got})")
+        if n == 0:
+            for _ in range(18):
+                res = vm("sudo cat /var/db/mydm/update/result 2>/dev/null")
+                if f"ok {ver}" in res:
+                    break
+                time.sleep(10)
+            ok(f"ok {ver}" in res, f"self-update: confirmed after the new agent synced ({res})")
+            ok("is running" in vm("sudo service mydm_agent status 2>&1"), "self-update: the service runs again")
+        else:
+            print("   waiting for the health window...", flush=True)
+            got = wait_version(before_v, 900)
+            ok(got == before_v, f"self-update: the broken {ver} was rolled back to {before_v} ({got})")
+            sync()
+            vm("sudo mydm-agent update 2>&1 | tail -3")
+            time.sleep(20)
+            ok(vm("mydm-agent --version").split()[-1] == before_v, f"self-update: {ver} is not tried again")
+
     # Unenroll: the agent removes its own package.
     api(f"/devices/{dev}/commands", {"type": "unenroll"})
     sync()
@@ -248,5 +402,6 @@ try:
     ok(vm("test -e /usr/local/etc/rc.d/mydm_agent && echo yes || echo no") == "no", "unenroll: rc.d script gone")
     ok(vm("sysrc -n mydm_agent_enable 2>/dev/null || echo unset") == "unset", "unenroll: rc.conf entry gone")
 finally:
+    vm("sudo umount /mnt/mydm-geli; sudo geli detach md77; sudo mdconfig -d -u 77; sudo rm -f /tmp/mydm-geli.key; true")
     tunnel.terminate()
     print(f"{passed} passed, {failed} failed", flush=True)

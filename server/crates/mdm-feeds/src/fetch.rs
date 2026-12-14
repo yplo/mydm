@@ -20,6 +20,7 @@ pub fn digest(algorithm: &str, bytes: &[u8]) -> Option<String> {
         "sha256" => hex::encode(sha2::Sha256::digest(bytes)),
         "sha512" => hex::encode(sha2::Sha512::digest(bytes)),
         "sha1" => hex::encode(sha1::Sha1::digest(bytes)),
+        "blake2b" => hex::encode(blake2::Blake2b512::digest(bytes)),
         _ => return None,
     })
 }
@@ -103,6 +104,7 @@ pub struct Spooled {
     pub sha256: String,
     sha1: String,
     sha512: String,
+    blake2b: String,
 }
 
 impl Spooled {
@@ -118,6 +120,7 @@ impl Spooled {
             "sha256" => Some(&self.sha256),
             "sha512" => Some(&self.sha512),
             "sha1" => Some(&self.sha1),
+            "blake2b" => Some(&self.blake2b),
             _ => None,
         }
     }
@@ -165,6 +168,7 @@ struct Hashes {
     sha256: sha2::Sha256,
     sha1: sha1::Sha1,
     sha512: sha2::Sha512,
+    blake2b: blake2::Blake2b512,
 }
 
 impl Hashes {
@@ -173,6 +177,7 @@ impl Hashes {
         self.sha256.update(chunk);
         self.sha1.update(chunk);
         self.sha512.update(chunk);
+        self.blake2b.update(chunk);
     }
 
     fn finish(self, path: std::path::PathBuf) -> Spooled {
@@ -182,6 +187,7 @@ impl Hashes {
             sha256: hex::encode(self.sha256.finalize()),
             sha1: hex::encode(self.sha1.finalize()),
             sha512: hex::encode(self.sha512.finalize()),
+            blake2b: hex::encode(self.blake2b.finalize()),
         }
     }
 }

@@ -32,10 +32,12 @@ mod locations;
 pub mod pass_through;
 pub mod password_resets;
 pub mod proxy_tls;
+mod ransomware;
 pub mod recover;
 mod scripts;
 mod signin;
 mod sso;
+mod staging;
 mod store;
 mod sync;
 mod time;
@@ -53,6 +55,7 @@ use axum::{
     Json, Router,
 };
 use chrono::{Duration, Utc};
+use mdm_core::device_setup::{self, SetupReport};
 use mdm_core::{
     api::{
         CheckinResponse, EnrollRequest, EnrollResponse, InventoryReport, InventoryReportResponse,
@@ -181,6 +184,8 @@ pub fn router(state: AppState) -> Router {
         .nest("/device/v1", v1(state.clone()))
         // Branch-site edges (docs/design/network-edge-and-staging-sites.md).
         .nest("/edge/v1", edge::router(state.clone()))
+        // Paired remote staging machines (staging.rs).
+        .nest("/staging/v1", staging::router(state.clone()))
         .route(
             "/device/discovery",
             get(discovery::discovery).layer(middleware::from_fn(mdm_http::guard::limit_public)),
@@ -487,6 +492,8 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/install-plans", post(install_plans::plan))
         // Location reports (docs/contracts/v1.md §42.3).
         .route("/locations", post(locations::report))
+        // Ransomware incidents (docs/contracts/v1.md §47.2).
+        .route("/ransomware/incidents", post(ransomware::report))
         .route(
             "/recover/time",
             post(time::recover_time).layer(enroll_limit()),
@@ -971,9 +978,64 @@ async fn apply_inventory(
     device_id: Uuid,
     report: &InventoryReport,
 ) -> ApiResult<InventoryReportResponse> {
+    let before = setup_before(conn, device_id, report).await?;
     let resp = inventory::apply_report(conn, tenant_id, device_id, report).await?;
+    audit_setup_done(conn, tenant_id, device_id, report, &before).await?;
     update_device_facts(conn, device_id, report).await?;
     Ok(resp)
+}
+
+/// The device's last report about automatic setup, when this one carries a new one.
+async fn setup_before(
+    conn: &mut PgConnection,
+    device_id: Uuid,
+    report: &InventoryReport,
+) -> sqlx::Result<SetupReport> {
+    if !report.sections.contains_key(device_setup::SECTION) {
+        return Ok(SetupReport::default());
+    }
+    let data: Option<Value> = sqlx::query_scalar(
+        "SELECT data FROM device_inventory WHERE device_id = $1 AND section = $2 FOR UPDATE",
+    )
+    .bind(device_id)
+    .bind(device_setup::SECTION)
+    .fetch_optional(conn)
+    .await?;
+    Ok(data
+        .map(|d| SetupReport::from_value(&d))
+        .unwrap_or_default())
+}
+
+/// Audit what the agent installed by itself since its last report (contract §48.5).
+async fn audit_setup_done(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    device_id: Uuid,
+    report: &InventoryReport,
+    before: &SetupReport,
+) -> ApiResult<()> {
+    let Some(now) = report.sections.get(device_setup::SECTION) else {
+        return Ok(());
+    };
+    let now = SetupReport::from_value(now);
+    // Only recipes this server knows, with their own package names: never a device's free text.
+    for (r, x) in now
+        .newly_installed(before)
+        .into_iter()
+        .filter_map(|x| device_setup::recipe(&x.id).map(|r| (r, x)))
+    {
+        let packages: Vec<&String> = x.packages.iter().filter(|p| r.is_package(p)).collect();
+        audit::append(
+            conn,
+            tenant_id,
+            &format!("device:{device_id}"),
+            "device.setup_done",
+            &format!("device:{device_id}"),
+            json!({"recipe": r.id, "packages": packages}),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// Keep the device record's headline fields in step with inventory:

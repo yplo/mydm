@@ -60,6 +60,13 @@ Never pruned: current device state, policies and versions in use, keys and certi
 
 **Server storage check (6 Dec 2026, branch `feature/storage-jobs`; `mdm-api/src/storage.rs`):** every hour (first a few minutes after start) and on **Check now** (`POST /api/v1/storage/check`, `setting.edit`), `mdm-api` measures the volume of the content store (`MDM_CONTENT_DIR`: total and free space) and what the store holds (sizes from `content_blobs`), works out the budget from the settings `storage.free_percent` (80), `storage.fixed_gb` (0 = from free space), `storage.min_free_gb` (2), `storage.start_percent` (90) and `storage.stop_percent` (80), and asks `plan()` which files to delete. Only step 1, caches, applies on the server so far: files nothing uses, by the nightly cleanup's own test (`cleanup::in_use`: every `…sha256` column, approved update files, app versions in play, hashes inside live policy payloads), and only when older than a day, so an upload whose policy is still being written is safe. Everything in use is protected; when it alone passes the budget the check reports `still_over` and the panel says what to do. `storage.mode` (Owner) decides what happens at the start mark: `report` (default) warns in the panel and the log; `prune` deletes the planned files, oldest first, each audited as `content.deleted` with `storage_check`. Reading the panel (`GET /api/v1/storage`, `setting.view`) never deletes: it shows the last check, or makes a report-only one when there is none or it is over an hour old. The panel (Settings → Storage budget) also shows the database's size and largest tables (not budgeted: PostgreSQL normally has its own volume). The last check is kept in memory per `mdm-api` process.
 
+<!-- toc:begin -->
+**Contents**
+
+- [Agent storage job](#agent-storage-job)
+- [Build spec: pruning of server history](#build-spec-pruning-of-server-history)
+<!-- toc:end -->
+
 ## Agent storage job
 
 Built on branch `feature/agent-storage` (6 Dec 2026; the setting type `mdm.agent_storage@1` approved by the owner 7 Dec 2026). Windows, Linux and FreeBSD agents (`agent/mdm-agent/src/storage.rs`); Android follows.
@@ -95,6 +102,41 @@ flowchart TD
 - **Installers** (category cache) may go only when every setting that names them was `compliant` or `applied` in this round; installers still waiting to install are protected. An evicted installer is not fetched again (`content::fetch` skips it) until a setting naming it is no longer carried out (an app removed by hand, a repair): then `storage::settle` forgets it before the next round's downloads, and the plugin reports `pending` ("waiting for the package to download") for that one round, never `failed`. With the server out of reach, such an app can't be put back until it is reachable again, which is why only a budget breach evicts anything.
 - **Logs** (category info log): rolled-over `agent.log.N` and other `*.log` files; the current `agent.log` is protected. State, keys, the offline secret and the policy are never listed.
 - **Report:** the last check is in the `mdm` inventory section as `storage` (`own_bytes`, `cache_bytes`, `log_bytes`, `free_bytes`, `limit_bytes`, `deleted`, `freed_bytes`, `expired_logs`, `still_over`, `low_space`); older servers keep it inside that section.
-- **Per-device usage:** `GET /api/v1/storage/devices` (`mdm-api/src/storage.rs` `devices`, permission `device.view`, device-group scope applies) reads that field for every device that isn't retired: totals of what the agents hold, how many devices are low on space or over their budget, and the devices themselves, low space and over budget first, then the largest. Devices whose agent sends no `storage` field (older agents, Android, or no check yet) are counted as not reporting, never as full or empty (rule 5). The console shows it under Settings → Storage as **Storage on devices**; `mydmctl storage devices` prints the same.
+- **Per-device usage:** `GET /api/v1/storage/devices` (`mdm-api/src/storage.rs` `devices`, permission `device.view`, device-group scope applies) reads that field for every device that isn't retired: totals of what the agents hold, how many devices are low on space or over their budget, and the devices themselves, low space and over budget first, then the largest (`limit` and `offset`; `reporting` is the number of rows, so the console numbers the pages). Devices whose agent sends no `storage` field (older agents, Android, or no check yet) are counted as not reporting, never as full or empty (rule 5). The console shows it under Settings → Storage as **Storage on devices**; `mydmctl storage devices` prints the same.
 
 Not yet: the offline queue (the agent keeps no event queue of its own today: inventory and reports are sent from current state), Linux package caches, the Windows component store clean-up, monitoring sources, forwarding to syslog, Android.
+
+## Build spec: pruning of server history
+
+Approved by the owner with these defaults and built 14 Dec 2026 (branch `feature/history-pruning`): the rest of the phase 1 item "pruning of server history tables and local backups". **Local backups** need nothing new: `mdm-backup` already keeps `backup.keep_daily`, `keep_weekly` and `keep_monthly` and deletes older backups after each run ([backups](backup-upgrade-and-rollback.md)). **Server history:** the nightly cleanup (`mdm-api/src/cleanup.rs`) already prunes past inventories, script output, device locations, ransomware incidents and app control events. These per-device history tables grow with every round and nothing prunes them yet:
+
+| Table | What a row is | Proposed setting (default) | Always kept |
+| --- | --- | --- | --- |
+| `device_reports` | one settings report per round | `history.report_days` (90) | the newest report of each device |
+| `compliance_results` | one rule result per check | `history.compliance_days` (365) | the newest result of each device, setting and rule (what evidence reports and the Compliance page read) |
+| `device_commands` | a signed command and its ack | `history.command_days` (365), counted from the result or the expiry | commands still `queued` or `pending` |
+| `script_runs` | a script run's record (output already goes after `scripts.output_retention_days`) | `history.script_run_days` (365) | runs not finished |
+| `wsus_events` | a Windows Update client event | `history.wsus_event_days` (180) | none needed |
+| `user_signin_events` | a MyDM sign-in at a device | `history.signin_event_days` (365) | none needed |
+| `admin_access_requests`, `app_control_requests`, `store_requests`, `credential_requests`, `signin_requests`, `boot_sessions` | requests and sessions | `history.request_days` (365), counted from when they were decided, ended or expired | open ones |
+| `inventory_changes` | one inventory change | `history.inventory_change_days` (0 = keep, as today) | the device timeline needs it; 0 keeps the current behaviour |
+
+- **Settings:** each is an `int(0, 3650, "days")` entry in `mdm_db::settings::REGISTRY`, category `cleanup`, `Edit::Admin`, 0 meaning keep forever. They appear on the Settings page by themselves, and none is a security path. The audit log is never pruned here (archiving with signed checkpoints comes in phase 9).
+- **How:** one function per table in `mdm_db::cleanup`, deleting at most 10,000 rows per statement in a loop, so a large first run never holds a long lock, each batch in its own transaction under the tenant's scope (row-level security). The counts go into the cleanup report (`GET /api/v1/cleanup`, `cleanup_runs`) and the preview (`GET /api/v1/cleanup/preview`), and one audit entry per table and run (`history.pruned` with the table, cutoff and count, actor `system` or the admin who ran it).
+- **Indexes:** a new migration adds `(tenant_id, received_at)`-style indexes where a table has none on its time column (add only: expand, rule 1).
+- **Older agents:** nothing changes for them; only server rows are deleted.
+- **Upgrade path (docs/UPGRADING.md):** the first nightly cleanup after the upgrade deletes history older than the defaults. Admins who must keep more set the settings before upgrading, or right after (the cleanup runs at `cleanup.hour_utc`). The preview shows the counts first. Rollback: older releases ignore the settings; deleted rows come back only from a backup.
+- **Tests:** `mdm-device/tests/history_prune_flow.rs`: rows on both sides of each cutoff, the "always kept" rows kept, 0 keeping everything, another tenant's rows untouched, the counts in the report and the audit entries.
+
+**As built:** the rules are one table, `mdm_db::cleanup::HISTORY` (table, setting, condition, and what is always kept), pruned by `prune_history` and counted by `history_count`; `mdm-api/src/cleanup.rs` runs them after the other steps (script runs before commands, since a run keeps its command) and puts the counts in the run's `history_pruned` and the preview's `history`. Two kinds of rows stay beyond the table above, because other tables point at them without a cascade: commands named by a kept script run or password reset, and boot sessions an enrollment token names (a boot session's events go with it). Requests count as open while they can still be used: an app control approval until its `until`, a password view or sign-in request until it expires. The inventory change log has no default limit (owner, 14 Dec 2026). `device_reports` and `inventory_changes` were append-only by trigger; their triggers now allow a delete only inside a transaction that set `mdm.history_prune` (migration `20261214000110`), which only `prune_history` does, a batch of 10,000 rows per transaction. `audit_log` is never pruned.
+
+```mermaid
+flowchart TD
+    A[Nightly cleanup] --> B{history setting is 0?}
+    B -- yes --> K[Table kept]
+    B -- no --> C[Cutoff = now minus the days]
+    C --> D[Delete up to 10,000 rows past the cutoff, except what the table always keeps]
+    D --> E{10,000 deleted?}
+    E -- yes --> D
+    E -- no --> F[Audit history.pruned with the count]
+```

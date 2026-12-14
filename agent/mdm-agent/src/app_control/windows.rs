@@ -499,7 +499,7 @@ pub(crate) fn ps_infos(paths: &[String]) -> Vec<PsInfoPub> {
         .collect()
 }
 
-fn sha256_file(path: &Path) -> Option<String> {
+pub(crate) fn sha256_file(path: &Path) -> Option<String> {
     let mut f = std::fs::File::open(path).ok()?;
     let mut h = sha2::Sha256::new();
     let mut buf = vec![0u8; 1 << 16];
@@ -805,7 +805,7 @@ fn token_elevated(pid: u32) -> Option<bool> {
 }
 
 /// A user's profile folder from their SID (`ProfileList`), `%SystemDrive%` expanded.
-fn profile_of_sid(sid: &str) -> Option<String> {
+pub(crate) fn profile_of_sid(sid: &str) -> Option<String> {
     use winreg::enums::HKEY_LOCAL_MACHINE;
     if !sid.starts_with("S-1-5-21-") && !sid.starts_with("S-1-12-1-") {
         return None; // system and service accounts have no user profile to build in

@@ -15,6 +15,7 @@ mdm-db.workspace = true
 mdm-http.workspace = true
 mdm-signer.workspace = true
 mdm-content.workspace = true
+mdm-exchange.workspace = true
 mdm-feeds.workspace = true
 mdm-netboot.workspace = true
 mdm-pkginfo.workspace = true
@@ -39,9 +40,11 @@ tracing.workspace = true
 uuid.workspace = true
 
 sha2.workspace = true
+ed25519-dalek.workspace = true
 hex.workspace = true
 
 [dev-dependencies]
+mdm-bundle.workspace = true
 mdm-saml = { workspace = true, features = ["test-idp"] }
 flate2.workspace = true
 url.workspace = true

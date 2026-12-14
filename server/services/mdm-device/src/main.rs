@@ -92,6 +92,11 @@ async fn main() -> anyhow::Result<()> {
             base_url6: base6.clone(),
         };
         if let Some(listen) = env("MDM_NETBOOT_TFTP_LISTEN") {
+            // Answers from the listening port, for container hosts that relay UDP in a program.
+            let ports = match env("MDM_NETBOOT_TFTP_SINGLE_PORT").as_deref() {
+                Some("1" | "true") => mdm_netboot::tftp::Ports::Single,
+                _ => mdm_netboot::tftp::Ports::PerTransfer,
+            };
             mdm_device::boot::spawn_tftp(
                 &listen,
                 mdm_device::boot::TftpFiles {
@@ -99,6 +104,7 @@ async fn main() -> anyhow::Result<()> {
                     base_url6: base6.clone(),
                     loader_dir,
                 },
+                ports,
             )
             .await?;
         }

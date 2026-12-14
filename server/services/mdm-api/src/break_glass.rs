@@ -78,8 +78,9 @@ pub async fn refuse_as_second_admin(st: &AppState) -> ApiResult<()> {
     Ok(())
 }
 
-/// Only a signed-in person with a normal account manages the emergency account.
-async fn normal_account(st: &AppState) -> ApiResult<()> {
+/// Only a signed-in person with a normal account manages the emergency account, or signs in as
+/// another one (`impersonate.rs`).
+pub(crate) async fn normal_account(st: &AppState) -> ApiResult<()> {
     if !PRINCIPAL
         .try_with(|p| p.session_id.is_some())
         .unwrap_or(false)

@@ -35,6 +35,7 @@ installer's answer files.** User files are not restored.
   - [MyDM on a NAS or behind a reverse proxy](#mydm-on-a-nas-or-behind-a-reverse-proxy)
   - [Checking the setup](#checking-the-setup)
 - [The Network boot page](#the-network-boot-page)
+  - [Boot images from a folder on the server](#boot-images-from-a-folder-on-the-server)
 - [A new machine: pairing from the console](#a-new-machine-pairing-from-the-console)
 - [A new machine: enrolment code](#a-new-machine-enrolment-code)
 - [Windows](#windows)
@@ -323,24 +324,17 @@ MyDM directly**. The proxy can't carry TFTP, and the boot menu and installers us
 - `MDM_PUBLIC_URL` must already work for devices. Otherwise the system installs but can't enroll.
 
 **If the NAS's Docker can't publish TFTP.** Some NAS systems run Docker without its firewall rules
-(`--iptables=false`). Docker then passes traffic through a helper program that is expected to drop
-TFTP's answers, because they come from another port. Use the NAS's own TFTP server for the few small
-files instead:
+(`--iptables=false`). Docker then passes traffic through a helper program that drops TFTP's answers,
+because TFTP normally sends each file from a new port. Set `MDM_NETBOOT_TFTP_SINGLE_PORT=1`: MyDM then
+answers from the port the request came to. Publish that port as usual:
 
-1. In the NAS's settings turn on its TFTP server, read-only, with a folder for it. On ASUSTOR this is
-   **Services → TFTP Server**.
-2. Put the loaders in that folder.
-3. Give MyDM `MDM_NETBOOT_TFTP_LISTEN=0.0.0.0:1069` without publishing that port, restart it, and copy
-   its two menu files into the same folder. On the NAS, as root, with `mydm` as the container's name:
-
-   ```sh
-   cd /path/to/tftp-folder
-   ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' mydm | cut -d' ' -f1)
-   tftp -g -r menu.ipxe "$ip" 1069
-   tftp -g -r local-vars.ipxe "$ip" 1069
-   ```
-
-   Copy them again after you change `MDM_NETBOOT_URL` or update MyDM.
+```yaml
+    environment:
+      MDM_NETBOOT_TFTP_LISTEN: "0.0.0.0:1069"
+      MDM_NETBOOT_TFTP_SINGLE_PORT: "1"
+    ports:
+      - "69:1069/udp"
+```
 
 With such a Docker all machines seem to come from one address, so their limits are shared. Install a
 few machines at a time.
@@ -391,6 +385,27 @@ flowchart TB
   K -->|"no"| N["Menu: local disk (default),<br/>pairing number or enrolment code"]
   N -->|"pairing approved<br/>or code accepted"| I
 ```
+
+### Boot images from a folder on the server
+
+ISOs that already lie on a NAS share or another disk don't need to go through the browser. Mount the
+folder into MyDM's container, read-only, and name it in `MDM_BOOT_IMAGE_DIR`:
+
+```yaml
+    environment:
+      MDM_BOOT_IMAGE_DIR: /images
+    volumes:
+      - "/path/to/Disc Images:/images:ro"
+```
+
+The server's user (uid 999 in the container) must be able to read it. **Boot images** then lists the
+`.iso` files under **From the server's folder**, with subfolders. Check the operating system MyDM read
+from the file name, and choose **Add**. MyDM copies the ISO into its own store, checks that it holds
+an installer it can start, and adds it. That takes a few minutes for a large ISO; the page shows how
+it went. On the command line: `mydmctl boot folder` and `mydmctl boot add-from-folder <path>`.
+
+MyDM installs from its copy, so a file that somebody changes on the share later changes nothing until
+you add it again. The copy needs as much space as the ISO. The upload size limit doesn't apply here.
 
 ## A new machine: pairing from the console
 
@@ -499,6 +514,10 @@ install and enroll at first start. Windows setup's own screens are skipped.
 
 ![Applying the Windows image](images/netboot-windows-11-apply.png)
 
+The boot profile's **Windows** part chooses the **Edition**, by the name Windows setup shows for it
+(for example `Windows 10 Enterprise` or `Windows 7 ULTIMATE`). Left empty, MyDM installs the Pro
+edition of the ISO's Windows (Windows 7: Professional), so set it when the ISO has no Pro edition.
+
 The machine restarts into Windows, which finishes setup on its own and starts the agent. The
 agent enrolls the device and the install moves to **Compliant**. The profile's accounts are there;
 any account other than the administrator chooses its password at its first sign-in.
@@ -513,9 +532,9 @@ These install the same way. The server reads the Windows version from the ISO wh
 boot image (or takes the version you type). Windows PE then gets the Windows 7 agent build, so
 upload `mydm-agent-<version>-win7-<arch>.msi` under **Apps, Agent releases** first.
 
-Older Windows can't run the agent until a few updates are in. Upload these to the content store
-and list them in the boot profile's `windows_prereqs` setting as `{name, sha256}` pairs (API or
-`mdmctl`; not yet a console field):
+Older Windows can't run the agent until a few updates are in. Upload these in the boot profile,
+under **Updates to install first**, in this order (in the API: the setting `windows_prereqs`, a list
+of `{name, sha256}` pairs of files in the content store):
 
 - `windows6.1-kb4490628-x64.msu` (servicing stack) and `windows6.1-kb4474419-v3-x64.msu` (SHA-2 code signing),
 - `ndp48-x86-x64-allos-enu.exe` (.NET Framework 4.8, offline installer),
@@ -525,11 +544,9 @@ For Windows 8.1 list `Windows8.1-KB2919442-x64.msu` and `Windows8.1-KB2919355-x6
 servicing stack and Windows 8.1 Update) and `Win8.1AndW2K12R2-KB3191564-x64.msu` (WMF 5.1).
 
 At first start Windows installs them, restarting twice, and only then installs the agent and
-enrolls. This takes 20 to 40 minutes longer than a Windows 10 or 11 install. Set
-`windows_edition` to the image's edition name (for example `Windows 7 ULTIMATE` or `Windows 8.1
-Pro`; the default is `Windows 7 PROFESSIONAL`). Windows 8 and 8.1 need a product key to install
-unattended: put yours in `windows_product_key`, or Microsoft's generic setup key for the edition,
-which installs without activating.
+enrolls. This takes 20 to 40 minutes longer than a Windows 10 or 11 install. Windows 8 and 8.1 need
+a product key to install unattended: put yours in **Product key**, or Microsoft's generic setup key
+for the edition, which installs without activating.
 
 What is different from a Windows 10 or 11 install:
 

@@ -63,10 +63,12 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `pass_through.rs` | Pass-through downloads on the device API (PLAN.md, "Pass-through downloads (proxy instead of storing)"): a blob that lives upstream (`content_blobs.location = 'upstream'`) is fetched through staging's fetch endpoint … |
 | `password_resets.rs` | Device side of the remote password reset (docs/contracts/v1.md §40): the answer to `reset_password` moves the reset to `set` or `failed`, and `POST /device/v1/password-resets/report` says what became of the temporary password. |
 | `proxy_tls.rs` | The server certificate a reverse proxy presents to devices when it ends TLS for them (docs/design/device-api-behind-a-reverse-proxy.md): devices trust only the tenant's root CA, so a public certificate doesn't do. |
+| `ransomware.rs` | `POST /device/v1/ransomware/incidents` (docs/contracts/v1.md §47.2): programs a device stopped or reported, stored once per ID. |
 | `recover.rs` | The recovery path for expired device certificates and the CRLs (PLAN.md, "Expired certificates and reconnecting" and "Built-in certificate authority"). |
 | `scripts.rs` | Script run results from devices (docs/design/remote-commands-and-scripts.md, "Results and history"): `POST /device/v1/script-runs`, and what a `run_script` ack means for its run. |
 | `signin.rs` | Device side of the sign-in broker (contract §34; docs/design/identity-sso-and-sign-in-security.md, "One web sign-in for every device flow (the sign-in broker)" and "Device enrollment"). |
 | `sso.rs` | Device side of silent single sign-on (contract §41; docs/design/identity-sso-and-sign-in-security.md, "Silent SSO on managed devices (device-bound)" and "The OS sign-in starts the SSO session"). |
+| `staging.rs` | `/staging/v1`: the server side of paired remote staging machines (docs/design/network-edge-and- staging-sites.md, "Remote staging: design (phase 2)"). |
 | `store.rs` | Unapproved apps in the device's app store (PLAN.md, "App lifecycle and internal app store": full-screen store; `mdm_core::store`): |
 | `sync.rs` | HTTPS sync, command acknowledgements, compliance reports and key manifests (docs/contracts/v1.md §7; PLAN.md "HTTPS fallback polling"). |
 | `time.rs` | Signed server time for devices with a wrong clock (`timestamp@1`, docs/contracts/v1.md §33; docs/design/expired-certificates-and-reconnecting.md, "Wrong device clocks"). |
@@ -174,7 +176,19 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/device/v1/time` | POST | `time` |
 | `/device/v1/install-plans` | POST | `install_plans` |
 | `/device/v1/locations` | POST | `locations` |
+| `/device/v1/ransomware/incidents` | POST | `ransomware` |
 | `/device/v1/recover/time` | POST | `time` |
+| `/join` | POST | `staging` |
+| `/keys` | POST | `staging` |
+| `/keys/{kid}/activate` | POST | `staging` |
+| `/certificate/renew` | POST | `staging` |
+| `/status` | GET | `staging` |
+| `/work` | GET | `staging` |
+| `/results` | POST | `staging` |
+| `/results/uploads` | GET/POST | `staging` |
+| `/results/uploads/{upload}` | DELETE | `staging` |
+| `/results/uploads/{upload}/parts/{n}` | PUT | `staging` |
+| `/results/uploads/{upload}/complete` | POST | `staging` |
 | `/wsus/v1/ClientWebService/client.asmx (also at /ClientWebService/client.asmx)` | POST | `wsus` |
 | `/wsus/v1/SimpleAuthWebService/SimpleAuth.asmx (also at /SimpleAuthWebService/SimpleAuth.asmx)` | POST | `wsus` |
 | `/wsus/v1/ReportingWebService/ReportingWebService.asmx (also at /ReportingWebService/ReportingWebService.asmx)` | POST | `wsus` |

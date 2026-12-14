@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 /// Setting types that carry an app (the same as `app_arch`).
-const DESKTOP: [&str; 4] = crate::app_arch::DESKTOP_TYPES;
+const DESKTOP: [&str; 5] = crate::app_arch::DESKTOP_TYPES;
 const ANDROID: &str = crate::app_arch::ANDROID_TYPE;
 
 /// The app's details as the settings use them.
@@ -51,7 +51,10 @@ pub fn apply(setting_type: &str, value: &mut Value, d: &Details) {
             put(o, "publisher", &cut(d.publisher.as_deref(), 100));
             put(o, "description", &cut(d.description.as_deref(), 500));
         }
-        "desktop.applications@1" | "desktop.app_upgrade@1" | "linux.apk_package@1" => {
+        "desktop.applications@1"
+        | "desktop.app_upgrade@1"
+        | "linux.apk_package@1"
+        | "freebsd.pkg_package@1" => {
             if let Some(o) = value.as_object_mut() {
                 put(o, "name", &cut(d.name.as_deref(), 100));
             }

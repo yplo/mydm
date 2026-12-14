@@ -35,6 +35,7 @@ enum Place {
     Apt,
     Dnf,
     Apk,
+    Pkg,
     Android,
 }
 
@@ -46,6 +47,7 @@ impl Place {
             FeedKind::Apt => Place::Apt,
             FeedKind::Rpm => Place::Dnf,
             FeedKind::Alpine => Place::Apk,
+            FeedKind::Freebsd => Place::Pkg,
             FeedKind::Fdroid => Place::Android,
             FeedKind::Unknown => return None,
         })
@@ -72,6 +74,9 @@ struct KnownApp {
     dnf: Vec<String>,
     #[serde(default)]
     apk: Vec<String>,
+    /// FreeBSD package names.
+    #[serde(default)]
+    pkg: Vec<String>,
     #[serde(default)]
     android: Vec<String>,
 }
@@ -126,6 +131,7 @@ fn known() -> &'static Known {
                 (Place::Apt, a.apt),
                 (Place::Dnf, a.dnf),
                 (Place::Apk, a.apk),
+                (Place::Pkg, a.pkg),
                 (Place::Android, a.android),
             ]
             .into_iter()

@@ -30,6 +30,8 @@ Kiosk profiles are policies like any other: versioned, signed, assigned to devic
 
 **Pixel look, built on Launcher3:**
 
+> The Launcher3 spike (14 Dec 2026, [android-launcher3-spike.md](android-launcher3-spike.md)) found that no Launcher3 release builds outside the AOSP tree, and that Android 17's Launcher3 is mostly Kotlin. The owner chose to fork the last all-Java Launcher3, Android 13's, and keep it at that release (14 Dec 2026): no rebase per Android release, and fixes from later releases are taken over by hand when needed.
+
 - **Why not the Pixel Launcher itself:** it is Google's closed-source app and can't be modified or redistributed. Launcher3 (Apache 2.0 licence) gives the same layout, animations and Material You colours from the wallpaper.
 - **Not Lawnchair:** it is a popular Pixel-style fork, but it is GPLv3 and past versions were reported to include decompiled Pixel Launcher code. Forking Launcher3 directly avoids both issues.
 - **What we change:** the home screen and app drawer show only allowed apps; editing, widgets, wallpaper picker, settings and search are removed; the layout is locked. Kiosk title, wallpaper and icon grid come from the kiosk profile.
@@ -97,7 +99,7 @@ The QR carries these fields:
   "android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME": "org.example.mdm/.AdminReceiver",
   "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION": "http://mdm.lan/agent/mdm-agent.apk",
   "android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM": "<base64url SHA-256 of the APK signing cert>",
-  "android.app.extra.PROVISIONING_WIFI_SSID": "Warehouse",
+  "android.app.extra.PROVISIONING_WIFI_SSID": "\"Warehouse\"",
   "android.app.extra.PROVISIONING_WIFI_SECURITY_TYPE": "WPA",
   "android.app.extra.PROVISIONING_WIFI_PASSWORD": "…",
   "android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED": true,
@@ -110,7 +112,14 @@ The QR carries these fields:
 }
 ```
 
-- **Wi-Fi fields are optional.** Leave them out when the device already has network, for example over Ethernet.
+- **Wi-Fi fields are optional.** Leave them out when the device already has network, for example over Ethernet. The SSID goes in double quotes (`mdm-api` `provisioning_ssid` adds them): managed provisioning copies it into the Wi-Fi configuration unchanged, and Android reads an unquoted SSID as hexadecimal and refuses it (QR spike, below). The password needs no quotes; provisioning adds them itself.
 - **Trust:** a new device does not trust your local CA. Serve the APK from a plain HTTP URL on the LAN or with a publicly trusted certificate; the signature checksum protects integrity. The optional `ca_sha256` extra lets the agent pin your CA once installed. Test both on your phone models.
 - **The QR is a secret:** it holds a Wi-Fi password and an enrollment token. Tokens expire, have a use limit and are scoped to one device group; printed kiosk QR codes should use a short-lived token or a guest Wi-Fi.
 - **Database:** `enrollment_tokens` gains `max_uses`, `use_count`, `wifi_profile_id` and `kiosk_profile_id`. Wi-Fi passwords stay encrypted at rest and only appear in the generated QR.
+
+**QR spike results** (phase 0, 14 Dec 2026, API 35 emulator, `android/scripts/qr-provisioning-emulator-test.sh` against a branch lab server on plain HTTP): both modes pass from the console's own QR JSON. Fully managed: the emulator joins the QR's Wi-Fi, downloads the agent over HTTP, checks its checksum, makes it device owner, and the agent enrolls with the QR's admin extras as `fully_managed` and reports its policy. Company-owned work profile: Android makes the profile, the agent owns it and enrolls as `cope_work_profile`, and a personal-side restriction applies. What the spike found and fixed:
+
+- **Unquoted SSID.** Android 15 refused the QR's Wi-Fi ("validateSsid failed"); the server now quotes it (above).
+- **Downloads could not resume.** Android's DownloadManager resumes with `Range` and `If-Match`; the public APK routes ignored both and answered 200, which DownloadManager takes as an error (1008). `mdm-device` `content::serve` now answers byte ranges (206, `Accept-Ranges`, `ETag`) and sends the whole file when `If-Match` names another one.
+
+How the emulator stands in for a phone, since it has no camera scan and no setup wizard: the lab tool `android/scripts/qr/StartProvisioning.java` (run as root through `app_process`) starts managed provisioning the way the setup wizard does after a scan (`PROVISION_MANAGED_DEVICE_FROM_TRUSTED_SOURCE`, trigger QR), keeps setup unfinished while it runs (`--hold`: the emulator keeps marking itself provisioned), and at the end does what the wizard does when it finishes (`--finalize`: setup complete, then `PROVISION_FINALIZATION`). Without that last step provisioning stops at "pre-finalization" and the agent never receives the admin extras. A real phone's camera scan and maker setup screens still need a run on hardware.

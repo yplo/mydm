@@ -46,6 +46,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `compliance/setting.rs` | The setting `desktop.compliance_profile@1` and the results upload (docs/contracts/v1.md §20; PLAN.md, Compliance configuration). |
 | `containers.rs` | Container engines inventory (PLAN.md, Device inventory and change history: "Container engines"): the Docker and Podman engines on a Windows or Linux device, how each runs (native service, rootless per user, Docker Desktop, Podman machine, … |
 | `device_address.rs` | A device address without a DNS record of its own (docs/design/device-api-behind-a-reverse-proxy.md, "One DNS name"). |
+| `device_setup.rs` | Automatic setup of what a setting needs on the device (`mdm.device_setup@1`; docs/contracts/v1.md §48, docs/design/dependency-checks-and-automatic-setup.md "Build spec, step 2"). |
 | `device_sso.rs` | Silent single sign-on on managed devices (contract §41; docs/design/identity-sso-and-sign-in-security.md, "Silent SSO on managed devices (device-bound)" and "The OS sign-in starts the SSO session"): the setting `desktop.device_sso@1`, the … |
 | `directory_signin.rs` | Linux sign-in with directory accounts (contract §39; docs/design/identity-sso-and-sign-in-security.md, "Linux sign-in"): the setting `linux.directory_signin@1`, its checks, and the configuration files the agent writes for each provider … |
 | `disk_encryption.rs` | Disk encryption and pre-boot authentication (docs/contracts/v1.md §22; PLAN.md, "Disk encryption status and key escrow"). |
@@ -76,6 +77,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `pq.rs` | ML-DSA-65 (FIPS 204, NIST security level 3), the post-quantum half of MyDM's dual signatures (docs/contracts/v1.md §29). |
 | `provenance.rs` | Where an installed app came from, what is usual for it, and when a difference is an alert (docs/design/app-provenance-tracing.md). |
 | `quiet.rs` | Quiet reporting (PLAN.md, "Quiet reporting: special handling for noisy apps"): programs that change all the time in harmless ways (developer builds, self-updating per-user apps, helpers an installer unpacks, package-manager tools) are … |
+| `ransomware.rs` | Ransomware protection (docs/design/ransomware-protection.md; contract §47; security path): the rules that tell a program destroying people's files from one that only writes a lot, the setting `desktop.ransomware_protection@1`, which … |
 | `readiness.rs` | Declared requirements of setting types and the readiness of a device for them (docs/design/dependency-checks-and-automatic-setup.md, "Build spec, step 1"). |
 | `regpol.rs` | The `Registry.pol` file format (Microsoft, "Registry Policy File Format"): the signature `PReg`, version 1 (little-endian u32), then entries `[key;value;type;size;data]` where the brackets, semicolons, key and value name are UTF-16LE … |
 | `release.rs` | `agent_release@1`: a desktop agent release signed offline with the tenant's release key (`mdm-keytool release-sign`), never by the server (PLAN.md, "Key inventory and rotation": release keys; README phase 5, "signed self-update with … |

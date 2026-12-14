@@ -24,6 +24,8 @@ hex.workspace = true
 zip.workspace = true
 mdm-core.workspace = true
 mdm-keytool.workspace = true
+mdm-bundle.workspace = true
+futures-util.workspace = true
 tokio.workspace = true
 url.workspace = true
 

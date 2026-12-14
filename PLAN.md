@@ -65,7 +65,7 @@ Set up the project and prove the riskiest assumptions before building on them. A
 
 **Done when:** contracts reviewed and frozen; every spike has a written pass/fail and, where it failed, the fallback chosen.
 
-Progress: 3 of 10 work items done; see [`TODO.md`](TODO.md#phase-0--foundations-and-risk-spikes-weeks-13).
+Progress: 6 of 10 work items done; see [`TODO.md`](TODO.md#phase-0--foundations-and-risk-spikes-weeks-13).
 
 ### Phase 1 — Core platform (weeks 4–8)
 
@@ -74,7 +74,7 @@ Build the server foundation every later phase relies on. Cross-cutting pieces (t
 
 **Done when:** a test client enrolls, pulls a signed policy, gets a command over MQTT and by polling with the broker stopped, renews an expired certificate through the recovery path; a Read-only token can't publish; a backup restores into a scratch database.
 
-Progress: 5 of 12 work items done; see [`TODO.md`](TODO.md#phase-1--core-platform-weeks-48).
+Progress: 6 of 12 work items done; see [`TODO.md`](TODO.md#phase-1--core-platform-weeks-48).
 
 ### Phase 2 — Admin console MVP (weeks 9–10)
 
@@ -236,7 +236,7 @@ FreeBSD servers and appliances managed like Linux machines with the same Rust ag
 
 **Done when:** a FreeBSD 14 VM in VMware enrolls by the one-liner, applies every FreeBSD setting with drift put back and undo on drop, installs a package from the content store, escrows a rotated root password, reports its inventory and compliance, and unenrolls removing the agent; an older agent and server are unaffected.
 
-Progress: 3 of 8 work items done; see [`TODO.md`](TODO.md#phase-18--freebsd-agent-about-34-weeks-after-phase-5).
+Progress: 7 of 9 work items done; see [`TODO.md`](TODO.md#phase-18--freebsd-agent-about-34-weeks-after-phase-5).
 
 ## Working rules
 

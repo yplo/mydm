@@ -77,6 +77,8 @@ enum Cmd {
         /// Only this section, e.g. `containers`.
         section: Option<String>,
     },
+    /// List the decoy files of ransomware protection on this device (administrators and root).
+    Decoys,
     /// Audit this device against a compliance profile file (nothing changes). Exits 2 when the
     /// device is not compliant.
     Compliance {
@@ -628,6 +630,11 @@ async fn main_inner() -> Result<()> {
         }
         Cmd::KioskUnlock => mdm_agent::signin::unlock_console(false)?,
         Cmd::OfflineUnlock => mdm_agent::signin::unlock_console(true)?,
+        Cmd::Decoys => {
+            for p in mdm_agent::ransomware::decoys(&store.dir)? {
+                println!("{}", p.display());
+            }
+        }
         Cmd::Inventory { section } => {
             let mut inv = mdm_agent::inventory::collect(&sys);
             if let Some(name) = section {

@@ -4,6 +4,8 @@
 //! Command definitions and what each one sends. Every command maps to one or a few `/api/v1`
 //! calls; anything not covered here is reachable through `mydmctl api`.
 
+mod staging;
+
 use crate::client::{ApiError, Client};
 use crate::config::{self, Config, Profile};
 use crate::output::{self, Format, Out};
@@ -73,9 +75,15 @@ enum Cmd {
     /// Branch sites, the device groups they serve and their edges (content caches).
     #[command(subcommand, alias = "site")]
     Sites(SitesCmd),
+    /// Remote staging machines: pairing, work and results bundles, regular sync of a transfer folder.
+    #[command(subcommand)]
+    Staging(staging::StagingCmd),
     /// Location sites: places device locations are matched to by Wi-Fi or subnet (contract §42).
     #[command(subcommand, name = "location-sites")]
     LocationSites(LocationSitesCmd),
+    /// Ransomware incidents: what devices stopped or reported, and what to do about it.
+    #[command(subcommand)]
+    Ransomware(RansomwareCmd),
     /// Enrollment tokens, one-line install commands and Android QR codes.
     #[command(subcommand)]
     Enroll(EnrollCmd),
@@ -418,6 +426,14 @@ enum DevicesCmd {
     },
     /// Ask the device for its location now.
     Locate { id: String },
+    /// Approve installing the packages this Linux device's settings need (contract §48). Only what
+    /// its policy allows under "Automatic setup of what settings need".
+    Setup {
+        id: String,
+        /// What to set up, e.g. nftables (repeatable). Default: everything waiting for approval.
+        #[arg(long = "recipe")]
+        recipes: Vec<String>,
+    },
     /// Lost mode: a full-screen message, location every 2 minutes (contract §42).
     #[command(subcommand)]
     LostMode(LostModeCmd),
@@ -519,6 +535,48 @@ enum LostModeCmd {
     },
     /// Leave lost mode.
     Stop { id: String },
+}
+
+#[derive(Subcommand)]
+enum RansomwareCmd {
+    /// Incidents, newest first; open ones unless --all.
+    List {
+        /// Resolved ones too.
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long)]
+        limit: Option<i64>,
+    },
+    /// Say what an incident was and close it.
+    Resolve {
+        device: String,
+        incident: String,
+        #[arg(long = "as", value_parser = ["malicious", "false_alarm", "test"])]
+        resolution: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Open a resolved incident again.
+    Reopen { device: String, incident: String },
+    /// Let a program run again on a device, by its SHA-256.
+    Release {
+        device: String,
+        sha256: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Cut a device off from the network; only the MyDM server stays reachable.
+    Isolate {
+        device: String,
+        #[arg(long, default_value_t = 240)]
+        minutes: i64,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Put a device back on the network.
+    Reconnect { device: String },
 }
 
 #[derive(Subcommand)]
@@ -1087,6 +1145,21 @@ enum BootCmd {
         kernel_path: Option<String>,
         #[arg(long)]
         initrd_path: Option<String>,
+    },
+    /// ISOs in the server's boot image folder (`MDM_BOOT_IMAGE_DIR`), with the state of the ones
+    /// added from it.
+    Folder,
+    /// Add an ISO of that folder as a boot image. The server copies and checks it in the
+    /// background: `boot folder` shows how it went.
+    AddFromFolder {
+        /// The path `boot folder` lists.
+        path: String,
+        /// Default: the file name without `.iso`.
+        #[arg(long)]
+        name: Option<String>,
+        /// ubuntu, rocky, windows, … (default: what the file name says)
+        #[arg(long)]
+        os_family: Option<String>,
     },
     RetireImage {
         id: String,
@@ -2570,7 +2643,9 @@ pub async fn run(cli: Cli) -> Result<()> {
         Cmd::Devices(c) => devices(&ctx, c).await,
         Cmd::Groups(c) => groups(&ctx, c).await,
         Cmd::Sites(c) => sites(&ctx, c).await,
+        Cmd::Staging(c) => staging::run(&ctx, c).await,
         Cmd::LocationSites(c) => location_sites(&ctx, c).await,
+        Cmd::Ransomware(c) => ransomware(&ctx, c).await,
         Cmd::Policies(c) => policies(&ctx, c).await,
         Cmd::Enroll(c) => enroll(&ctx, c).await,
         Cmd::Apps(c) => apps(&ctx, c).await,
@@ -3280,9 +3355,12 @@ async fn login(ctx: &Ctx, a: LoginArgs) -> Result<()> {
             ("break_glass".to_string(), String::new())
         } else if ch.get("enroll").is_some() {
             if ch["skip_allowed"] == json!(true) {
-                eprintln!(
-                    "warning: this account has no second step yet; set one up in the console (Your account)"
-                );
+                // Someone who chose not to be asked again isn't reminded here either.
+                if ch["skip_remembered"] != json!(true) {
+                    eprintln!(
+                        "warning: this account has no second step yet; set one up in the console (Your account)"
+                    );
+                }
                 ("skip".to_string(), String::new())
             } else {
                 bail!("this account must set up a second step first: sign in to the console once");
@@ -3797,6 +3875,15 @@ async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
                 .await?;
             ctx.out.object(&v);
         }
+        DevicesCmd::Setup { id, recipes } => {
+            let v = c
+                .post(
+                    &format!("devices/{}/setup", seg(&id)),
+                    &json!({ "recipes": recipes }),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
         DevicesCmd::LostMode(LostModeCmd::Start {
             id,
             message,
@@ -4055,6 +4142,105 @@ async fn location_sites(ctx: &Ctx, cmd: LocationSitesCmd) -> Result<()> {
         LocationSitesCmd::Delete { id, yes } => {
             confirm(yes, &format!("Delete location site {id}"), "delete")?;
             c.delete(&format!("location-sites/{}", seg(&id))).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn ransomware(ctx: &Ctx, cmd: RansomwareCmd) -> Result<()> {
+    let c = ctx.client()?;
+    let incident = |device: &str, id: &str, what: &str| {
+        format!(
+            "devices/{}/ransomware/incidents/{}/{what}",
+            seg(device),
+            seg(id)
+        )
+    };
+    let actions = |device: &str| format!("devices/{}/ransomware/actions", seg(device));
+    match cmd {
+        RansomwareCmd::List { all, device, limit } => {
+            let q = params(&[
+                ("status", (!all).then(|| "open".to_string())),
+                ("device_id", device),
+                ("limit", limit.map(|l| l.to_string())),
+            ]);
+            let v = c.get("ransomware/incidents", &q).await?;
+            ctx.out.list(
+                &v,
+                Some("items"),
+                &[
+                    "id",
+                    "device_id",
+                    "hostname",
+                    "at",
+                    "status",
+                    "resolution",
+                    "incident.action",
+                    "incident.files",
+                    "incident.program.path",
+                ],
+            );
+        }
+        RansomwareCmd::Resolve {
+            device,
+            incident: id,
+            resolution,
+            note,
+        } => {
+            c.post(
+                &incident(&device, &id, "resolve"),
+                &json!({"resolution": resolution, "note": note}),
+            )
+            .await?;
+        }
+        RansomwareCmd::Reopen {
+            device,
+            incident: id,
+        } => {
+            c.post(&incident(&device, &id, "reopen"), &json!({}))
+                .await?;
+        }
+        RansomwareCmd::Release {
+            device,
+            sha256,
+            yes,
+        } => {
+            confirm(
+                yes,
+                &format!("Let the program {sha256} run again on device {device}"),
+                "release",
+            )?;
+            let v = c
+                .post(
+                    &actions(&device),
+                    &json!({"action": "release", "sha256": sha256}),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
+        RansomwareCmd::Isolate {
+            device,
+            minutes,
+            yes,
+        } => {
+            confirm(
+                yes,
+                &format!("Cut device {device} off from the network for {minutes} minutes"),
+                "isolate",
+            )?;
+            let v = c
+                .post(
+                    &actions(&device),
+                    &json!({"action": "isolate", "minutes": minutes}),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
+        RansomwareCmd::Reconnect { device } => {
+            let v = c
+                .post(&actions(&device), &json!({"action": "reconnect"}))
+                .await?;
+            ctx.out.object(&v);
         }
     }
     Ok(())
@@ -5280,6 +5466,32 @@ async fn boot(ctx: &Ctx, cmd: BootCmd) -> Result<()> {
                 "boot/images",
                 &json!({"name": name, "sha256": sha256, "os_family": os_family, "version": version,
                         "kernel_path": kernel_path, "initrd_path": initrd_path}),
+            )
+            .await?
+        }
+        BootCmd::Folder => {
+            let v = c.get("boot/folder", &[]).await?;
+            if v["configured"] == false {
+                bail!("the server has no boot image folder (MDM_BOOT_IMAGE_DIR)");
+            }
+            if let Some(e) = v["error"].as_str() {
+                bail!("the server can't read its boot image folder: {e}");
+            }
+            ctx.out.list(
+                &v["files"],
+                None,
+                &["path", "size", "os_family", "last.status", "last.error"],
+            );
+            return Ok(());
+        }
+        BootCmd::AddFromFolder {
+            path,
+            name,
+            os_family,
+        } => {
+            c.post(
+                "boot/folder",
+                &json!({"path": path, "name": name, "os_family": os_family}),
             )
             .await?
         }

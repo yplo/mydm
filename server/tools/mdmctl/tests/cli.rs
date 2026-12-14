@@ -987,3 +987,244 @@ async fn manages_scripts(opts: PgPoolOptions, connect: PgConnectOptions) {
     std::fs::remove_file(&config).ok();
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A results bundle from the staging machine, signed with `key`, carrying one file.
+fn results_bundle(
+    staging: &str,
+    n: u64,
+    key: &ed25519_dalek::SigningKey,
+    payload: &[u8],
+    dir: &std::path::Path,
+) -> Vec<u8> {
+    use sha2::Digest;
+    let sha = hex::encode(sha2::Sha256::digest(payload));
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join(&sha), payload).unwrap();
+    let m = mdm_bundle::Manifest {
+        format: mdm_bundle::FORMAT,
+        kind: mdm_bundle::Kind::Results,
+        tenant: DEFAULT_TENANT_ID.to_string(),
+        staging_id: staging.into(),
+        number: n,
+        acknowledged: 0,
+        created: "2026-12-05T00:00:00Z".into(),
+        tables: [(
+            "content_blobs".to_string(),
+            vec![json!({"sha256": sha, "size": payload.len(), "media_type": "application/octet-stream", "created_by": "staging"})],
+        )]
+        .into_iter()
+        .collect(),
+        files: vec![mdm_bundle::FileRef { sha256: sha, size: payload.len() as u64 }],
+        sender_version: Some("26.12.5".into()),
+    };
+    mdm_bundle::write(Vec::new(), &m, "k1", key, |s| dir.join(s)).unwrap()
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn pairs_and_syncs_an_air_gapped_staging_machine(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let dir = std::env::temp_dir().join(format!("mdmctl-staging-{}", uuid::Uuid::new_v4()));
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let api = serve(mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek)
+            .with_content(mdm_content::ContentStore::new(dir.join("content"))),
+    ))
+    .await;
+    let lab = Lab {
+        server: api,
+        config: std::env::temp_dir().join(format!("mdmctl-test-{}.json", uuid::Uuid::new_v4())),
+    };
+    setup_command_key(&lab).await;
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Add: the setup file holds the token; a second write to the same file is refused.
+    let setup = dir.join("setup.json");
+    let setup_arg = setup.display().to_string();
+    lab.admin(&["staging", "add", "vault", "--setup-file", &setup_arg])
+        .await;
+    let s: Value = serde_json::from_slice(&std::fs::read(&setup).unwrap()).unwrap();
+    assert_eq!(s["setup_format"], 1);
+    let staging = s["staging_id"].as_str().unwrap().to_string();
+    let r = lab
+        .run(
+            Some(ADMIN),
+            &["staging", "join-token", "vault", "--setup-file", &setup_arg],
+            None,
+        )
+        .await;
+    assert_ne!(r.code, 0, "an existing setup file is never overwritten");
+    let setup2 = dir.join("setup2.json");
+    lab.admin(&[
+        "staging",
+        "join-token",
+        "vault",
+        "--setup-file",
+        &setup2.display().to_string(),
+    ])
+    .await;
+    let s: Value = serde_json::from_slice(&std::fs::read(&setup2).unwrap()).unwrap();
+
+    // The machine's join request, brought back and imported.
+    let k1 = ed25519_dalek::SigningKey::from_bytes(&[4; 32]);
+    let req = dir.join("join-request.json");
+    std::fs::write(
+        &req,
+        json!({"token": s["join_token"], "version": "26.12.5",
+        "bundle_key": {"kid": "k1", "public_key": hex::encode(k1.verifying_key().as_bytes())}})
+        .to_string(),
+    )
+    .unwrap();
+    let m = lab
+        .admin(&[
+            "-o",
+            "json",
+            "staging",
+            "join",
+            "vault",
+            &req.display().to_string(),
+        ])
+        .await
+        .json();
+    assert_eq!(m["status"], "active");
+    let t = lab.admin(&["staging", "list"]).await;
+    assert!(
+        t.stdout.contains("vault") && t.stdout.contains("26.12.5"),
+        "{}",
+        t.stdout
+    );
+
+    // Offline split and join of a bundle of about 2.2 MB.
+    let big: Vec<u8> = (0..2_200_000u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+        .collect();
+    let files = dir.join("staging-files");
+    let inbox = dir.join("transfer").join("inbox");
+    std::fs::create_dir_all(&inbox).unwrap();
+    let b1 = dir.join("results-000001.tar");
+    std::fs::write(&b1, results_bundle(&staging, 1, &k1, &big, &files)).unwrap();
+    let sp = lab
+        .admin(&[
+            "-o",
+            "json",
+            "staging",
+            "split",
+            &b1.display().to_string(),
+            "--part-mb",
+            "1",
+            "--out",
+            &inbox.display().to_string(),
+        ])
+        .await
+        .json();
+    assert_eq!(sp["parts"], 3);
+    let r = lab
+        .run(
+            Some(ADMIN),
+            &[
+                "staging",
+                "split",
+                &b1.display().to_string(),
+                "--part-mb",
+                "4097",
+            ],
+            None,
+        )
+        .await;
+    assert_ne!(r.code, 0, "parts above 4 GiB are refused");
+    let joined = dir.join("rejoined.tar");
+    lab.admin(&[
+        "staging",
+        "join-parts",
+        &inbox
+            .join("results-000001.tar.parts.json")
+            .display()
+            .to_string(),
+        "--out",
+        &joined.display().to_string(),
+    ])
+    .await;
+    assert_eq!(std::fs::read(&joined).unwrap(), std::fs::read(&b1).unwrap());
+
+    // The inbox: bundle 1 split, bundle 2 whole, and one signed by a stranger.
+    std::fs::write(
+        inbox.join("results-000002.tar"),
+        results_bundle(&staging, 2, &k1, b"second", &files),
+    )
+    .unwrap();
+    let stranger = ed25519_dalek::SigningKey::from_bytes(&[8; 32]);
+    std::fs::write(
+        inbox.join("results-000003.tar"),
+        results_bundle(&staging, 3, &stranger, b"third", &files),
+    )
+    .unwrap();
+    let transfer = dir.join("transfer").display().to_string();
+    // In parts of 1 MB (the split bundle's parts are read in place, no joined copy).
+    let r = lab
+        .admin(&[
+            "-o",
+            "json",
+            "staging",
+            "sync",
+            "vault",
+            "--dir",
+            &transfer,
+            "--part-mb",
+            "1",
+        ])
+        .await
+        .json();
+    assert_eq!(r["imported"].as_array().unwrap().len(), 2, "{r}");
+    assert_eq!(r["refused"].as_array().unwrap().len(), 1, "{r}");
+    assert!(r["work_written"].is_string(), "{r}");
+    let names = |d: &str| {
+        let mut v: Vec<String> = std::fs::read_dir(dir.join("transfer").join(d))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert!(names("inbox").is_empty());
+    assert_eq!(
+        names("done").len(),
+        5,
+        "index, three parts and bundle 2: {:?}",
+        names("done")
+    );
+    assert_eq!(
+        names("failed"),
+        ["results-000003.tar", "results-000003.tar.error.txt"]
+    );
+    assert_eq!(names("outbox").len(), 1);
+
+    // Nothing new while the work bundle waits; once it's taken, the next one.
+    let r = lab
+        .admin(&["-o", "json", "staging", "sync", "vault", "--dir", &transfer])
+        .await
+        .json();
+    assert_eq!(r["work_still_waiting"], true);
+    for f in names("outbox") {
+        std::fs::remove_file(dir.join("transfer").join("outbox").join(f)).unwrap();
+    }
+    lab.admin(&["staging", "sync", "vault", "--dir", &transfer])
+        .await;
+    assert_eq!(names("outbox"), ["mydm-work-vault-000002.tar"]);
+    let b = lab
+        .admin(&["-o", "json", "staging", "bundles", "vault"])
+        .await
+        .json();
+    assert_eq!(
+        b["items"].as_array().unwrap().len(),
+        4,
+        "two work, two results: {b}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

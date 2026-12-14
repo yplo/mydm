@@ -9,6 +9,8 @@ import { t } from "./i18n";
 import { isServerDown, notifyServerDown } from "./systemStatus";
 
 const TOKEN_KEY = "mydm.token";
+/** The person's own session while they are signed in as another account. */
+const OWN_KEY = "mydm.ownToken";
 
 export function getToken(): string | null {
   return sessionStorage.getItem(TOKEN_KEY);
@@ -16,7 +18,34 @@ export function getToken(): string | null {
 
 export function setToken(t: string | null) {
   if (t) sessionStorage.setItem(TOKEN_KEY, t);
-  else sessionStorage.removeItem(TOKEN_KEY);
+  else {
+    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(OWN_KEY);
+  }
+}
+
+/** Use the console with a session that has another account's rights, keeping the own one to return to. */
+export function actWith(token: string) {
+  const own = getToken();
+  if (own) sessionStorage.setItem(OWN_KEY, own);
+  sessionStorage.setItem(TOKEN_KEY, token);
+}
+
+/** Go back to the person's own session; false when they are using it already. */
+export function backToOwn(): boolean {
+  const own = sessionStorage.getItem(OWN_KEY);
+  if (!own) return false;
+  sessionStorage.setItem(TOKEN_KEY, own);
+  sessionStorage.removeItem(OWN_KEY);
+  return true;
+}
+
+/** The server refused `token`. A session as another account falls back to the person's own; the
+ * answers of calls sent before that switch change nothing any more. */
+function refused(token: string | null) {
+  if (token !== getToken()) return;
+  if (backToOwn()) window.location.reload();
+  else setToken(null);
 }
 
 export class ApiError extends Error {
@@ -57,7 +86,7 @@ async function request<T>(method: string, path: string, body?: unknown, raw?: Bl
   }
   if (!resp.ok) {
     if (isServerDown(resp.status, data?.error?.code ?? "")) notifyServerDown();
-    if (resp.status === 401) setToken(null);
+    if (resp.status === 401) refused(token);
     throw new ApiError(resp.status, data?.error?.code ?? "error", data?.error?.message ?? resp.statusText);
   }
   return data as T;
@@ -69,6 +98,9 @@ export const api = {
   put: <T>(p: string, b: unknown) => request<T>("PUT", p, b),
   /** PUT with extra headers (`If-Match`). */
   putWith: <T>(p: string, b: unknown, headers: Record<string, string>) => request<T>("PUT", p, b, undefined, headers),
+  /** PUT raw bytes (one part of a multipart upload), with extra headers. */
+  putRaw: <T>(p: string, data: Blob, extra: Record<string, string> = {}) =>
+    request<T>("PUT", p, undefined, data, { "Content-Type": "application/octet-stream", ...extra }),
   patch: <T>(p: string, b: unknown) => request<T>("PATCH", p, b),
   del: <T>(p: string, b?: unknown) => request<T>("DELETE", p, b),
   upload: <T>(p: string, file: File, extra: Record<string, string> = {}) =>

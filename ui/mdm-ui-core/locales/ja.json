@@ -1,4 +1,6 @@
 {
+  "Ransomware protection": "ランサムウェア対策",
+  "Automatic setup of what settings need": "設定に必要なものの自動セットアップ",
   "Agent logs and storage budget": "エージェントのログとストレージ予算",
   "{duration} (granted at once)": "{duration}（すぐに付与）",
   "{from}–{to} of {total}": "{from}–{to} / {total}",

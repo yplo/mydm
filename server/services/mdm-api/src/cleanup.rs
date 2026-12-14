@@ -29,6 +29,16 @@
 //! 6. **Device locations:** location reports received more than `location.retention_days` ago
 //!    are deleted (docs/contracts/v1.md §42.4).
 //!
+//! 7. **Ransomware incidents:** resolved ones received more than `ransomware.retention_days` ago
+//!    are deleted; open ones stay (docs/contracts/v1.md §47).
+//!
+//! 8. **History tables:** settings reports, compliance results, finished commands and script runs,
+//!    Windows Update and sign-in events, closed requests and boot sessions, and (only when set)
+//!    the inventory change log, past their `history.*` settings (0 = keep), in batches; what each
+//!    table always keeps is in `mdm_db::cleanup::HISTORY` (docs/design/storage-limits-and-
+//!    logging-controls.md, "Build spec: pruning of server history"). One audit entry
+//!    `history.pruned` per table and run.
+//!
 //! Revocations and retirements are reversible (approve again) and audited with the actor
 //! `system` for the nightly run, or the admin who asked. Deletions are not reversible.
 
@@ -53,6 +63,82 @@ pub struct Plan {
     pub files: Vec<db::Blob>,
     pub file_bytes: i64,
     pub delete_files: bool,
+    /// History rows a run would delete per table (the preview only; a run counts as it deletes).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<History>,
+}
+
+/// One history table and what the cleanup deletes from it (docs/design/storage-limits-and-
+/// logging-controls.md, "Build spec: pruning of server history").
+#[derive(Debug, Serialize)]
+pub struct History {
+    pub table: &'static str,
+    pub setting: &'static str,
+    /// Days kept; 0 = everything is kept.
+    pub days: i64,
+    pub rows: i64,
+}
+
+/// The tables with a limit, each with its cutoff.
+fn history_cutoffs(
+    s: &mdm_db::settings::Values,
+    now: DateTime<Utc>,
+) -> Vec<(&'static db::HistoryRule, i64, DateTime<Utc>)> {
+    db::HISTORY
+        .iter()
+        .map(|r| (r, s.int(r.setting)))
+        .filter(|(_, days)| *days > 0)
+        .map(|(r, days)| (r, days, now - Duration::days(days)))
+        .collect()
+}
+
+/// What each history table would lose now (nothing is changed).
+pub async fn history_preview(st: &AppState, now: DateTime<Utc>) -> ApiResult<Vec<History>> {
+    let s = st.settings.get(&st.pool, st.tenant_id).await?;
+    let mut out = vec![];
+    for (r, days, cutoff) in history_cutoffs(&s, now) {
+        out.push(History {
+            table: r.table,
+            setting: r.setting,
+            days,
+            rows: db::history_count(&st.pool, st.tenant_id, r, cutoff).await?,
+        });
+    }
+    Ok(out)
+}
+
+/// Prune every history table with a limit; one audit entry per table that lost rows.
+async fn prune_history(
+    st: &AppState,
+    actor: &str,
+    now: DateTime<Utc>,
+    run_id: uuid::Uuid,
+) -> ApiResult<Vec<History>> {
+    let s = st.settings.get(&st.pool, st.tenant_id).await?;
+    let mut out = vec![];
+    for (r, days, cutoff) in history_cutoffs(&s, now) {
+        let rows = db::prune_history(&st.pool, st.tenant_id, r, cutoff).await?;
+        if rows > 0 {
+            let mut tx = st.pool.begin().await?;
+            audit::append(
+                &mut tx,
+                st.tenant_id,
+                actor,
+                "history.pruned",
+                &format!("table:{}", r.table),
+                json!({"rows": rows, "cutoff": cutoff, "days": days, "setting": r.setting, "cleanup_run": run_id}),
+            )
+            .await?;
+            tx.commit().await?;
+        }
+        out.push(History {
+            table: r.table,
+            setting: r.setting,
+            days,
+            rows,
+        });
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Serialize)]
@@ -201,6 +287,7 @@ pub async fn plan(st: &AppState, now: DateTime<Utc>) -> ApiResult<Plan> {
         drivers,
         files,
         delete_files: s.bool("cleanup.delete_files"),
+        history: vec![],
     })
 }
 
@@ -331,7 +418,19 @@ pub async fn run(st: &AppState, actor: &str, now: DateTime<Utc>) -> ApiResult<Va
     let locations_pruned =
         mdm_db::locations::prune(&st.pool, st.tenant_id, now - chrono::Duration::days(days))
             .await?;
+    // Resolved ransomware incidents older than `ransomware.retention_days` (contract §47).
+    let days = st
+        .settings
+        .get(&st.pool, st.tenant_id)
+        .await?
+        .int("ransomware.retention_days");
+    let incidents_pruned =
+        mdm_db::ransomware::prune(&st.pool, st.tenant_id, now - Duration::days(days)).await?;
+    // Per-device history tables past their limits (`history.*`).
+    let history = prune_history(st, actor, now, run_id).await?;
     let summary = json!({
+        "history_pruned": history,
+        "ransomware_incidents_pruned": incidents_pruned,
         "locations_pruned": locations_pruned,
         "script_output_pruned": script_output_pruned,
         "inventory_versions_pruned": inventory_pruned,
@@ -362,7 +461,10 @@ pub async fn runs(State(st): State<AppState>) -> ApiResult<Json<Items<db::Run>>>
 
 /// `GET /api/v1/cleanup/preview`: what a run would do now.
 pub async fn preview(State(st): State<AppState>) -> ApiResult<Json<Plan>> {
-    Ok(Json(plan(&st, Utc::now()).await?))
+    let now = Utc::now();
+    let mut p = plan(&st, now).await?;
+    p.history = history_preview(&st, now).await?;
+    Ok(Json(p))
 }
 
 /// `POST /api/v1/cleanup/run`: run now, as the caller.

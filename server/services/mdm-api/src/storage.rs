@@ -330,18 +330,25 @@ pub struct DevicesStorage {
     pub own_bytes: u64,
     pub cache_bytes: u64,
     pub log_bytes: u64,
-    /// Devices with low space or over budget first, then by what the agent holds; at most `limit`.
+    /// Devices with low space or over budget first, then by what the agent holds: at most `limit`
+    /// of the `reporting` ones, after skipping `offset`.
     pub items: Vec<DeviceStorage>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 pub struct DevicesQuery {
     pub limit: Option<i64>,
+    /// Rows to skip, for numbered pages (`reporting` is the number of rows there are).
+    pub offset: Option<i64>,
     pub group_id: Option<Uuid>,
 }
 
 /// Sum up and order the reports; `rows` is every device in scope, with its report if any.
-fn summarise_devices(rows: Vec<(DeviceStorageKey, Option<Value>)>, limit: usize) -> DevicesStorage {
+fn summarise_devices(
+    rows: Vec<(DeviceStorageKey, Option<Value>)>,
+    limit: usize,
+    offset: usize,
+) -> DevicesStorage {
     let devices = rows.len();
     let mut items: Vec<DeviceStorage> = rows
         .into_iter()
@@ -379,15 +386,16 @@ fn summarise_devices(rows: Vec<(DeviceStorageKey, Option<Value>)>, limit: usize)
             .cmp(&(a.low_space || a.still_over))
             .then(b.own_bytes.cmp(&a.own_bytes))
             .then(a.hostname.cmp(&b.hostname))
+            // Ties always in the same order, so a device is on one page only.
+            .then(a.device_id.cmp(&b.device_id))
     });
-    items.truncate(limit);
-    out.items = items;
+    out.items = items.into_iter().skip(offset).take(limit).collect();
     out
 }
 
 type DeviceStorageKey = (Uuid, Option<String>, String);
 
-/// `GET /api/v1/storage/devices?limit=&group_id=`: per-device storage as the agents report it
+/// `GET /api/v1/storage/devices?limit=&offset=&group_id=`: per-device storage as the agents report it
 /// (device-group scope applies).
 pub async fn devices(
     State(st): State<AppState>,
@@ -417,6 +425,7 @@ pub async fn devices(
     Ok(Json(summarise_devices(
         rows,
         mdm_http::page_limit(q.limit) as usize,
+        mdm_http::page_offset(q.offset) as usize,
     )))
 }
 
@@ -446,7 +455,8 @@ mod tests {
                 Some(json!({"own_bytes": 50, "low_space": true, "free_bytes": 1})),
             ),
         ];
-        let out = summarise_devices(rows, 2);
+        let next = summarise_devices(rows.clone(), 2, 2);
+        let out = summarise_devices(rows, 2, 0);
         assert_eq!((out.devices, out.reporting, out.not_reporting), (5, 3, 2));
         assert_eq!((out.low_space, out.still_over), (1, 0));
         assert_eq!(out.own_bytes, 960);
@@ -457,6 +467,11 @@ mod tests {
             .map(|d| d.hostname.clone().unwrap())
             .collect();
         assert_eq!(names, ["full", "big"]);
+        // The next page has the rest, with the same totals; a page past the end is empty.
+        assert_eq!(next.items.len(), 1);
+        assert_eq!(next.items[0].hostname.as_deref(), Some("small"));
+        assert_eq!((next.reporting, next.own_bytes), (3, 960));
+        assert!(summarise_devices(vec![], 2, 2).items.is_empty());
     }
 
     #[test]

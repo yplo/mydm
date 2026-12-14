@@ -32,6 +32,7 @@ pub mod backups;
 mod bans;
 pub mod baselines;
 mod boot;
+mod boot_folder;
 pub mod branding;
 mod break_glass;
 pub mod cleanup;
@@ -39,11 +40,13 @@ pub mod compliance;
 pub mod compliance_actions;
 pub mod demo_traces;
 pub mod deployments;
+pub mod device_setup;
 pub mod drivers;
 pub mod effective;
 pub mod end_users;
 pub mod evidence;
 mod handlers;
+pub mod impersonate;
 pub mod ingest;
 pub mod locations;
 pub mod oidc;
@@ -57,6 +60,7 @@ pub mod play;
 pub mod policy;
 pub mod policy_drafts;
 pub mod provenance;
+pub mod ransomware;
 pub mod rbac;
 pub mod readiness;
 pub mod releases;
@@ -75,6 +79,7 @@ pub mod signin_page;
 pub mod signin_tokens;
 pub mod sites;
 pub mod sso;
+pub mod staging_machines;
 pub mod storage;
 pub mod store_requests;
 pub mod token_import;
@@ -123,6 +128,8 @@ pub struct AppState {
     pub signer: Option<mdm_signer::Signer>,
     /// Content store for uploads (`MDM_CONTENT_DIR`). `None` disables uploads.
     pub content: Option<mdm_content::ContentStore>,
+    /// Folder with installation ISOs the server's admin mounted (`MDM_BOOT_IMAGE_DIR`), read only.
+    pub boot_image_dir: Option<std::path::PathBuf>,
     /// Built web console (`MDM_CONSOLE_DIR`), served at `/` with SPA fallback.
     pub console_dir: Option<std::path::PathBuf>,
     /// The console's own address (`MDM_CONSOLE_URL`): WebAuthn origin and relying party.
@@ -169,6 +176,7 @@ impl AppState {
             install: None,
             signer: None,
             content: None,
+            boot_image_dir: None,
             console_dir: None,
             webauthn_rp: None,
             sso_device_origin: None,
@@ -220,6 +228,12 @@ impl AppState {
     /// Enable uploads into this content store.
     pub fn with_content(mut self, store: mdm_content::ContentStore) -> Self {
         self.content = Some(store);
+        self
+    }
+
+    /// The folder whose ISOs can be added as boot images (`MDM_BOOT_IMAGE_DIR`).
+    pub fn with_boot_image_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        self.boot_image_dir = Some(dir.into());
         self
     }
 
@@ -377,6 +391,52 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/sites/{id}/edges", post(sites::add_edge))
         .route("/edges/{id}", delete(sites::revoke))
         .route("/edges/{id}/join-token", post(sites::new_join_token))
+        // Paired remote staging machines (phase 2 of the same design).
+        .route(
+            "/staging-machines",
+            get(staging_machines::list).post(staging_machines::create),
+        )
+        .route("/staging-machines/{id}", delete(staging_machines::revoke))
+        .route(
+            "/staging-machines/{id}/keys/{kid}",
+            delete(staging_machines::revoke_key),
+        )
+        .route(
+            "/staging-machines/{id}/join-token",
+            post(staging_machines::new_join_token),
+        )
+        .route(
+            "/staging-machines/{id}/join",
+            post(staging_machines::offline_join),
+        )
+        .route(
+            "/staging-machines/{id}/work",
+            post(staging_machines::export_work),
+        )
+        .route(
+            "/staging-machines/{id}/results",
+            post(staging_machines::import_results).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/staging-machines/{id}/bundles",
+            get(staging_machines::list_bundles),
+        )
+        .route(
+            "/staging-machines/{id}/results/uploads",
+            get(staging_machines::list_uploads).post(staging_machines::start_upload),
+        )
+        .route(
+            "/staging-machines/{id}/results/uploads/{upload}",
+            get(staging_machines::get_upload).delete(staging_machines::discard_upload),
+        )
+        .route(
+            "/staging-machines/{id}/results/uploads/{upload}/parts/{n}",
+            put(staging_machines::put_part).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/staging-machines/{id}/results/uploads/{upload}/complete",
+            post(staging_machines::complete_upload),
+        )
         .route(
             "/enrollment-tokens",
             get(handlers::list_tokens).post(handlers::create_token),
@@ -489,6 +549,17 @@ fn v1(state: AppState) -> Router<AppState> {
             post(locations::start_lost_mode).delete(locations::stop_lost_mode),
         )
         .route("/locations/latest", get(locations::latest))
+        // Ransomware protection (docs/contracts/v1.md §47).
+        .route("/ransomware/incidents", get(ransomware::list))
+        .route(
+            "/devices/{id}/ransomware/incidents/{incident_id}/resolve",
+            post(ransomware::resolve),
+        )
+        .route(
+            "/devices/{id}/ransomware/incidents/{incident_id}/reopen",
+            post(ransomware::reopen),
+        )
+        .route("/devices/{id}/ransomware/actions", post(ransomware::act))
         .route(
             "/location-sites",
             get(locations::list_sites).post(locations::create_site),
@@ -511,6 +582,7 @@ fn v1(state: AppState) -> Router<AppState> {
             get(effective::device_install_plan),
         )
         .route("/devices/{id}/readiness", get(readiness::device_readiness))
+        .route("/devices/{id}/setup", post(device_setup::approve))
         .route("/devices/{id}/unlock-codes", post(policy::unlock_code))
         .route("/devices/{id}/credentials", get(vault::list))
         .route("/recovery-keys", get(vault::find_keys))
@@ -1032,6 +1104,10 @@ fn v1(state: AppState) -> Router<AppState> {
             get(boot::list_downloads).post(boot::queue_download),
         )
         .route(
+            "/boot/folder",
+            get(boot_folder::list).post(boot_folder::add),
+        )
+        .route(
             "/boot/images",
             get(boot::list_images).post(boot::create_image),
         )
@@ -1118,6 +1194,9 @@ fn v1(state: AppState) -> Router<AppState> {
             patch(accounts::update).delete(accounts::delete),
         )
         .route("/users/{id}/reset", post(accounts::reset))
+        .route("/users/{id}/impersonate", post(impersonate::start))
+        .route("/impersonation/accounts", get(impersonate::accounts))
+        .route("/me/impersonation", delete(impersonate::end))
         .route(
             "/break-glass",
             get(break_glass::get)
@@ -1160,9 +1239,17 @@ async fn authenticate(State(state): State<AppState>, mut req: Request, next: Nex
     let headers = req.headers().clone();
     match resolve_principal(&state, &headers).await {
         Ok(Some(p)) => {
+            let acting_as = p
+                .impersonating
+                .as_ref()
+                .map(|i| format!("user:{}", i.username));
             req.extensions_mut().insert(p);
             // Row-level security: every query of the request sees only this tenant's rows.
-            mdm_db::tenant_scope::scope(state.tenant_id, next.run(req)).await
+            let run = mdm_db::tenant_scope::scope(state.tenant_id, next.run(req));
+            match acting_as {
+                Some(a) => mdm_db::audit::acting_as(a, run).await,
+                None => run.await,
+            }
         }
         Ok(None) if !diag => mdm_http::guard::unrecognised(),
         Ok(None) | Err(ApiError::Unauthorized) => {
@@ -1192,6 +1279,7 @@ async fn resolve_principal(
             device_groups: None,
             subject: None,
             session_id: None,
+            impersonating: None,
         }
     } else if token.starts_with("mdmses_") {
         let s = mdm_db::oidc::live_session(&state.pool, &mdm_core::secrets::hash_secret_all(token))
@@ -1204,12 +1292,27 @@ async fn resolve_principal(
         if !mdm_db::oidc::touch_session(&state.pool, s.id, idle).await? {
             return Err(ApiError::Unauthorized);
         }
+        // Work with another account's rights keeps the person's own session from idling out.
+        if let Some(own) = s.own_session_id {
+            if !mdm_db::oidc::touch_session(&state.pool, own, idle).await? {
+                return Err(ApiError::Unauthorized);
+            }
+        }
+        let impersonating = match (s.impersonated_user_id, s.impersonated) {
+            (Some(user_id), Some(username)) => Some(impersonate::Impersonating {
+                user_id,
+                username,
+                until: s.expires_at,
+            }),
+            _ => None,
+        };
         rbac::Principal {
             actor: format!("user:{}", s.display),
             role,
             device_groups: s.device_group_ids,
             subject: Some(s.subject),
             session_id: Some(s.id),
+            impersonating,
         }
     } else if token.starts_with("mdmapi_") {
         let t =
@@ -1224,6 +1327,7 @@ async fn resolve_principal(
             device_groups: t.device_group_ids,
             subject: None,
             session_id: None,
+            impersonating: None,
         }
     } else {
         return Err(ApiError::Unauthorized);
@@ -1254,6 +1358,12 @@ async fn require_admin(
         return Err(ApiError::Forbidden {
             code: "forbidden",
             message: "your role does not allow this",
+        });
+    }
+    if principal.impersonating.is_some() && impersonate::refused(req.method(), &path, perm) {
+        return Err(ApiError::Forbidden {
+            code: "impersonating",
+            message: "you are signed in as another account: return to your own account for this",
         });
     }
     // Device-group scope: device routes only for devices in the caller's groups.

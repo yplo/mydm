@@ -306,6 +306,18 @@ async fn roles_scopes_and_revocation(opts: PgPoolOptions, connect: PgConnectOpti
     assert_eq!(s, StatusCode::CREATED);
     let (_, a) = call(&admin, Method::GET, "/api/v1/audit?limit=5", ADMIN, None).await;
     assert_eq!(a["chain_ok"], true);
+    // A later page: the total, and no chain check when it isn't asked for.
+    let (_, p2) = call(
+        &admin,
+        Method::GET,
+        "/api/v1/audit?limit=2&offset=2&verify=false",
+        ADMIN,
+        None,
+    )
+    .await;
+    assert_eq!(p2["items"][0]["id"], a["items"][2]["id"]);
+    assert!(p2["total"].as_i64().unwrap() >= 5 && p2["total"] == a["total"]);
+    assert!(p2.get("chain_ok").is_none());
     assert!(a["items"]
         .as_array()
         .unwrap()

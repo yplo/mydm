@@ -38,6 +38,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `choco.rs` | Chocolatey packages: read a `.nupkg`, and turn its `tools/chocolateyInstall.ps1` into one silent installer (PLAN.md, "Chocolatey stays invisible to devices and users"). |
 | `fdroid.rs` | F-Droid repositories as a feed (`FeedKind::Fdroid`; PLAN.md, "App catalog import from Google Play and F-Droid"): Android apps from f-droid.org or any repository made with `fdroidserver`, read from its index v2. |
 | `fetch.rs` | Downloads for staging: size-capped, hashed while they stream, checked against the checksum the feed or manifest published. |
+| `freebsd.rs` | FreeBSD pkg repositories as a feed (`FeedKind::Freebsd`; docs/design/freebsd-agent.md, "pkg repositories as app feeds"): FreeBSD's own `quarterly` and `latest` package sets, mirrors, and repositories made with `pkg repo` or poudriere, for … |
 | `hold.rs` | Quarantine and rollout rules for upstream versions (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"). |
 | `jar.rs` | Signed JAR files (JAR signing as `jarsigner` and `apksigner` write it, the "v1 scheme"), for F-Droid's `entry.jar` ([`crate::fdroid`]). |
 | `lib.rs` | App feed clients for the staging role, and the rules that hold new upstream versions in quarantine before they may reach devices (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"). |

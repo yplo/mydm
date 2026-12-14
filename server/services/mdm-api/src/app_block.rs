@@ -170,6 +170,45 @@ pub async fn blocked_by_app(
     Ok(out)
 }
 
+/// A policy that was published again to carry a changed list, and moved on its groups.
+#[derive(Serialize)]
+pub struct MovedPolicy {
+    pub id: Uuid,
+    pub name: String,
+    /// The version it was published as.
+    pub version: i64,
+    /// How many groups were moved to it.
+    pub groups: usize,
+}
+
+/// A list that changed, and the policies that now carry it.
+#[derive(Serialize)]
+pub struct ListChange {
+    pub list_id: Uuid,
+    pub list_name: String,
+    /// Whether the list was published; a list with other unpublished changes keeps this one in
+    /// its draft.
+    pub published: bool,
+    pub policies: Vec<MovedPolicy>,
+}
+
+/// Lists that changed.
+#[derive(Serialize)]
+pub struct ListChanges {
+    pub lists: Vec<ListChange>,
+}
+
+/// Answer of `POST /api/v1/apps/{id}/block`.
+#[derive(Serialize)]
+pub struct Blocked {
+    pub list_id: Uuid,
+    pub list_name: String,
+    /// The block entry made.
+    pub entry_id: String,
+    pub published: bool,
+    pub policies: Vec<MovedPolicy>,
+}
+
 /// Publish the list's next version, then move every policy whose newest version uses the list to
 /// a version with the new list version, and the groups on that policy's newest version with it.
 /// Returns the policies moved.
@@ -177,7 +216,7 @@ pub(crate) async fn publish_and_move(
     st: &AppState,
     list_id: Uuid,
     note: &str,
-) -> ApiResult<Vec<Value>> {
+) -> ApiResult<Vec<MovedPolicy>> {
     let me = actor();
     let mut tx = st.pool.begin().await?;
     publish_in(st, &mut tx, list_id, Some(note), &me).await?;
@@ -229,10 +268,12 @@ pub(crate) async fn publish_and_move(
             crate::policy::sign_group_assignments(st, &mut tx, *g, &items, &me).await?;
         }
         tx.commit().await?;
-        moved.push(
-            json!({"id": policy_id, "name": name, "version": published.version,
-                          "groups": groups.len()}),
-        );
+        moved.push(MovedPolicy {
+            id: policy_id,
+            name,
+            version: published.version,
+            groups: groups.len(),
+        });
     }
     Ok(moved)
 }
@@ -251,7 +292,7 @@ pub async fn block_app(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     body: Option<Json<BlockBody>>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<Blocked>)> {
     may_block()?;
     let b = body.map(|Json(b)| b).unwrap_or_default();
     let (app, sources) = app_and_sources(&st, id).await?;
@@ -349,10 +390,13 @@ pub async fn block_app(
     };
     Ok((
         StatusCode::CREATED,
-        Json(
-            json!({"list_id": list.id, "list_name": list.name, "entry_id": entry_id,
-                    "published": !had_draft, "policies": policies}),
-        ),
+        Json(Blocked {
+            list_id: list.id,
+            list_name: list.name,
+            entry_id,
+            published: !had_draft,
+            policies,
+        }),
     ))
 }
 
@@ -362,7 +406,7 @@ pub async fn block_app(
 pub async fn unblock_app(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ListChanges>> {
     may_block()?;
     let (app, sources) = app_and_sources(&st, id).await?;
     let sources: Vec<&Source> = sources.iter().collect();
@@ -396,13 +440,15 @@ pub async fn unblock_app(
         } else {
             publish_and_move(&st, l.id, &format!("Unblocked {}", app.name)).await?
         };
-        lists.push(
-            json!({"list_id": l.id, "list_name": l.name, "published": !had_draft,
-                          "policies": policies}),
-        );
+        lists.push(ListChange {
+            list_id: l.id,
+            list_name: l.name,
+            published: !had_draft,
+            policies,
+        });
     }
     if lists.is_empty() {
         return Err(ApiError::NotFound);
     }
-    Ok(Json(json!({"lists": lists})))
+    Ok(Json(ListChanges { lists }))
 }

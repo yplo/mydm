@@ -8,6 +8,7 @@ android/**/build/
 android/local.properties
 *.iml
 .lab/
+.lab-exittest/
 .lab-netboot/
 .lab-quiet/
 deploy/*.env

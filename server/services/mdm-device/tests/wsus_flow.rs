@@ -773,6 +773,20 @@ async fn shared_approvals_offer_required_and_optional_updates(
         .unwrap()
         .iter()
         .any(|u| u["update_id"] == BUNDLE));
+    let n = list["items"].as_array().unwrap().len();
+    assert_eq!(list["total"], n);
+    let (_, last) = json_call(
+        &l.admin,
+        Method::GET,
+        &format!(
+            "/api/v1/os-updates?products={product}&include_superseded=true&limit=1&offset={}",
+            n - 1
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(last["total"], n);
+    assert_eq!(last["items"][0], list["items"][n - 1]);
     let (_, none) = json_call(
         &l.admin,
         Method::GET,
@@ -781,6 +795,7 @@ async fn shared_approvals_offer_required_and_optional_updates(
     )
     .await;
     assert_eq!(none["items"], json!([]));
+    assert_eq!(none["total"], 0);
 }
 
 /// Rolling an update back: an `uninstall` approval is offered for removal only when the update's

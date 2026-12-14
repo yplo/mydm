@@ -235,6 +235,7 @@ pub fn plan(
         | Format::Apk
         | Format::Rpm
         | Format::Alpine
+        | Format::Freebsd
         | Format::Unknown => {
             let mut a = split(s(&sw["Silent"]));
             if a.is_empty() {
@@ -300,6 +301,7 @@ pub fn plan(
         display_version: s(&entry["DisplayVersion"]),
         android: None,
         alpine: None,
+        abi: None,
     })
 }
 

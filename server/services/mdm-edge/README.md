@@ -38,7 +38,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | --- | --- |
 | `lib.rs` | The branch-site edge (docs/design/network-edge-and-staging-sites.md, phase 1; `MDM_ROLE=edge`): a content cache with no database and no keys. |
 | `main.rs` | `mdm-edge`: the branch-site content cache (`MDM_ROLE=edge` with `MDM_SERVER_URL`), configured from the environment: |
-| `tls.rs` | The edge's HTTPS client, trusting the server only through the tenant root CA, as the agents do (`mdm-agent` `net.rs`, mirrored here because the server image doesn't build the agent): the first start connects once, keeps the root whose … |
+| `tls.rs` | The HTTPS client of an edge (and of a remote staging machine, `mdm-staging` `remote.rs`), trusting the server only through the tenant root CA, as the agents do (`mdm-agent` `net.rs`, mirrored here because the server image doesn't build the … |
 <!-- modules:end -->
 
 ## Routes

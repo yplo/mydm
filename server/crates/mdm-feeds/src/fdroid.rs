@@ -645,6 +645,7 @@ pub fn resolve(
                     min_sdk: apk.min_sdk,
                 }),
                 alpine: None,
+                abi: None,
             })
         }
     };

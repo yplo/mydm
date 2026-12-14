@@ -30,6 +30,12 @@ describe("settings tree", () => {
     expect(tree.every((g) => g.nodes.length > 0)).toBe(true);
   });
 
+  it("offers signing in as another account to Admins, who can't manage accounts", () => {
+    const ids = visibleTree(cats, (p) => p === "user.impersonate").flatMap((g) => g.nodes.map((n) => n.id));
+    expect(ids).toContain("sign-in-as");
+    expect(ids).not.toContain("accounts");
+  });
+
   it("opens the named section, or the first", () => {
     const tree = visibleTree(cats, () => true);
     expect(pickNode(tree, "organization")?.id).toBe("organization");

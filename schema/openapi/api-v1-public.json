@@ -32,7 +32,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "type": "object"
+        }
        }
       }
      },
@@ -472,6 +474,10 @@
      },
      "code": {
       "type": "string"
+     },
+     "dont_ask_again": {
+      "type": "boolean",
+      "description": "With `kind` `skip`: don't ask this account to set up a second step at later sign-ins either."
      }
     },
     "required": [

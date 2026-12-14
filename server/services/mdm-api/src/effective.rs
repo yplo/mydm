@@ -22,7 +22,7 @@ use mdm_core::{
 use mdm_db::{commands, devices, groups, policies};
 use mdm_http::{ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -114,13 +114,152 @@ pub(crate) fn version_settings(envelope: Value) -> ApiResult<Vec<Setting>> {
 }
 
 /// A setting's state in the device's latest report, by type and id.
-fn reported_state(report: Option<&Value>, s: &Setting) -> Option<Value> {
+fn reported_state(report: Option<&Value>, s: &Setting) -> Option<ReportedState> {
     report?.as_array()?.iter().find_map(|r| {
         let id = r["id"].as_str().unwrap_or("default");
-        (r["type"].as_str() == Some(s.setting_type.as_str()) && id == s.id)
-            .then(|| json!({"state": r["state"], "detail": r.get("detail").cloned().unwrap_or(Value::Null)}))
+        (r["type"].as_str() == Some(s.setting_type.as_str()) && id == s.id).then(|| ReportedState {
+            state: r["state"].clone(),
+            detail: r.get("detail").cloned().unwrap_or(Value::Null),
+        })
     })
 }
+/// The policy and version a setting came from.
+#[derive(Serialize)]
+pub struct SourceRef {
+    pub policy_id: Uuid,
+    pub name: Option<String>,
+    pub version: i64,
+    pub priority: i32,
+    pub latest_version: Option<i64>,
+    /// A policy MyDM keeps for the group (`Settings: <group>`, `Drivers: <group>`).
+    pub managed: bool,
+    pub deleted: bool,
+}
+
+/// What the device last reported for a setting.
+#[derive(Serialize)]
+pub struct ReportedState {
+    pub state: Value,
+    pub detail: Value,
+}
+
+/// A setting in the merge, with where it came from. A winner lists what it `overridden`; an
+/// overridden one says the `reason`.
+#[derive(Serialize)]
+pub struct TracedSetting {
+    #[serde(rename = "type")]
+    pub setting_type: String,
+    pub id: String,
+    pub scope: Scope,
+    pub platforms: Vec<Platform>,
+    pub value: Value,
+    pub source: SourceRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overridden: Option<Vec<TracedSetting>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reported: Option<ReportedState>,
+}
+
+/// A setting the merge leaves out because it names only other platforms.
+#[derive(Serialize)]
+pub struct OtherSetting {
+    #[serde(rename = "type")]
+    pub setting_type: String,
+    pub id: String,
+    pub scope: Scope,
+    pub platforms: Vec<Platform>,
+    pub source: SourceRef,
+}
+
+/// A policy version the group's manifest assigns, and how many of its settings count.
+#[derive(Serialize)]
+pub struct AssignedPolicy {
+    #[serde(flatten)]
+    pub source: SourceRef,
+    pub published_by: String,
+    pub published_at: DateTime<Utc>,
+    pub settings: usize,
+    pub kept: usize,
+    pub overridden: usize,
+    pub other_platforms: usize,
+}
+
+/// The effective policy (docs/design/policy-model.md, "Effective policy"); every field but
+/// `platform` is empty when nothing is assigned.
+#[derive(Serialize)]
+pub struct Explained {
+    pub revision: Option<i64>,
+    pub issued_at: Option<DateTime<Utc>>,
+    pub platform: Platform,
+    pub sha256: Option<String>,
+    pub policies: Vec<AssignedPolicy>,
+    pub settings: Vec<TracedSetting>,
+    pub other_platforms: Vec<OtherSetting>,
+}
+
+/// A device holding a merged policy.
+#[derive(Serialize)]
+pub struct HeldDevice {
+    pub id: Uuid,
+    pub hostname: Option<String>,
+    pub last_report_at: Option<DateTime<Utc>>,
+}
+
+/// The devices that report one merged policy hash (`null`: not reported).
+#[derive(Serialize)]
+pub struct Held {
+    pub merged_policy_sha256: Option<String>,
+    pub current: bool,
+    pub count: usize,
+    /// Only with `device.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub devices: Option<Vec<HeldDevice>>,
+}
+
+/// Which merged policy the group's devices hold.
+#[derive(Serialize)]
+pub struct Holding {
+    pub in_sync: usize,
+    pub not_yet_applied: usize,
+    pub not_reported: usize,
+    pub held: Vec<Held>,
+}
+
+/// Answer of `GET /api/v1/device-groups/{id}/effective-policy`.
+#[derive(Serialize)]
+pub struct GroupEffective {
+    #[serde(flatten)]
+    pub explained: Explained,
+    pub group_id: Uuid,
+    pub group_name: Option<String>,
+    /// Devices per platform.
+    pub device_counts: BTreeMap<String, i64>,
+    pub devices: Holding,
+}
+
+/// The device and whether it holds what it should.
+#[derive(Serialize)]
+pub struct DeviceSync {
+    pub id: Uuid,
+    pub platform: String,
+    pub merged_policy_sha256: Option<String>,
+    /// `null`: the agent never reported a hash (not reported, not out of sync).
+    pub in_sync: Option<bool>,
+    pub last_report_at: Option<DateTime<Utc>>,
+}
+
+/// Answer of `GET /api/v1/devices/{id}/effective-policy`.
+#[derive(Serialize)]
+pub struct DeviceEffective {
+    #[serde(flatten)]
+    pub explained: Explained,
+    pub group_id: Option<Uuid>,
+    pub group_name: Option<String>,
+    pub device: DeviceSync,
+}
+
 /// The effective policy as JSON (see `docs/design/policy-model.md`, "Effective policy"), and the
 /// hash of the merged settings that a device holding it reports.
 fn explain(
@@ -128,31 +267,34 @@ fn explain(
     platform: Platform,
     names: &BTreeMap<Uuid, policies::Policy>,
     report: Option<&Value>,
-) -> ApiResult<(Value, String)> {
+) -> ApiResult<(Explained, String)> {
     let versions: Vec<PolicyVersion> = a.sources.iter().map(|s| s.version.clone()).collect();
     let merged = merge(&a.manifest.policies, &versions, platform);
     let sha256 = merged.sha256().map_err(|e| ApiError::Internal(e.into()))?;
-    let src = |policy_id: Uuid, version: i64, priority: i32| -> Value {
+    let src = |policy_id: Uuid, version: i64, priority: i32| -> SourceRef {
         let p = names.get(&policy_id);
-        json!({
-            "policy_id": policy_id,
-            "name": p.map(|p| p.name.clone()),
-            "version": version,
-            "priority": priority,
-            "latest_version": p.and_then(|p| p.latest_version),
-            "managed": p.is_some_and(|p| p.managed_group_id.is_some()),
-            "deleted": p.is_some_and(|p| p.deleted_at.is_some()),
-        })
+        SourceRef {
+            policy_id,
+            name: p.map(|p| p.name.clone()),
+            version,
+            priority,
+            latest_version: p.and_then(|p| p.latest_version),
+            managed: p.is_some_and(|p| p.managed_group_id.is_some()),
+            deleted: p.is_some_and(|p| p.deleted_at.is_some()),
+        }
     };
-    let setting = |m: &MergedSetting| -> Value {
-        json!({
-            "type": m.setting.setting_type,
-            "id": m.setting.id,
-            "scope": m.setting.scope,
-            "platforms": m.setting.platforms,
-            "value": m.setting.value,
-            "source": src(m.policy_id, m.policy_version, m.priority),
-        })
+    let setting = |m: &MergedSetting| -> TracedSetting {
+        TracedSetting {
+            setting_type: m.setting.setting_type.clone(),
+            id: m.setting.id.clone(),
+            scope: m.setting.scope,
+            platforms: m.setting.platforms.clone(),
+            value: m.setting.value.clone(),
+            source: src(m.policy_id, m.policy_version, m.priority),
+            overridden: None,
+            reason: None,
+            reported: None,
+        }
     };
     let mut kept: BTreeMap<(Uuid, i64), usize> = BTreeMap::new();
     let mut lost: BTreeMap<(Uuid, i64), usize> = BTreeMap::new();
@@ -162,19 +304,18 @@ fn explain(
             .entry((t.winner.policy_id, t.winner.policy_version))
             .or_default() += 1;
         let mut row = setting(t.winner);
-        row["overridden"] = t
-            .overridden
-            .iter()
-            .map(|(o, why)| {
-                *lost.entry((o.policy_id, o.policy_version)).or_default() += 1;
-                let mut v = setting(o);
-                v["reason"] = json!(why.as_str());
-                v
-            })
-            .collect();
-        if let Some(r) = reported_state(report, &t.winner.setting) {
-            row["reported"] = r;
-        }
+        row.overridden = Some(
+            t.overridden
+                .iter()
+                .map(|(o, why)| {
+                    *lost.entry((o.policy_id, o.policy_version)).or_default() += 1;
+                    let mut v = setting(o);
+                    v.reason = Some(why.as_str().to_string());
+                    v
+                })
+                .collect(),
+        );
+        row.reported = reported_state(report, &t.winner.setting);
         settings.push(row);
     }
     // Settings the merge leaves out because they name only other platforms.
@@ -190,13 +331,13 @@ fn explain(
             *skipped
                 .entry((s.version.policy_id, s.version.version))
                 .or_default() += 1;
-            other.push(json!({
-                "type": x.setting_type,
-                "id": x.id,
-                "scope": x.scope,
-                "platforms": x.platforms,
-                "source": src(s.version.policy_id, s.version.version, s.priority),
-            }));
+            other.push(OtherSetting {
+                setting_type: x.setting_type.clone(),
+                id: x.id.clone(),
+                scope: x.scope,
+                platforms: x.platforms.clone(),
+                source: src(s.version.policy_id, s.version.version, s.priority),
+            });
         }
     }
     let mut order: Vec<&Source> = a.sources.iter().collect();
@@ -205,40 +346,47 @@ fn explain(
             .cmp(&x.priority)
             .then(x.version.policy_id.cmp(&y.version.policy_id))
     });
-    let assigned: Vec<Value> = order
+    let assigned: Vec<AssignedPolicy> = order
         .iter()
         .map(|s| {
             let key = (s.version.policy_id, s.version.version);
-            let mut v = src(s.version.policy_id, s.version.version, s.priority);
-            v["published_by"] = json!(s.published_by);
-            v["published_at"] = json!(s.published_at);
-            v["settings"] = json!(s.version.settings.len());
-            v["kept"] = json!(kept.get(&key).copied().unwrap_or(0));
-            v["overridden"] = json!(lost.get(&key).copied().unwrap_or(0));
-            v["other_platforms"] = json!(skipped.get(&key).copied().unwrap_or(0));
-            v
+            AssignedPolicy {
+                source: src(s.version.policy_id, s.version.version, s.priority),
+                published_by: s.published_by.clone(),
+                published_at: s.published_at,
+                settings: s.version.settings.len(),
+                kept: kept.get(&key).copied().unwrap_or(0),
+                overridden: lost.get(&key).copied().unwrap_or(0),
+                other_platforms: skipped.get(&key).copied().unwrap_or(0),
+            }
         })
         .collect();
     Ok((
-        json!({
-            "revision": a.revision,
-            "issued_at": a.issued_at,
-            "platform": platform,
-            "sha256": sha256,
-            "policies": assigned,
-            "settings": settings,
-            "other_platforms": other,
-        }),
+        Explained {
+            revision: Some(a.revision),
+            issued_at: Some(a.issued_at),
+            platform,
+            sha256: Some(sha256.clone()),
+            policies: assigned,
+            settings,
+            other_platforms: other,
+        },
         sha256,
     ))
 }
 
-fn empty(platform: Platform) -> Value {
-    json!({
-        "revision": null, "issued_at": null, "platform": platform, "sha256": null,
-        "policies": [], "settings": [], "other_platforms": [],
-    })
+fn empty(platform: Platform) -> Explained {
+    Explained {
+        revision: None,
+        issued_at: None,
+        platform,
+        sha256: None,
+        policies: vec![],
+        settings: vec![],
+        other_platforms: vec![],
+    }
 }
+
 async fn policy_names(st: &AppState) -> ApiResult<BTreeMap<Uuid, policies::Policy>> {
     Ok(policies::list(&st.pool, st.tenant_id)
         .await?
@@ -269,7 +417,7 @@ pub async fn group_effective(
     State(st): State<AppState>,
     Path(group_id): Path<Uuid>,
     Query(q): Query<EffectiveQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<GroupEffective>> {
     if rbac::scope().is_some_and(|g| !g.contains(&group_id)) {
         return Err(ApiError::NotFound);
     }
@@ -296,18 +444,20 @@ pub async fn group_effective(
             .find_map(|(p, _)| p.parse().ok())
             .unwrap_or(Platform::Windows),
     };
-    let (mut out, expected) = match assigned(&st, group_id).await? {
+    let (explained, expected) = match assigned(&st, group_id).await? {
         Some(a) => {
             let (v, sha) = explain(&a, platform, &policy_names(&st).await?, None)?;
             (v, Some(sha))
         }
         None => (empty(platform), None),
     };
-    out["group_id"] = json!(group_id);
-    out["group_name"] = json!(group_name(&st, group_id).await?);
-    out["device_counts"] = counts.into_iter().map(|(p, n)| (p, json!(n))).collect();
-    out["devices"] = holding(&st, group_id, platform, expected.as_deref()).await?;
-    Ok(Json(out))
+    Ok(Json(GroupEffective {
+        explained,
+        group_id,
+        group_name: group_name(&st, group_id).await?,
+        device_counts: counts.into_iter().collect(),
+        devices: holding(&st, group_id, platform, expected.as_deref()).await?,
+    }))
 }
 
 /// Devices listed per merged policy hash, at most this many each.
@@ -321,7 +471,7 @@ async fn holding(
     group_id: Uuid,
     platform: Platform,
     expected: Option<&str>,
-) -> ApiResult<Value> {
+) -> ApiResult<Holding> {
     type Row = (Uuid, Option<String>, Option<String>, Option<DateTime<Utc>>);
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT id, hostname, merged_policy_sha256, last_report_at FROM devices
@@ -336,27 +486,31 @@ async fn holding(
     .await?;
     let names = rbac::grants("device.view");
     let (mut in_sync, mut behind, mut unreported) = (0, 0, 0);
-    let mut by_hash: BTreeMap<Option<String>, Vec<Value>> = BTreeMap::new();
+    let mut by_hash: BTreeMap<Option<String>, Vec<HeldDevice>> = BTreeMap::new();
     for (id, hostname, sha, last_report_at) in rows {
         match (&sha, expected) {
             (None, _) => unreported += 1,
             (Some(h), Some(e)) if h == e => in_sync += 1,
             _ => behind += 1,
         }
-        by_hash
-            .entry(sha)
-            .or_default()
-            .push(json!({"id": id, "hostname": hostname, "last_report_at": last_report_at}));
+        by_hash.entry(sha).or_default().push(HeldDevice {
+            id,
+            hostname,
+            last_report_at,
+        });
     }
-    let mut held: Vec<(bool, usize, Value)> = by_hash
+    let mut held: Vec<(bool, usize, Held)> = by_hash
         .into_iter()
         .map(|(sha, list)| {
             let current = sha.is_some() && sha.as_deref() == expected;
             let count = list.len();
-            let mut v = json!({"merged_policy_sha256": sha, "current": current, "count": count});
-            if names {
-                v["devices"] = json!(list.into_iter().take(HOLDING_LIST_MAX).collect::<Vec<_>>());
-            }
+            let devices = names.then(|| list.into_iter().take(HOLDING_LIST_MAX).collect());
+            let v = Held {
+                merged_policy_sha256: sha,
+                current,
+                count,
+                devices,
+            };
             (current, count, v)
         })
         .collect();
@@ -364,18 +518,18 @@ async fn holding(
     held.sort_by(|a, b| {
         b.0.cmp(&a.0)
             .then(
-                a.2["merged_policy_sha256"]
-                    .is_null()
-                    .cmp(&b.2["merged_policy_sha256"].is_null()),
+                a.2.merged_policy_sha256
+                    .is_none()
+                    .cmp(&b.2.merged_policy_sha256.is_none()),
             )
             .then(b.1.cmp(&a.1))
     });
-    Ok(json!({
-        "in_sync": in_sync,
-        "not_yet_applied": behind,
-        "not_reported": unreported,
-        "held": held.into_iter().map(|(_, _, v)| v).collect::<Vec<_>>(),
-    }))
+    Ok(Holding {
+        in_sync,
+        not_yet_applied: behind,
+        not_reported: unreported,
+        held: held.into_iter().map(|(_, _, v)| v).collect(),
+    })
 }
 
 /// `GET /devices/{id}/effective-policy`: what the device should hold, each setting traced to its
@@ -383,7 +537,7 @@ async fn holding(
 pub async fn device_effective(
     State(st): State<AppState>,
     Path(device_id): Path<Uuid>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<DeviceEffective>> {
     let d = devices::get(&st.pool, st.tenant_id, device_id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -397,7 +551,7 @@ pub async fn device_effective(
         .await?
         .into_iter()
         .next();
-    let (mut out, expected) = match d.device_group_id {
+    let (explained, expected) = match d.device_group_id {
         Some(g) => match assigned(&st, g).await? {
             Some(a) => {
                 let names = policy_names(&st).await?;
@@ -408,24 +562,27 @@ pub async fn device_effective(
         },
         None => (empty(platform), None),
     };
-    out["group_id"] = json!(d.device_group_id);
-    out["group_name"] = match d.device_group_id {
-        Some(g) => json!(group_name(&st, g).await?),
-        None => Value::Null,
+    let name = match d.device_group_id {
+        Some(g) => group_name(&st, g).await?,
+        None => None,
     };
     // An agent that never reported a hash is "not reported", not "out of sync" (AGENTS.md rule 5).
     let in_sync = d
         .merged_policy_sha256
         .as_ref()
         .map(|h| Some(h) == expected.as_ref());
-    out["device"] = json!({
-        "id": d.id,
-        "platform": d.platform,
-        "merged_policy_sha256": d.merged_policy_sha256,
-        "in_sync": in_sync,
-        "last_report_at": d.last_report_at,
-    });
-    Ok(Json(out))
+    Ok(Json(DeviceEffective {
+        explained,
+        group_id: d.device_group_id,
+        group_name: name,
+        device: DeviceSync {
+            id: d.id,
+            platform: d.platform,
+            merged_policy_sha256: d.merged_policy_sha256,
+            in_sync,
+            last_report_at: d.last_report_at,
+        },
+    }))
 }
 
 /// `GET /devices/{id}/install-plan`: the last install plan the device asked about and the

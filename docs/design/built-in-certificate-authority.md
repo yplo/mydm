@@ -13,6 +13,7 @@ On first setup the MDM generates its own root CA and intermediate CAs, and every
 | Device identity CA | Device client certificates for mTLS (API, MQTT, sync) | 5 years | On the server, encrypted |
 | Server TLS CA | Certificates for the console, API, MQTT, edge caches, Headscale, DERP relays, RADIUS | 5 years | On the server, encrypted |
 | Network CA | Wi-Fi and wired 802.1X client certificates for devices and users | 5 years | On the server, encrypted |
+| Staging CA (`staging`) | Client certificates of paired remote staging machines (mTLS to `/staging/v1`; owner's decision 5 Dec 2026) | 5 years | On the server, encrypted |
 | Edge CA (`edge`) | Client certificates of branch-site edges (mTLS to `/edge/v1`; owner's decision 5 Dec 2026, so edges and devices never share an issuer) | 5 years | On the server, encrypted |
 | Code-signing CA (optional) | The WSUS publishing certificate for locally published updates, when the WSUS channel is used | 5 years | On the server, encrypted |
 

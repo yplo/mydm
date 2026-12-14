@@ -219,6 +219,11 @@ pub fn activity(sys: &dyn Sys) -> Activity {
             on_battery: sys.on_battery(),
             ..Default::default()
         });
+    } else if sys.platform() == mdm_core::Platform::Freebsd {
+        a = a.combine(&Activity {
+            on_battery: freebsd_on_battery(sys),
+            ..Default::default()
+        });
     }
     a
 }
@@ -439,6 +444,17 @@ pub fn linux_on_battery(sys: &dyn Sys) -> Option<bool> {
     battery.then_some(discharging && !mains)
 }
 
+/// FreeBSD: `hw.acpi.acline` is 0 while the machine runs on its battery; machines without ACPI
+/// power reporting don't have it. There is no tray, so this is all that is known there.
+pub fn freebsd_on_battery(sys: &dyn Sys) -> Option<bool> {
+    let o = sys.run("sysctl", &["-n", "hw.acpi.acline"]).ok()?;
+    match (o.ok(), o.stdout.trim()) {
+        (true, "0") => Some(true),
+        (true, "1") => Some(false),
+        _ => None,
+    }
+}
+
 // --- Restarts ---------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -494,6 +510,8 @@ pub fn restart_pending(sys: &dyn Sys) -> bool {
                     .run("needs-restarting", &["-r"])
                     .is_ok_and(|o| o.code == 1)
         }
+        // A kernel installed but not running yet.
+        mdm_core::Platform::Freebsd => crate::plugins::freebsd::new_kernel_waits(sys),
         _ => false,
     }
 }
@@ -573,7 +591,11 @@ impl crate::plugins::Plugin for UpdateSchedulePlugin {
         &[1]
     }
     fn platforms(&self) -> &'static [mdm_core::Platform] {
-        &[mdm_core::Platform::Windows, mdm_core::Platform::Linux]
+        &[
+            mdm_core::Platform::Windows,
+            mdm_core::Platform::Linux,
+            mdm_core::Platform::Freebsd,
+        ]
     }
     fn apply(
         &self,
@@ -697,6 +719,22 @@ mod tests {
         assert_eq!(linux_on_battery(&sys), Some(true));
         sys.put("/sys/class/power_supply/AC/online", "1\n");
         assert_eq!(linux_on_battery(&sys), Some(false));
+    }
+
+    #[test]
+    fn freebsd_battery_and_waiting_kernel() {
+        let sys = FakeSys::new(Platform::Freebsd);
+        sys.answer("sysctl -n hw.acpi.acline", 1, "");
+        assert_eq!(activity(&sys).on_battery, None);
+        sys.answer("sysctl -n hw.acpi.acline", 0, "0\n");
+        assert_eq!(activity(&sys).on_battery, Some(true));
+        sys.answer("sysctl -n hw.acpi.acline", 0, "1\n");
+        assert_eq!(activity(&sys).on_battery, Some(false));
+        sys.answer("freebsd-version -k", 0, "14.5-RELEASE-p1\n");
+        sys.answer("freebsd-version -r", 0, "14.5-RELEASE-p1\n");
+        assert!(!restart_pending(&sys));
+        sys.answer("freebsd-version -k", 0, "14.5-RELEASE-p2\n");
+        assert!(restart_pending(&sys));
     }
 
     #[test]

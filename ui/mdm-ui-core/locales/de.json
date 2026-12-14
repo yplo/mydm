@@ -1,4 +1,6 @@
 {
+  "Ransomware protection": "Ransomware-Schutz",
+  "Automatic setup of what settings need": "Automatische Einrichtung benötigter Pakete",
   "Agent logs and storage budget": "Agent-Protokolle und Speicherbudget",
   "{duration} (granted at once)": "{duration} (sofort gewährt)",
   "{from}–{to} of {total}": "{from}–{to} von {total}",

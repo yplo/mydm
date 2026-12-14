@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.ransomware_protection@1",
+  "title": "Ransomware protection",
+  "description": "Watches for programs that go through folders and destroy many files quickly, ends them and blocks them (docs/design/ransomware-protection.md). It limits the damage; it doesn't replace backups, because the first files are lost before a program gives itself away.",
+  "x-category": "Security",
+  "x-platforms": ["windows", "linux"],
+  "x-impact": "While it stops programs, a program that rewrites many documents in a short time is ended without saving its work, and its file can't start again until an admin releases it. Start with \"Only report\" for a week or two and allow backup, sync and encryption tools that show up.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not applicable (desktop agents only)"
+  },
+  "type": "object",
+  "required": ["mode"],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": ["off", "audit", "enforce"],
+      "default": "audit",
+      "title": "What to do",
+      "x-stricter": { "order": ["off", "audit", "enforce"] },
+      "x-enum-descriptions": {
+        "off": "Off",
+        "audit": "Only report",
+        "enforce": "Stop the program, block it and report"
+      }
+    },
+    "learning_days": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 90,
+      "default": 0,
+      "x-stricter": { "order": "lower" },
+      "title": "Only report at first for",
+      "x-unit": "days",
+      "description": "With \"Stop the program\": each device only reports for this long after it first gets the policy. Programs reported in that time are not allowed by themselves; add the ones you trust below. 0 stops programs from the start."
+    },
+    "sensitivity": {
+      "type": "string",
+      "enum": ["low", "normal", "high"],
+      "default": "normal",
+      "x-stricter": { "order": ["low", "normal", "high"] },
+      "title": "Sensitivity",
+      "x-enum-descriptions": {
+        "low": "Low: more signs are needed, fewer false alarms",
+        "normal": "Normal",
+        "high": "High: fewer signs are enough, more false alarms"
+      }
+    },
+    "files": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 1000,
+      "default": 20,
+      "title": "Files before a program is looked at",
+      "x-stricter": { "order": "lower" },
+      "description": "How many existing documents, pictures, archives and other critical files a program has to change within the time below. Source code and other development files don't count. A program that touches a decoy file is looked at after fewer."
+    },
+    "window_seconds": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 120,
+      "default": 10,
+      "title": "Within",
+      "x-unit": "seconds"
+    },
+    "cpu_percent": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 100,
+      "default": 50,
+      "title": "High CPU use from",
+      "description": "Percent of one processor core, averaged over the time the program changed files. High CPU use counts as one sign among several."
+    },
+    "stop_fast_writers": {
+      "type": "boolean",
+      "default": false,
+      "title": "Also act on speed and CPU use alone",
+      "x-stricter": { "order": "on" },
+      "description": "On: a program that isn't installed for the whole computer and changes that many existing files in several folders with high CPU use is treated as ransomware even when the files still look intact. Catches more, but also photo converters, sync tools and build scripts. Off: that is only reported."
+    },
+    "decoy_files": {
+      "type": "boolean",
+      "default": true,
+      "title": "Place decoy files",
+      "x-stricter": { "order": "on" },
+      "description": "Puts a few harmless hidden documents with random names and contents at the start of each person's home folder, of Desktop, Documents, Downloads, Music, Pictures and Videos, and of the folders to watch as well. Nobody has a reason to change them, so a program that does gives itself away early, often before it reaches a real file."
+    },
+    "block_program": {
+      "type": "boolean",
+      "default": true,
+      "title": "Block the program afterwards",
+      "x-stricter": { "order": "on" },
+      "description": "The program's file can't be started again on the device until an admin releases it. System components and script interpreters such as PowerShell or Python are ended but never blocked."
+    },
+    "allowed_programs": {
+      "type": "array",
+      "maxItems": 200,
+      "default": [],
+      "title": "Allowed programs",
+      "description": "Programs that may change many files: backup, sync and encryption tools. Fill in one of path, SHA-256 or publisher per entry.",
+      "x-key": ["name"],
+      "x-stricter": { "order": "ask" },
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 100, "title": "Name" },
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "title": "Path",
+            "description": "Full path of the program, or a folder ending in \\* or /*. Counts only where standard users can't write, or any program could be put there."
+          },
+          "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$", "title": "SHA-256" },
+          "publisher": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Publisher (Windows)",
+            "description": "The signer's name as Windows shows it, for example Veeam Software Group GmbH."
+          }
+        }
+      }
+    },
+    "extra_folders": {
+      "type": "array",
+      "maxItems": 100,
+      "default": [],
+      "title": "Folders to watch as well",
+      "description": "People's home folders are always watched. Add shared data folders, for example D:\\Projects or /srv/share.",
+      "x-stricter": { "order": "union" },
+      "items": { "type": "string", "minLength": 2, "maxLength": 1024 }
+    },
+    "ignored_folders": {
+      "type": "array",
+      "maxItems": 100,
+      "default": [],
+      "title": "Folders to leave out",
+      "description": "Changes below these folders never count, for example a scratch folder of a build server.",
+      "x-stricter": { "order": "ask" },
+      "items": { "type": "string", "minLength": 2, "maxLength": 1024 }
+    },
+    "isolate": {
+      "type": "boolean",
+      "default": false,
+      "title": "Cut the device off from the network",
+      "x-stricter": { "order": "on" },
+      "description": "After a program was stopped, the device reaches only MyDM and its name and address servers, so the attack can't spread. Off by default because a false alarm then takes the person offline."
+    },
+    "isolate_minutes": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 10080,
+      "default": 240,
+      "title": "Longest time cut off",
+      "x-unit": "minutes",
+      "description": "The device goes back online by itself after this time, or when an admin releases it."
+    },
+    "controlled_folder_access": {
+      "type": "string",
+      "enum": ["unchanged", "audit", "on"],
+      "default": "unchanged",
+      "x-stricter": { "order": ["unchanged", "audit", "on"] },
+      "title": "Microsoft Defender controlled folder access (Windows)",
+      "description": "Windows' own protection of Documents, Pictures and similar folders. Needs Microsoft Defender Antivirus as the active antivirus. Programs Microsoft doesn't know are refused there until they are allowed.",
+      "x-enum-descriptions": {
+        "unchanged": "Leave as it is",
+        "audit": "Only log in the Windows event log",
+        "on": "On"
+      }
+    }
+  },
+  "x-merge": []
+}

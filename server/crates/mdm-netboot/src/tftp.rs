@@ -8,14 +8,20 @@
 //! Every read request is answered by a [`Source`], which returns the file's bytes or `None`.
 //! Writes are refused. Each transfer runs from its own ephemeral port, as the RFC asks, with a
 //! retry limit and an upper bound on concurrent transfers.
+//!
+//! [`Ports::Single`] answers from the listening port instead and tells clients apart by their
+//! address. A port published by a container host that relays UDP in a program (Docker with
+//! `--iptables=false`, `docker-proxy`) passes back only answers from the port it called, so
+//! transfers from an ephemeral port never reach the client there.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::UdpSocket;
-use tokio::sync::Semaphore;
+use tokio::sync::{mpsc, Semaphore};
 
 const RRQ: u16 = 1;
 const WRQ: u16 = 2;
@@ -57,14 +63,31 @@ pub fn bind(addr: SocketAddr) -> std::io::Result<UdpSocket> {
     UdpSocket::from_std(s.into())
 }
 
+/// Which port a transfer's answers come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ports {
+    /// An ephemeral port per transfer (RFC 1350).
+    PerTransfer,
+    /// The listening port for every transfer (behind a UDP relay; see the module docs).
+    Single,
+}
+
 /// Serve until the socket fails. Bind the socket yourself (UDP 69 in production).
-pub async fn serve(socket: UdpSocket, source: Arc<dyn Source>) -> std::io::Result<()> {
+pub async fn serve(
+    socket: UdpSocket,
+    source: Arc<dyn Source>,
+    ports: Ports,
+) -> std::io::Result<()> {
     let limit = Arc::new(Semaphore::new(MAX_TRANSFERS));
     let local_ip = socket.local_addr()?.ip();
+    let socket = Arc::new(socket);
+    let transfers = Transfers::default();
     let mut buf = [0u8; 1500];
     loop {
         let (n, peer) = socket.recv_from(&mut buf).await?;
         let Some(req) = parse_request(&buf[..n]) else {
+            // Single port: an acknowledgement for the transfer of that client.
+            transfers.deliver(peer, &buf[..n]);
             continue;
         };
         if req.opcode == WRQ {
@@ -73,18 +96,127 @@ pub async fn serve(socket: UdpSocket, source: Arc<dyn Source>) -> std::io::Resul
                 .await;
             continue;
         }
+        if ports == Ports::Single && transfers.running(peer, &req) {
+            continue; // the request repeated while its transfer runs
+        }
         let Ok(permit) = limit.clone().try_acquire_owned() else {
             let _ = socket.send_to(&error_packet(0, "server busy"), peer).await;
             continue;
         };
         let source = source.clone();
+        let shared = match ports {
+            Ports::PerTransfer => None,
+            Ports::Single => Some((socket.clone(), transfers.start(peer, &req))),
+        };
+        let transfers = transfers.clone();
         tokio::spawn(async move {
             let _permit = permit;
-            if let Err(e) = transfer(local_ip, peer, req, source).await {
+            let result = match shared {
+                None => match own_port(local_ip, peer).await {
+                    Ok(mut link) => transfer(&mut link, peer, req, source).await,
+                    Err(e) => Err(e),
+                },
+                Some((sock, (id, rx))) => {
+                    let mut link = Link::Shared { sock, peer, rx };
+                    let r = transfer(&mut link, peer, req, source).await;
+                    transfers.end(peer, id);
+                    r
+                }
+            };
+            if let Err(e) = result {
                 tracing::debug!(%peer, error = %e, "tftp transfer ended");
             }
         });
     }
+}
+
+/// The running transfers of a single-port listener, by client address.
+#[derive(Clone, Default)]
+struct Transfers(Arc<Mutex<(u64, HashMap<SocketAddr, Running>)>>);
+
+struct Running {
+    id: u64,
+    req: Parsed,
+    tx: mpsc::Sender<Vec<u8>>,
+}
+
+impl Transfers {
+    fn running(&self, peer: SocketAddr, req: &Parsed) -> bool {
+        let t = self.0.lock().expect("tftp transfers");
+        t.1.get(&peer).is_some_and(|r| r.req == *req)
+    }
+
+    /// A new transfer for this client. One it had before ends: its channel closes.
+    fn start(&self, peer: SocketAddr, req: &Parsed) -> (u64, mpsc::Receiver<Vec<u8>>) {
+        let (tx, rx) = mpsc::channel(8);
+        let mut t = self.0.lock().expect("tftp transfers");
+        t.0 += 1;
+        let id = t.0;
+        let req = req.clone();
+        t.1.insert(peer, Running { id, req, tx });
+        (id, rx)
+    }
+
+    fn deliver(&self, peer: SocketAddr, packet: &[u8]) {
+        let t = self.0.lock().expect("tftp transfers");
+        if let Some(r) = t.1.get(&peer) {
+            // A full queue means the client floods us: the rest is dropped like any lost packet.
+            let _ = r.tx.try_send(packet.to_vec());
+        }
+    }
+
+    /// Forget a finished transfer, unless the client already started another.
+    fn end(&self, peer: SocketAddr, id: u64) {
+        let mut t = self.0.lock().expect("tftp transfers");
+        if t.1.get(&peer).is_some_and(|r| r.id == id) {
+            t.1.remove(&peer);
+        }
+    }
+}
+
+/// How a transfer talks to its client.
+enum Link {
+    /// Its own socket, connected to the client.
+    Own(UdpSocket),
+    /// The listening socket; `rx` brings what this client sent to it.
+    Shared {
+        sock: Arc<UdpSocket>,
+        peer: SocketAddr,
+        rx: mpsc::Receiver<Vec<u8>>,
+    },
+}
+
+impl Link {
+    async fn send(&self, p: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Link::Own(s) => s.send(p).await,
+            Link::Shared { sock, peer, .. } => sock.send_to(p, peer).await,
+        }
+    }
+
+    /// The client's next packet, cut to `buf`.
+    async fn recv(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Link::Own(s) => s.recv(buf).await,
+            Link::Shared { rx, .. } => {
+                let p = rx.recv().await.ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::ConnectionAborted,
+                        "the client started another transfer",
+                    )
+                })?;
+                let n = p.len().min(buf.len());
+                buf[..n].copy_from_slice(&p[..n]);
+                Ok(n)
+            }
+        }
+    }
+}
+
+async fn own_port(local_ip: std::net::IpAddr, peer: SocketAddr) -> std::io::Result<Link> {
+    let sock = UdpSocket::bind(SocketAddr::new(local_ip, 0)).await?;
+    sock.connect(peer).await?;
+    Ok(Link::Own(sock))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,13 +285,11 @@ pub fn clean_path(p: &str) -> Option<String> {
 }
 
 async fn transfer(
-    local_ip: std::net::IpAddr,
+    sock: &mut Link,
     peer: SocketAddr,
     req: Parsed,
     source: Arc<dyn Source>,
 ) -> std::io::Result<()> {
-    let sock = UdpSocket::bind(SocketAddr::new(local_ip, 0)).await?;
-    sock.connect(peer).await?;
     let Some(path) = clean_path(&req.path) else {
         sock.send(&error_packet(2, "access violation")).await?;
         return Ok(());
@@ -201,7 +331,7 @@ async fn transfer(
         if let Some(t) = req.timeout {
             opt("timeout", t.to_string());
         }
-        if !send_until_ack(&sock, &oack, 0, wait, &mut buf).await? {
+        if !send_until_ack(sock, &oack, 0, wait, &mut buf).await? {
             return Ok(()); // client gave up (e.g. it only wanted tsize) or never answered
         }
     }
@@ -213,7 +343,7 @@ async fn transfer(
         pkt.extend_from_slice(&DATA.to_be_bytes());
         pkt.extend_from_slice(&block.to_be_bytes());
         pkt.extend_from_slice(&data[offset..end]);
-        if !send_until_ack(&sock, &pkt, block, wait, &mut buf).await? {
+        if !send_until_ack(sock, &pkt, block, wait, &mut buf).await? {
             return Ok(());
         }
         let last = end - offset < blksize;
@@ -228,7 +358,7 @@ async fn transfer(
 /// Send a packet and wait for the matching ACK, resending on timeout. `false` if the client
 /// stopped (error packet or no answer after the retries).
 async fn send_until_ack(
-    sock: &UdpSocket,
+    sock: &mut Link,
     pkt: &[u8],
     block: u16,
     wait: Duration,
@@ -329,7 +459,7 @@ mod tests {
     async fn serves_files_with_and_without_options() {
         let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let addr = sock.local_addr().unwrap();
-        tokio::spawn(serve(sock, Arc::new(Fixed)));
+        tokio::spawn(serve(sock, Arc::new(Fixed), Ports::PerTransfer));
         assert_eq!(fetch(addr, "small.txt", &[]).await.unwrap(), b"hello");
         assert_eq!(fetch(addr, "/big.bin", &[]).await.unwrap().len(), 3000);
         let big = fetch(addr, "big.bin", &[("blksize", "1400"), ("tsize", "0")])
@@ -340,6 +470,70 @@ mod tests {
         assert_eq!(fetch(addr, "exact.bin", &[]).await.unwrap().len(), 1024);
         assert_eq!(fetch(addr, "missing", &[]).await, Err(1));
         assert_eq!(fetch(addr, "../etc/passwd", &[]).await, Err(2));
+    }
+
+    /// Relays UDP as `docker-proxy` does: one connected socket per client towards the server, so
+    /// only answers from the port it called come back.
+    async fn relay(server: SocketAddr) -> SocketAddr {
+        use std::collections::hash_map::Entry;
+        let front = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let addr = front.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut back: HashMap<SocketAddr, Arc<UdpSocket>> = HashMap::new();
+            let mut buf = [0u8; 2000];
+            loop {
+                let (n, client) = front.recv_from(&mut buf).await.unwrap();
+                if let Entry::Vacant(e) = back.entry(client) {
+                    let s = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+                    s.connect(server).await.unwrap();
+                    e.insert(s.clone());
+                    let front = front.clone();
+                    tokio::spawn(async move {
+                        let mut b = [0u8; 2000];
+                        while let Ok(n) = s.recv(&mut b).await {
+                            front.send_to(&b[..n], client).await.unwrap();
+                        }
+                    });
+                }
+                back[&client].send(&buf[..n]).await.unwrap();
+            }
+        });
+        addr
+    }
+
+    #[tokio::test]
+    async fn single_port_works_behind_a_relay() {
+        let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let server = sock.local_addr().unwrap();
+        tokio::spawn(serve(sock, Arc::new(Fixed), Ports::Single));
+        for addr in [server, relay(server).await] {
+            let (a, b, c) = tokio::join!(
+                fetch(addr, "big.bin", &[]),
+                fetch(addr, "big.bin", &[("blksize", "1400"), ("tsize", "0")]),
+                fetch(addr, "exact.bin", &[("blksize", "512")]),
+            );
+            assert_eq!(a.unwrap(), b.unwrap());
+            assert_eq!(c.unwrap().len(), 1024);
+            assert_eq!(fetch(addr, "missing", &[]).await, Err(1));
+        }
+    }
+
+    #[tokio::test]
+    async fn single_port_new_request_from_the_same_client_replaces_the_old() {
+        let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let server = sock.local_addr().unwrap();
+        tokio::spawn(serve(sock, Arc::new(Fixed), Ports::Single));
+        let c = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mut buf = [0u8; 2000];
+        // Firmware first asks for the size only, then for the file, from the same port.
+        c.send_to(&rrq("big.bin", &[("tsize", "0")]), server)
+            .await
+            .unwrap();
+        let (_, from) = c.recv_from(&mut buf).await.unwrap();
+        assert_eq!((from, buf[1]), (server, OACK as u8));
+        c.send_to(&rrq("small.txt", &[]), server).await.unwrap();
+        let (n, _) = c.recv_from(&mut buf).await.unwrap();
+        assert_eq!(&buf[..n], b"\0\x03\0\x01hello");
     }
 
     #[test]

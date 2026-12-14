@@ -611,6 +611,7 @@ pub fn resolve(base: &str, index: &Index, id: &str, version: &str) -> Result<Res
             display_version: Some(p.version.clone()),
             android: None,
             alpine: None,
+            abi: None,
         }),
         review,
         script: None,

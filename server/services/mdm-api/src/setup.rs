@@ -442,6 +442,7 @@ fn principal() -> Principal {
         device_groups: None,
         subject: None,
         session_id: None,
+        impersonating: None,
     }
 }
 

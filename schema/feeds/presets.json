@@ -57,6 +57,9 @@
     {"id": "google-chrome-apt", "category": "Vendors", "name": "Google Chrome (apt)", "kind": "apt", "url": "https://dl.google.com/linux/chrome/deb", "options": {"suite": "stable", "components": ["main"], "architecture": "amd64"}, "keys": ["google-linux.asc"], "description": "Google Chrome for Debian and Ubuntu."},
     {"id": "google-chrome-rpm", "category": "Vendors", "name": "Google Chrome (rpm)", "kind": "rpm", "url": "https://dl.google.com/linux/chrome/rpm/stable/x86_64/", "options": {"architecture": "x86_64"}, "keys": ["google-linux.asc"], "description": "Google Chrome for Rocky, Alma, RHEL and Fedora."},
 
+    {"id": "freebsd-15-quarterly", "category": "FreeBSD", "name": "FreeBSD 15 packages (quarterly)", "kind": "freebsd", "url": "https://pkg.freebsd.org/FreeBSD:15:amd64/quarterly", "options": {"abi": "FreeBSD:15:amd64", "fingerprints": ["b0170035af3acc5f3f3ae1859dc717101b4e6c1d0a794ad554928ca0cbb2f438"]}, "description": "The ports collection built for FreeBSD 15 on x86-64, the quarterly branch FreeBSD uses by default. For Arm64 devices change amd64 to aarch64 in the address and the release field."},
+    {"id": "freebsd-14-quarterly", "category": "FreeBSD", "name": "FreeBSD 14 packages (quarterly)", "kind": "freebsd", "url": "https://pkg.freebsd.org/FreeBSD:14:amd64/quarterly", "options": {"abi": "FreeBSD:14:amd64", "fingerprints": ["b0170035af3acc5f3f3ae1859dc717101b4e6c1d0a794ad554928ca0cbb2f438"]}, "description": "The ports collection built for FreeBSD 14 on x86-64, the quarterly branch FreeBSD uses by default. For Arm64 devices change amd64 to aarch64 in the address and the release field."},
+
     {"id": "fdroid", "category": "Android", "name": "F-Droid", "kind": "fdroid", "url": "https://f-droid.org/repo", "options": {"fingerprint": "43238D512C1E5EB2D6569F4A3AFBF5523418B82E0A3ED1552770ABB9A9C9CCAB"}, "description": "About 4,000 free and open-source Android apps."}
   ]
 }

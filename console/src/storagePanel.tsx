@@ -10,6 +10,7 @@
 import { useEffect, useState } from "react";
 import { HardDrive, Laptop, Play, RefreshCw } from "lucide-react";
 import { api } from "./api";
+import { useServerPage } from "./pages";
 import { formatBytes } from "./readable";
 import { Note, PlatformIcon, Section, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
@@ -204,22 +205,13 @@ export function deviceStorageState(d: DeviceStorage): { value: string; text: str
 
 /** What each agent holds on its device, as the agents report it; low space and over budget first. */
 export function DeviceStoragePanel() {
-  const [data, setData] = useState<DevicesStorage | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const load = () =>
-    api
-      .get<DevicesStorage>("/storage/devices?limit=100")
-      .then((d) => (setData(d), setErr(null)))
-      .catch((x) => setErr((x as Error).message));
-  useEffect(() => {
-    load();
-  }, []);
+  const { data, err, reload, pager } = useServerPage<DeviceStorage, DevicesStorage>("/storage/devices", "deviceStorage", (d) => d.reporting);
   return (
     <Section
       title={t("Storage on devices")}
       icon={Laptop}
       actions={
-        <button className="secondary" onClick={load}>
+        <button className="secondary" onClick={reload}>
           <RefreshCw size={14} /> {t("Refresh")}
         </button>
       }
@@ -287,6 +279,7 @@ export function DeviceStoragePanel() {
               </table>
             </div>
           )}
+          {data.reporting > 0 && pager}
         </>
       )}
     </Section>

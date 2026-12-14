@@ -30,7 +30,7 @@ use mdm_core::secrets;
 use mdm_db::{audit, users};
 use mdm_http::{check_len, ApiError, ApiResult};
 use rand::RngCore;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -170,16 +170,33 @@ pub struct NewUser {
     require_phishing_resistant: bool,
 }
 
-pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<Value>>> {
+/// A console account with its confirmed sign-in factor kinds.
+#[derive(Serialize)]
+pub struct AccountView {
+    pub user: users::User,
+    pub factors: Vec<String>,
+}
+
+/// Answer of `POST /api/v1/admin-users/import`.
+#[derive(Serialize)]
+pub struct ImportAnswer {
+    pub dry_run: bool,
+    pub created: usize,
+    pub existing: usize,
+    pub invalid: usize,
+    pub rows: Vec<ImportRow>,
+}
+
+pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<AccountView>>> {
     let mut out = vec![];
     for u in users::list(&st.pool, st.tenant_id).await? {
         let f = users::factors(&st.pool, u.id).await?;
-        let kinds: Vec<&str> = f
+        let factors = f
             .iter()
             .filter(|f| f.confirmed)
-            .map(|f| f.kind.as_str())
+            .map(|f| f.kind.clone())
             .collect();
-        out.push(json!({"user": u, "factors": kinds}));
+        out.push(AccountView { user: u, factors });
     }
     Ok(Json(out))
 }
@@ -257,6 +274,8 @@ pub async fn reset(
         users::set_password(&mut tx, u.id, &hash_password(pw)).await?;
         let n = users::delete_all_factors(&mut tx, u.id).await?;
         users::login_ok(&mut tx, u.id).await?;
+        // The account starts over: ask about a second step again.
+        users::set_prompt_off(&mut tx, u.id, false).await?;
         audit::append(
             &mut tx,
             st.tenant_id,
@@ -538,7 +557,7 @@ fn import_row(
 pub async fn import(
     State(st): State<AppState>,
     Json(b): Json<ImportBody>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ImportAnswer>> {
     if b.users.is_empty() || b.users.len() > IMPORT_MAX {
         return Err(ApiError::BadRequest(format!(
             "`users` must hold 1 to {IMPORT_MAX} rows"
@@ -616,13 +635,13 @@ pub async fn import(
     }
     tx.commit().await?;
     let count = |k: &str| rows.iter().filter(|r| r.result == k).count();
-    Ok(Json(json!({
-        "dry_run": b.dry_run,
-        "created": count("created") + count("would_create"),
-        "existing": count("exists"),
-        "invalid": count("invalid"),
-        "rows": rows,
-    })))
+    Ok(Json(ImportAnswer {
+        dry_run: b.dry_run,
+        created: count("created") + count("would_create"),
+        existing: count("exists"),
+        invalid: count("invalid"),
+        rows,
+    }))
 }
 
 // ---- sign-in (public) ----
@@ -740,7 +759,10 @@ pub async fn login(
         enroll["kind"] = json!("totp");
         out["enroll"] = enroll;
         // With `auth.require_second_factor` off, the setup may be skipped for now (verify, kind `skip`).
-        out["skip_allowed"] = json!(may_skip(&st, &u).await?);
+        let skip = may_skip(&st, &u).await?;
+        out["skip_allowed"] = json!(skip);
+        // The person chose not to be asked again: the console then skips by itself.
+        out["skip_remembered"] = json!(skip && users::prompt_off(&st.pool, u.id).await?);
     }
     Ok(Json(out))
 }
@@ -756,6 +778,10 @@ pub struct Verify {
     challenge: String,
     kind: String,
     code: String,
+    /// With `kind` `skip`: don't ask this account to set up a second step at later sign-ins either.
+    /// Counts only while `auth.require_second_factor` is off.
+    #[serde(default)]
+    dont_ask_again: bool,
 }
 
 /// Check a code against the user's factors of `kind`; on success records the use. Unconfirmed TOTP
@@ -976,13 +1002,16 @@ pub async fn verify(
     users::login_ok(&mut tx, u.id).await?;
     users::end_challenge(&mut tx, &hashes).await?;
     if b.kind == "skip" {
+        if b.dont_ask_again {
+            users::set_prompt_off(&mut tx, u.id, true).await?;
+        }
         audit::append(
             &mut tx,
             tenant,
             &format!("user:{}", u.username),
             "admin.second_factor_skipped",
             &format!("user:{}", u.id),
-            json!({"session": s.id}),
+            json!({"session": s.id, "dont_ask_again": b.dont_ask_again}),
         )
         .await?;
         out["warning"] =

@@ -4,7 +4,7 @@
 // Sites page (docs/design/network-edge-and-staging-sites.md, phase 1): branch sites, the device
 // groups each serves and its edges (content caches). Adding an edge shows its one-time join token
 // once; the edge's own reports (cache, WAN, last seen) come back here. API: /api/v1/sites and
-// /api/v1/edges (mdm-api/src/sites.rs).
+// /api/v1/edges (mdm-api/src/sites.rs). Below them, remote staging machines (stagingMachines.tsx).
 
 import { useState } from "react";
 import { Copy, KeyRound, MapPin, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
@@ -13,6 +13,7 @@ import { useLoad } from "./pages";
 import { formatBytes } from "./readable";
 import { Empty, Note, Section, Status } from "./ui";
 import { fmtDateTime, t } from "./i18n";
+import { StagingMachines } from "./stagingMachines";
 
 interface Edge {
   id: string;
@@ -245,6 +246,7 @@ export function Sites({ canManage }: { canManage: boolean }) {
       ) : (
         data.items.map((s) => <SiteCard key={s.id} site={s} groups={groups ?? []} canManage={canManage} reload={reload} />)
       )}
+      <StagingMachines canManage={canManage} />
     </>
   );
 }

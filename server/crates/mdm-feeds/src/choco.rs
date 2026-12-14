@@ -808,6 +808,7 @@ fn split_args(
             | Format::Apk
             | Format::Rpm
             | Format::Alpine
+            | Format::Freebsd
             | Format::Unknown => args.push(w),
         }
     }
@@ -909,6 +910,7 @@ pub fn convert<R>(pkg: &Package<R>, arch64: bool) -> Resolved {
         display_version: None,
         android: None,
         alpine: None,
+        abi: None,
     };
     if call.download {
         let (url, sum, sum_type, arch) = match get("url64bit") {

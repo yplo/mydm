@@ -8,16 +8,20 @@
 import { useEffect, useRef, useState } from "react";
 import { Ban, Boxes, ClipboardList, FileSliders, ExternalLink, ListChecks, MonitorDown, Package, Plus, RefreshCw, Rss, Search, Smartphone, X } from "lucide-react";
 import { api, ApiError } from "./api";
-import { fail, Msg, useLoad, type Flash } from "./pages";
+import { fail, Msg, useLoad, useServerPage, type Flash } from "./pages";
 import { Empty, Note, Section, Status } from "./ui";
 import { t, tn } from "./i18n";
 import { ImportList, ImportResults, TrackById, type Feed, type ImportResult } from "./appUpdates";
-import { JsonToggle, PAGE_SIZES, usePageSize } from "./readable";
+import { Pager } from "./pager";
+import { JsonToggle, usePageSize } from "./readable";
 import { categoryLabel } from "./packageCategories";
 import { pickKey, togglePick, type Pick } from "./packagePicks";
 import { open, type PackageMatch } from "./appFamilies";
 import { TrackDialog } from "./trackedApps";
 import { AddToPolicyDialog, type CatalogApp } from "./apps";
+
+/** How many packages can be tracked in one go. */
+const MAX_PICKS = 200;
 
 /** A package as the browser lists it (from staging's search or an apt index). */
 interface Pkg {
@@ -265,7 +269,7 @@ function FeedPackages({ feed, picks, setPicks, query, onAdd, onAddToPolicy, addi
   // `all`: the packages of every feed's stored list at once.
   const all = feed.id === ALL;
   // Feeds whose whole index staging reads (apt, F-Droid): listed from the server.
-  const hasIndex = all || feed.kind === "apt" || feed.kind === "rpm" || feed.kind === "alpine" || feed.kind === "fdroid";
+  const hasIndex = all || feed.kind === "apt" || feed.kind === "rpm" || feed.kind === "alpine" || feed.kind === "freebsd" || feed.kind === "fdroid";
   // Feeds whose catalog staging copies for offline search (Chocolatey, winget community): listed
   // from the server once copied, searched live until then.
   const hasCatalog = feed.kind === "nuget_v2" || feed.kind === "winget_github";
@@ -364,6 +368,22 @@ function FeedPackages({ feed, picks, setPicks, query, onAdd, onAddToPolicy, addi
     for (const p of selectable) next = togglePick(next, pick(p), !allPicked);
     setPicks(next);
   };
+  // Every package of this search at once, as many as can be tracked in one go.
+  const listUrl = `${all ? "/feed-packages" : `/app-feeds/${feed.id}/packages`}?q=${encodeURIComponent(submitted)}${category ? `&category=${category}` : ""}`;
+  const [allOf, setAllOf] = useState("");
+  const shownUrl = useRef(listUrl);
+  shownUrl.current = listUrl;
+  const pickMatching = async () => {
+    try {
+      const r = await api.get<{ packages: Pkg[] }>(`${listUrl}&skip=0&limit=${MAX_PICKS}`);
+      if (shownUrl.current !== listUrl) return;
+      setPicks(r.packages.filter((p) => !tracked(p) && !blockedBy(p)).reduce((n, p) => togglePick(n, pick(p), true), picks));
+      setAllOf(listUrl);
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const offerAll = allPicked && total !== undefined && total > pkgs.length && total <= MAX_PICKS && allOf !== listUrl;
   const idx = aptPage?.index;
   return (
     <>
@@ -457,10 +477,22 @@ function FeedPackages({ feed, picks, setPicks, query, onAdd, onAddToPolicy, addi
       {picks.length > 0 && (
         <div className="selection-bar" role="region" aria-label={t("Selected packages")}>
           <span>{tn(picks.length, "{n} package selected", "{n} packages selected")}</span>
-          <button className="primary" disabled={picks.length > 200 || adding !== null} onClick={onTrackPicks}>
+          {offerAll && (
+            <button type="button" onClick={pickMatching}>
+              {t("Select all {n} matching", { n: total ?? 0 })}
+            </button>
+          )}
+          <button className="primary" disabled={picks.length > MAX_PICKS || adding !== null} onClick={onTrackPicks}>
             <Plus size={16} aria-hidden="true" /> {tn(picks.length, "Track {n} app", "Track {n} apps")}
           </button>
-          <button onClick={() => setPicks([])}>{t("Clear")}</button>
+          <button
+            onClick={() => {
+              setPicks([]);
+              setAllOf("");
+            }}
+          >
+            {t("Clear")}
+          </button>
         </div>
       )}
       {pkgs.length > 0 && (
@@ -532,41 +564,13 @@ function FeedPackages({ feed, picks, setPicks, query, onAdd, onAddToPolicy, addi
           </table>
         </div>
       )}
-      {canPage && (skip > 0 || more || (isApt && (total ?? 0) > PAGE_SIZES[0])) && (
-        <div className="row pager">
-          <button disabled={skip === 0} onClick={() => setSkip(Math.max(0, skip - step))}>
-            {t("Previous")}
-          </button>
-          <span className="muted small-text">
-            {total !== undefined
-              ? t("{from}–{to} of {total}", {
-                  from: skip + 1,
-                  to: Math.min(skip + step, total),
-                  total,
-                })
-              : t("From {from}", { from: skip + 1 })}
-          </span>
-          <button disabled={!more} onClick={() => setSkip(skip + step)}>
-            {t("Next")}
-          </button>
-          {isApt && (
-            <label className="field">
-              <span className="label">{t("Rows")}</span>
-              <select
-                value={size}
-                onChange={(e) => {
-                  setSize(Number(e.target.value));
-                  setSkip(0);
-                }}
-              >
-                {PAGE_SIZES.map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-      )}
+      {canPage &&
+        (isApt ? (
+          <Pager offset={skip} limit={size} total={total ?? 0} onOffset={setSkip} onLimit={setSize} />
+        ) : (
+          // Staging asks the feed for one page at a time and the feed doesn't say how many there are.
+          <Pager offset={skip} limit={step} shown={pkgs.length} hasNext={more} onOffset={setSkip} />
+        ))}
       <Msg msg={msg} />
     </>
   );
@@ -596,7 +600,7 @@ function WsusProducts({ products }: { products: Product[] }) {
   const [chosen, setChosen] = useState<string[]>([]);
   const shown = products.filter((p) => !filter.trim() || p.name.toLowerCase().includes(filter.trim().toLowerCase()));
   const qs = `products=${encodeURIComponent(chosen.join(","))}`;
-  const [updates, uerr] = useLoad<{ items: OsUpdate[]; next?: string | null }>(chosen.length ? `/os-updates?${qs}&limit=100` : null);
+  const updates = useServerPage<OsUpdate>(chosen.length ? `/os-updates?${qs}` : null, "osUpdates");
   const toggle = (id: string) => setChosen(chosen.includes(id) ? chosen.filter((c) => c !== id) : [...chosen, id]);
   return (
     <>
@@ -650,10 +654,10 @@ function WsusProducts({ products }: { products: Product[] }) {
           </tbody>
         </table>
       </div>
-      {uerr && <Note tone="bad">{uerr}</Note>}
-      {updates && (
+      {updates.err && <Note tone="bad">{updates.err}</Note>}
+      {chosen.length > 0 && updates.data && (
         <>
-          <h3>{tn(updates.items.length, "{n} update", "{n} updates")}</h3>
+          <h3>{tn(updates.data.total ?? updates.data.items.length, "{n} update", "{n} updates")}</h3>
           <table>
             <thead>
               <tr>
@@ -664,7 +668,7 @@ function WsusProducts({ products }: { products: Product[] }) {
               </tr>
             </thead>
             <tbody>
-              {updates.items.map((u) => (
+              {updates.data.items.map((u) => (
                 <tr key={u.update_id}>
                   <td className="mono">{kbLabel(u.kb)}</td>
                   <td>{u.title}</td>
@@ -674,7 +678,7 @@ function WsusProducts({ products }: { products: Product[] }) {
               ))}
             </tbody>
           </table>
-          {updates.next && <p className="muted small-text">{t("Showing the first 100.")}</p>}
+          {updates.pager}
         </>
       )}
     </>
@@ -857,6 +861,7 @@ export function feedGroups<F extends { kind: string; name: string }>(feeds: F[])
     [t("Debian and Ubuntu (apt)"), ["apt"]],
     [t("RHEL, Rocky, Alma and Fedora (yum/dnf)"), ["rpm"]],
     [t("Alpine (apk)"), ["alpine"]],
+    [t("FreeBSD (pkg)"), ["freebsd"]],
     [t("Android (F-Droid)"), ["fdroid"]],
   ];
   const out: [string, F[]][] = [];
@@ -981,7 +986,7 @@ export function PackageBrowser({ go }: { go: (r: string) => void }) {
       >
         {ferr && <Note tone="bad">{ferr}</Note>}
         {feeds && enabled.length === 0 && (!products || products === "none") && current !== "play" && (
-          <Empty icon={Ban}>{t("No feeds yet. Add Chocolatey, winget, an apt, yum/dnf or Alpine repository or an F-Droid repository under Settings, App feeds, or add Google Play apps on the Google Play tab.")}</Empty>
+          <Empty icon={Ban}>{t("No feeds yet. Add Chocolatey, winget, an apt, yum/dnf, Alpine or FreeBSD repository or an F-Droid repository under Settings, App feeds, or add Google Play apps on the Google Play tab.")}</Empty>
         )}
         <label className="field">
           <span className="label">{t("Feed")}</span>

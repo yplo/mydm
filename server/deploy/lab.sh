@@ -73,7 +73,7 @@ case "$topic" in *[!a-z0-9-]*) die "bad topic '$topic'" ;; esac
 conf=server/deploy/labs/$topic.env
 [ -f "$conf" ] || die "no $conf: copy another lab's file and give it ports of its own"
 # Options of a lab, with their defaults; the file may override each.
-API_PORT= DEVICE_PORT= TLS_PORT= INTERNAL_PORT= STAGING=${STAGING:-} TLS_NAMES=10.0.2.2,localhost,127.0.0.1 PUBLIC_URL= EXTRA_ENV=
+API_PORT= DEVICE_PORT= TLS_PORT= INTERNAL_PORT= STAGING=${STAGING:-} TLS_NAMES=10.0.2.2,localhost,127.0.0.1 PUBLIC_URL= EXTRA_ENV= EXTRA_MOUNTS=
 . "./$conf"
 [ -n "$API_PORT" ] || die "$conf sets no API_PORT"
 DEVICE_PORT=${DEVICE_PORT:-$((API_PORT + 1))}
@@ -177,6 +177,8 @@ start() {
   push
   set -- -d --name "$NAME" --network host --user root --label "mydm.lab=$topic" --label "mydm.worktree=$src" \
     --env-file "$lab/container.env" -v "$lab:/lab" -v "$mnt:/src:ro"
+  # One more volume a lab asks for, e.g. a folder of ISOs (path in the Podman machine or the VM).
+  [ -z "$EXTRA_MOUNTS" ] || set -- "$@" -v "$EXTRA_MOUNTS"
   if [ -n "${IMAGE:-}" ]; then
     pod run "$@" "$IMAGE" >/dev/null
   else

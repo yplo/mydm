@@ -9,6 +9,21 @@
     "linux"
   ],
   "x-impact": "Incoming connections that no allow rule matches are dropped when the default is \"block\": remote desktop, SSH, file sharing or monitoring stop working unless a rule allows them. Replies to the device's own connections, loopback and IPv6 neighbour discovery always pass. On Linux the rules add to a local firewall (ufw, firewalld): they can block more, never open what the local firewall blocks. Removing the setting restores the previous Windows firewall state and deletes the Linux table. Test on a few devices first.",
+  "x-requires": [
+    {
+      "id": "nftables",
+      "title": "nftables",
+      "where": "device",
+      "platforms": [
+        "linux"
+      ],
+      "check": {
+        "kind": "recipe",
+        "name": "nftables"
+      },
+      "fix": "Install the package nftables, or allow Automatic setup of what settings need"
+    }
+  ],
   "x-amapi": {
     "field": null,
     "amapi_mode": "not for Android"

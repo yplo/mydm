@@ -126,6 +126,9 @@ public final class SyncJobService extends JobService {
             if (!store.isEnrolled()) return;
         }
         JSONObject cfg = store.config();
+        // The last policy's dns_memory_minutes, also right after the app restarted.
+        net.yplo.mydm.agent.net.DeviceRoute.setMemoryMinutes(store.backendState()
+                .optInt("dns_memory_minutes", net.yplo.mydm.agent.net.DeviceRoute.DEFAULT_MEMORY_MINUTES));
         String credential = new String(store.getSecret("credential"), StandardCharsets.UTF_8);
         HttpClient http = new HttpClient(cfg.getString("server_url"), cfg.optString("ca_sha256", null), credential);
         // Wrong clocks (contract §33): an impossible clock is replaced by the known floor or the

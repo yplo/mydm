@@ -56,11 +56,17 @@ Navigation shows only what the signed-in role may use (`GET /api/v1/me`); the se
   Results of an action go through `Msg` / `fail()` in `src/pages.tsx` (green for success, red for errors).
 - **Never show raw JSON on its own.** `src/readable.tsx` turns API data into readable views:
   `Readable` / `KeyValues` (objects as key-value lists, nested), `DataTable` (lists of objects as tables,
-  with search and pages once longer than 10 rows), `Pager` and `usePageSize` (rows per page 10/25/50/100,
-  remembered under `mydm.pageSize.<list>`; `usePaged(rows, list)` gives a hand-built table its page of rows and the pager to put under it: use it on every list that can grow), and `JsonToggle` / `JsonSwitch` (**View as JSON** with
+  with search and pages once longer than 10 rows), `usePageSize` (rows per page, remembered
+  under `mydm.pageSize.<list>`), and `JsonToggle` / `JsonSwitch` (**View as JSON** with
   **Copy JSON**). Field labels and formatting (sizes, dates, yes/no, wire enums) are chosen by field name
   in `labelFor` / `scalarText`; add a label there when a new field needs a better one than its wire name.
   `Inventory` renders a device's inventory by section.
+- **Paged lists** all use the one `Pager` (`src/pager.tsx`: Previous, Next, page numbers, rows per page; never
+  build another). `usePaged(rows, list)` (`src/readable.tsx`) pages rows the page already holds;
+  `useServerPage(path, list)` (`src/pages.tsx`) reads one page at a time from an endpoint that takes `limit`
+  and `offset` and answers `{items, total}`. Use one of them on every list that can grow.
+- **Ticked rows** of a paged list are kept with `pickRows` and shown in the `SelectionBar` (`src/selection.tsx`):
+  the selection survives a page change, and every action covers all of it, never only the rows on screen.
 - **Translations:** wrap new text in `t()` / `tn()` from `src/i18n.ts` (English text is the key).
   Until `feature/i18n` lands, `src/i18n.ts` on main is an English-only stand-in with the same functions.
 - **Themes:** light and dark, following the system unless the user picks one (switch at the bottom

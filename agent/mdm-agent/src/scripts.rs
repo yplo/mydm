@@ -1084,7 +1084,7 @@ impl Plugin for ScriptPlugin {
         &[1]
     }
     fn platforms(&self) -> &'static [Platform] {
-        &[Platform::Windows, Platform::Linux]
+        &[Platform::Windows, Platform::Linux, Platform::Freebsd]
     }
     fn apply(&self, sys: &dyn Sys, _id: &str, value: &Value, _prev: Option<&Value>) -> Applied {
         let s: ScriptSetting = match serde_json::from_value(value.clone()) {

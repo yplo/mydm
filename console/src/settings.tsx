@@ -26,6 +26,7 @@ import { Keys } from "./pages";
 import { Access, Sso, Users } from "./access";
 import { UpdatesPage } from "./updatesPage";
 import { SsoApps } from "./ssoApps";
+import { SignInAsPage } from "./impersonate";
 import { Sites } from "./sites";
 import { Roles } from "./roles";
 import { pickNode, pickPart, searchTree, visibleTree, type TreePart } from "./settingsTree";
@@ -871,6 +872,8 @@ export function SettingsPage({ section, go, can = () => true }: { section?: stri
             {can("user.break_glass") && <BreakGlassSection />}
           </>
         );
+      case "sign-in-as":
+        return <SignInAsPage />;
       case "roles":
         return <Roles />;
       case "api-tokens":

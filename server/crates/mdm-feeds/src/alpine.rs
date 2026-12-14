@@ -872,6 +872,7 @@ pub fn resolve(index: &Index, id: &str, version: &str) -> Result<Resolved> {
                 version: p.version.clone(),
                 identity: p.identity.clone(),
             }),
+            abi: None,
         }),
         review,
         script: None,

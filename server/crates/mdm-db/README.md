@@ -58,6 +58,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `envelope_signatures.rs` | Signatures added to envelopes after they were stored (dual signing, docs/contracts/v1.md §29): insert-only, keyed by payload type, payload SHA-256 and key, attached when an envelope is served. |
 | `feed_packages.rs` | Package lists of feeds, for the console's package browser and name suggestions (PLAN.md, "Upstream updates", package browser and offline search cache): the full index of apt and F-Droid repositories (checked against their signature), and … |
 | `groups.rs` | Device groups (PLAN.md, "Groups and targeting"): create, list, check, and `archive`, which deletes a group by marking it deleted and renaming it so its history is kept. |
+| `impersonation.rs` | Console sessions with another account's rights (docs/design/role-based-access-control-for-admins.md, "Build spec: signing in as another account"). |
 | `ingest.rs` | Ingest queue: device reports waiting to be applied (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: ingest queue"). |
 | `install_plans.rs` | Install plans (docs/contracts/v1.md §38): the lookups the plan check makes per item, all by index, and the latest plan of each device (`device_install_plans`, one row per device). |
 | `inventory.rs` | Device inventory: current copy per section, current app list, and the append-only change log (PLAN.md, Device inventory and change history). |
@@ -72,6 +73,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `pki.rs` | Certificate authorities and issued certificates (PLAN.md, "Built-in certificate authority"). |
 | `policies.rs` | Policies, immutable signed versions, group assignments and group manifests (PLAN.md, "Policy model"; docs/contracts/v1.md §5). |
 | `preferences.rs` | Per-admin console preferences (PLAN.md, "Languages and translations"): today only the console language. |
+| `ransomware.rs` | Ransomware incidents (docs/contracts/v1.md §47): stored once per device and ID, then `open` until an admin resolves them ([`resolve`]) and again after [`reopen`]. |
 | `releases.rs` | Signed desktop agent releases (`agent_release@1`, signed offline with the release key; README phase 5, "signed self-update with rollback"). |
 | `replacements.rs` | Device replacements (docs/contracts/v1.md §43): an admin names the device new hardware replaces; enrollment links the new record to it; a background step wipes and retires the old one as chosen. |
 | `roles.rs` | Restricted PostgreSQL roles for services that don't own the schema (staging hardening, 30 Nov 2026 security review; PLAN.md, per-service DB roles). |
@@ -85,6 +87,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `signin.rs` | Sign-in requests of the sign-in broker (docs/design/identity-sso-and-sign-in-security.md, "One web sign-in for every device flow (the sign-in broker)"): a device asks, the person signs in on `/s/<code>` and approves or denies, the device … |
 | `signin_factors.rs` | Sign-in factors (docs/design/identity-sso-and-sign-in-security.md, "Second factors at the OS sign-in"; contract §35): holders, the local accounts they cover on each device, their factors and recovery codes. |
 | `sso.rs` | MyDM as an OpenID Connect provider for web apps (docs/design/identity-sso-and-sign-in-security.md, "MyDM as an identity provider (SSO for web apps)"): registered apps and their secrets, sign-ins in progress, SSO sessions, authorization … |
+| `staging_bundles.rs` | Rows of the staging bundles, server side (docs/design/network-edge-and-staging-sites.md, "Remote staging: design (phase 2)", step c): what a **work** bundle carries to a remote staging machine, and how a **results** bundle from it is taken … |
+| `staging_machines.rs` | Paired remote staging machines and their results bundle keys (docs/design/network-edge-and- staging-sites.md, "Remote staging: design (phase 2)"). |
 | `store.rs` | App store requests and the unapproved catalogue devices may search (PLAN.md, "App lifecycle and internal app store": full-screen store, unapproved apps; `mdm_core::store`). |
 | `tenant_scope.rs` | Row-level security's tenant (docs/design/multi-tenancy.md, "Row-level security"; owner, 5 Dec 2026). |
 | `tokens.rs` | One-time, expiring enrollment tokens tied to a device group (PLAN.md, Security design). |

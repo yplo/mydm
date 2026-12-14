@@ -168,13 +168,21 @@ impl Staging {
         sum: &mut DriverSummary,
     ) -> anyhow::Result<()> {
         let fleet = db::fleet_hardware(&self.pool, self.tenant_id, None).await?;
-        let ids: Vec<String> = db::lookup_ids(&fleet).into_keys().collect();
+        let mut ids: Vec<String> = db::lookup_ids(&fleet).into_keys().collect();
         if ids.is_empty() {
-            return Ok(());
-        }
-        {
+            // A remote staging machine holds no fleet: it searches the hardware IDs the server
+            // sent in its work bundle (docs/design/network-edge-and-staging-sites.md, phase 2).
+            ids = db::lookups(&self.pool, self.tenant_id)
+                .await?
+                .into_iter()
+                .map(|l| l.hardware_id)
+                .collect();
+        } else {
             let mut conn = self.pool.acquire().await?;
             db::add_lookups(&mut conn, self.tenant_id, &ids).await?;
+        }
+        if ids.is_empty() {
+            return Ok(());
         }
         let before = now - chrono::Duration::days(recheck_days.max(1));
         for l in

@@ -85,7 +85,7 @@ impl Plugin for ContentSources {
         &[1]
     }
     fn platforms(&self) -> &'static [Platform] {
-        &[Platform::Windows, Platform::Linux]
+        &[Platform::Windows, Platform::Linux, Platform::Freebsd]
     }
     fn apply(&self, _: &dyn Sys, _: &str, _: &Value, _: Option<&Value>) -> Applied {
         Applied::ok(false, None)
@@ -127,6 +127,9 @@ pub struct Numbers {
     pub mqtt_port: Option<u16>,
     /// Windows service safe apply (contract §26.1); 0 = off.
     pub safe_apply_minutes: u64,
+    /// How long a device address without a DNS record is remembered (`crate::net::resolve`);
+    /// 0 = looked up for every connection.
+    pub dns_memory_minutes: u64,
 }
 
 pub fn numbers(merged: Option<&MergedPolicy>) -> Numbers {
@@ -148,6 +151,9 @@ pub fn numbers(merged: Option<&MergedPolicy>) -> Numbers {
             .filter(|p| *p > 0),
         safe_apply_minutes: get("safe_apply_minutes")
             .unwrap_or(crate::plugins::services::DEFAULT_SAFE_APPLY_MINUTES)
+            .min(1440),
+        dns_memory_minutes: get("dns_memory_minutes")
+            .unwrap_or(crate::net::DEFAULT_DNS_MEMORY_MINUTES)
             .min(1440),
     }
 }

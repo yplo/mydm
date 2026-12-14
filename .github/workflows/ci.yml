@@ -225,6 +225,9 @@ jobs:
               sh -c 'sh agent/packaging/sign-rpm.sh agent/dist/*.rpm'
           fi
           rm -rf .sign
+      - name: FreeBSD package (cross-built in a container)
+        if: matrix.arch != 'i686'
+        run: docker run --rm -v "$PWD:/src" -e ARCHES=${{ matrix.arch }} -e MDM_AGENT_VERSION docker.io/library/rust:1-bookworm sh /src/agent/packaging/build-freebsd-cross.sh
       - uses: actions/upload-artifact@v4
         with:
           name: agent-packages-${{ matrix.arch }}
@@ -232,6 +235,7 @@ jobs:
             agent/dist/*.deb
             agent/dist/*.rpm
             agent/dist/*.msi
+            agent/dist/*.pkg
             agent/dist/mydm-agent-*-${{ matrix.arch }}
             agent/dist/mydm-tray-*-${{ matrix.arch }}
 

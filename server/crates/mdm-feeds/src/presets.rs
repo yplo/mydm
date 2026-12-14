@@ -265,6 +265,18 @@ mod tests {
                         .unwrap_or_else(|e| panic!("{}: {e}", p.id));
                     assert!(!o.trusted, "{}", p.id);
                 }
+                FeedKind::Freebsd => {
+                    let o = crate::freebsd::options(&p.options)
+                        .unwrap_or_else(|e| panic!("{}: {e}", p.id));
+                    assert!(!o.trusted && o.signed_by.is_empty(), "{}", p.id);
+                    // SHA-256 of pkg.freebsd.org.2013102301 (freebsd-src share/keys/pkg/trusted).
+                    assert_eq!(
+                        o.fingerprints,
+                        ["b0170035af3acc5f3f3ae1859dc717101b4e6c1d0a794ad554928ca0cbb2f438"]
+                    );
+                    // The address is the one for the release the options name.
+                    assert!(p.url.contains(&format!("/{}/", o.abi)), "{}", p.id);
+                }
                 FeedKind::Fdroid => {
                     crate::fdroid::options(&p.options).unwrap_or_else(|e| panic!("{}: {e}", p.id));
                 }
@@ -279,7 +291,7 @@ mod tests {
         }
     }
 
-    /// Read every apt, rpm and Alpine preset's signed index (network, about 200 MB of metadata):
+    /// Read every apt, rpm, Alpine and FreeBSD preset's signed index (network, about 200 MB of metadata):
     /// `cargo test -p mdm-feeds presets -- --ignored`.
     #[tokio::test]
     #[ignore]
@@ -288,7 +300,10 @@ mod tests {
         let mut failed = Vec::new();
         for p in all() {
             let kind = FeedKind::parse(&p.kind);
-            if !matches!(kind, FeedKind::Apt | FeedKind::Rpm | FeedKind::Alpine) {
+            if !matches!(
+                kind,
+                FeedKind::Apt | FeedKind::Rpm | FeedKind::Alpine | FeedKind::Freebsd
+            ) {
                 continue;
             }
             let c = crate::FeedClient::new(
@@ -307,6 +322,10 @@ mod tests {
                     .map(|i| (i.newest().len(), i.signed)),
                 FeedKind::Alpine => c
                     .alpine_index(chrono::Duration::zero())
+                    .await
+                    .map(|i| (i.newest().len(), i.signed)),
+                FeedKind::Freebsd => c
+                    .freebsd_index(chrono::Duration::zero())
                     .await
                     .map(|i| (i.newest().len(), i.signed)),
                 _ => c

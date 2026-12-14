@@ -9,7 +9,7 @@ import { EndUserSync } from "./userSync";
 import { Ban, CircleCheck, Contact, FileUp, KeyRound, Laptop, Link2, LogIn, RotateCcw, Save, Search, ShieldCheck, Trash2, Unlink, UserPlus, Users as UsersIcon } from "lucide-react";
 import { api, type Device, type EndUser } from "./api";
 import { getAssertion } from "./webauthn";
-import { fail, Msg, useCursorPage, useLoad, type Flash } from "./pages";
+import { fail, Msg, useServerPage, useLoad, type Flash } from "./pages";
 import { Empty, nice, Note, PlatformIcon, Section, Status } from "./ui";
 import { usersFromCsv, type UserRow } from "./endUsersCsv";
 import { t, tn } from "./i18n";
@@ -82,7 +82,7 @@ const EMPTY: UserRow = { username: "" };
 export function EndUsers({ go, canImportTokens = false, canManageTokens = false }: { go: Go; canImportTokens?: boolean; canManageTokens?: boolean }) {
   const [q, setQ] = useState("");
   const search = useSettled(q);
-  const paged = useCursorPage<EndUser>(`/end-users${search ? `?q=${encodeURIComponent(search)}` : ""}`, "deviceUsers");
+  const paged = useServerPage<EndUser>(`/end-users${search ? `?q=${encodeURIComponent(search)}` : ""}`, "deviceUsers");
   const { rows, err, reload } = paged;
   // The column only when someone on the page signed in through the identity provider.
   const showGroups = rows?.some((u) => (u.idp_groups?.length ?? 0) > 0) ?? false;

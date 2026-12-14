@@ -192,6 +192,32 @@ async fn device_users_assign_filter_and_keep(opts: PgPoolOptions, connect: PgCon
     let (_, all) = call(&admin, Method::GET, "/api/v1/end-users", a, None).await;
     assert_eq!(all["items"].as_array().unwrap().len(), 3);
 
+    // Numbered pages: `offset` skips rows, `total` counts every match; a page past the end is
+    // empty and still says how many there are.
+    assert_eq!(all["total"], 3);
+    assert_eq!(found["total"], 1);
+    for (uri, want) in [
+        ("/api/v1/end-users?limit=2&offset=0", 0..2),
+        ("/api/v1/end-users?limit=2&offset=2", 2..3),
+        ("/api/v1/end-users?limit=2&offset=4", 3..3),
+        ("/api/v1/end-users?limit=2&offset=-1", 0..2),
+    ] {
+        let (_, page) = call(&admin, Method::GET, uri, a, None).await;
+        assert_eq!(ids(&page), ids(&all)[want], "{uri}");
+        assert_eq!(page["total"], 3, "{uri}");
+    }
+    let (_, devs) = call(&admin, Method::GET, "/api/v1/devices", a, None).await;
+    let (_, second) = call(
+        &admin,
+        Method::GET,
+        "/api/v1/devices?limit=1&offset=1&counts=true",
+        a,
+        None,
+    )
+    .await;
+    assert_eq!(ids(&second), ids(&devs)[1..2]);
+    assert_eq!(second["counts"]["total"], ids(&devs).len());
+
     // Assign both devices to Alice: one user, many devices.
     for dev in [&laptop, &desktop] {
         let (s, d) = call(

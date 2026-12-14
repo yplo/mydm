@@ -16,7 +16,7 @@ use axum::Json;
 use mdm_core::policy::Setting;
 use mdm_core::web_apps::{self, Fields, IconRef};
 use mdm_db::{apps, audit, web_apps as db};
-use mdm_http::{page_limit, ApiError, ApiResult};
+use mdm_http::{page_limit, page_offset, ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -94,12 +94,17 @@ pub struct ListQuery {
     cursor: Option<Uuid>,
     #[serde(default)]
     limit: Option<i64>,
+    /// Rows to skip, for numbered pages.
+    #[serde(default)]
+    offset: Option<i64>,
 }
 
 #[derive(Serialize)]
 pub struct Page {
     items: Vec<db::WebApp>,
     next_cursor: Option<String>,
+    /// Every web app the search matches, for numbered pages.
+    total: i64,
 }
 
 /// `GET /api/v1/web-apps`
@@ -109,11 +114,17 @@ pub async fn list(State(st): State<AppState>, Query(q): Query<ListQuery>) -> Api
         q.q.as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty() && s.len() <= 100);
-    let items = db::list(&st.pool, st.tenant_id, search, q.cursor, limit).await?;
+    let offset = page_offset(q.offset);
+    let items = db::list(&st.pool, st.tenant_id, search, q.cursor, limit, offset).await?;
+    let total = db::count(&st.pool, st.tenant_id, search).await?;
     let next_cursor = (items.len() as i64 == limit)
         .then(|| items.last().map(|w| w.id.to_string()))
         .flatten();
-    Ok(Json(Page { items, next_cursor }))
+    Ok(Json(Page {
+        items,
+        next_cursor,
+        total,
+    }))
 }
 
 pub(crate) fn with_etag(w: db::WebApp) -> Response {

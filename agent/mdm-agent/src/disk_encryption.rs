@@ -937,6 +937,15 @@ pub fn linux_unsupported(sys: &dyn Sys) -> Option<&'static str> {
     None
 }
 
+/// Whether installing tools can give this Linux device a TPM unlock (automatic setup, contract
+/// §48): a TPM 2.0, a start-up image made with dracut and an encrypted root.
+pub fn linux_tools_useful(sys: &dyn Sys) -> bool {
+    let has = |p: &str| sys.path_exists(std::path::Path::new(p));
+    linux_tpm(sys) == Some(true)
+        && (has("/usr/bin/dracut") || has("/usr/sbin/dracut"))
+        && linux_root(&discover_linux(sys)).is_some()
+}
+
 /// The root file system's LUKS volume.
 fn linux_root(vols: &[LinuxVolume]) -> Option<(&LinuxVolume, LuksManaged)> {
     let v = vols.iter().find(|v| v.mount == "/")?;

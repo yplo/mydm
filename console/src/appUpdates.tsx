@@ -4,14 +4,17 @@
 // App updates: feeds (Chocolatey/NuGet, winget, apt repositories), tracked apps, versions in quarantine, approval and
 // rollout per group (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval").
 import { DurationInput } from "./duration";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Ban, ClipboardList, CircleAlert, FileCode2, Gavel, Trash2, Hourglass, ListFilter, Plus, RefreshCw, Rss, Save, Send, ShieldCheck, Undo2, Users, Zap } from "lucide-react";
 import { api } from "./api";
 import { AppIcon } from "./appIcon";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { Empty, Note, Section, Stat, Status } from "./ui";
 import { t, tj, tn } from "./i18n";
-import { JsonToggle, PAGE_SIZES, Paged } from "./readable";
+import { Pager } from "./pager";
+import { JsonToggle, Paged, usePageSize } from "./readable";
+import { pickRows, SelectionBar, type Picked } from "./selection";
+import { batches, coveredBy } from "./versionDecision";
 
 export interface Feed {
   id: string;
@@ -203,6 +206,7 @@ const KINDS: [string, string, string][] = [
   ["apt", t("apt repository (Debian, Ubuntu, vendor)"), "https://deb.debian.org/debian"],
   ["rpm", t("RPM repository (yum/dnf: Rocky, RHEL, Fedora, EPEL)"), "https://dl.rockylinux.org/pub/rocky/9/AppStream/x86_64/os/"],
   ["alpine", t("Alpine repository (apk)"), "https://dl-cdn.alpinelinux.org/alpine/v3.23/main"],
+  ["freebsd", t("FreeBSD repository (pkg)"), "https://pkg.freebsd.org/${ABI}/quarterly"],
   ["fdroid", t("F-Droid repository (Android apps)"), "https://f-droid.org/repo"],
 ];
 
@@ -214,7 +218,7 @@ interface Preset {
   kind: string;
   url: string;
   description: string;
-  options: { suite?: string; components?: string[]; architecture?: string; signed_by?: string; trusted?: boolean; package_signatures?: boolean; fingerprint?: string; index?: string };
+  options: { suite?: string; components?: string[]; architecture?: string; signed_by?: string; trusted?: boolean; package_signatures?: boolean; fingerprint?: string; index?: string; abi?: string; fingerprints?: string[] };
   fingerprints: string[];
 }
 
@@ -222,7 +226,17 @@ interface Preset {
 export const FDROID_FINGERPRINT = "43238D512C1E5EB2D6569F4A3AFBF5523418B82E0A3ED1552770ABB9A9C9CCAB";
 
 /** The setting type a tracked app's versions go into policies as. */
-export const settingTypeOf = (kind: string) => (kind === "fdroid" ? "android.applications@1" : kind === "alpine" ? "linux.apk_package@1" : "desktop.applications@1"); // i18n-ignore
+export const settingTypeOf = (kind: string) =>
+  ({ fdroid: "android.applications@1", alpine: "linux.apk_package@1", freebsd: "freebsd.pkg_package@1" })[kind] ?? "desktop.applications@1"; // i18n-ignore
+
+/** Feeds whose packages only go into policies to install: no app store and no upgrade-only setting. */
+export const installOnlyKind = (kind?: string) => kind === "alpine" || kind === "freebsd";
+
+/** The release and processor a new FreeBSD feed starts with. */
+export const FREEBSD_ABI = "FreeBSD:14:amd64"; // i18n-ignore
+
+/** SHA-256 of the key that signs pkg.freebsd.org, as FreeBSD ships it in /usr/share/keys/pkg/trusted. */
+export const FREEBSD_FINGERPRINT = "b0170035af3acc5f3f3ae1859dc717101b4e6c1d0a794ad554928ca0cbb2f438";
 
 /** Android ABIs a tracked F-Droid app may prefer, in the default order. */
 const ABIS = ["arm64-v8a", "armeabi-v7a", "x86_64", "x86"];
@@ -249,6 +263,7 @@ export function Feeds({ feeds, reload, go }: { feeds: Feed[] | null; reload: () 
   const [apt, setApt] = useState({ suite: "bookworm", components: "main", architecture: "amd64", signed_by: "", trusted: false });
   const [rpm, setRpm] = useState({ architecture: "x86_64", signed_by: "", trusted: false, package_signatures: false });
   const [alpine, setAlpine] = useState({ architecture: "x86_64", signed_by: "", trusted: false, index: "v2" });
+  const [freebsd, setFreebsd] = useState({ abi: FREEBSD_ABI, fingerprints: FREEBSD_FINGERPRINT, signed_by: "", trusted: false });
   const [fingerprint, setFingerprint] = useState(FDROID_FINGERPRINT);
   const [msg, setMsg] = useState<Flash>(null);
   const [presets] = useLoad<Preset[]>("/app-feeds/presets");
@@ -264,6 +279,8 @@ export function Feeds({ feeds, reload, go }: { feeds: Feed[] | null; reload: () 
     if (p.kind === "rpm")
       setRpm({ architecture: o.architecture ?? "x86_64", signed_by: o.signed_by ?? "", trusted: !!o.trusted, package_signatures: !!o.package_signatures });
     if (p.kind === "alpine") setAlpine({ architecture: o.architecture ?? "x86_64", signed_by: o.signed_by ?? "", trusted: !!o.trusted, index: o.index ?? "v2" });
+    if (p.kind === "freebsd")
+      setFreebsd({ abi: o.abi ?? FREEBSD_ABI, fingerprints: (o.fingerprints ?? []).join("\n"), signed_by: o.signed_by ?? "", trusted: !!o.trusted });
     if (p.kind === "fdroid" && o.fingerprint) setFingerprint(o.fingerprint);
   };
   const add = async () => {
@@ -293,6 +310,15 @@ export function Feeds({ feeds, reload, go }: { feeds: Feed[] | null; reload: () 
           signed_by: alpine.signed_by.trim() || undefined,
           trusted: alpine.trusted || undefined,
           index: alpine.index === "v3" ? "v3" : undefined,
+        });
+      }
+      if (form.kind === "freebsd") {
+        const prints = freebsd.fingerprints.split(/[\s,]+/).filter(Boolean);
+        Object.assign(options, {
+          abi: freebsd.abi.trim() || FREEBSD_ABI,
+          fingerprints: prints.length ? prints : undefined,
+          signed_by: freebsd.signed_by.trim() || undefined,
+          trusted: freebsd.trusted || undefined,
         });
       }
       if (form.kind === "fdroid") options.fingerprint = fingerprint.trim();
@@ -461,7 +487,7 @@ export function Feeds({ feeds, reload, go }: { feeds: Feed[] | null; reload: () 
             value={form.kind}
             onChange={(e) => {
               const k = KINDS.find((x) => x[0] === e.target.value)!;
-              setForm({ ...form, kind: k[0], url: k[2], name: k[0] === "winget_github" ? t("winget community") : k[0] === "apt" ? t("Debian") : k[0] === "rpm" ? "Rocky Linux AppStream" : k[0] === "alpine" ? "Alpine main" : k[0] === "fdroid" ? "F-Droid" : form.name }); // i18n-ignore
+              setForm({ ...form, kind: k[0], url: k[2], name: k[0] === "winget_github" ? t("winget community") : k[0] === "apt" ? t("Debian") : k[0] === "rpm" ? "Rocky Linux AppStream" : k[0] === "alpine" ? "Alpine main" : k[0] === "freebsd" ? "FreeBSD 14" : k[0] === "fdroid" ? "F-Droid" : form.name }); // i18n-ignore
             }}
           >
             {KINDS.map(([k, label]) => (
@@ -581,6 +607,34 @@ export function Feeds({ feeds, reload, go }: { feeds: Feed[] | null; reload: () 
           <p className="hint">{t("The repository's public keys, one or more PEM blocks (the .rsa.pub files of /etc/apk/keys). Staging reads the index only when it carries a valid signature from one of them, and checks every package against the index and its own signature. Packages go into policies as linux.apk_package@1 settings.")}</p>
           <label className="check">
             <input type="checkbox" checked={alpine.trusted} onChange={(e) => setAlpine({ ...alpine, trusted: e.target.checked })} />{" "}
+            {t("Unsigned repository: read it without a signature (every version then needs review)")}
+          </label>
+        </>
+      )}
+      {form.kind === "freebsd" && (
+        <>
+          <p className="hint">{t("The url of the repository's configuration without pkg+ in front, e.g. from /etc/pkg/FreeBSD.conf; {abi} stands for the release below. Only https:// addresses. Add one feed for each release and processor your devices run.", { abi: "${ABI}" })}</p>
+          <label className="field">
+            <span className="label">{t("Release and processor (ABI)")}</span>
+            <input value={freebsd.abi} placeholder={FREEBSD_ABI} onChange={(e) => setFreebsd({ ...freebsd, abi: e.target.value })} />
+          </label>
+          <label className="field">
+            <span className="label">{t("Fingerprints of the signing keys (SHA-256)")}</span>
+            <textarea rows={2} className="mono" value={freebsd.fingerprints} onChange={(e) => setFreebsd({ ...freebsd, fingerprints: e.target.value })} />
+          </label>
+          <label className="field">
+            <span className="label">{t("Repository public key, when it has no fingerprints")}</span>
+            <textarea
+              rows={4}
+              className="mono"
+              value={freebsd.signed_by}
+              placeholder="-----BEGIN PUBLIC KEY-----" /* i18n-ignore */
+              onChange={(e) => setFreebsd({ ...freebsd, signed_by: e.target.value })}
+            />
+          </label>
+          <p className="hint">{t("Filled in for pkg.freebsd.org. A repository of your own has one of the two: signature_type fingerprints (the fingerprint line of its file in trusted/) or pubkey (the key file). Staging reads the catalogue only when it is signed by one of these keys, and checks every package against the checksum the catalogue gives. Packages go into policies as freebsd.pkg_package@1 settings.")}</p>
+          <label className="check">
+            <input type="checkbox" checked={freebsd.trusted} onChange={(e) => setFreebsd({ ...freebsd, trusted: e.target.checked })} />{" "}
             {t("Unsigned repository: read it without a signature (every version then needs review)")}
           </label>
         </>
@@ -1078,7 +1132,7 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
         </Note>
       )}
       <Msg msg={msg} />
-      <AddToPolicy sourceId={s.id} name={s.name} onDone={done} installOnly={s.feed_kind === "alpine"} go={go} />
+      <AddToPolicy sourceId={s.id} name={s.name} onDone={done} installOnly={installOnlyKind(s.feed_kind)} go={go} />
       <Section title={t("Rules")} icon={ShieldCheck}>
         <div className="row">
           <label className="field">
@@ -1297,11 +1351,10 @@ export function needsRescan<T extends { source_id: string; version: string; form
 
 /** Every version of every tracked app, filtered and paged, with bulk approve and reject. */
 function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; feeds: Feed[] | null; onChanged: () => void }) {
-  const saved = Number(localStorage.getItem("mydm.pageSize.appVersions")) || 25;
   const [f, setF] = useState({ status: "unapproved", arch: "", pinned: "", feed_id: "", source_id: "", q: "", sort: "released" });
-  const [limit, setLimit] = useState(PAGE_SIZES.includes(saved) ? saved : 25);
+  const [limit, setLimit] = usePageSize("appVersions");
   const [offset, setOffset] = useState(0);
-  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [picked, setPicked] = useState<Picked<CatalogRow>>(new Map());
   const [msg, setMsg] = useState<Flash>(null);
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(f)) if (v) qs.set(k, v);
@@ -1309,17 +1362,71 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
   qs.set("offset", String(offset));
   const [data, err, reload] = useLoad<{ items: CatalogRow[]; total: number }>(`/app-updates/versions?${qs}`);
   const key = (r: CatalogRow) => `${r.source_id} ${r.version}`;
+  const rows = data?.items ?? [];
+  // Every ticked version, on whichever page: as it is now where this page shows it.
+  const here = new Map(rows.map((r) => [key(r), r]));
+  const chosen = [...picked].map(([k, r]) => here.get(k) ?? r);
   const set = (k: keyof typeof f, v: string) => {
     setF({ ...f, [k]: v });
     setOffset(0);
-    setPicked(new Set());
+    setPicked(new Map());
+  };
+  const onPage = rows.filter((r) => picked.has(key(r))).length;
+  const beyond = picked.size > onPage;
+  const pageFull = rows.length > 0 && onPage === rows.length;
+  // The filters the list shows now, so a slow "select all" can't tick rows of an earlier filter.
+  const filters = useRef(f);
+  filters.current = f;
+  const pickMatching = async () => {
+    try {
+      let all: Picked<CatalogRow> = new Map();
+      const q = new URLSearchParams(qs);
+      q.set("limit", "1000");
+      for (let from = 0, of = 1; from < of; from += 1000) {
+        q.set("offset", String(from));
+        const r = await api.get<{ items: CatalogRow[]; total: number }>(`/app-updates/versions?${q}`);
+        if (filters.current !== f) return;
+        all = pickRows(all, r.items, key, true);
+        of = r.total;
+      }
+      setPicked(all);
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  /** Send ticked versions in batches; those a failed batch didn't reach stay ticked. */
+  const send = async (items: CatalogRow[], size: number, post: (b: { source_id: string; version: string }[]) => Promise<void>) => {
+    let left = picked;
+    try {
+      for (const b of batches(items, size)) {
+        await post(b.map((r) => ({ source_id: r.source_id, version: r.version })));
+        left = pickRows(left, b, key, false);
+      }
+      setPicked(new Map());
+      return true;
+    } catch (e) {
+      setPicked(left);
+      setMsg(fail(e));
+      return false;
+    }
   };
   const decide = async (decision: "approve" | "reject") => {
-    const items = data?.items.filter((r) => picked.has(key(r))).map((r) => ({ source_id: r.source_id, version: r.version })) ?? [];
+    let items = chosen;
     if (!items.length) return;
+    if (beyond) {
+      const { go, left } = coveredBy(decision, chosen);
+      const out = left.length ? " " + tn(left.length, "{n} is left out: decided already, withdrawn, or without a package yet.", "{n} are left out: decided already, withdrawn, or without a package yet.") : "";
+      if (!go.length) {
+        setMsg({ error: t("None of the selected versions can be decided on.") + out });
+        return;
+      }
+      const ask = decision === "approve" ? tn(go.length, "Approve {n} version, also on other pages?", "Approve {n} versions, also on other pages?") : tn(go.length, "Reject {n} version, also on other pages?", "Reject {n} versions, also on other pages?");
+      if (!window.confirm(ask + out)) return;
+      items = go;
+    }
     // A version staging hasn't converted yet has no package to send devices: say so here, next to
     // the button, instead of letting the server refuse the whole batch.
-    const unconverted = decision === "approve" ? (data?.items ?? []).filter((r) => picked.has(key(r)) && !r.format) : [];
+    const unconverted = decision === "approve" ? items.filter((r) => !r.format) : [];
     if (unconverted.length) {
       setMsg({
         error: t("No package yet for {names}: staging is still converting it (failed downloads are retried on their own). Untick it to approve the others.", {
@@ -1328,35 +1435,30 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
       });
       return;
     }
-    const early = decision === "approve" && data!.items.some((r) => picked.has(key(r)) && r.status !== "ready");
+    const early = decision === "approve" && items.some((r) => r.status !== "ready");
     const reason = early || decision === "reject" ? window.prompt(early ? t("Some of these are still in quarantine or need review. Why approve them now?") : t("Reason for rejecting (optional)")) : "";
     if (reason === null) return;
-    try {
-      await api.post("/app-updates/versions/decide", { decision, items, reason: reason || undefined });
-      setMsg(`${items.length} version${items.length > 1 ? "s" : ""} ${decision === "approve" ? "approved" : "rejected"}.`);
-      setPicked(new Set());
-      reload();
-      onChanged();
-    } catch (e) {
-      setMsg(fail(e));
-    }
+    const ok = await send(items, 200, async (b) => void (await api.post("/app-updates/versions/decide", { decision, items: b, reason: reason || undefined })));
+    if (ok) setMsg(`${items.length} version${items.length > 1 ? "s" : ""} ${decision === "approve" ? "approved" : "rejected"}.`);
+    reload();
+    onChanged();
   };
   const rescan = async () => {
-    const items = data?.items.filter((r) => picked.has(key(r))).map((r) => ({ source_id: r.source_id, version: r.version })) ?? [];
-    if (!items.length) return;
-    try {
-      const r = await api.post<{ queued: number; skipped: number }>("/app-updates/versions/rescan", { items });
-      setMsg(
-        r.skipped
-          ? t("{queued} queued for a new malware scan; {skipped} have no package yet.", { queued: r.queued, skipped: r.skipped })
-          : t("{queued} queued for a new malware scan. Results show here when staging has scanned them.", { queued: r.queued }),
-      );
-      setPicked(new Set());
-    } catch (e) {
-      setMsg(fail(e));
-    }
+    if (!chosen.length) return;
+    let queued = 0;
+    let skipped = 0;
+    const ok = await send(chosen, 500, async (b) => {
+      const r = await api.post<{ queued: number; skipped: number }>("/app-updates/versions/rescan", { items: b });
+      queued += r.queued;
+      skipped += r.skipped;
+    });
+    if (!ok) return;
+    setMsg(
+      skipped
+        ? t("{queued} queued for a new malware scan; {skipped} have no package yet.", { queued, skipped })
+        : t("{queued} queued for a new malware scan. Results show here when staging has scanned them.", { queued }),
+    );
   };
-  const rows = data?.items ?? [];
   const total = data?.total ?? 0;
   const statusTone = (st: string) => (st === "quarantined" ? "pending" : st === "needs_review" ? "unsupported" : st === "withdrawn" ? "failed" : st);
   return (
@@ -1374,7 +1476,10 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
           <button
             title={t("Select the versions on this page never scanned, scanned with older signatures, or looked up on VirusTotal more than a day ago")}
             disabled={!rows.length}
-            onClick={() => setPicked(new Set(needsRescan(rows)))}
+            onClick={() => {
+              const old = new Set(needsRescan(rows));
+              setPicked(pickRows(picked, rows.filter((r) => old.has(key(r))), key, true));
+            }}
           >
             {t("Select older scans")}
           </button>
@@ -1454,12 +1559,11 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
       </div>
       {err && <Note tone="bad">{err}</Note>}
       <Msg msg={msg} />
+      <SelectionBar count={picked.size} onPage={onPage} onClear={() => setPicked(new Map())} matching={pageFull ? total : undefined} onAll={pickMatching} />
       {rows.length === 0 ? (
         data && <Empty icon={ListFilter}>{t("No versions match these filters.")}</Empty>
       ) : (
-        <Paged rows={rows} list="appUpdateRows">
-{(page) => (
-<table>
+        <table>
           <thead>
             <tr>
               <th>
@@ -1467,7 +1571,7 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
                   type="checkbox"
                   aria-label={t("Select all on this page")}
                   checked={rows.every((r) => picked.has(key(r)))}
-                  onChange={(e) => setPicked(e.target.checked ? new Set(rows.map(key)) : new Set())}
+                  onChange={(e) => setPicked(pickRows(picked, rows, key, e.target.checked))}
                 />
               </th>
               <th>{t("App")}</th>
@@ -1481,19 +1585,14 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
             </tr>
           </thead>
           <tbody>
-            {page.map((r) => (
+            {rows.map((r) => (
               <tr key={key(r)}>
                 <td>
                   <input
                     type="checkbox"
                     aria-label={t("Select {name} {version}", { name: r.name, version: r.version })}
                     checked={picked.has(key(r))}
-                    onChange={(e) => {
-                      const n = new Set(picked);
-                      if (e.target.checked) n.add(key(r));
-                      else n.delete(key(r));
-                      setPicked(n);
-                    }}
+                    onChange={(e) => setPicked(pickRows(picked, [r], key, e.target.checked))}
                   />
                 </td>
                 <td>
@@ -1528,36 +1627,8 @@ function VersionList({ sources, feeds, onChanged }: { sources: Source[] | null; 
             ))}
           </tbody>
         </table>
-)}
-</Paged>
       )}
-      <div className="row pager">
-        <span className="muted">
-          {total ? `${offset + 1}–${Math.min(offset + limit, total)} of ${total}` : ""}
-        </span>
-        <button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - limit))}>
-          {t("Previous")}
-        </button>
-        <button disabled={offset + limit >= total} onClick={() => setOffset(offset + limit)}>
-          {t("Next")}
-        </button>
-        <label className="field">
-          <span className="label">{t("Rows")}</span>
-          <select
-            value={limit}
-            onChange={(e) => {
-              const n = Number(e.target.value);
-              localStorage.setItem("mydm.pageSize.appVersions", String(n));
-              setLimit(n);
-              setOffset(0);
-            }}
-          >
-            {PAGE_SIZES.map((n) => (
-              <option key={n}>{n}</option>
-            ))}
-          </select>
-        </label>
-      </div>
+      <Pager offset={offset} limit={limit} total={total} onOffset={setOffset} onLimit={setLimit} />
     </Section>
   );
 }

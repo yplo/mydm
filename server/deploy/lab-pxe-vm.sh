@@ -24,6 +24,7 @@ win() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
 # Growable single-file disk: takes space only as the install writes. SATA, not NVMe: when the host
 # SSD stalls writes for seconds, the virtual NVMe controller resets and DISM fails (MEMORY.md).
 "$VDM" -c -s "${disk}GB" -a lsilogic -t 0 "$(win "$dir/disk.vmdk")" >/dev/null
+# No .vmem file: writing one to the USB hard disk took 3 minutes before the VM powered on.
 cat > "$dir/$name.vmx" <<EOF
 .encoding = "UTF-8"
 config.version = "8"
@@ -33,6 +34,7 @@ guestOS = "$guest"
 firmware = "efi"
 uefi.secureBoot.enabled = "FALSE"
 memsize = "$mem"
+mainMem.useNamedFile = "FALSE"
 numvcpus = "2"
 sata0.present = "TRUE"
 sata0:0.present = "TRUE"

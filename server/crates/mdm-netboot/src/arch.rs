@@ -122,8 +122,49 @@ pub fn windows_legacy(version: Option<&str>) -> bool {
     major == 6 || major == 7 || major == 8
 }
 
+/// The edition installed when a profile names none: the Pro edition of the media's Windows, by
+/// the boot image's `version` (see [`windows_legacy`]; Windows 11 is NT 10.0 from build 22000).
+pub fn default_edition(version: Option<&str>) -> &'static str {
+    let v = version.unwrap_or("").trim().to_ascii_lowercase();
+    let v = v.strip_prefix("windows").unwrap_or(&v).trim_start();
+    let mut n = v
+        .split(|c: char| !c.is_ascii_digit())
+        .map(|p| p.parse::<u32>().ok());
+    let (major, minor, build) = (
+        n.next().flatten().unwrap_or(0),
+        n.next().flatten(),
+        n.next().flatten(),
+    );
+    match (major, minor) {
+        (6, Some(3)) | (8, Some(1)) => "Windows 8.1 Pro",
+        (6, Some(2)) | (8, _) => "Windows 8 Pro",
+        (6 | 7, _) => "Windows 7 PROFESSIONAL",
+        (10, _) if build.is_none_or(|b| b < 22000) => "Windows 10 Pro",
+        _ => "Windows 11 Pro",
+    }
+}
+
 #[cfg(test)]
 mod legacy_tests {
+    #[test]
+    fn default_editions() {
+        use super::default_edition as e;
+        for (v, want) in [
+            (Some("6.1.7601.17514"), "Windows 7 PROFESSIONAL"),
+            (Some("Windows 7"), "Windows 7 PROFESSIONAL"),
+            (Some("6.3.9600.17415"), "Windows 8.1 Pro"),
+            (Some("8"), "Windows 8 Pro"),
+            (Some("10.0.18362.1"), "Windows 10 Pro"),
+            (Some("10"), "Windows 10 Pro"),
+            (Some("10.0.26100.1"), "Windows 11 Pro"),
+            (Some("11"), "Windows 11 Pro"),
+            (Some("25H2"), "Windows 11 Pro"),
+            (None, "Windows 11 Pro"),
+        ] {
+            assert_eq!(e(v), want, "{v:?}");
+        }
+    }
+
     #[test]
     fn windows_legacy_versions() {
         use super::windows_legacy as l;

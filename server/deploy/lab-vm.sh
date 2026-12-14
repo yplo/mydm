@@ -13,7 +13,8 @@
 #   ssh -i .lab/vm_ed25519 lab@<ip>
 #
 # MEM (MB, 2048), DISK (20G), VM_IP (a fixed address on VMnet8, below .128; default DHCP) and KEY_PUB (the
-# SSH public key) can be set.
+# SSH public key) can be set. FIRMWARE=efi boots the image with UEFI (cloud images have an EFI partition;
+# default BIOS), SECURE_BOOT=1 also turns on Secure Boot.
 # VMs live in $LAB_VMS (default E:\VirtualMachines\mydm-lab). Delete one with
 #   vmrun stop <vmx> hard && vmrun deleteVM <vmx>
 set -eu
@@ -140,6 +141,10 @@ tools.syncTime = "TRUE"
 uuid.action = "keep"
 msg.autoAnswer = "TRUE"
 EOF
+if [ "${FIRMWARE:-bios}" = efi ]; then
+  echo 'firmware = "efi"' >> "$dir/$name.vmx"
+  if [ "${SECURE_BOOT:-0}" = 1 ]; then echo 'uefi.secureBoot.enabled = "TRUE"' >> "$dir/$name.vmx"; fi
+fi
 
 win() { printf '%s' "$1" | sed 's|^/\([a-z]\)/|\1:/|' | tr '/' '\\'; }
 vmx=$(win "$dir/$name.vmx")

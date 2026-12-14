@@ -9,7 +9,7 @@
 import { useEffect, useState } from "react";
 import { Globe, ImageUp, Plus, Save, SearchCheck, Trash2 } from "lucide-react";
 import { api, fetchBlob } from "./api";
-import { fail, Msg, useCursorPage, type Flash } from "./pages";
+import { fail, Msg, useServerPage, type Flash } from "./pages";
 import { Empty, Note, Section } from "./ui";
 import { t } from "./i18n";
 
@@ -321,7 +321,7 @@ function Editor({ w, onDone, onIcon }: { w: WebApp; onDone: (msg: Flash) => void
 }
 
 export function WebAppsPage() {
-  const paged = useCursorPage<WebApp>("/web-apps", "webApps");
+  const paged = useServerPage<WebApp>("/web-apps", "webApps");
   const { rows, err, reload } = paged;
   const [sel, setSel] = useState<WebApp | null>(null);
   const [d, setD] = useState<Draft>(EMPTY);

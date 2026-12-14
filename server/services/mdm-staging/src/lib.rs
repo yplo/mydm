@@ -18,14 +18,16 @@
 //! Status changes (ready, approved, withdrawn, needs review) are made by the server's engine,
 //! not here.
 //!
-//! Interim (connected mode on one host): staging shares the server's database and content
-//! directory. The air-gapped bundle export from the plan replaces this link later; the rows it
-//! carries are the same.
+//! It runs beside the server, sharing its database and content directory, or away from it on a
+//! machine of its own with its own database, exchanging signed bundles (`remote.rs`); the rounds
+//! are the same.
 
 pub mod agent_source;
 pub mod boot_images;
 pub mod drivers;
 pub mod pass_through;
+pub mod remote;
+mod remote_https;
 pub mod scan;
 pub mod web_app_icons;
 
@@ -55,6 +57,9 @@ static RPM_INDEXES: LazyLock<Mutex<RpmIndexes>> = LazyLock::new(Default::default
 /// The same for Alpine indexes (only the index file is fetched; parsed again when it changed).
 type AlpineIndexes = HashMap<(Uuid, Uuid), Arc<mdm_feeds::alpine::Index>>;
 static ALPINE_INDEXES: LazyLock<Mutex<AlpineIndexes>> = LazyLock::new(Default::default);
+/// The same for FreeBSD pkg repositories.
+type FreebsdIndexes = HashMap<(Uuid, Uuid), Arc<mdm_feeds::freebsd::Index>>;
+static FREEBSD_INDEXES: LazyLock<Mutex<FreebsdIndexes>> = LazyLock::new(Default::default);
 
 /// How long a held apt index is used without asking the repository whether it changed.
 fn apt_max_age() -> chrono::Duration {
@@ -355,6 +360,15 @@ impl Staging {
                     .cloned()
             })
             .flatten();
+        let held_freebsd = (kind == FeedKind::Freebsd)
+            .then(|| {
+                FREEBSD_INDEXES
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&(self.tenant_id, feed.id))
+                    .cloned()
+            })
+            .flatten();
         Ok(FeedClient::new(
             kind,
             FeedConfig {
@@ -369,7 +383,8 @@ impl Staging {
         .with_apt_index(held)
         .with_fdroid_index(held_fdroid)
         .with_rpm_index(held_rpm)
-        .with_alpine_index(held_alpine))
+        .with_alpine_index(held_alpine)
+        .with_freebsd_index(held_freebsd))
     }
 
     /// After a credential change the previous credential stays usable as a fallback; once the
@@ -441,6 +456,14 @@ impl Staging {
                         .insert((self.tenant_id, feed.id), i);
                 }
             }
+            FeedKind::Freebsd => {
+                if let Ok(i) = c.freebsd_index(apt_max_age()).await {
+                    FREEBSD_INDEXES
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert((self.tenant_id, feed.id), i);
+                }
+            }
             _ => {}
         }
     }
@@ -497,6 +520,10 @@ impl Staging {
                         FeedKind::Alpine => {
                             let i = c.alpine_index(chrono::Duration::zero()).await?;
                             IndexRows::from_alpine(&i)
+                        }
+                        FeedKind::Freebsd => {
+                            let i = c.freebsd_index(chrono::Duration::zero()).await?;
+                            IndexRows::from_freebsd(&i)
                         }
                         _ => {
                             let i = c.apt_index(chrono::Duration::zero()).await?;
@@ -1099,6 +1126,31 @@ impl Staging {
                 None => None,
             };
             (r, bytes)
+        } else if client.kind == FeedKind::Freebsd {
+            // The .pkg from the repository, checked against the checksum its signed catalogue
+            // gives, and against what the file says it is.
+            let mut r = client.resolve_freebsd(&src.package_id, version).await?;
+            let bytes = match r.installer.clone() {
+                Some(p) => {
+                    let f = self
+                        .download_checked(
+                            client,
+                            p.url.as_deref().context("no URL")?,
+                            p.checksum.as_ref(),
+                        )
+                        .await?;
+                    let path = f.path().to_path_buf();
+                    let (name, ver) = (r.id.clone(), r.version.clone());
+                    let notes = tokio::task::spawn_blocking(move || {
+                        mdm_feeds::freebsd::check_package(&path, &name, &ver)
+                    })
+                    .await?;
+                    r.review.extend(notes);
+                    Some(f)
+                }
+                None => None,
+            };
+            (r, bytes)
         } else if client.kind == FeedKind::Fdroid {
             // The APK from the repository, checked against the SHA-256 its signed index gives;
             // package, version code and signer are checked on the file in store_converted.
@@ -1196,6 +1248,9 @@ impl Staging {
             self.sync_details(client, src, &v.version, &r, None).await
         } else if client.kind == FeedKind::Alpine {
             let r = client.resolve_alpine(&src.package_id, &v.version).await?;
+            self.sync_details(client, src, &v.version, &r, None).await
+        } else if client.kind == FeedKind::Freebsd {
+            let r = client.resolve_freebsd(&src.package_id, &v.version).await?;
             self.sync_details(client, src, &v.version, &r, None).await
         } else if client.kind == FeedKind::Fdroid {
             let abis = mdm_feeds::fdroid::abis(&src.prefs).map_err(|e| anyhow::anyhow!(e))?;
@@ -1447,9 +1502,10 @@ impl Staging {
                     Format::Rpm => "rpm",
                     // Checked against the index when downloaded (convert).
                     Format::Alpine => "alpine",
+                    Format::Freebsd => "pkg",
                 };
-                if plan.format != Format::Alpine && info.as_ref().map(|i| i.format) != Some(expect)
-                {
+                let checked = matches!(plan.format, Format::Alpine | Format::Freebsd);
+                if !checked && info.as_ref().map(|i| i.format) != Some(expect) {
                     resolved.review.push(format!(
                         "downloaded file is not an {}",
                         expect.to_uppercase()
@@ -1684,6 +1740,37 @@ impl IndexRows {
                         p.description.clone(),
                         p.license.clone(),
                         p.url.clone(),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// FreeBSD: the section is the port's category and the licence, the publisher the maintainer.
+    fn from_freebsd(i: &mdm_feeds::freebsd::Index) -> IndexRows {
+        IndexRows {
+            release_sha256: i.release_sha256.clone(),
+            date: i.date,
+            signed: i.signed,
+            rows: i
+                .newest()
+                .into_iter()
+                .map(|p| {
+                    let section: Vec<String> = p
+                        .categories
+                        .first()
+                        .into_iter()
+                        .chain(p.license.as_ref())
+                        .cloned()
+                        .collect();
+                    (
+                        p.name.clone(),
+                        None,
+                        p.version.clone(),
+                        p.maintainer.clone(),
+                        p.comment.clone(),
+                        (!section.is_empty()).then(|| section.join(", ")),
+                        p.www.clone(),
                     )
                 })
                 .collect(),
@@ -1937,6 +2024,19 @@ pub fn build_setting(
             match Some(r.version.clone()).filter(|x| valid_version(x)) {
                 Some(x) => v["version"] = json!(x),
                 None => notes.push("no version usable for detection".into()),
+            }
+        }
+        Format::Freebsd => {
+            // `freebsd.pkg_package@1`: pkg detects it by name and version, whose port epoch is
+            // written with a comma (`3.4.1_1,2`). The ABI tells devices of another release.
+            v["package_name"] = json!(r.id);
+            let port = |x: &String| valid_version(&x.replace(',', "_"));
+            match Some(r.version.clone()).filter(port) {
+                Some(x) => v["version"] = json!(x),
+                None => notes.push("no version usable for detection".into()),
+            }
+            if let Some(abi) = &plan.abi {
+                v["mdm"]["abi"] = json!(abi);
             }
         }
         // APKs go through build_android_setting; never here.

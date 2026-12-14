@@ -355,7 +355,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/auth` | 8 | `oidc`, `saml`, `accounts`, `settings` |
 | `mdm-api` | `/api/v1/backups` | 2 | `backups` |
 | `mdm-api` | `/api/v1/blocked-addresses` | 2 | `bans` |
-| `mdm-api` | `/api/v1/boot` | 17 | `boot` |
+| `mdm-api` | `/api/v1/boot` | 18 | `boot`, `boot_folder` |
 | `mdm-api` | `/api/v1/break-glass` | 3 | `break_glass` |
 | `mdm-api` | `/api/v1/cleanup` | 3 | `cleanup` |
 | `mdm-api` | `/api/v1/compliance` | 10 | `compliance`, `baselines`, `evidence`, `compliance_actions` |
@@ -363,13 +363,14 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/credential-requests` | 3 | `vault` |
 | `mdm-api` | `/api/v1/deployments` | 3 | `deployments` |
 | `mdm-api` | `/api/v1/device-groups` | 8 | `handlers`, `user_sync`, `scripts`, `policy`, `effective`, `compliance_actions`, `app_templates` |
-| `mdm-api` | `/api/v1/devices` | 38 | `handlers`, `end_users`, `password_resets`, `signin_factors`, `user_sync`, `replace`, `locations`, `policy`, `effective`, `readiness`, `vault`, `scripts`, `admin_access`, `app_control`, `provenance`, `compliance_actions`, `boot` |
+| `mdm-api` | `/api/v1/devices` | 42 | `handlers`, `end_users`, `password_resets`, `signin_factors`, `user_sync`, `replace`, `locations`, `ransomware`, `policy`, `effective`, `readiness`, `device_setup`, `vault`, `scripts`, `admin_access`, `app_control`, `provenance`, `compliance_actions`, `boot` |
 | `mdm-api` | `/api/v1/drivers` | 6 | `drivers` |
 | `mdm-api` | `/api/v1/edges` | 2 | `sites` |
 | `mdm-api` | `/api/v1/end-users` | 10 | `end_users`, `signin_factors`, `user_sync`, `sso` |
 | `mdm-api` | `/api/v1/enrollment` | 3 | `handlers`, `apps` |
 | `mdm-api` | `/api/v1/enrollment-tokens` | 2 | `handlers` |
 | `mdm-api` | `/api/v1/feed-packages` | 1 | `app_discovery` |
+| `mdm-api` | `/api/v1/impersonation` | 1 | `impersonate` |
 | `mdm-api` | `/api/v1/ingest` | 2 | `ingest` |
 | `mdm-api` | `/api/v1/installed-apps` | 6 | `apps`, `app_discovery` |
 | `mdm-api` | `/api/v1/inventory` | 1 | `handlers` |
@@ -377,7 +378,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/keys` | 4 | `policy` |
 | `mdm-api` | `/api/v1/location-sites` | 2 | `locations` |
 | `mdm-api` | `/api/v1/locations` | 1 | `locations` |
-| `mdm-api` | `/api/v1/me` | 6 | `accounts`, `tokens` |
+| `mdm-api` | `/api/v1/me` | 7 | `accounts`, `tokens`, `impersonate` |
 | `mdm-api` | `/api/v1/nac` | 2 | `compliance_actions` |
 | `mdm-api` | `/api/v1/oidc` | 1 | `oidc` |
 | `mdm-api` | `/api/v1/openapi.json` | 1 | `lib` |
@@ -386,6 +387,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/pki` | 4 | `pki` |
 | `mdm-api` | `/api/v1/policies` | 7 | `policy`, `policy_drafts`, `effective` |
 | `mdm-api` | `/api/v1/policy-templates` | 2 | `policy` |
+| `mdm-api` | `/api/v1/ransomware` | 1 | `ransomware` |
 | `mdm-api` | `/api/v1/readiness` | 1 | `readiness` |
 | `mdm-api` | `/api/v1/recovery-keys` | 1 | `vault` |
 | `mdm-api` | `/api/v1/replacements` | 2 | `replace` |
@@ -402,18 +404,19 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/signin-tokens` | 5 | `signin_tokens` |
 | `mdm-api` | `/api/v1/sites` | 3 | `sites` |
 | `mdm-api` | `/api/v1/sso` | 14 | `sso` |
+| `mdm-api` | `/api/v1/staging-machines` | 12 | `staging_machines` |
 | `mdm-api` | `/api/v1/storage` | 3 | `storage` |
 | `mdm-api` | `/api/v1/store-icons` | 3 | `branding` |
 | `mdm-api` | `/api/v1/store-requests` | 3 | `store_requests` |
 | `mdm-api` | `/api/v1/update-approvals` | 2 | `update_approvals` |
 | `mdm-api` | `/api/v1/user-sync` | 3 | `user_sync`, `user_sync_apps` |
-| `mdm-api` | `/api/v1/users` | 4 | `accounts` |
+| `mdm-api` | `/api/v1/users` | 5 | `accounts`, `impersonate` |
 | `mdm-api` | `/api/v1/web-apps` | 5 | `web_apps`, `web_app_detect` |
 | `mdm-api` | `/api/versions` | 1 | `lib` |
 | `mdm-api` | `/healthz` | 1 | `lib` |
 | `mdm-api` | `/s/{code}` | 3 | `signin_page` |
 | `mdm-device` | `/boot/v1` | 21 | `boot` |
-| `mdm-device` | `/certificate/renew` | 1 | `edge` |
+| `mdm-device` | `/certificate/renew` | 2 | `edge`, `staging` |
 | `mdm-device` | `/content/{sha256}` | 1 | `edge` |
 | `mdm-device` | `/credential/rotate` | 1 | `edge` |
 | `mdm-device` | `/device/discovery` | 1 | `discovery` |
@@ -436,6 +439,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-device` | `/device/v1/locations` | 1 | `locations` |
 | `mdm-device` | `/device/v1/offline-secret` | 1 | `sync` |
 | `mdm-device` | `/device/v1/password-resets` | 1 | `password_resets` |
+| `mdm-device` | `/device/v1/ransomware` | 1 | `ransomware` |
 | `mdm-device` | `/device/v1/recover` | 4 | `recover`, `time` |
 | `mdm-device` | `/device/v1/reports` | 1 | `sync` |
 | `mdm-device` | `/device/v1/script-runs` | 1 | `scripts` |
@@ -449,7 +453,9 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-device` | `/device/v1/user-signin` | 2 | `user_signin` |
 | `mdm-device` | `/device/v1/user-sync` | 3 | `user_sync` |
 | `mdm-device` | `/healthz` | 1 | `lib` |
-| `mdm-device` | `/join` | 1 | `edge` |
+| `mdm-device` | `/join` | 2 | `edge`, `staging` |
+| `mdm-device` | `/keys` | 1 | `staging` |
+| `mdm-device` | `/keys/{kid}` | 1 | `staging` |
 | `mdm-device` | `/mdm/a` | 1 | `content` |
 | `mdm-device` | `/mdm/agent` | 2 | `content` |
 | `mdm-device` | `/mdm/byod` | 2 | `byod` |
@@ -457,8 +463,11 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-device` | `/mdm/install.sh` | 1 | `lib` |
 | `mdm-device` | `/mdm/v1` | 2 | `lib` |
 | `mdm-device` | `/pki/crl` | 1 | `recover` |
-| `mdm-device` | `/status` | 1 | `edge` |
+| `mdm-device` | `/results` | 1 | `staging` |
+| `mdm-device` | `/results/uploads` | 4 | `staging` |
+| `mdm-device` | `/status` | 2 | `edge`, `staging` |
 | `mdm-device` | `/wanted` | 1 | `edge` |
+| `mdm-device` | `/work` | 1 | `staging` |
 | `mdm-device` | `/wsus/v1` | 4 | `wsus` |
 | `mdm-edge` | `/device/v1/content` | 1 | `lib` |
 | `mdm-edge` | `/edge/status` | 1 | `lib` |
@@ -704,6 +713,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `desktop.firewall@1` | Windows, Linux | Rust agent `plugins/firewall.rs` (`Firewall`) | `setup` |
 | `desktop.network@1` | Windows, Linux | Rust agent `plugins/network.rs` (`Network`) | schema validation only |
 | `desktop.password@1` | Windows, Linux, Freebsd | Rust agent `plugins/password.rs` (`Password`) | `setup` |
+| `desktop.ransomware_protection@1` | Windows, Linux | Rust agent `ransomware/mod.rs` (`RansomwareProtection`) | schema validation only |
 | `desktop.screen_lock@1` | Windows, Linux | Rust agent `plugins/screen_lock.rs` (`ScreenLock`) | `setup` |
 | `desktop.signin_factor@1` | Windows, Linux, Freebsd | Rust agent `plugins/signin_factor.rs` (`SigninFactor`) | schema validation only |
 | `desktop.store_app@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`StoreApps`) | `app_arch`, `app_details`, `app_discovery`, `app_updates`, `store_requests` |
@@ -713,7 +723,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `desktop.user_sync@1` | Windows, Linux | no agent yet | `user_sync_apps` |
 | `desktop.web_app@1` | Windows, Linux | Rust agent `plugins/web_apps.rs` (`WebApps`) | `web_apps` |
 | `freebsd.pf@1` | Freebsd | Rust agent `plugins/freebsd.rs` (`Pf`) | schema validation only |
-| `freebsd.pkg_package@1` | Freebsd | Rust agent `plugins/applications.rs` (`PkgPackages`) | schema validation only |
+| `freebsd.pkg_package@1` | Freebsd | Rust agent `plugins/applications.rs` (`PkgPackages`) | `app_arch`, `app_details`, `app_discovery`, `app_updates`, `training` |
 | `freebsd.rc_conf@1` | Freebsd | Rust agent `plugins/freebsd.rs` (`RcConf`) | schema validation only |
 | `freebsd.sysctl@1` | Freebsd | Rust agent `plugins/freebsd.rs` (`Sysctl`) | schema validation only |
 | `freebsd.updates@1` | Freebsd | Rust agent `plugins/freebsd.rs` (`Updates`) | schema validation only |
@@ -726,6 +736,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `mdm.agent_storage@1` | Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`AgentStorage`) | schema validation only |
 | `mdm.agent_ui@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`AgentUi`); Android `DpcBackend`, `Labels`, `StatusActivity` | `policy` |
 | `mdm.content_sources@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`ContentSources`); Android `DpcBackend`, `Labels` | `sites` |
+| `mdm.device_setup@1` | Linux | Rust agent `device_setup.rs` (`DeviceSetupPlugin`) | `readiness` |
 | `mdm.disk_encryption@1` | Windows, Linux, Android | Rust agent `disk_encryption.rs` (`DiskEncryption`); Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.download_rules@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.helpdesk@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`Helpdesk`); Android `DpcBackend`, `Labels`, `StatusActivity` | `setup` |
@@ -735,7 +746,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `mdm.offline_codes@1` | Windows, Linux, Android | Rust agent `kiosk_unlock.rs` (`OfflineCodes`); Android `DpcBackend`, `Labels` | `setup` |
 | `mdm.script@1` | Windows, Linux, Freebsd | Rust agent `scripts.rs` (`ScriptPlugin`) | `scripts` |
 | `mdm.signed_time@1` | Windows, Linux, Freebsd, Android | Rust agent `clock.rs` (`SignedTime`); Android `DpcBackend`, `Labels` | schema validation only |
-| `mdm.update_schedule@1` | Windows, Linux, Android | Rust agent `schedule.rs` (`UpdateSchedulePlugin`); Android `DpcBackend`, `Labels` | `setup` |
+| `mdm.update_schedule@1` | Windows, Linux, Freebsd, Android | Rust agent `schedule.rs` (`UpdateSchedulePlugin`); Android `DpcBackend`, `Labels` | `setup` |
 | `windows.admin_templates@1` | Windows | Rust agent `plugins/admin_templates.rs` (`AdminTemplates`) | `admx` |
 | `windows.bitlocker@1` | Windows | Rust agent `bitlocker.rs` (`BitLocker`) | schema validation only |
 | `windows.driver_updates@1` | Windows | Rust agent `plugins/driver_updates.rs` (`DriverUpdates`) | `drivers` |

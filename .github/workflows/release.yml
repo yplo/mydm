@@ -79,7 +79,7 @@ jobs:
             case "$arch" in x86_64) deb=amd64 ;; aarch64) deb=arm64 ;; i686) deb=i386 ;; esac
             d="bundles/$arch"; mkdir -p "$d"
             for f in dist/mydm-agent[-_]*; do
-              case "$(basename "$f")" in *"-$arch"|*"-$arch.msi"|*".$arch.rpm"|*"_$deb.deb") cp "$f" "$d/" ;; esac
+              case "$(basename "$f")" in *"-$arch"|*"-$arch.msi"|*"-$arch.pkg"|*".$arch.rpm"|*"_$deb.deb") cp "$f" "$d/" ;; esac
             done
             server/target/release/mydmctl keytool index-make --version "$version" --dir "$d" \
               --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
@@ -119,7 +119,7 @@ jobs:
             gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "MyDM ${TAG#v}" \
-              --notes "Server image: \`$IMAGE@$DIGEST\` (also \`$IMAGE:${TAG#v}\`, and \`$IMAGE:${TAG#v}-agents\` with every agent package bundled). Agent packages for Windows and Linux on x86_64, aarch64 and i686 below; \`agent-index.json\` is the signed list servers download them by. Licence: LGPL-3.0-only with additional attribution terms (GPL-3.0 section 7(b)); see NOTICE."
+              --notes "Server image: \`$IMAGE@$DIGEST\` (also \`$IMAGE:${TAG#v}\`, and \`$IMAGE:${TAG#v}-agents\` with every agent package bundled). Agent packages for Windows and Linux on x86_64, aarch64 and i686 and for FreeBSD on x86_64 and aarch64 below; \`agent-index.json\` is the signed list servers download them by. Licence: LGPL-3.0-only with additional attribution terms (GPL-3.0 section 7(b)); see NOTICE."
           fi
       - uses: docker/login-action@v3
         with:

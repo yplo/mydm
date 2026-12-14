@@ -1249,12 +1249,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "token": {},
-          "api_token": {}
-         }
+         "$ref": "#/components/schemas/api.tokens.CreatedToken"
         }
        }
       }
@@ -1510,13 +1505,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "since": {},
-          "rules": {},
-          "groups": {}
-         }
+         "$ref": "#/components/schemas/api.app_control.QuietAnswer"
         }
        }
       }
@@ -2098,7 +2087,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "$ref": "#/components/schemas/api.app_discovery.PackagePage"
+        }
        }
       }
      },
@@ -2140,11 +2131,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "status": {}
-         }
+         "$ref": "#/components/schemas/api.app_discovery.Requested"
         }
        }
       }
@@ -2394,12 +2381,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "approved": {},
-          "learnt": {}
-         }
+         "$ref": "#/components/schemas/api.app_control.AutoApproved"
         }
        }
       }
@@ -2452,12 +2434,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "entries_added": {},
-          "unknown": {}
-         }
+         "$ref": "#/components/schemas/api.app_control.Decided"
         }
        }
       }
@@ -2509,12 +2486,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "id": {},
-          "created": {}
-         }
+         "$ref": "#/components/schemas/api.app_control.EntryAdded"
         }
        }
       }
@@ -2524,12 +2496,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "id": {},
-          "created": {}
-         }
+         "$ref": "#/components/schemas/api.app_control.EntryAdded"
         }
        }
       }
@@ -3034,11 +3001,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "id": {}
-         }
+         "$ref": "#/components/schemas/api.app_control.RuleAdded"
         }
        }
       }
@@ -3335,12 +3298,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "block": {},
-          "already_tracked": {}
-         }
+         "$ref": "#/components/schemas/api.app_discovery.Blocked"
         }
        }
       }
@@ -3574,12 +3532,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "added": {},
-          "results": {}
-         }
+         "$ref": "#/components/schemas/api.app_discovery.ImportAnswer"
         }
        }
       }
@@ -3765,7 +3718,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "$ref": "#/components/schemas/api.app_discovery.AppAdded"
+        }
        }
       }
      },
@@ -4373,7 +4328,9 @@
        "application/json": {
         "schema": {
          "type": "array",
-         "items": {}
+         "items": {
+          "$ref": "#/components/schemas/api.app_discovery.SuggestionView"
+         }
         }
        }
       }
@@ -4940,12 +4897,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "added": {},
-          "results": {}
-         }
+         "$ref": "#/components/schemas/api.play.AddAnswer"
         }
        }
       }
@@ -4955,12 +4907,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "added": {},
-          "results": {}
-         }
+         "$ref": "#/components/schemas/api.play.AddAnswer"
         }
        }
       }
@@ -5166,10 +5113,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "lists": {}
-         }
+         "$ref": "#/components/schemas/api.app_block.ListChanges"
         }
        }
       }
@@ -5220,11 +5164,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "lists": {}
-         }
+         "$ref": "#/components/schemas/api.app_block.ListChanges"
         }
        }
       }
@@ -5277,14 +5217,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "list_id": {},
-          "list_name": {},
-          "entry_id": {},
-          "published": {},
-          "policies": {}
-         }
+         "$ref": "#/components/schemas/api.app_block.Blocked"
         }
        }
       }
@@ -5325,11 +5258,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "lists": {}
-         }
+         "$ref": "#/components/schemas/api.app_block.ListChanges"
         }
        }
       }
@@ -5534,7 +5463,7 @@
   "/api/v1/audit": {
    "get": {
     "operationId": "tokens.audit",
-    "summary": "Newest audit entries, plus whether the hash chain still verifies.",
+    "summary": "Newest audit entries and how many there are, plus whether the hash chain still verifies.",
     "tags": [
      "/api/v1/audit"
     ],
@@ -5575,6 +5504,24 @@
        "type": "string",
        "format": "date-time"
       }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "Rows to skip, for numbered pages.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "verify",
+      "in": "query",
+      "required": false,
+      "description": "`false` leaves out the check of the hash chain (and `chain_ok`, `first_bad_id`): it reads the whole log, so a reader turning pages asks for it once.",
+      "schema": {
+       "type": "boolean"
+      }
      }
     ],
     "responses": {
@@ -5583,13 +5530,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "chain_ok": {},
-          "first_bad_id": {},
-          "items": {}
-         }
+         "$ref": "#/components/schemas/api.tokens.AuditAnswer"
         }
        }
       }
@@ -5620,7 +5561,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "type": "object"
+        }
        }
       }
      },
@@ -5891,16 +5834,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "configured": {},
-          "problem": {},
-          "target": {},
-          "kids": {},
-          "wal_archive": {},
-          "items": {}
-         }
+         "$ref": "#/components/schemas/api.backups.BackupsAnswer"
         }
        }
       }
@@ -5932,11 +5866,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "started": {}
-         }
+         "$ref": "#/components/schemas/api.backups.Started"
         }
        }
       }
@@ -6195,6 +6125,78 @@
       "application/json": {
        "schema": {
         "$ref": "#/components/schemas/api.boot.DownloadBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.boot_downloads.Download"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "boot.view (GET), boot.manage (others)"
+   }
+  },
+  "/api/v1/boot/folder": {
+   "get": {
+    "operationId": "boot_folder.list",
+    "summary": "The ISOs in the server's boot image folder, and what became of the ones added before.",
+    "tags": [
+     "/api/v1/boot"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.boot_folder.FolderView"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "boot.view (GET), boot.manage (others)"
+   },
+   "post": {
+    "operationId": "boot_folder.add",
+    "summary": "Copies an ISO of the folder into the content store, checks it and adds it as a boot image, in the background.",
+    "tags": [
+     "/api/v1/boot"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.boot_folder.AddBody"
        }
       }
      }
@@ -7657,13 +7659,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "framework": {},
-          "device_id": {},
-          "items": {}
-         }
+         "$ref": "#/components/schemas/api.baselines.ControlsAnswer"
         }
        }
       }
@@ -8697,7 +8693,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "$ref": "#/components/schemas/api.effective.GroupEffective"
+        }
        }
       }
      },
@@ -8738,12 +8736,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "revision": {},
-          "assignments": {}
-         }
+         "$ref": "#/components/schemas/api.policy.GroupPolicies"
         }
        }
       }
@@ -8793,7 +8786,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "$ref": "#/components/schemas/api.policy.SignedAssignments"
+        }
        }
       }
      },
@@ -8954,6 +8949,15 @@
       "name": "limit",
       "in": "query",
       "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "Rows to skip, for numbered pages (the total is in `counts`).",
       "schema": {
        "type": "integer"
       }
@@ -9269,11 +9273,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "command_id": {}
-         }
+         "$ref": "#/components/schemas/api.app_control.Suspended"
         }
        }
       }
@@ -9856,7 +9856,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "$ref": "#/components/schemas/api.effective.DeviceEffective"
+        }
        }
       }
      },
@@ -10090,6 +10092,13 @@
             "string",
             "null"
            ]
+          },
+          "total": {
+           "type": [
+            "integer",
+            "null"
+           ],
+           "description": "Every row the filter matches, on lists that can be read by `offset`."
           }
          },
          "required": [
@@ -10619,6 +10628,159 @@
     "x-mydm-permission": "device.command"
    }
   },
+  "/api/v1/devices/{id}/ransomware/actions": {
+   "post": {
+    "operationId": "ransomware.act",
+    "summary": "Releases a program on a device, cuts the device off the network, or reconnects it.",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/core.ransomware.CommandParams"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.commands.DeviceCommand"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "ransomware.manage"
+   }
+  },
+  "/api/v1/devices/{id}/ransomware/incidents/{incident_id}/reopen": {
+   "post": {
+    "operationId": "ransomware.reopen",
+    "summary": "Opens a resolved incident again.",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "incident_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "2XX": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "ransomware.manage"
+   }
+  },
+  "/api/v1/devices/{id}/ransomware/incidents/{incident_id}/resolve": {
+   "post": {
+    "operationId": "ransomware.resolve",
+    "summary": "Says what an incident was and closes it.",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "incident_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.ransomware.Resolve"
+       }
+      }
+     }
+    },
+    "responses": {
+     "2XX": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "ransomware.manage"
+   }
+  },
   "/api/v1/devices/{id}/readiness": {
    "get": {
     "operationId": "readiness.device_readiness",
@@ -10642,7 +10804,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "$ref": "#/components/schemas/api.readiness.DeviceReadiness"
+        }
        }
       }
      },
@@ -10958,6 +11122,59 @@
     "x-mydm-permission": "script.run_adhoc"
    }
   },
+  "/api/v1/devices/{id}/setup": {
+   "post": {
+    "operationId": "device_setup.approve",
+    "summary": "Approve setting up missing dependencies once.",
+    "tags": [
+     "/api/v1/devices"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.device_setup.SetupRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.device_setup.SetupSent"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.setup"
+   }
+  },
   "/api/v1/devices/{id}/signin-factors": {
    "get": {
     "operationId": "signin_factors.device_list",
@@ -11087,6 +11304,15 @@
       }
      },
      {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "Rows to skip, for numbered pages; a page then holds exactly `limit` rows.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
       "name": "kinds",
       "in": "query",
       "required": false,
@@ -11115,6 +11341,13 @@
             "string",
             "null"
            ]
+          },
+          "total": {
+           "type": [
+            "integer",
+            "null"
+           ],
+           "description": "Every row the filter matches, on lists that can be read by `offset`."
           }
          },
          "required": [
@@ -11173,14 +11406,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "device_id": {},
-          "action": {},
-          "challenge": {},
-          "code": {}
-         }
+         "$ref": "#/components/schemas/api.policy.UnlockAnswer"
         }
        }
       }
@@ -11794,6 +12020,15 @@
       "schema": {
        "type": "integer"
       }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "Rows to skip, for numbered pages.",
+      "schema": {
+       "type": "integer"
+      }
      }
     ],
     "responses": {
@@ -11815,11 +12050,16 @@
             "string",
             "null"
            ]
+          },
+          "total": {
+           "type": "integer",
+           "description": "Every user the filter matches, for numbered pages."
           }
          },
          "required": [
           "items",
-          "next_cursor"
+          "next_cursor",
+          "total"
          ]
         }
        }
@@ -12770,7 +13010,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "$ref": "#/components/schemas/api.app_discovery.PackagePage"
+        }
        }
       }
      },
@@ -12786,6 +13028,50 @@
      }
     },
     "x-mydm-permission": "app.view"
+   }
+  },
+  "/api/v1/impersonation/accounts": {
+   "get": {
+    "operationId": "impersonate.accounts",
+    "summary": "The console accounts the caller may sign in as: enabled ones within their own rights.",
+    "tags": [
+     "/api/v1/impersonation"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "description": "A whole list, without paging.",
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/api.impersonate.ImpersonationAccount"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "user.impersonate"
    }
   },
   "/api/v1/ingest": {
@@ -13093,7 +13379,9 @@
        "application/json": {
         "schema": {
          "type": "array",
-         "items": {}
+         "items": {
+          "$ref": "#/components/schemas/api.app_discovery.LinkView"
+         }
         }
        }
       }
@@ -13133,13 +13421,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "source": {},
-          "link": {},
-          "tracked_now": {}
-         }
+         "$ref": "#/components/schemas/api.app_discovery.Linked"
         }
        }
       }
@@ -13369,6 +13651,13 @@
             "string",
             "null"
            ]
+          },
+          "total": {
+           "type": [
+            "integer",
+            "null"
+           ],
+           "description": "Every row the filter matches, on lists that can be read by `offset`."
           }
          },
          "required": [
@@ -13405,12 +13694,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "version": {},
-          "envelope": {}
-         }
+         "$ref": "#/components/schemas/api.policy.LatestManifest"
         }
        }
       }
@@ -13449,11 +13733,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "version": {}
-         }
+         "$ref": "#/components/schemas/api.policy.ManifestVersion"
         }
        }
       }
@@ -14024,16 +14304,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "actor": {},
-          "role": {},
-          "role_name": {},
-          "permissions": {},
-          "device_groups": {},
-          "preferences": {}
-         }
+         "$ref": "#/components/schemas/api.tokens.Me"
         }
        }
       }
@@ -14210,6 +14481,31 @@
     "x-mydm-permission": "session"
    }
   },
+  "/api/v1/me/impersonation": {
+   "delete": {
+    "operationId": "impersonate.end",
+    "summary": "Return to your own account: ends the session with the other account's rights.",
+    "tags": [
+     "/api/v1/me"
+    ],
+    "responses": {
+     "204": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "session"
+   }
+  },
   "/api/v1/me/preferences": {
    "put": {
     "operationId": "tokens.put_preferences",
@@ -14233,11 +14529,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "locale": {}
-         }
+         "$ref": "#/components/schemas/api.tokens.Locale"
         }
        }
       }
@@ -14553,6 +14845,15 @@
       "schema": {
        "type": "integer"
       }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "Rows to skip, for numbered pages.",
+      "schema": {
+       "type": "integer"
+      }
      }
     ],
     "responses": {
@@ -14786,7 +15087,9 @@
        "application/json": {
         "schema": {
          "type": "array",
-         "items": {}
+         "items": {
+          "$ref": "#/components/schemas/api.roles.PermissionInfo"
+         }
         }
        }
       }
@@ -15504,17 +15807,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "version": {},
-          "payload_sha256": {},
-          "kid": {},
-          "published_by": {},
-          "published_at": {},
-          "policy": {},
-          "envelope": {}
-         }
+         "$ref": "#/components/schemas/api.policy.VersionView"
         }
        }
       }
@@ -15603,6 +15896,76 @@
     "x-mydm-permission": "setting.view"
    }
   },
+  "/api/v1/ransomware/incidents": {
+   "get": {
+    "operationId": "ransomware.list",
+    "summary": "Programs that devices stopped or reported for destroying files, newest first.",
+    "tags": [
+     "/api/v1/ransomware"
+    ],
+    "parameters": [
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "description": "`open` or `resolved`; both without it.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "device_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "before",
+      "in": "query",
+      "required": false,
+      "description": "Only incidents before this time, for the next page.",
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.ransomware.Incidents"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "ransomware.view"
+   }
+  },
   "/api/v1/readiness": {
    "post": {
     "operationId": "readiness.readiness",
@@ -15625,7 +15988,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "$ref": "#/components/schemas/api.readiness.PolicyReadiness"
+        }
        }
       }
      },
@@ -15802,7 +16167,9 @@
        "application/json": {
         "schema": {
          "type": "array",
-         "items": {}
+         "items": {
+          "$ref": "#/components/schemas/api.roles.RoleView"
+         }
         }
        }
       }
@@ -15841,7 +16208,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "$ref": "#/components/schemas/api.roles.RoleView"
+        }
        }
       }
      },
@@ -15881,7 +16250,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "$ref": "#/components/schemas/api.roles.RoleView"
+        }
        }
       }
      },
@@ -15929,7 +16300,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "$ref": "#/components/schemas/api.roles.RoleView"
+        }
        }
       }
      },
@@ -17719,7 +18092,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "$ref": "#/components/schemas/api.setting_support.SupportAnswer"
+        }
        }
       }
      },
@@ -17750,14 +18125,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "categories": {},
-          "settings": {},
-          "server": {},
-          "kek_available": {}
-         }
+         "$ref": "#/components/schemas/api.settings.SettingsAnswer"
         }
        }
       }
@@ -17835,7 +18203,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "$ref": "#/components/schemas/api.agent_settings.GroupView"
+        }
        }
       }
      },
@@ -17866,14 +18236,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "settings_format": {},
-          "exported_at": {},
-          "values": {},
-          "secrets_not_included": {}
-         }
+         "$ref": "#/components/schemas/api.settings.Export"
         }
        }
       }
@@ -17915,7 +18278,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "$ref": "#/components/schemas/api.agent_settings.GroupView"
+        }
        }
       }
      },
@@ -17964,7 +18329,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "$ref": "#/components/schemas/api.agent_settings.GroupView"
+        }
        }
       }
      },
@@ -18013,11 +18380,19 @@
       "content": {
        "application/json": {
         "schema": {
+         "description": "A whole list, without paging.",
          "type": "object",
-         "description": "Field names only; their types are not described.",
          "properties": {
-          "items": {}
-         }
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/db.settings.History"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
         }
        }
       }
@@ -18059,14 +18434,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "changes": {},
-          "skipped": {},
-          "applied": {},
-          "request": {}
-         }
+         "$ref": "#/components/schemas/api.settings.ImportAnswer"
         }
        }
       }
@@ -18116,11 +18484,19 @@
       "content": {
        "application/json": {
         "schema": {
+         "description": "A whole list, without paging.",
          "type": "object",
-         "description": "Field names only; their types are not described.",
          "properties": {
-          "items": {}
-         }
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/db.settings.ChangeRequest"
+           }
+          }
+         },
+         "required": [
+          "items"
+         ]
         }
        }
       }
@@ -18162,7 +18538,9 @@
       "description": "Success.",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "$ref": "#/components/schemas/api.settings.SettingsAnswer"
+        }
        }
       }
      },
@@ -19523,6 +19901,710 @@
     "x-mydm-permission": "sso.apps.view"
    }
   },
+  "/api/v1/staging-machines": {
+   "get": {
+    "operationId": "staging_machines.list",
+    "summary": "Every paired machine with its bundle keys.",
+    "tags": [
+     "/api/v1/staging-machines"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "description": "Field names only; their types are not described.",
+         "properties": {
+          "items": {},
+          "server_version": {}
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "site.view (GET), site.manage (others)"
+   },
+   "post": {
+    "operationId": "staging_machines.create",
+    "summary": "A new machine and its one-time join token (shown once).",
+    "tags": [
+     "/api/v1/staging-machines"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.staging_machines.NewMachine"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "description": "Field names only; their types are not described.",
+         "properties": {
+          "machine": {},
+          "join_token": {},
+          "join_expires_at": {},
+          "setup": {}
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "site.view (GET), site.manage (others)"
+   }
+  },
+  "/api/v1/staging-machines/{id}": {
+   "delete": {
+    "operationId": "staging_machines.revoke",
+    "summary": "Revoke at once (credential, certificates, bundle keys).",
+    "tags": [
+     "/api/v1/staging-machines"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "site.manage"
+   }
+  },
+  "/api/v1/staging-machines/{id}/bundles": {
+   "get": {
+    "operationId": "staging_machines.list_bundles",
+    "summary": "The bundles exchanged with the machine, newest first.",
+    "tags": [
+     "/api/v1/staging-machines"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "description": "Field names only; their types are not described.",
+         "properties": {
+          "items": {}
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "site.view"
+   }
+  },
+  "/api/v1/staging-machines/{id}/join": {
+   "post": {
+    "operationId": "staging_machines.offline_join",
+    "summary": "An air-gapped machine's join request file, brought in by an admin (the same body the machine would send to `POST /staging/v1/join`).",
+    "tags": [
+     "/api/v1/staging-machines"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.staging_machines.JoinRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "description": "Field names only; their types are not described.",
+         "properties": {
+          "machine": {}
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "site.manage"
+   }
+  },
+  "/api/v1/staging-machines/{id}/join-token": {
+   "post": {
+    "operationId": "staging_machines.new_join_token",
+    "summary": "A new one-time join token and setup file for a machine that hasn't joined yet (the old token stops working).",
+    "tags": [
+     "/api/v1/staging-machines"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "description": "Field names only; their types are not described.",
+         "properties": {
+          "machine": {},
+          "join_token": {},
+          "join_expires_at": {},
+          "setup": {}
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "site.manage"
+   }
+  },
+  "/api/v1/staging-machines/{id}/keys/{kid}": {
+   "delete": {
+    "operationId": "staging_machines.revoke_key",
+    "summary": "Revoke one bundle key at once (emergency).",
+    "tags": [
+     "/api/v1/staging-machines"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "kid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "site.manage"
+   }
+  },
+  "/api/v1/staging-machines/{id}/results": {
+   "post": {
+    "operationId": "staging_machines.import_results",
+    "summary": "Take in a results bundle from the machine (the tar file as the body, in one request; large bundles go in parts through `…/results/uploads`).",
+    "tags": [
+     "/api/v1/staging-machines"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/octet-stream": {}
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "site.manage"
+   }
+  },
+  "/api/v1/staging-machines/{id}/results/uploads": {
+   "get": {
+    "operationId": "staging_machines.list_uploads",
+    "summary": "Unfinished uploads (to resume one).",
+    "tags": [
+     "/api/v1/staging-machines"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "description": "Field names only; their types are not described.",
+         "properties": {
+          "items": {}
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "site.view (GET), site.manage (others)"
+   },
+   "post": {
+    "operationId": "staging_machines.start_upload",
+    "summary": "Start sending a results bundle in parts.",
+    "tags": [
+     "/api/v1/staging-machines"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/exchange.NewUpload"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.staging_bundles.Upload"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "site.view (GET), site.manage (others)"
+   }
+  },
+  "/api/v1/staging-machines/{id}/results/uploads/{upload}": {
+   "get": {
+    "operationId": "staging_machines.get_upload",
+    "summary": "Which parts arrived.",
+    "tags": [
+     "/api/v1/staging-machines"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "upload",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.staging_bundles.Upload"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "site.view (GET), site.manage (others)"
+   },
+   "delete": {
+    "operationId": "staging_machines.discard_upload",
+    "summary": "Discard an unfinished upload.",
+    "tags": [
+     "/api/v1/staging-machines"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "upload",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "site.view (GET), site.manage (others)"
+   }
+  },
+  "/api/v1/staging-machines/{id}/results/uploads/{upload}/complete": {
+   "post": {
+    "operationId": "staging_machines.complete_upload",
+    "summary": "Join the parts (all must be there), check the whole, and take the bundle in as `POST …/results` does.",
+    "tags": [
+     "/api/v1/staging-machines"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "upload",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "site.manage"
+   }
+  },
+  "/api/v1/staging-machines/{id}/results/uploads/{upload}/parts/{n}": {
+   "put": {
+    "operationId": "staging_machines.put_part",
+    "summary": "Part `n` (from 0), exactly the part size (the last: the rest).",
+    "tags": [
+     "/api/v1/staging-machines"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "upload",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "n",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "minimum": 0
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/octet-stream": {}
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "site.manage"
+   }
+  },
+  "/api/v1/staging-machines/{id}/work": {
+   "post": {
+    "operationId": "staging_machines.export_work",
+    "summary": "A new work bundle for the machine (step c of the design), numbered after the last one and signed with the command key.",
+    "tags": [
+     "/api/v1/staging-machines"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "2XX": {
+      "description": "Success."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "site.manage"
+   }
+  },
   "/api/v1/storage": {
    "get": {
     "operationId": "storage.get",
@@ -19599,6 +20681,15 @@
       "name": "limit",
       "in": "query",
       "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "Rows to skip, for numbered pages (`reporting` is the number of rows there are).",
       "schema": {
        "type": "integer"
       }
@@ -20273,7 +21364,9 @@
        "application/json": {
         "schema": {
          "type": "array",
-         "items": {}
+         "items": {
+          "$ref": "#/components/schemas/api.accounts.AccountView"
+         }
         }
        }
       }
@@ -20354,15 +21447,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "type": "object",
-         "description": "Field names only; their types are not described.",
-         "properties": {
-          "dry_run": {},
-          "created": {},
-          "existing": {},
-          "invalid": {},
-          "rows": {}
-         }
+         "$ref": "#/components/schemas/api.accounts.ImportAnswer"
         }
        }
       }
@@ -20468,6 +21553,59 @@
     "x-mydm-permission": "token.manage"
    }
   },
+  "/api/v1/users/{id}/impersonate": {
+   "post": {
+    "operationId": "impersonate.start",
+    "summary": "Sign in as another console account: a session with its role and device groups.",
+    "tags": [
+     "/api/v1/users"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.impersonate.StartImpersonation"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.impersonate.ImpersonationSession"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "user.impersonate"
+   }
+  },
   "/api/v1/users/{id}/reset": {
    "post": {
     "operationId": "accounts.reset",
@@ -20549,6 +21687,15 @@
       "name": "limit",
       "in": "query",
       "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "Rows to skip, for numbered pages.",
       "schema": {
        "type": "integer"
       }
@@ -21003,6 +22150,25 @@
      }
     ]
    },
+   "api.accounts.AccountView": {
+    "description": "A console account with its confirmed sign-in factor kinds.",
+    "type": "object",
+    "properties": {
+     "user": {
+      "$ref": "#/components/schemas/db.users.User"
+     },
+     "factors": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "user",
+     "factors"
+    ]
+   },
    "api.accounts.Confirm": {
     "type": "object",
     "properties": {
@@ -21024,6 +22190,40 @@
      }
     }
    },
+   "api.accounts.ImportAnswer": {
+    "description": "Answer of `POST /api/v1/admin-users/import`.",
+    "type": "object",
+    "properties": {
+     "dry_run": {
+      "type": "boolean"
+     },
+     "created": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "existing": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "invalid": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "rows": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.accounts.ImportRow"
+      }
+     }
+    },
+    "required": [
+     "dry_run",
+     "created",
+     "existing",
+     "invalid",
+     "rows"
+    ]
+   },
    "api.accounts.ImportBody": {
     "type": "object",
     "properties": {
@@ -21040,6 +22240,40 @@
     },
     "required": [
      "users"
+    ]
+   },
+   "api.accounts.ImportRow": {
+    "type": "object",
+    "properties": {
+     "row": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "username": {
+      "type": "string"
+     },
+     "result": {
+      "type": "string",
+      "description": "`created` (`would_create` in a dry run), `exists` (left unchanged) or `invalid`."
+     },
+     "error": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "password": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The first password of a created account, shown once; the person sets up their second step at the first sign-in."
+     }
+    },
+    "required": [
+     "row",
+     "username",
+     "result"
     ]
    },
    "api.accounts.ImportUser": {
@@ -21234,6 +22468,10 @@
      },
      "code": {
       "type": "string"
+     },
+     "dont_ask_again": {
+      "type": "boolean",
+      "description": "With `kind` `skip`: don't ask this account to set up a second step at later sign-ins either."
      }
     },
     "required": [
@@ -21400,6 +22638,30 @@
      "values"
     ]
    },
+   "api.agent_settings.DeviceRef": {
+    "description": "The device a view is for.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "platform": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "hostname",
+     "platform"
+    ]
+   },
    "api.agent_settings.GroupPatch": {
     "type": "object",
     "properties": {
@@ -21410,6 +22672,186 @@
     },
     "required": [
      "values"
+    ]
+   },
+   "api.agent_settings.GroupRef": {
+    "description": "A device group by id and name.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name"
+    ]
+   },
+   "api.agent_settings.GroupSetting": {
+    "description": "A device-side setting for a group (or a device without one: only the default).",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/db.settings.Description"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "tenant_value": {},
+       "tenant_source": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/db.settings.Source"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "override": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/db.settings.Override"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "description": "The group's override; `null` when there is none."
+       },
+       "effective": {},
+       "level": {
+        "$ref": "#/components/schemas/api.agent_settings.ShownLevel"
+       },
+       "can_edit": {
+        "type": [
+         "boolean",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "effective",
+       "level"
+      ]
+     }
+    ]
+   },
+   "api.agent_settings.GroupView": {
+    "description": "Device-side settings of a group, or of a device (`device`; `group` is `null` outside a group).",
+    "type": "object",
+    "properties": {
+     "group": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.agent_settings.GroupRef"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "settings": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.agent_settings.GroupSetting"
+      }
+     },
+     "managed_policy": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.agent_settings.ManagedRef"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "set_by_policy": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.agent_settings.SetByPolicy"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "device": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.agent_settings.DeviceRef"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "group",
+     "settings"
+    ]
+   },
+   "api.agent_settings.ManagedRef": {
+    "description": "The policy MyDM keeps for the group's device-side settings.",
+    "type": "object",
+    "properties": {
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     }
+    },
+    "required": [
+     "policy_id"
+    ]
+   },
+   "api.agent_settings.SetByPolicy": {
+    "description": "The admin's own policy that carries `mdm.agent_config@1` for the group, winning over the managed one.",
+    "type": "object",
+    "properties": {
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "version": {
+      "type": "integer"
+     },
+     "priority": {
+      "type": "integer"
+     },
+     "value": {}
+    },
+    "required": [
+     "policy_id",
+     "name",
+     "version",
+     "priority",
+     "value"
+    ]
+   },
+   "api.agent_settings.ShownLevel": {
+    "description": "Where a device-side value comes from.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "default",
+       "tenant",
+       "environment",
+       "group",
+       "policy"
+      ]
+     },
+     {
+      "type": "string"
+     }
     ]
    },
    "api.agent_updates.AgentUpdates": {
@@ -22442,6 +23884,39 @@
      }
     }
    },
+   "api.app_block.Blocked": {
+    "description": "Answer of `POST /api/v1/apps/{id}/block`.",
+    "type": "object",
+    "properties": {
+     "list_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "list_name": {
+      "type": "string"
+     },
+     "entry_id": {
+      "type": "string",
+      "description": "The block entry made."
+     },
+     "published": {
+      "type": "boolean"
+     },
+     "policies": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_block.MovedPolicy"
+      }
+     }
+    },
+    "required": [
+     "list_id",
+     "list_name",
+     "entry_id",
+     "published",
+     "policies"
+    ]
+   },
    "api.app_block.BlockedBy": {
     "description": "A block list that has the app.",
     "type": "object",
@@ -22466,6 +23941,78 @@
      "list_name",
      "entry_id",
      "published"
+    ]
+   },
+   "api.app_block.ListChange": {
+    "description": "A list that changed, and the policies that now carry it.",
+    "type": "object",
+    "properties": {
+     "list_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "list_name": {
+      "type": "string"
+     },
+     "published": {
+      "type": "boolean",
+      "description": "Whether the list was published; a list with other unpublished changes keeps this one in its draft."
+     },
+     "policies": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_block.MovedPolicy"
+      }
+     }
+    },
+    "required": [
+     "list_id",
+     "list_name",
+     "published",
+     "policies"
+    ]
+   },
+   "api.app_block.ListChanges": {
+    "description": "Lists that changed.",
+    "type": "object",
+    "properties": {
+     "lists": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_block.ListChange"
+      }
+     }
+    },
+    "required": [
+     "lists"
+    ]
+   },
+   "api.app_block.MovedPolicy": {
+    "description": "A policy that was published again to carry a changed list, and moved on its groups.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "version": {
+      "type": "integer",
+      "description": "The version it was published as."
+     },
+     "groups": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many groups were moved to it."
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "version",
+     "groups"
     ]
    },
    "api.app_control.ApproveBody": {
@@ -22500,6 +24047,25 @@
       ]
      }
     }
+   },
+   "api.app_control.AutoApproved": {
+    "description": "What running the auto-approve rules now did.",
+    "type": "object",
+    "properties": {
+     "approved": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "learnt": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Versions learnt from install traces."
+     }
+    },
+    "required": [
+     "approved",
+     "learnt"
+    ]
    },
    "api.app_control.CatalogItem": {
     "type": "object",
@@ -22597,6 +24163,27 @@
     "required": [
      "keys",
      "state"
+    ]
+   },
+   "api.app_control.Decided": {
+    "description": "What a decision on suggestions did.",
+    "type": "object",
+    "properties": {
+     "entries_added": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "unknown": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Keys that matched no suggestion."
+     }
+    },
+    "required": [
+     "entries_added",
+     "unknown"
     ]
    },
    "api.app_control.DenyBody": {
@@ -22712,6 +24299,22 @@
       ]
      }
     }
+   },
+   "api.app_control.EntryAdded": {
+    "description": "An entry added to a list (`created: false`: it was there already).",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "created": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "created"
+    ]
    },
    "api.app_control.FeedBody": {
     "type": "object",
@@ -22976,6 +24579,33 @@
      }
     }
    },
+   "api.app_control.QuietAnswer": {
+    "description": "Quiet reporting since a day: per rule, and the quiet groups.",
+    "type": "object",
+    "properties": {
+     "since": {
+      "type": "string",
+      "format": "date"
+     },
+     "rules": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.app_control.QuietRuleRow"
+      }
+     },
+     "groups": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.app_control.QuietGroupRow"
+      }
+     }
+    },
+    "required": [
+     "since",
+     "rules",
+     "groups"
+    ]
+   },
    "api.app_control.ReplayAnswer": {
     "type": "object",
     "properties": {
@@ -23059,6 +24689,19 @@
      "key",
      "runs",
      "reason"
+    ]
+   },
+   "api.app_control.RuleAdded": {
+    "description": "An auto-approve rule added to a list.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     }
+    },
+    "required": [
+     "id"
     ]
    },
    "api.app_control.StartTraining": {
@@ -23172,6 +24815,19 @@
      "minutes"
     ]
    },
+   "api.app_control.Suspended": {
+    "description": "The command that suspends app control on the device.",
+    "type": "object",
+    "properties": {
+     "command_id": {
+      "type": "string",
+      "format": "uuid"
+     }
+    },
+    "required": [
+     "command_id"
+    ]
+   },
    "api.app_discovery.AddToPolicy": {
     "type": "object",
     "properties": {
@@ -23193,6 +24849,71 @@
     "required": [
      "policy_id",
      "mode"
+    ]
+   },
+   "api.app_discovery.AppAdded": {
+    "description": "An app setting added to a policy, published as `version`.",
+    "type": "object",
+    "properties": {
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "version": {
+      "type": "integer"
+     },
+     "type": {
+      "type": "string"
+     },
+     "setting_id": {
+      "type": "string"
+     },
+     "package_version": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "policy_id",
+     "version",
+     "type",
+     "setting_id",
+     "package_version"
+    ]
+   },
+   "api.app_discovery.Blocked": {
+    "description": "Answer of `POST /api/v1/app-blocklist`.",
+    "type": "object",
+    "properties": {
+     "block": {
+      "$ref": "#/components/schemas/db.app_discovery.Block"
+     },
+     "already_tracked": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Tracked apps the pattern matches."
+     }
+    },
+    "required": [
+     "block",
+     "already_tracked"
+    ]
+   },
+   "api.app_discovery.CategoryCount": {
+    "description": "How many stored packages are in a category (`none`: no category).",
+    "type": "object",
+    "properties": {
+     "category": {
+      "type": "string"
+     },
+     "count": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "category",
+     "count"
     ]
    },
    "api.app_discovery.Import": {
@@ -23222,6 +24943,26 @@
      }
     }
    },
+   "api.app_discovery.ImportAnswer": {
+    "description": "Answer of `POST /api/v1/app-sources/import`.",
+    "type": "object",
+    "properties": {
+     "added": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "results": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_discovery.ImportResult"
+      }
+     }
+    },
+    "required": [
+     "added",
+     "results"
+    ]
+   },
    "api.app_discovery.ImportItem": {
     "type": "object",
     "properties": {
@@ -23243,6 +24984,159 @@
     "required": [
      "feed_id",
      "package_id"
+    ]
+   },
+   "api.app_discovery.ImportResult": {
+    "description": "What became of one package of an import.",
+    "type": "object",
+    "properties": {
+     "feed_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "package_id": {
+      "type": "string"
+     },
+     "result": {
+      "type": "string",
+      "description": "`added`, `exists`, `blocked` or `invalid`."
+     },
+     "pattern": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "source_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "error": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "feed_id",
+     "package_id",
+     "result"
+    ]
+   },
+   "api.app_discovery.LinkView": {
+    "description": "An installed app linked to a tracked app.",
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string"
+     },
+     "app_key": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "publisher": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "source_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "tracked_name": {
+      "type": "string"
+     },
+     "package_id": {
+      "type": "string"
+     },
+     "feed_name": {
+      "type": "string"
+     },
+     "approval": {
+      "type": "string"
+     },
+     "newest_approved": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "devices": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Devices in the caller's scope that have it."
+     },
+     "behind": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "Of them, those that run something older than `newest_approved`."
+     },
+     "linked_by": {
+      "type": "string"
+     },
+     "linked_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "category": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "platform",
+     "app_key",
+     "name",
+     "publisher",
+     "source_id",
+     "tracked_name",
+     "package_id",
+     "feed_name",
+     "approval",
+     "newest_approved",
+     "devices",
+     "behind",
+     "linked_by",
+     "linked_at",
+     "category"
+    ]
+   },
+   "api.app_discovery.Linked": {
+    "description": "Answer of `POST /api/v1/installed-apps/links`.",
+    "type": "object",
+    "properties": {
+     "source": {
+      "$ref": "#/components/schemas/db.app_updates.Source"
+     },
+     "link": {
+      "$ref": "#/components/schemas/db.app_discovery.Link"
+     },
+     "tracked_now": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "source",
+     "link",
+     "tracked_now"
     ]
    },
    "api.app_discovery.NewBlock": {
@@ -23345,6 +25239,185 @@
       ]
      }
     }
+   },
+   "api.app_discovery.PackagePage": {
+    "description": "One page of stored feed packages.",
+    "type": "object",
+    "properties": {
+     "total": {
+      "type": "integer"
+     },
+     "skip": {
+      "type": "integer"
+     },
+     "packages": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_discovery.PackageView"
+      }
+     },
+     "index": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/db.feed_packages.IndexState"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The feed's index state (one feed only)."
+     },
+     "categories": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_discovery.CategoryCount"
+      }
+     }
+    },
+    "required": [
+     "total",
+     "skip",
+     "packages",
+     "index",
+     "categories"
+    ]
+   },
+   "api.app_discovery.PackageView": {
+    "description": "A stored feed package, with whether it is tracked or blocked.",
+    "type": "object",
+    "properties": {
+     "feed_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "feed_name": {
+      "type": "string"
+     },
+     "feed_kind": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "latest_version": {
+      "type": "string"
+     },
+     "publisher": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "description": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "section": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "homepage": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "category": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "tracked": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid",
+      "description": "The tracked app, when it is one."
+     },
+     "app_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "blocked": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The block pattern that matches it."
+     }
+    },
+    "required": [
+     "feed_id",
+     "feed_name",
+     "feed_kind",
+     "id",
+     "name",
+     "latest_version",
+     "publisher",
+     "description",
+     "section",
+     "homepage",
+     "category"
+    ]
+   },
+   "api.app_discovery.Requested": {
+    "description": "A refresh asked for.",
+    "type": "object",
+    "properties": {
+     "status": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "status"
+    ]
+   },
+   "api.app_discovery.SuggestionView": {
+    "description": "A type-ahead suggestion with its feed.",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/db.feed_packages.Suggestion"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "feed_name": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "feed_kind": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "blocked": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "feed_name",
+       "feed_kind"
+      ]
+     }
+    ]
    },
    "api.app_family.Family": {
     "description": "The group an app is in, as `GET /api/v1/apps` shows it.",
@@ -25117,6 +27190,75 @@
      "ssid"
     ]
    },
+   "api.backups.BackupsAnswer": {
+    "description": "Answer of `GET /api/v1/backups`.",
+    "type": "object",
+    "properties": {
+     "configured": {
+      "type": "boolean",
+      "description": "Whether backups are set up."
+     },
+     "problem": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Why they aren't, when they aren't."
+     },
+     "target": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The folder backups go to."
+     },
+     "kids": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "string"
+      },
+      "description": "Key IDs of the age recipients backups are encrypted to."
+     },
+     "wal_archive": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "PostgreSQL's WAL archive folder, when one is set."
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.backups.Backup"
+      },
+      "description": "The recent runs, newest first."
+     }
+    },
+    "required": [
+     "configured",
+     "problem",
+     "target",
+     "kids",
+     "wal_archive",
+     "items"
+    ]
+   },
+   "api.backups.Started": {
+    "description": "Answer of `POST /api/v1/backups/run`.",
+    "type": "object",
+    "properties": {
+     "started": {
+      "type": "boolean",
+      "description": "Always `true`: the backup runs in the background."
+     }
+    },
+    "required": [
+     "started"
+    ]
+   },
    "api.bans.BanView": {
     "allOf": [
      {
@@ -25132,6 +27274,52 @@
       },
       "required": [
        "banned"
+      ]
+     }
+    ]
+   },
+   "api.baselines.ControlsAnswer": {
+    "description": "Controls of a framework: for one device with `device_id`, else across the devices in scope.",
+    "anyOf": [
+     {
+      "type": "object",
+      "properties": {
+       "framework": {
+        "type": "string"
+       },
+       "device_id": {
+        "type": "string",
+        "format": "uuid"
+       },
+       "items": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/db.compliance_refs.DeviceControlRow"
+        }
+       }
+      },
+      "required": [
+       "framework",
+       "device_id",
+       "items"
+      ]
+     },
+     {
+      "type": "object",
+      "properties": {
+       "framework": {
+        "type": "string"
+       },
+       "items": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/db.compliance_refs.ControlRow"
+        }
+       }
+      },
+      "required": [
+       "framework",
+       "items"
       ]
      }
     ]
@@ -25696,6 +27884,108 @@
      "events"
     ]
    },
+   "api.boot_folder.AddBody": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "The ISO, as `GET /api/v1/boot/folder` names it."
+     },
+     "os_family": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Default: what the file name says."
+     },
+     "name": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Default: the file name without `.iso`."
+     }
+    },
+    "required": [
+     "path"
+    ]
+   },
+   "api.boot_folder.FolderFile": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "size": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "modified": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "os_family": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "What the file name says: `ubuntu`, `rocky`, `fedora`, `debian`, `windows`, or null."
+     },
+     "last": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/db.boot_downloads.Download"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The latest copy of this file, if any (`downloading` while it is copied)."
+     }
+    },
+    "required": [
+     "path",
+     "size",
+     "modified",
+     "os_family",
+     "last"
+    ]
+   },
+   "api.boot_folder.FolderView": {
+    "type": "object",
+    "properties": {
+     "configured": {
+      "type": "boolean",
+      "description": "`MDM_BOOT_IMAGE_DIR` is set."
+     },
+     "error": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Why the folder can't be read, when it can't."
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.boot_folder.FolderFile"
+      }
+     },
+     "truncated": {
+      "type": "boolean",
+      "description": "There are more ISOs than are listed."
+     }
+    },
+    "required": [
+     "configured",
+     "error",
+     "files",
+     "truncated"
+    ]
+   },
    "api.break_glass.Account": {
     "type": "object",
     "properties": {
@@ -25828,6 +28118,31 @@
      "second_factor"
     ]
    },
+   "api.cleanup.History": {
+    "description": "One history table and what the cleanup deletes from it (docs/design/storage-limits-and- logging-controls.md, \"Build spec: pruning of server history\").",
+    "type": "object",
+    "properties": {
+     "table": {
+      "type": "string"
+     },
+     "setting": {
+      "type": "string"
+     },
+     "days": {
+      "type": "integer",
+      "description": "Days kept; 0 = everything is kept."
+     },
+     "rows": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "table",
+     "setting",
+     "days",
+     "rows"
+    ]
+   },
    "api.cleanup.Plan": {
     "type": "object",
     "properties": {
@@ -25860,6 +28175,13 @@
      },
      "delete_files": {
       "type": "boolean"
+     },
+     "history": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.cleanup.History"
+      },
+      "description": "History rows a run would delete per table (the preview only; a run counts as it deletes)."
      }
     },
     "required": [
@@ -26418,6 +28740,37 @@
      "max_failure_percent"
     ]
    },
+   "api.device_setup.SetupRequest": {
+    "type": "object",
+    "properties": {
+     "recipes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Recipe IDs; empty = everything the device says waits for an approval."
+     }
+    }
+   },
+   "api.device_setup.SetupSent": {
+    "type": "object",
+    "properties": {
+     "command_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "recipes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "command_id",
+     "recipes"
+    ]
+   },
    "api.drivers.AddedDriver": {
     "type": "object",
     "properties": {
@@ -26885,6 +29238,280 @@
      "reporting"
     ]
    },
+   "api.effective.AssignedPolicy": {
+    "description": "A policy version the group's manifest assigns, and how many of its settings count.",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/api.effective.SourceRef"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "published_by": {
+        "type": "string"
+       },
+       "published_at": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "settings": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "kept": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "overridden": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "other_platforms": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "required": [
+       "published_by",
+       "published_at",
+       "settings",
+       "kept",
+       "overridden",
+       "other_platforms"
+      ]
+     }
+    ]
+   },
+   "api.effective.DeviceEffective": {
+    "description": "Answer of `GET /api/v1/devices/{id}/effective-policy`.",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/api.effective.Explained"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "group_id": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "format": "uuid"
+       },
+       "group_name": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "device": {
+        "$ref": "#/components/schemas/api.effective.DeviceSync"
+       }
+      },
+      "required": [
+       "group_id",
+       "group_name",
+       "device"
+      ]
+     }
+    ]
+   },
+   "api.effective.DeviceSync": {
+    "description": "The device and whether it holds what it should.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "platform": {
+      "type": "string"
+     },
+     "merged_policy_sha256": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "in_sync": {
+      "type": [
+       "boolean",
+       "null"
+      ],
+      "description": "`null`: the agent never reported a hash (not reported, not out of sync)."
+     },
+     "last_report_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "id",
+     "platform",
+     "merged_policy_sha256",
+     "in_sync",
+     "last_report_at"
+    ]
+   },
+   "api.effective.Explained": {
+    "description": "The effective policy (docs/design/policy-model.md, \"Effective policy\"); every field but `platform` is empty when nothing is assigned.",
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "issued_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "platform": {
+      "$ref": "#/components/schemas/core.platform.Platform"
+     },
+     "sha256": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "policies": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.effective.AssignedPolicy"
+      }
+     },
+     "settings": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.effective.TracedSetting"
+      }
+     },
+     "other_platforms": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.effective.OtherSetting"
+      }
+     }
+    },
+    "required": [
+     "revision",
+     "issued_at",
+     "platform",
+     "sha256",
+     "policies",
+     "settings",
+     "other_platforms"
+    ]
+   },
+   "api.effective.GroupEffective": {
+    "description": "Answer of `GET /api/v1/device-groups/{id}/effective-policy`.",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/api.effective.Explained"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "group_id": {
+        "type": "string",
+        "format": "uuid"
+       },
+       "group_name": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "device_counts": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "integer"
+        },
+        "description": "Devices per platform."
+       },
+       "devices": {
+        "$ref": "#/components/schemas/api.effective.Holding"
+       }
+      },
+      "required": [
+       "group_id",
+       "group_name",
+       "device_counts",
+       "devices"
+      ]
+     }
+    ]
+   },
+   "api.effective.Held": {
+    "description": "The devices that report one merged policy hash (`null`: not reported).",
+    "type": "object",
+    "properties": {
+     "merged_policy_sha256": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "current": {
+      "type": "boolean"
+     },
+     "count": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "devices": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "$ref": "#/components/schemas/api.effective.HeldDevice"
+      },
+      "description": "Only with `device.view`."
+     }
+    },
+    "required": [
+     "merged_policy_sha256",
+     "current",
+     "count"
+    ]
+   },
+   "api.effective.HeldDevice": {
+    "description": "A device holding a merged policy.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "last_report_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "id",
+     "hostname",
+     "last_report_at"
+    ]
+   },
    "api.effective.HistorySetting": {
     "type": "object",
     "properties": {
@@ -26942,6 +29569,79 @@
      "setting"
     ]
    },
+   "api.effective.Holding": {
+    "description": "Which merged policy the group's devices hold.",
+    "type": "object",
+    "properties": {
+     "in_sync": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "not_yet_applied": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "not_reported": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "held": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.effective.Held"
+      }
+     }
+    },
+    "required": [
+     "in_sync",
+     "not_yet_applied",
+     "not_reported",
+     "held"
+    ]
+   },
+   "api.effective.OtherSetting": {
+    "description": "A setting the merge leaves out because it names only other platforms.",
+    "type": "object",
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "scope": {
+      "$ref": "#/components/schemas/core.policy.Scope"
+     },
+     "platforms": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.platform.Platform"
+      }
+     },
+     "source": {
+      "$ref": "#/components/schemas/api.effective.SourceRef"
+     }
+    },
+    "required": [
+     "type",
+     "id",
+     "scope",
+     "platforms",
+     "source"
+    ]
+   },
+   "api.effective.ReportedState": {
+    "description": "What the device last reported for a setting.",
+    "type": "object",
+    "properties": {
+     "state": {},
+     "detail": {}
+    },
+    "required": [
+     "state",
+     "detail"
+    ]
+   },
    "api.effective.SettingHistory": {
     "type": "object",
     "properties": {
@@ -26985,6 +29685,108 @@
      "id",
      "scope",
      "versions"
+    ]
+   },
+   "api.effective.SourceRef": {
+    "description": "The policy and version a setting came from.",
+    "type": "object",
+    "properties": {
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "version": {
+      "type": "integer"
+     },
+     "priority": {
+      "type": "integer"
+     },
+     "latest_version": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "managed": {
+      "type": "boolean",
+      "description": "A policy MyDM keeps for the group (`Settings: <group>`, `Drivers: <group>`)."
+     },
+     "deleted": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "policy_id",
+     "name",
+     "version",
+     "priority",
+     "latest_version",
+     "managed",
+     "deleted"
+    ]
+   },
+   "api.effective.TracedSetting": {
+    "description": "A setting in the merge, with where it came from.",
+    "type": "object",
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "scope": {
+      "$ref": "#/components/schemas/core.policy.Scope"
+     },
+     "platforms": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.platform.Platform"
+      }
+     },
+     "value": {},
+     "source": {
+      "$ref": "#/components/schemas/api.effective.SourceRef"
+     },
+     "overridden": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "$ref": "#/components/schemas/api.effective.TracedSetting"
+      }
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "reported": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.effective.ReportedState"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "type",
+     "id",
+     "scope",
+     "platforms",
+     "value",
+     "source"
     ]
    },
    "api.end_users.DeviceSignin": {
@@ -27411,6 +30213,103 @@
      "commands"
     ]
    },
+   "api.impersonate.Impersonating": {
+    "description": "Whose rights the current session has, beside who the person is.",
+    "type": "object",
+    "properties": {
+     "user_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "username": {
+      "type": "string"
+     },
+     "until": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the session ends by itself."
+     }
+    },
+    "required": [
+     "user_id",
+     "username",
+     "until"
+    ]
+   },
+   "api.impersonate.ImpersonationAccount": {
+    "description": "An account the caller may sign in as.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "username": {
+      "type": "string"
+     },
+     "display": {
+      "type": "string"
+     },
+     "role": {
+      "type": "string"
+     },
+     "device_group_ids": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "description": "The account's device groups; `null` = all of them."
+     }
+    },
+    "required": [
+     "id",
+     "username",
+     "display",
+     "role",
+     "device_group_ids"
+    ]
+   },
+   "api.impersonate.ImpersonationSession": {
+    "description": "The session with the other account's rights; its token is in this answer only.",
+    "type": "object",
+    "properties": {
+     "token": {
+      "type": "string"
+     },
+     "username": {
+      "type": "string"
+     },
+     "role": {
+      "type": "string"
+     },
+     "expires_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "token",
+     "username",
+     "role",
+     "expires_at"
+    ]
+   },
+   "api.impersonate.StartImpersonation": {
+    "type": "object",
+    "properties": {
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Why, for the audit log."
+     }
+    }
+   },
    "api.ingest.IngestView": {
     "description": "Answer of `GET /api/v1/ingest`.",
     "allOf": [
@@ -27633,11 +30532,16 @@
        "null"
       ],
       "description": "Pass as `after` for the next page; null on the last one."
+     },
+     "total": {
+      "type": "integer",
+      "description": "Every update the filter matches, for numbered pages."
      }
     },
     "required": [
      "items",
-     "next"
+     "next",
+     "total"
     ]
    },
    "api.os_updates.UpdatedFiles": {
@@ -27903,6 +30807,27 @@
      "certificate_pem"
     ]
    },
+   "api.play.AddAnswer": {
+    "description": "Answer of `POST /api/v1/apps/play`.",
+    "type": "object",
+    "properties": {
+     "added": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many apps were added."
+     },
+     "results": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.play.AddResult"
+      }
+     }
+    },
+    "required": [
+     "added",
+     "results"
+    ]
+   },
    "api.play.AddPlay": {
     "type": "object",
     "properties": {
@@ -27917,6 +30842,41 @@
       }
      }
     }
+   },
+   "api.play.AddResult": {
+    "description": "What became of one line of the text: `invalid` (with `reason`), `exists` or `added` (with the app as `GET /api/v1/apps/play` lists it).",
+    "type": "object",
+    "properties": {
+     "input": {
+      "type": "string"
+     },
+     "result": {
+      "type": "string"
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "package": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "app_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     }
+    },
+    "required": [
+     "input",
+     "result"
+    ]
    },
    "api.play.PlayApp": {
     "type": "object",
@@ -28024,6 +30984,54 @@
     },
     "required": [
      "name"
+    ]
+   },
+   "api.policy.GroupPolicies": {
+    "description": "A group's assignments and the revision of its latest signed manifest.",
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "assignments": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.policies.Assignment"
+      }
+     }
+    },
+    "required": [
+     "revision",
+     "assignments"
+    ]
+   },
+   "api.policy.LatestManifest": {
+    "description": "The latest published key manifest.",
+    "type": "object",
+    "properties": {
+     "version": {
+      "type": "integer"
+     },
+     "envelope": {}
+    },
+    "required": [
+     "version",
+     "envelope"
+    ]
+   },
+   "api.policy.ManifestVersion": {
+    "description": "The version a key manifest was published as.",
+    "type": "object",
+    "properties": {
+     "version": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version"
     ]
    },
    "api.policy.NewKey": {
@@ -28168,6 +31176,54 @@
      "reason"
     ]
    },
+   "api.policy.SignedAssignments": {
+    "description": "A group manifest just signed.",
+    "type": "object",
+    "properties": {
+     "revision": {
+      "type": "integer"
+     },
+     "assignments": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.policy.PolicyRef"
+      }
+     },
+     "kid": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "revision",
+     "assignments",
+     "kid"
+    ]
+   },
+   "api.policy.UnlockAnswer": {
+    "description": "Answer of the offline unlock page.",
+    "type": "object",
+    "properties": {
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "action": {
+      "type": "string"
+     },
+     "challenge": {
+      "type": "string"
+     },
+     "code": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "device_id",
+     "action",
+     "challenge",
+     "code"
+    ]
+   },
    "api.policy.UnlockRequest": {
     "type": "object",
     "properties": {
@@ -28226,6 +31282,39 @@
      "kid",
      "published_by",
      "published_at"
+    ]
+   },
+   "api.policy.VersionView": {
+    "description": "A published policy version with its decoded payload.",
+    "type": "object",
+    "properties": {
+     "version": {
+      "type": "integer"
+     },
+     "payload_sha256": {
+      "type": "string"
+     },
+     "kid": {
+      "type": "string"
+     },
+     "published_by": {
+      "type": "string"
+     },
+     "published_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "policy": {},
+     "envelope": {}
+    },
+    "required": [
+     "version",
+     "payload_sha256",
+     "kid",
+     "published_by",
+     "published_at",
+     "policy",
+     "envelope"
     ]
    },
    "api.policy_drafts.PublishDraft": {
@@ -28464,6 +31553,157 @@
      "deleted"
     ]
    },
+   "api.ransomware.Incidents": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.ransomware.Row"
+      }
+     },
+     "open": {
+      "type": "integer",
+      "description": "Open incidents on every device the caller may see, whatever the filter."
+     }
+    },
+    "required": [
+     "items",
+     "open"
+    ]
+   },
+   "api.ransomware.Resolve": {
+    "type": "object",
+    "properties": {
+     "resolution": {
+      "type": "string",
+      "description": "`malicious`, `false_alarm` or `test`."
+     },
+     "note": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "resolution"
+    ]
+   },
+   "api.readiness.Counts": {
+    "description": "How many of the devices a setting reaches are in each state.",
+    "type": "object",
+    "properties": {
+     "ready": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "setup": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "blocked": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "not_reported": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "ready",
+     "setup",
+     "blocked",
+     "not_reported"
+    ]
+   },
+   "api.readiness.DeviceReadiness": {
+    "description": "Answer of `GET /api/v1/devices/{id}/readiness`.",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/api.readiness.Report"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "device_id": {
+        "type": "string",
+        "format": "uuid"
+       }
+      },
+      "required": [
+       "device_id"
+      ]
+     }
+    ]
+   },
+   "api.readiness.ListedDevice": {
+    "description": "A device that is blocked or needs setting up, with the requirements in that state.",
+    "type": "object",
+    "properties": {
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "platform": {
+      "type": "string"
+     },
+     "group_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "requirements": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.readiness.Outcome"
+      }
+     }
+    },
+    "required": [
+     "device_id",
+     "hostname",
+     "platform",
+     "group_id",
+     "requirements"
+    ]
+   },
+   "api.readiness.PolicyReadiness": {
+    "description": "Answer of `POST /api/v1/readiness`.",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/api.readiness.Report"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "group_ids": {
+        "type": [
+         "array",
+         "null"
+        ],
+        "items": {
+         "type": "string",
+         "format": "uuid"
+        },
+        "description": "The groups evaluated; `null` = every device in scope."
+       }
+      },
+      "required": [
+       "group_ids"
+      ]
+     }
+    ]
+   },
    "api.readiness.ReadinessRequest": {
     "type": "object",
     "properties": {
@@ -28499,6 +31739,168 @@
       "format": "uuid"
      }
     }
+   },
+   "api.readiness.Report": {
+    "description": "A readiness report.",
+    "type": "object",
+    "properties": {
+     "server_state": {
+      "$ref": "#/components/schemas/core.readiness.State"
+     },
+     "server": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.readiness.Outcome"
+      },
+      "description": "Gaps first, then the checks that pass."
+     },
+     "devices": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "evaluated": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "too_many_devices": {
+      "type": "boolean",
+      "description": "Over `MAX_DEVICES`: only the server checks were evaluated; ask again for a group."
+     },
+     "settings": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.readiness.SettingReport"
+      }
+     }
+    },
+    "required": [
+     "server_state",
+     "server",
+     "devices",
+     "evaluated",
+     "too_many_devices",
+     "settings"
+    ]
+   },
+   "api.readiness.RequirementSummary": {
+    "description": "A requirement of a setting, as the report lists it.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "where": {
+      "$ref": "#/components/schemas/core.readiness.Where"
+     },
+     "fix": {
+      "type": "string"
+     },
+     "setup": {
+      "$ref": "#/components/schemas/core.readiness.Setup"
+     },
+     "restart": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "title",
+     "where",
+     "fix",
+     "setup",
+     "restart"
+    ]
+   },
+   "api.readiness.SettingReport": {
+    "description": "Readiness of one setting.",
+    "type": "object",
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "title": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "requirements": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.readiness.RequirementSummary"
+      }
+     },
+     "server_state": {
+      "$ref": "#/components/schemas/core.readiness.State"
+     },
+     "server": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.readiness.Outcome"
+      }
+     },
+     "devices": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Devices the setting reaches."
+     },
+     "counts": {
+      "$ref": "#/components/schemas/api.readiness.Counts"
+     },
+     "blocked": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.readiness.ListedDevice"
+      },
+      "description": "Up to `MAX_LISTED` blocked devices."
+     },
+     "setup": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.readiness.ListedDevice"
+      },
+      "description": "Up to `MAX_LISTED` devices that need setting up."
+     },
+     "state": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.readiness.State"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "One device only: its state for the setting."
+     },
+     "outcomes": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "$ref": "#/components/schemas/core.readiness.Outcome"
+      },
+      "description": "One device only: every outcome, not only the blocking ones."
+     }
+    },
+    "required": [
+     "type",
+     "id",
+     "title",
+     "requirements",
+     "server_state",
+     "server",
+     "devices",
+     "counts",
+     "blocked",
+     "setup"
+    ]
    },
    "api.releases.NewOfflineKey": {
     "type": "object",
@@ -28612,6 +32014,62 @@
      }
     }
    },
+   "api.roles.BuiltInRole": {
+    "description": "A built-in role.",
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "built_in": {
+      "type": "boolean",
+      "description": "Always `true`."
+     },
+     "permissions": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "used_by": {
+      "$ref": "#/components/schemas/db.custom_roles.RoleUse"
+     }
+    },
+    "required": [
+     "key",
+     "name",
+     "built_in",
+     "permissions",
+     "used_by"
+    ]
+   },
+   "api.roles.CustomRoleView": {
+    "description": "A custom role.",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/db.custom_roles.CustomRole"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "built_in": {
+        "type": "boolean",
+        "description": "Always `false`."
+       },
+       "used_by": {
+        "$ref": "#/components/schemas/db.custom_roles.RoleUse"
+       }
+      },
+      "required": [
+       "built_in",
+       "used_by"
+      ]
+     }
+    ]
+   },
    "api.roles.NewRole": {
     "type": "object",
     "properties": {
@@ -28647,6 +32105,31 @@
      "permissions"
     ]
    },
+   "api.roles.PermissionInfo": {
+    "description": "A permission in the catalogue.",
+    "type": "object",
+    "properties": {
+     "permission": {
+      "type": "string"
+     },
+     "area": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "assignable": {
+      "type": "boolean",
+      "description": "Whether a custom role may hold it."
+     }
+    },
+    "required": [
+     "permission",
+     "area",
+     "title",
+     "assignable"
+    ]
+   },
    "api.roles.RolePatch": {
     "type": "object",
     "properties": {
@@ -28672,6 +32155,17 @@
       }
      }
     }
+   },
+   "api.roles.RoleView": {
+    "description": "A role, built-in or custom.",
+    "anyOf": [
+     {
+      "$ref": "#/components/schemas/api.roles.BuiltInRole"
+     },
+     {
+      "$ref": "#/components/schemas/api.roles.CustomRoleView"
+     }
+    ]
    },
    "api.saml.AcsForm": {
     "type": "object",
@@ -29581,6 +33075,150 @@
      "name"
     ]
    },
+   "api.setting_support.Example": {
+    "description": "A device that can't run a setting type, as an example.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "os_version": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "id",
+     "hostname",
+     "os_version"
+    ]
+   },
+   "api.setting_support.SupportAnswer": {
+    "description": "Answer of `GET /api/v1/setting-types/support`.",
+    "type": "object",
+    "properties": {
+     "devices": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Devices in scope."
+     },
+     "reporting": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Of them, the devices that report their setting types."
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.setting_support.TypeSupport"
+      }
+     }
+    },
+    "required": [
+     "devices",
+     "reporting",
+     "items"
+    ]
+   },
+   "api.setting_support.TypeSupport": {
+    "description": "One setting type: how many devices of its platforms report, and how many of them can't run it.",
+    "type": "object",
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "reporting": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "unsupported": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "examples": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.setting_support.Example"
+      },
+      "description": "A few names for the console's hint; the device list has the rest."
+     }
+    },
+    "required": [
+     "type",
+     "reporting",
+     "unsupported",
+     "examples"
+    ]
+   },
+   "api.settings.EnvValue": {
+    "description": "A configuration value that stays in the environment, shown read-only.",
+    "type": "object",
+    "properties": {
+     "env": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "note": {
+      "type": "string"
+     },
+     "value": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "secret": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "env",
+     "title",
+     "note",
+     "value",
+     "secret"
+    ]
+   },
+   "api.settings.Export": {
+    "description": "Answer of `GET /api/v1/settings/export`.",
+    "type": "object",
+    "properties": {
+     "settings_format": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "exported_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "values": {
+      "type": "object"
+     },
+     "secrets_not_included": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "settings_format",
+     "exported_at",
+     "values",
+     "secrets_not_included"
+    ]
+   },
    "api.settings.Import": {
     "type": "object",
     "properties": {
@@ -29600,6 +33238,90 @@
     "required": [
      "settings_format",
      "values"
+    ]
+   },
+   "api.settings.ImportAnswer": {
+    "description": "Answer of `POST /api/v1/settings/import`.",
+    "type": "object",
+    "properties": {
+     "changes": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.settings.ImportChange"
+      }
+     },
+     "skipped": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.settings.ImportSkip"
+      }
+     },
+     "applied": {
+      "type": "boolean"
+     },
+     "request": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/db.settings.ChangeRequest"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "With two-admin approval on: the request a second Owner must approve."
+     }
+    },
+    "required": [
+     "changes",
+     "skipped",
+     "applied",
+     "request"
+    ]
+   },
+   "api.settings.ImportChange": {
+    "description": "A setting an import changes.",
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "old": {},
+     "new": {},
+     "reset": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "key",
+     "title",
+     "old",
+     "new",
+     "reset"
+    ]
+   },
+   "api.settings.ImportSkip": {
+    "description": "A setting an import leaves alone, and why.",
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string"
+     },
+     "title": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "reason": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "key",
+     "reason"
     ]
    },
    "api.settings.Patch": {
@@ -29626,6 +33348,91 @@
     },
     "required": [
      "values"
+    ]
+   },
+   "api.settings.SettingView": {
+    "description": "A setting with its effective value and where that comes from.",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/db.settings.Description"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "value": {},
+       "source": {
+        "$ref": "#/components/schemas/db.settings.Source"
+       },
+       "version": {
+        "type": "integer"
+       },
+       "updated_by": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "updated_at": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "format": "date-time"
+       },
+       "can_edit": {
+        "type": "boolean"
+       },
+       "set": {
+        "type": [
+         "boolean",
+         "null"
+        ],
+        "description": "Secret settings only: whether a value is stored (it is never shown)."
+       }
+      },
+      "required": [
+       "value",
+       "source",
+       "version",
+       "updated_by",
+       "updated_at",
+       "can_edit"
+      ]
+     }
+    ]
+   },
+   "api.settings.SettingsAnswer": {
+    "description": "Answer of `GET /api/v1/settings`.",
+    "type": "object",
+    "properties": {
+     "categories": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.settings.Category"
+      }
+     },
+     "settings": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.settings.SettingView"
+      }
+     },
+     "server": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.settings.EnvValue"
+      },
+      "description": "Only for callers who may change settings."
+     },
+     "kek_available": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "categories",
+     "settings",
+     "server",
+     "kek_available"
     ]
    },
    "api.setup.SetupStep": {
@@ -30625,6 +34432,53 @@
      "app_side"
     ]
    },
+   "api.staging_machines.JoinKey": {
+    "type": "object",
+    "properties": {
+     "kid": {
+      "type": "string"
+     },
+     "public_key": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "kid",
+     "public_key"
+    ]
+   },
+   "api.staging_machines.JoinRequest": {
+    "type": "object",
+    "properties": {
+     "token": {
+      "type": "string"
+     },
+     "bundle_key": {
+      "$ref": "#/components/schemas/api.staging_machines.JoinKey"
+     },
+     "version": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "token",
+     "bundle_key"
+    ]
+   },
+   "api.staging_machines.NewMachine": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ]
+   },
    "api.storage.BudgetOut": {
     "type": "object",
     "properties": {
@@ -30895,7 +34749,7 @@
       "items": {
        "$ref": "#/components/schemas/api.storage.DeviceStorage"
       },
-      "description": "Devices with low space or over budget first, then by what the agent holds; at most `limit`."
+      "description": "Devices with low space or over budget first, then by what the agent holds: at most `limit` of the `reporting` ones, after skipping `offset`."
      }
     },
     "required": [
@@ -30994,6 +34848,114 @@
     "required": [
      "serial",
      "reason"
+    ]
+   },
+   "api.tokens.AuditAnswer": {
+    "description": "Answer of `GET /api/v1/audit`; without `verify=false` it also checks the chain.",
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.audit.AuditEntry"
+      }
+     },
+     "total": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "items",
+     "total"
+    ]
+   },
+   "api.tokens.CreatedToken": {
+    "description": "Answer of `POST /api/v1/api-tokens`: the secret, shown only here.",
+    "type": "object",
+    "properties": {
+     "token": {
+      "type": "string"
+     },
+     "api_token": {
+      "$ref": "#/components/schemas/db.api_tokens.ApiToken"
+     }
+    },
+    "required": [
+     "token",
+     "api_token"
+    ]
+   },
+   "api.tokens.Locale": {
+    "description": "The console language saved for the caller.",
+    "type": "object",
+    "properties": {
+     "locale": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "locale"
+    ]
+   },
+   "api.tokens.Me": {
+    "description": "Answer of `GET /api/v1/me`.",
+    "type": "object",
+    "properties": {
+     "actor": {
+      "type": "string"
+     },
+     "role": {
+      "type": "string"
+     },
+     "role_name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "permissions": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "device_groups": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "description": "Device groups the caller is limited to; `null` = all."
+     },
+     "preferences": {
+      "$ref": "#/components/schemas/db.preferences.Preferences"
+     },
+     "impersonating": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.impersonate.Impersonating"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Whose rights the caller is using, while signed in as another account."
+     }
+    },
+    "required": [
+     "actor",
+     "role",
+     "role_name",
+     "permissions",
+     "device_groups",
+     "preferences",
+     "impersonating"
     ]
    },
    "api.tokens.NewToken": {
@@ -31741,11 +35703,16 @@
        "string",
        "null"
       ]
+     },
+     "total": {
+      "type": "integer",
+      "description": "Every web app the search matches, for numbered pages."
      }
     },
     "required": [
      "items",
-     "next_cursor"
+     "next_cursor",
+     "total"
     ]
    },
    "api.wizard.Account": {
@@ -34037,6 +38004,27 @@
      "reason"
     ]
    },
+   "core.device_setup.State": {
+    "description": "Where a recipe stands on a device.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "ready",
+       "missing",
+       "waiting_approval",
+       "waiting_time",
+       "setting_up",
+       "waiting_restart",
+       "failed",
+       "not_needed"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
    "core.drivers.DriverInUse": {
     "description": "The driver package a device uses.",
     "type": "object",
@@ -34485,6 +38473,31 @@
      {
       "type": "string"
      }
+    ]
+   },
+   "core.policy.PolicyRef": {
+    "type": "object",
+    "properties": {
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "version": {
+      "type": "integer"
+     },
+     "priority": {
+      "type": "integer"
+     },
+     "sha256": {
+      "type": "string",
+      "description": "SHA-256 hex of the policy envelope's payload bytes."
+     }
+    },
+    "required": [
+     "policy_id",
+     "version",
+     "priority",
+     "sha256"
     ]
    },
    "core.policy.Scope": {
@@ -35043,6 +39056,368 @@
     "required": [
      "to",
      "at"
+    ]
+   },
+   "core.quiet.QuietInfo": {
+    "description": "On an observation or event of a quiet group.",
+    "type": "object",
+    "properties": {
+     "rule": {
+      "type": "string"
+     },
+     "group": {
+      "type": "string"
+     },
+     "files": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "runs": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "why": {
+      "$ref": "#/components/schemas/core.quiet.Why"
+     }
+    },
+    "required": [
+     "rule",
+     "group",
+     "files",
+     "runs",
+     "why"
+    ]
+   },
+   "core.quiet.Why": {
+    "description": "Why a quiet group's run is reported.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "first_seen",
+       "still_in_use",
+       "left_location",
+       "elevated",
+       "other_account",
+       "blocked"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.ransomware.Action": {
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "reported",
+       "stopped",
+       "not_stopped"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.ransomware.CommandParams": {
+    "description": "Parameters of the signed command `ransomware_action`.",
+    "anyOf": [
+     {
+      "description": "The program with this SHA-256 may run again on this device.",
+      "type": "object",
+      "properties": {
+       "action": {
+        "const": "release"
+       },
+       "sha256": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "action",
+       "sha256"
+      ]
+     },
+     {
+      "description": "Cut the device off from the network for at most so long.",
+      "type": "object",
+      "properties": {
+       "action": {
+        "const": "isolate"
+       },
+       "minutes": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "action",
+       "minutes"
+      ]
+     },
+     {
+      "description": "Back onto the network.",
+      "type": "object",
+      "properties": {
+       "action": {
+        "const": "reconnect"
+       }
+      },
+      "required": [
+       "action"
+      ]
+     }
+    ]
+   },
+   "core.ransomware.Incident": {
+    "description": "What happened on a device.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Made on the device; sent again after a lost answer, it counts once."
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "verdict": {
+      "$ref": "#/components/schemas/core.ransomware.Verdict"
+     },
+     "action": {
+      "$ref": "#/components/schemas/core.ransomware.Action"
+     },
+     "detail": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "blocked": {
+      "type": "boolean",
+      "description": "The program's file can't start again."
+     },
+     "isolated": {
+      "type": "boolean",
+      "description": "The device was cut off from the network."
+     },
+     "points": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "signs": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.ransomware.Sign"
+      }
+     },
+     "files": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "folders": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "destroyed": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "ending": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "examples": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "cpu_percent": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "took_ms": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "program": {
+      "$ref": "#/components/schemas/core.app_control.ProgramIdentity"
+     },
+     "script": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "For an interpreter: the script it ran."
+     },
+     "parent": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The program that started it."
+     },
+     "user": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The account it ran as."
+     }
+    },
+    "required": [
+     "id",
+     "at",
+     "verdict",
+     "action",
+     "blocked",
+     "isolated",
+     "points",
+     "signs",
+     "files",
+     "folders",
+     "destroyed",
+     "examples",
+     "cpu_percent",
+     "took_ms",
+     "program"
+    ]
+   },
+   "core.ransomware.Sign": {
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "content_destroyed",
+       "decoy_changed",
+       "new_ending",
+       "note_in_folders",
+       "many_folders",
+       "high_cpu",
+       "user_writable_program"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.ransomware.Verdict": {
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "fast_writer",
+       "ransomware"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.readiness.Outcome": {
+    "description": "The outcome of one requirement.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "state": {
+      "$ref": "#/components/schemas/core.readiness.State"
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "fix": {
+      "type": "string"
+     },
+     "restart": {
+      "type": "boolean"
+     },
+     "recipe": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The recipe that closes the gap and its state on the device."
+     },
+     "recipe_state": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.device_setup.State"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "id",
+     "title",
+     "state",
+     "restart"
+    ]
+   },
+   "core.readiness.Setup": {
+    "description": "Whether a gap can be closed without an admin (step 2 carries `auto` out on the device).",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "none",
+       "auto",
+       "manual"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.readiness.State": {
+    "description": "Readiness of one device (or the server) for one requirement or setting.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "ready",
+       "setup",
+       "not_reported",
+       "blocked"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.readiness.Where": {
+    "description": "Where a requirement is checked.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "server",
+       "device"
+      ]
+     },
+     {
+      "type": "string"
+     }
     ]
    },
    "core.release.OsRequirement": {
@@ -36146,6 +40521,92 @@
      "mechanism"
     ]
    },
+   "db.app_control.QuietGroupRow": {
+    "description": "The quiet groups devices reported since a day, newest first.",
+    "type": "object",
+    "properties": {
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "identity_key": {
+      "type": "string"
+     },
+     "quiet": {
+      "$ref": "#/components/schemas/core.quiet.QuietInfo"
+     },
+     "program": {
+      "$ref": "#/components/schemas/core.app_control.ProgramIdentity"
+     },
+     "runs": {
+      "type": "integer"
+     },
+     "blocked": {
+      "type": "integer"
+     },
+     "first_seen": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "last_seen": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "device_id",
+     "hostname",
+     "identity_key",
+     "quiet",
+     "program",
+     "runs",
+     "blocked",
+     "first_seen",
+     "last_seen"
+    ]
+   },
+   "db.app_control.QuietRuleRow": {
+    "description": "Quiet reporting across the fleet since a day: per rule, the devices, groups reported, and what was counted without reporting.",
+    "type": "object",
+    "properties": {
+     "rule": {
+      "type": "string"
+     },
+     "devices": {
+      "type": "integer"
+     },
+     "groups_reported": {
+      "type": "integer"
+     },
+     "runs_reported": {
+      "type": "integer"
+     },
+     "groups_counted": {
+      "type": "integer"
+     },
+     "files_counted": {
+      "type": "integer"
+     },
+     "runs_counted": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "rule",
+     "devices",
+     "groups_reported",
+     "runs_reported",
+     "groups_counted",
+     "files_counted",
+     "runs_counted"
+    ]
+   },
    "db.app_control.Request": {
     "type": "object",
     "properties": {
@@ -36468,6 +40929,46 @@
      "pattern",
      "feed_id",
      "reason",
+     "created_by",
+     "created_at"
+    ]
+   },
+   "db.app_discovery.Link": {
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string"
+     },
+     "app_key": {
+      "type": "string"
+     },
+     "source_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "publisher": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "created_by": {
+      "type": "string"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "platform",
+     "app_key",
+     "source_id",
+     "name",
+     "publisher",
      "created_by",
      "created_at"
     ]
@@ -37653,6 +42154,146 @@
      "filename",
      "created_by",
      "created_at"
+    ]
+   },
+   "db.audit.AuditEntry": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "hash_version": {
+      "type": "integer"
+     },
+     "tenant_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "actor": {
+      "type": "string"
+     },
+     "action": {
+      "type": "string"
+     },
+     "target": {
+      "type": "string"
+     },
+     "detail": {},
+     "prev_hash": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "hash": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "hash_version",
+     "tenant_id",
+     "at",
+     "actor",
+     "action",
+     "target",
+     "detail",
+     "prev_hash",
+     "hash"
+    ]
+   },
+   "db.backups.Backup": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "backup_id": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string"
+     },
+     "target": {
+      "type": "string"
+     },
+     "actor": {
+      "type": "string"
+     },
+     "started_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "finished_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "status": {
+      "type": "string"
+     },
+     "size_bytes": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "files": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "new_blobs": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "manifest_sha256": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "kids": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "verified_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "detail": {}
+    },
+    "required": [
+     "id",
+     "backup_id",
+     "kind",
+     "target",
+     "actor",
+     "started_at",
+     "finished_at",
+     "status",
+     "size_bytes",
+     "files",
+     "new_blobs",
+     "manifest_sha256",
+     "kids",
+     "verified_at",
+     "detail"
     ]
    },
    "db.bans.Ban": {
@@ -38927,6 +43568,90 @@
      "quarantine_reason"
     ]
    },
+   "db.compliance_refs.ControlRow": {
+    "description": "One control of a framework release across the fleet.",
+    "type": "object",
+    "properties": {
+     "release": {
+      "type": "string"
+     },
+     "ref_id": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "expected": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "failing": {
+      "type": "integer"
+     },
+     "passing": {
+      "type": "integer"
+     },
+     "rule_ids": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "release",
+     "ref_id",
+     "title",
+     "expected",
+     "failing",
+     "passing",
+     "rule_ids"
+    ]
+   },
+   "db.compliance_refs.DeviceControlRow": {
+    "description": "A device's latest result for each control of a framework.",
+    "type": "object",
+    "properties": {
+     "release": {
+      "type": "string"
+     },
+     "ref_id": {
+      "type": "string"
+     },
+     "rule_id": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "outcome": {
+      "type": "string"
+     },
+     "expected": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "actual": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "release",
+     "ref_id",
+     "rule_id",
+     "title",
+     "outcome",
+     "expected",
+     "actual"
+    ]
+   },
    "db.compliance_refs.FrameworkSummary": {
     "description": "One framework release across the fleet.",
     "type": "object",
@@ -38968,6 +43693,91 @@
      "not_reporting",
      "controls",
      "failing_controls"
+    ]
+   },
+   "db.custom_roles.CustomRole": {
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string",
+      "description": "`custom:<slug>`: what accounts, tokens and mappings store."
+     },
+     "name": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string"
+     },
+     "permissions": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "based_on": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "version": {
+      "type": "integer"
+     },
+     "created_by": {
+      "type": "string"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updated_by": {
+      "type": "string"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "key",
+     "name",
+     "description",
+     "permissions",
+     "based_on",
+     "version",
+     "created_by",
+     "created_at",
+     "updated_by",
+     "updated_at"
+    ]
+   },
+   "db.custom_roles.RoleUse": {
+    "description": "Who holds a role: accounts (disabled ones too, they can be enabled again), live API tokens and identity-provider groups.",
+    "type": "object",
+    "properties": {
+     "accounts": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "api_tokens": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "idp_groups": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "accounts",
+     "api_tokens",
+     "idp_groups"
     ]
    },
    "db.custom_roles.RoleVersion": {
@@ -39787,6 +44597,52 @@
      "requested_at",
      "started_at",
      "progress"
+    ]
+   },
+   "db.feed_packages.Suggestion": {
+    "description": "One name suggestion for the allow-list box.",
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string",
+      "description": "`tracked` (already a tracked app), `index` (in an apt index), `found` (a recent search found it on a feed) or `installed` (reported by devices)."
+     },
+     "feed_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "package_id": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "name": {
+      "type": "string"
+     },
+     "version": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "publisher": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "kind",
+     "feed_id",
+     "package_id",
+     "name",
+     "version",
+     "publisher"
     ]
    },
    "db.groups.Archived": {
@@ -41004,6 +45860,30 @@
      "versions_kept"
     ]
    },
+   "db.policies.Assignment": {
+    "type": "object",
+    "properties": {
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "version": {
+      "type": "integer"
+     },
+     "priority": {
+      "type": "integer"
+     },
+     "payload_sha256": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "policy_id",
+     "version",
+     "priority",
+     "payload_sha256"
+    ]
+   },
    "db.policies.Policy": {
     "type": "object",
     "properties": {
@@ -41062,6 +45942,99 @@
      "latest_version",
      "managed_group_id",
      "deleted_at"
+    ]
+   },
+   "db.preferences.Preferences": {
+    "type": "object",
+    "properties": {
+     "locale": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "BCP 47 tag, `system` (follow the browser), or `None` when the person never chose."
+     }
+    },
+    "required": [
+     "locale"
+    ]
+   },
+   "db.ransomware.Row": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "platform": {
+      "type": "string"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "received_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "incident": {
+      "$ref": "#/components/schemas/core.ransomware.Incident",
+      "description": "What the device reported."
+     },
+     "status": {
+      "type": "string",
+      "description": "`open` or `resolved`."
+     },
+     "resolution": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "`malicious`, `false_alarm` or `test`."
+     },
+     "note": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "resolved_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "resolved_by": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "id",
+     "device_id",
+     "hostname",
+     "platform",
+     "at",
+     "received_at",
+     "incident",
+     "status",
+     "resolution",
+     "note",
+     "resolved_at",
+     "resolved_by"
     ]
    },
    "db.releases.SignedRelease": {
@@ -42005,6 +46978,394 @@
      "devices_pending_reboot"
     ]
    },
+   "db.settings.Category": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string"
+     },
+     "icon": {
+      "type": "string",
+      "description": "lucide icon name for the console."
+     }
+    },
+    "required": [
+     "id",
+     "title",
+     "description",
+     "icon"
+    ]
+   },
+   "db.settings.ChangeRequest": {
+    "description": "A settings change waiting for a second Owner (`settings.two_admin`).",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "summary": {},
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "requested_by": {
+      "type": "string"
+     },
+     "requested_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "expires_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "status": {
+      "type": "string"
+     },
+     "decided_by": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "decided_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "id",
+     "summary",
+     "reason",
+     "requested_by",
+     "requested_at",
+     "expires_at",
+     "status",
+     "decided_by",
+     "decided_at"
+    ]
+   },
+   "db.settings.ChoiceOption": {
+    "description": "One choice of a `choice` setting.",
+    "type": "object",
+    "properties": {
+     "value": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "value",
+     "label"
+    ]
+   },
+   "db.settings.Description": {
+    "description": "A setting as the registry describes it.",
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string"
+     },
+     "category": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/db.settings.KindView"
+     },
+     "default": {},
+     "edit_permission": {
+      "type": "string"
+     },
+     "public": {
+      "type": "boolean"
+     },
+     "secret": {
+      "type": "boolean"
+     },
+     "env": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "status": {
+      "type": "string",
+      "description": "`live`, or `planned` until the code that reads it lands (`used_by` names it)."
+     },
+     "used_by": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "device": {
+      "type": "boolean",
+      "description": "A device-side setting (a field of `mdm.agent_config@1`)."
+     }
+    },
+    "required": [
+     "key",
+     "category",
+     "title",
+     "description",
+     "kind",
+     "default",
+     "edit_permission",
+     "public",
+     "secret",
+     "env",
+     "status",
+     "used_by",
+     "device"
+    ]
+   },
+   "db.settings.History": {
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string"
+     },
+     "version": {
+      "type": "integer"
+     },
+     "value": {},
+     "secret": {
+      "type": "boolean"
+     },
+     "reset": {
+      "type": "boolean"
+     },
+     "changed_by": {
+      "type": "string"
+     },
+     "changed_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "key",
+     "version",
+     "value",
+     "secret",
+     "reset",
+     "changed_by",
+     "changed_at"
+    ]
+   },
+   "db.settings.KindView": {
+    "description": "What kind of value a setting holds, as the console reads it.",
+    "anyOf": [
+     {
+      "type": "object",
+      "properties": {
+       "type": {
+        "const": "integer"
+       },
+       "min": {
+        "type": "integer"
+       },
+       "max": {
+        "type": "integer"
+       },
+       "unit": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "type",
+       "min",
+       "max",
+       "unit"
+      ]
+     },
+     {
+      "type": "object",
+      "properties": {
+       "type": {
+        "const": "boolean"
+       }
+      },
+      "required": [
+       "type"
+      ]
+     },
+     {
+      "type": "object",
+      "properties": {
+       "type": {
+        "const": "choice"
+       },
+       "options": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/db.settings.ChoiceOption"
+        }
+       }
+      },
+      "required": [
+       "type",
+       "options"
+      ]
+     },
+     {
+      "type": "object",
+      "properties": {
+       "type": {
+        "const": "text"
+       },
+       "max": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "required": [
+       "type",
+       "max"
+      ]
+     },
+     {
+      "type": "object",
+      "properties": {
+       "type": {
+        "const": "multiline"
+       },
+       "max": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "required": [
+       "type",
+       "max"
+      ]
+     },
+     {
+      "type": "object",
+      "properties": {
+       "type": {
+        "const": "url"
+       }
+      },
+      "required": [
+       "type"
+      ]
+     },
+     {
+      "type": "object",
+      "properties": {
+       "type": {
+        "const": "email"
+       }
+      },
+      "required": [
+       "type"
+      ]
+     },
+     {
+      "type": "object",
+      "properties": {
+       "type": {
+        "const": "color"
+       }
+      },
+      "required": [
+       "type"
+      ]
+     },
+     {
+      "type": "object",
+      "properties": {
+       "type": {
+        "const": "language"
+       }
+      },
+      "required": [
+       "type"
+      ]
+     },
+     {
+      "type": "object",
+      "properties": {
+       "type": {
+        "const": "secret"
+       }
+      },
+      "required": [
+       "type"
+      ]
+     },
+     {
+      "type": "object"
+     }
+    ]
+   },
+   "db.settings.Override": {
+    "type": "object",
+    "properties": {
+     "device_group_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "key": {
+      "type": "string"
+     },
+     "value": {},
+     "version": {
+      "type": "integer"
+     },
+     "updated_by": {
+      "type": "string"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "device_group_id",
+     "key",
+     "value",
+     "version",
+     "updated_by",
+     "updated_at"
+    ]
+   },
+   "db.settings.Source": {
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "default",
+       "database",
+       "environment"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
    "db.signin_factors.Factor": {
     "type": "object",
     "properties": {
@@ -42442,6 +47803,71 @@
      "created_at",
      "expires_at",
      "revoked_at"
+    ]
+   },
+   "db.staging_bundles.Upload": {
+    "description": "An unfinished results upload in fixed-size parts.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "staging_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "size": {
+      "type": "integer"
+     },
+     "sha256": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "filename": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "part_size": {
+      "type": "integer"
+     },
+     "parts": {
+      "type": "integer"
+     },
+     "received": {
+      "type": "array",
+      "items": {
+       "type": "integer"
+      }
+     },
+     "created_by": {
+      "type": "string"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "expires_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "id",
+     "staging_id",
+     "size",
+     "sha256",
+     "filename",
+     "part_size",
+     "parts",
+     "received",
+     "created_by",
+     "created_at",
+     "expires_at"
     ]
    },
    "db.store.Request": {
@@ -43718,6 +49144,38 @@
      "created_at",
      "updated_at",
      "deleted_at"
+    ]
+   },
+   "exchange.NewUpload": {
+    "type": "object",
+    "properties": {
+     "size": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "sha256": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "filename": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "part_size": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "Bytes per part (1 MiB to 4 GiB); default: the setting `staging.bundle_part_mb`."
+     }
+    },
+    "required": [
+     "size"
     ]
    },
    "feeds.presets.Preset": {

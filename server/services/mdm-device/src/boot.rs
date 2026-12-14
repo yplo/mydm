@@ -889,7 +889,6 @@ async fn pe_json(
     let s = session_for(&st, &c, &key, &ip).await?;
     let settings = session_profile(&st, &c, &s).await?;
     let (image, iso) = image_and_path(&st, &c, s.image_id).await?;
-    let legacy = mdm_netboot::arch::windows_legacy(image.version.as_deref());
     // install.wim, or install.esd on media made from the download tool.
     let install = tokio::task::spawn_blocking(
         move || -> Result<Option<&'static str>, mdm_netboot::iso::IsoError> {
@@ -909,11 +908,7 @@ async fn pe_json(
         ApiError::BadRequest("the image has no sources/install.wim or install.esd".into())
     })?;
     let edition = if settings.windows_edition.is_empty() {
-        if legacy {
-            "Windows 7 PROFESSIONAL"
-        } else {
-            "Windows 11 Pro"
-        }
+        mdm_netboot::arch::default_edition(image.version.as_deref())
     } else {
         &settings.windows_edition
     };
@@ -1266,6 +1261,7 @@ async fn image_and_path(
 async fn image_file(
     State(st): State<AppState>,
     Path((id, path)): Path<(Uuid, String)>,
+    headers: axum::http::HeaderMap,
 ) -> ApiResult<Response> {
     let c = cfg(&st)?.clone();
     let (_, iso_path) = image_and_path(&st, &c, id).await?;
@@ -1283,6 +1279,7 @@ async fn image_file(
         file.extents,
         file.size,
         "application/octet-stream",
+        &headers,
     )
     .await
 }
@@ -1291,6 +1288,7 @@ async fn image_file(
 async fn image_iso(
     State(st): State<AppState>,
     Path((id, _name)): Path<(Uuid, String)>,
+    headers: axum::http::HeaderMap,
 ) -> ApiResult<Response> {
     let c = cfg(&st)?.clone();
     let (image, path) = image_and_path(&st, &c, id).await?;
@@ -1300,21 +1298,64 @@ async fn image_iso(
         vec![mdm_netboot::iso::Extent { offset: 0, size }],
         size,
         "application/x-iso9660-image",
+        &headers,
     )
     .await
 }
 
-/// Stream byte ranges of a file in order (a UDF file over 1 GiB has several extents).
+/// The parts of `extents` that hold bytes `start..=end` of the file they make up.
+fn slice_extents(
+    extents: &[mdm_netboot::iso::Extent],
+    start: u64,
+    end: u64,
+) -> Vec<mdm_netboot::iso::Extent> {
+    let (mut at, mut out) = (0u64, Vec::new());
+    for e in extents {
+        let (from, to) = (start.max(at), (end + 1).min(at + e.size));
+        if from < to {
+            out.push(mdm_netboot::iso::Extent {
+                offset: e.offset + (from - at),
+                size: to - from,
+            });
+        }
+        at += e.size;
+    }
+    out
+}
+
+/// Stream byte ranges of a file in order (a UDF file over 1 GiB has several extents). Answers
+/// `Range`, so an installer goes on where a dropped connection left it.
 async fn serve_extents(
     path: std::path::PathBuf,
     extents: Vec<mdm_netboot::iso::Extent>,
     size: u64,
     media_type: &'static str,
+    headers: &axum::http::HeaderMap,
 ) -> ApiResult<Response> {
     use tokio::io::{AsyncReadExt, AsyncSeekExt};
     let mut f = tokio::fs::File::open(&path)
         .await
         .map_err(|_| ApiError::NotFound)?;
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| crate::wsus::parse_range(v, size));
+    let (status, extents, length, content_range) = match range {
+        Some(Err(())) => {
+            return Ok((
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                [(header::CONTENT_RANGE, format!("bytes */{size}"))],
+            )
+                .into_response())
+        }
+        Some(Ok((start, end))) => (
+            StatusCode::PARTIAL_CONTENT,
+            slice_extents(&extents, start, end),
+            end - start + 1,
+            HeaderValue::from_str(&format!("bytes {start}-{end}/{size}")).ok(),
+        ),
+        None => (StatusCode::OK, extents, size, None),
+    };
     let (mut tx, rx) = tokio::io::duplex(256 * 1024);
     tokio::spawn(async move {
         for e in extents {
@@ -1328,9 +1369,13 @@ async fn serve_extents(
         }
     });
     let body = Body::from_stream(tokio_util::io::ReaderStream::with_capacity(rx, 256 * 1024));
-    let mut resp = (StatusCode::OK, body).into_response();
+    let mut resp = (status, body).into_response();
     let h = resp.headers_mut();
-    h.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
+    h.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    if let Some(v) = content_range {
+        h.insert(header::CONTENT_RANGE, v);
+    }
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(media_type));
     Ok(resp)
 }
@@ -1371,8 +1416,13 @@ impl mdm_netboot::tftp::Source for TftpFiles {
 }
 
 /// Start the TFTP listeners (interim, inside `mdm-device`): `listen` is one address or several,
-/// comma-separated, e.g. `0.0.0.0:69,[::]:69` for IPv4 and IPv6.
-pub async fn spawn_tftp(listen: &str, files: TftpFiles) -> anyhow::Result<()> {
+/// comma-separated, e.g. `0.0.0.0:69,[::]:69` for IPv4 and IPv6. `ports`:
+/// `MDM_NETBOOT_TFTP_SINGLE_PORT`.
+pub async fn spawn_tftp(
+    listen: &str,
+    files: TftpFiles,
+    ports: mdm_netboot::tftp::Ports,
+) -> anyhow::Result<()> {
     let files = Arc::new(files);
     for a in listen.split(',').map(str::trim).filter(|a| !a.is_empty()) {
         let addr: SocketAddr = a.parse().map_err(|_| {
@@ -1382,7 +1432,7 @@ pub async fn spawn_tftp(listen: &str, files: TftpFiles) -> anyhow::Result<()> {
         tracing::info!(listen = %addr, "network boot TFTP listening");
         let files = files.clone();
         tokio::spawn(async move {
-            if let Err(e) = mdm_netboot::tftp::serve(sock, files).await {
+            if let Err(e) = mdm_netboot::tftp::serve(sock, files, ports).await {
                 tracing::error!(error = %e, "TFTP listener stopped");
             }
         });
@@ -1393,6 +1443,22 @@ pub async fn spawn_tftp(listen: &str, files: TftpFiles) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ranges_cross_extents() {
+        use mdm_netboot::iso::Extent;
+        let e = |offset, size| Extent { offset, size };
+        let cut = |start, end| {
+            slice_extents(&[e(1000, 10), e(5000, 10), e(9000, 5)], start, end)
+                .iter()
+                .map(|x| (x.offset, x.size))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(cut(0, 24), [(1000, 10), (5000, 10), (9000, 5)]);
+        assert_eq!(cut(8, 20), [(1008, 2), (5000, 10), (9000, 1)]);
+        assert_eq!(cut(10, 10), [(5000, 1)]);
+        assert_eq!(cut(24, 24), [(9004, 1)]);
+    }
 
     #[test]
     fn picks_the_address_family_the_client_used() {

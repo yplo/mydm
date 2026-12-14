@@ -167,6 +167,7 @@ pub const NEWER_SECTIONS: &[&str] = &[
     mdm_core::directory_signin::SECTION,
     mdm_core::password_reset::SECTION,
     mdm_core::provenance::SECTION,
+    mdm_core::device_setup::SECTION,
 ];
 
 /// Windows Update hasn't made one yet.
@@ -649,6 +650,7 @@ pub const CAPABILITIES: &[&str] = &[
     mdm_core::app_control::CAP_TRAIN,
     mdm_core::app_control::CAP_ALLOW,
     mdm_core::app_control::CAP_SUSPEND,
+    mdm_core::ransomware::CAPABILITY,
 ];
 /// BitLocker key protector types (Get-BitLockerVolume) in the words of
 /// `mdm_core::disk_encryption::Unlock`.

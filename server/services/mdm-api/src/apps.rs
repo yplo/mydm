@@ -1034,6 +1034,19 @@ impl AndroidQr {
     }
 }
 
+/// The SSID as Android's managed provisioning wants it: in double quotes, the form of
+/// `WifiConfiguration.SSID`. Provisioning hands the value to the Wi-Fi service unchanged, and
+/// Android 15 refuses an unquoted name ("validateSsid failed: malformed string"; QR spike,
+/// docs/design/android-kiosk-mode-and-qr-provisioning.md "Spike results"). The password needs no
+/// quotes: provisioning adds them itself. A name an admin already put in quotes is kept as it is.
+fn provisioning_ssid(ssid: &str) -> String {
+    if ssid.len() >= 2 && ssid.starts_with('"') && ssid.ends_with('"') {
+        ssid.to_string()
+    } else {
+        format!("\"{ssid}\"")
+    }
+}
+
 /// `POST /api/v1/enrollment/android-qr`: an enrollment token plus the Android provisioning JSON
 /// and its QR code (SVG). The QR is a secret: it holds the token and the Wi-Fi password.
 pub async fn android_qr(
@@ -1101,7 +1114,7 @@ pub async fn android_qr(
                 "`wifi.security` must be NONE, WPA, WEP or EAP".into(),
             ));
         }
-        prov["android.app.extra.PROVISIONING_WIFI_SSID"] = json!(w.ssid);
+        prov["android.app.extra.PROVISIONING_WIFI_SSID"] = json!(provisioning_ssid(&w.ssid));
         prov["android.app.extra.PROVISIONING_WIFI_SECURITY_TYPE"] = json!(sec);
         prov["android.app.extra.PROVISIONING_WIFI_HIDDEN"] = json!(w.hidden);
         if let Some(p) = &w.password {
@@ -1495,6 +1508,14 @@ mod byod_tests {
 mod tests {
     use super::*;
 
+    #[test]
+    fn provisioning_ssid_is_quoted_once() {
+        assert_eq!(provisioning_ssid("AndroidWifi"), "\"AndroidWifi\"");
+        assert_eq!(provisioning_ssid("\"Lab\""), "\"Lab\"");
+        assert_eq!(provisioning_ssid("Café \"5G\""), "\"Café \"5G\"\"");
+        assert_eq!(provisioning_ssid("\""), "\"\"\"");
+    }
+
     fn blob() -> apps::Blob {
         apps::Blob {
             sha256: "a".repeat(64),
@@ -1844,7 +1865,7 @@ pub async fn add_to_policy(
             &actor,
         )
         .await?;
-        return Ok((StatusCode::CREATED, Json(out)));
+        return Ok((StatusCode::CREATED, Json(json!(out))));
     }
     if app.platform != "android" {
         return Err(ApiError::BadRequest(

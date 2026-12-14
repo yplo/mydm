@@ -41,6 +41,7 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
   - [Policy drafts](#policy-drafts)
   - [Install plans](#install-plans)
   - [Readiness report](#readiness-report)
+  - [Automatic setup](#automatic-setup)
   - [Branding images](#branding-images)
   - [Icon styles](#icon-styles)
 - [Apps and updates](#apps-and-updates)
@@ -70,6 +71,7 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
   - [Settings sync](#settings-sync)
   - [Temporary admin rights](#temporary-admin-rights)
   - [App allow and block lists](#app-allow-and-block-lists)
+  - [Ransomware protection](#ransomware-protection)
   - [Windows service hardening](#windows-service-hardening)
   - [Access control and sign-in](#access-control-and-sign-in)
   - [Single sign-on for web apps](#single-sign-on-for-web-apps)
@@ -100,9 +102,9 @@ Each name links to its description below.
 | [Server and platform](#server-and-platform) | [One container server](#one-container-server) · [Updates from the console](#updates-from-the-console) · [Branch sites and edges](#branch-sites-and-edges) · [Versioned APIs](#versioned-apis) · [MQTT push](#mqtt-push) · [Languages](#languages) |
 | [Enrollment and provisioning](#enrollment-and-provisioning) | [One-line install for Windows and Linux](#one-line-install-for-windows-and-linux) · [Android enrollment](#android-enrollment) · [Agent self-update](#agent-self-update) · [Older Windows versions](#older-windows-versions) · [Unenroll keeping the hardening](#unenroll-keeping-the-hardening) · [Sign in with a MyDM account](#sign-in-with-a-mydm-account) · [Linux sign-in with directory accounts](#linux-sign-in-with-directory-accounts) · [Kiosks](#kiosks) |
 | [Network boot](#network-boot) | [Network boot installs](#network-boot-installs) · [Reinstall and recovery](#reinstall-and-recovery) · [Replace device](#replace-device) · [Boot menu with IPv4 and IPv6](#boot-menu-with-ipv4-and-ipv6) |
-| [Policies and hardening](#policies-and-hardening) | [Policies and groups](#policies-and-groups) · [Windows and Linux settings](#windows-and-linux-settings) · [Android settings and commands](#android-settings-and-commands) · [Setting types by platform](#setting-types-by-platform) · [Policy templates](#policy-templates) · [CIS hardening templates](#cis-hardening-templates) · [Administrative Templates](#administrative-templates) · [Compare and merge policies](#compare-and-merge-policies) · [Effective policy](#effective-policy) · [Policy drafts](#policy-drafts) · [Install plans](#install-plans) · [Readiness report](#readiness-report) · [Branding images](#branding-images) · [Icon styles](#icon-styles) |
+| [Policies and hardening](#policies-and-hardening) | [Policies and groups](#policies-and-groups) · [Windows and Linux settings](#windows-and-linux-settings) · [Android settings and commands](#android-settings-and-commands) · [Setting types by platform](#setting-types-by-platform) · [Policy templates](#policy-templates) · [CIS hardening templates](#cis-hardening-templates) · [Administrative Templates](#administrative-templates) · [Compare and merge policies](#compare-and-merge-policies) · [Effective policy](#effective-policy) · [Policy drafts](#policy-drafts) · [Install plans](#install-plans) · [Readiness report](#readiness-report) · [Automatic setup](#automatic-setup) · [Branding images](#branding-images) · [Icon styles](#icon-styles) |
 | [Apps and updates](#apps-and-updates) | [App store and install progress](#app-store-and-install-progress) · [Desktop applications](#desktop-applications) · [Upstream app updates](#upstream-app-updates) · [Application templates](#application-templates) · [Package browser](#package-browser) · [F-Droid and Google Play apps](#f-droid-and-google-play-apps) · [Windows updates from the offline catalog](#windows-updates-from-the-offline-catalog) · [Built-in WSUS endpoint](#built-in-wsus-endpoint) · [Driver updates](#driver-updates) · [Business hours and update timing](#business-hours-and-update-timing) · [Roaming, metered networks and pauses](#roaming-metered-networks-and-pauses) · [Nightly cleanup](#nightly-cleanup) · [Storage budget](#storage-budget) |
-| [Security](#security) | [Signing and key rotation](#signing-and-key-rotation) · [Certificates and mutual TLS](#certificates-and-mutual-tls) · [Wrong device clocks](#wrong-device-clocks) · [Credential vault](#credential-vault) · [Remote password reset](#remote-password-reset) · [BitLocker recovery keys](#bitlocker-recovery-keys) · [Disk encryption and startup PIN](#disk-encryption-and-startup-pin) · [Offline codes and break-glass codes](#offline-codes-and-break-glass-codes) · [Settings sync](#settings-sync) · [Temporary admin rights](#temporary-admin-rights) · [App allow and block lists](#app-allow-and-block-lists) · [Windows service hardening](#windows-service-hardening) · [Access control and sign-in](#access-control-and-sign-in) · [Audit log](#audit-log) · [Quiet to strangers and bans](#quiet-to-strangers-and-bans) |
+| [Security](#security) | [Signing and key rotation](#signing-and-key-rotation) · [Certificates and mutual TLS](#certificates-and-mutual-tls) · [Wrong device clocks](#wrong-device-clocks) · [Credential vault](#credential-vault) · [Remote password reset](#remote-password-reset) · [BitLocker recovery keys](#bitlocker-recovery-keys) · [Disk encryption and startup PIN](#disk-encryption-and-startup-pin) · [Offline codes and break-glass codes](#offline-codes-and-break-glass-codes) · [Settings sync](#settings-sync) · [Temporary admin rights](#temporary-admin-rights) · [App allow and block lists](#app-allow-and-block-lists) · [Ransomware protection](#ransomware-protection) · [Windows service hardening](#windows-service-hardening) · [Access control and sign-in](#access-control-and-sign-in) · [Audit log](#audit-log) · [Quiet to strangers and bans](#quiet-to-strangers-and-bans) |
 | [Inventory and compliance](#inventory-and-compliance) | [Device inventory](#device-inventory) · [Security tools inventory](#security-tools-inventory) · [Container inventory](#container-inventory) · [Compliance profiles](#compliance-profiles) |
 | [Admin tools](#admin-tools) | [Web console](#web-console) · [Admin command line](#admin-command-line) · [Scripts and commands](#scripts-and-commands) · [Settings page](#settings-page) · [System status page](#system-status-page) · [Device users](#device-users) · [Desktop tray app](#desktop-tray-app) |
 
@@ -147,7 +149,7 @@ Content caches for branch offices: an edge is the same image started with `MDM_R
 <!-- os:branch-sites-and-edges:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
-| ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ |
+| ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 **Guide:** [Branch sites and edges](docs/BRANCH-SITES.md) · **Setting types:** `mdm.content_sources@1`
 
@@ -510,6 +512,18 @@ Before a policy is published, **Check readiness** in the policy editor shows, fo
 **Guide:** [The web admin console](docs/WEB-ADMIN.md)
 <!-- os:readiness-report:end -->
 
+### Automatic setup
+
+When a Linux device lacks a package that a setting needs (nftables for the firewall, tpm2-tools and systemd-cryptsetup for unlocking an encrypted drive with the TPM), `mdm.device_setup@1` lets the agent install it: after an admin's approval or by itself within the allowed hours. By default it only reports the gap. The agent knows a fixed list of packages, and a policy can never name others; it removes what it installed once no setting needs it ([guide](docs/WEB-ADMIN.md#automatic-setup-of-what-settings-need)).
+
+<!-- os:automatic-setup:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| — | — | ✓ | ✓ | ✓ | — | — | — | — |
+
+**Guide:** [The web admin console](docs/WEB-ADMIN.md) · **Setting types:** `mdm.device_setup@1`
+<!-- os:automatic-setup:end -->
+
 ### Branding images
 
 Your organization's wallpaper, lock screen, Windows screensaver, Windows "About" logo and a Linux boot logo (Plymouth), and the Android home and lock screen wallpaper, with users optionally kept from changing them. Upload an image, or create one in the console: a soft rolling-hills landscape in your colours with the organization's name in the middle, or a text logo, from eleven industry starting points (healthcare, education, finance, retail and more). The Windows boot logo (firmware) and the Android boot animation (system image) are out of an MDM's reach.
@@ -602,7 +616,7 @@ Runs on the server: works the same for devices of every operating system.
 
 ### Package browser
 
-List and search what Chocolatey, NuGet, winget, apt repositories (Debian, Ubuntu, vendor), rpm repositories (Rocky, Alma, RHEL, Fedora, EPEL; yum/dnf, with each package's own signature checked where the repository signs only its packages) and Alpine repositories (apk; APKINDEX.tar.gz and apk-tools 3's packages.adb, installed on Alpine devices with `apk add`) offer, signature and SHA-256 checked, and the Windows Update products. Staging keeps copies of the catalogs, so search works offline and finds any part of a name, tags or a near miss. Filter a feed by category (Office, Development, Graphics, Games…), worked out from the package's section or tags. Pick the apps you allow with name suggestions and multi-select, or paste a list; picks become tracked apps under the same quarantine, approval and blocklist rules. Feeds are refreshed from Settings in the background, with progress and the number of apps each provides; **All feeds** lists every feed at once, and **Add** puts an app in the catalog in one click. The Windows update catalog is imported from the same page. Guide with search examples: [App store management](docs/APP-STORE.md#finding-apps).
+List and search what Chocolatey, NuGet, winget, apt repositories (Debian, Ubuntu, vendor), rpm repositories (Rocky, Alma, RHEL, Fedora, EPEL; yum/dnf, with each package's own signature checked where the repository signs only its packages) and Alpine repositories (apk; APKINDEX.tar.gz and apk-tools 3's packages.adb, installed on Alpine devices with `apk add`) and FreeBSD repositories (pkg, with the package list's own signature checked) offer, signature and SHA-256 checked, and the Windows Update products. Staging keeps copies of the catalogs, so search works offline and finds any part of a name, tags or a near miss. Filter a feed by category (Office, Development, Graphics, Games…), worked out from the package's section or tags. Pick the apps you allow with name suggestions and multi-select, or paste a list; picks become tracked apps under the same quarantine, approval and blocklist rules. Feeds are refreshed from Settings in the background, with progress and the number of apps each provides; **All feeds** lists every feed at once, and **Add** puts an app in the catalog in one click. The Windows update catalog is imported from the same page. Guide with search examples: [App store management](docs/APP-STORE.md#finding-apps).
 
 <!-- os:package-browser:begin -->
 Runs on the server: works the same for devices of every operating system.
@@ -671,7 +685,7 @@ Per policy, and so per device group, admins choose when devices may install app,
 <!-- os:business-hours-and-update-timing:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
-| ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | — | ◐ |
+| ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | ◐ | ◐ |
 
 **Setting types:** `mdm.update_schedule@1`
 <!-- os:business-hours-and-update-timing:end -->
@@ -735,7 +749,7 @@ A device whose clock reset (dead battery, a VM restored from an old snapshot) or
 <!-- os:wrong-device-clocks:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
-| ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ |
+| ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 **Setting types:** `mdm.signed_time@1`
 <!-- os:wrong-device-clocks:end -->
@@ -848,6 +862,20 @@ Allow and block lists for Windows, Linux and Android, built from the apps device
 ![App allow and block lists](docs/images/console-app-control-list.png)
 <!-- os:app-allow-and-block-lists:end -->
 
+### Ransomware protection
+
+Ends and blocks a program that destroys many files on a Windows or Linux PC, with decoy files, a list of allowed programs and, if you want, a cut-off from the network. It starts by only reporting. Incidents show the program, why it was caught and the files, with a warning on every console page until someone has looked. It limits the damage and is no substitute for backups. Guide: [Ransomware protection](docs/RANSOMWARE-PROTECTION.md).
+
+<!-- os:ransomware-protection:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |
+
+**Guide:** [Ransomware protection](docs/RANSOMWARE-PROTECTION.md) · **Setting types:** `desktop.ransomware_protection@1`
+
+![Ransomware protection](docs/images/console-ransomware-incidents.png)
+<!-- os:ransomware-protection:end -->
+
 ### Windows service hardening
 
 Turn Windows services off or on, keep them stopped or running, set their recovery actions, service SID and permissions, one setting per service so a group can keep a single service on. Critical services can't be turned off, a change that cuts a PC off is undone by itself, and the fleet's services are listed with the PCs and groups that have each, unquoted paths and programs users can overwrite, and go into a policy from the list. The MyDM agent restarts itself after a crash and can be locked against local administrators. Guide: [Windows service hardening](docs/SERVICE-HARDENING.md).
@@ -864,7 +892,7 @@ Turn Windows services off or on, keep them stopped or running, set their recover
 
 ### Access control and sign-in
 
-Role-based access (Owner, Admin, Policy author, App manager, Helpdesk, Auditor, Read-only, and your own roles made by ticking permissions) with device-group scopes, API tokens, single sign-on (OIDC or SAML 2.0) and local accounts with TOTP, HOTP, recovery codes and WebAuthn security keys. Authenticator apps are set up by scanning a QR code; two-step sign-in can be required or made optional on the Settings page. An emergency Owner account with a printed password gets you back in when single sign-on is down or every second step is lost; every Owner sees when it is used.
+Role-based access (Owner, Admin, Policy author, App manager, Helpdesk, Auditor, Read-only, and your own roles made by ticking permissions) with device-group scopes, API tokens, single sign-on (OIDC or SAML 2.0) and local accounts with TOTP, HOTP, recovery codes and WebAuthn security keys. Authenticator apps are set up by scanning a QR code; two-step sign-in can be required or made optional on the Settings page. An emergency Owner account with a printed password gets you back in when single sign-on is down or every second step is lost; every Owner sees when it is used. Owners, and Admins for everyone below Admin, can use the console with another account's role and device groups for a limited time (**Sign in as**), with a banner on every page and the audit log under their own name. Where two-step sign-in is optional, each person can choose not to be asked to set it up again.
 
 <!-- os:access-control-and-sign-in:begin -->
 Runs on the server: works the same for devices of every operating system.
@@ -997,7 +1025,7 @@ A script library for Windows, Linux and FreeBSD with numbered versions and, if t
 <!-- os:scripts-and-commands:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
-| ✓ | ◐ | ✓ | ✓ | ✓ | ◐ | ◐ | — | — |
+| ✓ | ◐ | ✓ | ✓ | ✓ | ◐ | ◐ | ✓ | — |
 
 **Guide:** [Scripts and commands](docs/SCRIPTS.md) · **Setting types:** `mdm.script@1`
 

@@ -294,7 +294,11 @@ impl crate::plugins::Plugin for SignedTime {
         &[1]
     }
     fn platforms(&self) -> &'static [mdm_core::Platform] {
-        &[mdm_core::Platform::Windows, mdm_core::Platform::Linux]
+        &[
+            mdm_core::Platform::Windows,
+            mdm_core::Platform::Linux,
+            mdm_core::Platform::Freebsd,
+        ]
     }
     fn apply(
         &self,

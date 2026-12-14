@@ -15,6 +15,8 @@ import { fmtDateTime, t, tn } from "./i18n";
 import { usePaged } from "./readable";
 import { appCategoryKey, appCategoryLabel, categoryCounts, ofCategory } from "./packageCategories";
 import { ApprovedFiles } from "./allowedFiles";
+import { pickRows, SelectionBar, type Picked } from "./selection";
+import { batches } from "./versionDecision";
 import { LearntVersions, TraceRuleFields, type TraceRule } from "./traceLearning";
 
 // ---------------------------------------------------------------------------------------------
@@ -547,13 +549,21 @@ function Suggestions({ list, onChange }: { list: AppList; onChange: (m: Flash) =
   const [days, setDays] = useState(14);
   const [hideDecided, setHideDecided] = useState(true);
   const [data, err, reload] = useLoad<{ training_devices: number; suggestions: Suggestion[] }>(`/app-control/suggest?list_id=${list.id}&days=${days}`, [days]);
-  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [picked, setPicked] = useState<Picked<Suggestion>>(new Map());
   const rows = (data?.suggestions ?? []).filter((s) => !hideDecided || (s.state === "pending" && !s.on_list));
   const paged = usePaged(rows, "appSuggestions");
+  const key = (s: Suggestion) => s.key;
+  // Only what the list still shows: a ticked app that a filter hides is not decided on.
+  const chosen = rows.filter((s) => picked.has(s.key)).map(key);
+  const onPage = paged.page.filter((s) => picked.has(s.key)).length;
+  const decideChosen = (state: string) => {
+    if (chosen.length > onPage && !window.confirm(tn(chosen.length, "Decide on {n} app, also on other pages?", "Decide on {n} apps, also on other pages?"))) return;
+    void decide(state, chosen);
+  };
   const decide = async (state: string, keys: string[]) => {
     try {
-      await api.post(`/app-lists/${list.id}/decisions`, { keys, state });
-      setPicked(new Set());
+      for (const b of batches(keys, 500)) await api.post(`/app-lists/${list.id}/decisions`, { keys: b, state });
+      setPicked(new Map());
       reload();
       onChange(tn(keys.length, "{n} app updated.", "{n} apps updated."));
     } catch (e) {
@@ -568,12 +578,6 @@ function Suggestions({ list, onChange }: { list: AppList; onChange: (m: Flash) =
     } catch (e) {
       onChange(fail(e));
     }
-  };
-  const flip = (k: string) => {
-    const n = new Set(picked);
-    if (n.has(k)) n.delete(k);
-    else n.add(k);
-    setPicked(n);
   };
   const approveLabel = list.kind === "allow" ? t("Approve") : t("Block");
   const approveState = list.kind === "allow" ? "approved" : "blocked";
@@ -599,13 +603,10 @@ function Suggestions({ list, onChange }: { list: AppList; onChange: (m: Flash) =
         <input type="checkbox" checked={hideDecided} onChange={(e) => setHideDecided(e.target.checked)} /> {t("Only undecided apps")}
       </label>
       {err && <Note tone="bad">{err}</Note>}
-      {picked.size > 0 && (
-        <div className="row">
-          <span>{tn(picked.size, "{n} selected", "{n} selected")}</span>
-          <button onClick={() => decide(approveState, [...picked])}>{approveLabel}</button>
-          <button onClick={() => decide("ignored", [...picked])}>{t("Ignore")}</button>
-        </div>
-      )}
+      <SelectionBar count={chosen.length} onPage={onPage} onClear={() => setPicked(new Map())} matching={paged.page.every((s) => picked.has(s.key)) ? rows.length : undefined} onAll={() => setPicked(pickRows(picked, rows, key, true))}>
+        <button onClick={() => decideChosen(approveState)}>{approveLabel}</button>
+        <button onClick={() => decideChosen("ignored")}>{t("Ignore")}</button>
+      </SelectionBar>
       {rows.length === 0 ? (
         <Empty icon={GraduationCap}>{t("Nothing to decide. Turn on training in a policy, or for one device on its page.")}</Empty>
       ) : (
@@ -613,7 +614,14 @@ function Suggestions({ list, onChange }: { list: AppList; onChange: (m: Flash) =
           <table>
             <thead>
               <tr>
-                <th></th>
+                <th>
+                  <input
+                    type="checkbox"
+                    aria-label={t("Select all on this page")}
+                    checked={paged.page.every((s) => picked.has(s.key))}
+                    onChange={(e) => setPicked(pickRows(picked, paged.page, key, e.target.checked))}
+                  />
+                </th>
                 <th>{t("App")}</th>
                 <th>{t("Rule")}</th>
                 <th>{t("Devices")}</th>
@@ -626,7 +634,7 @@ function Suggestions({ list, onChange }: { list: AppList; onChange: (m: Flash) =
               {paged.page.map((s) => (
                 <tr key={s.key}>
                   <td>
-                    <input type="checkbox" checked={picked.has(s.key)} onChange={() => flip(s.key)} aria-label={s.name} />
+                    <input type="checkbox" checked={picked.has(s.key)} onChange={(e) => setPicked(pickRows(picked, [s], key, e.target.checked))} aria-label={s.name} />
                   </td>
                   <td>
                     <strong>{s.name}</strong>

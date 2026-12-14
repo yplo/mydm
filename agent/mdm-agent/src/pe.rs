@@ -88,40 +88,97 @@ impl Session {
         Ok(r.text().await?)
     }
 
-    /// Stream a (large) file to disk, reporting every 10 %.
+    /// Stream a (large) file to disk, reporting every 10 %. A dropped connection goes on where it stopped; it gives up after
+    /// [`DOWNLOAD_TRIES`] failures in a row that brought nothing new.
     async fn download(&self, url: &str, to: &Path) -> Result<u64> {
         use std::io::Write;
-        let mut r = self
-            .http
-            .get(url)
-            .send()
-            .await?
-            .error_for_status()
-            .with_context(|| format!("GET {url}"))?;
-        let total = r.content_length().unwrap_or(0);
         let mut f = std::io::BufWriter::with_capacity(
             4 << 20,
             std::fs::File::create(to).with_context(|| format!("creating {}", to.display()))?,
         );
-        let (mut got, mut next) = (0u64, 10u64);
-        while let Some(chunk) = r.chunk().await? {
-            f.write_all(&chunk)?;
-            got += chunk.len() as u64;
-            if total > 0 && got * 100 / total >= next {
+        let (mut got, mut next, mut failed) = (0u64, 10u64, 0u32);
+        loop {
+            let before = got;
+            let e = match self.fetch_from(url, &mut f, &mut got, &mut next).await {
+                Ok(()) => {
+                    f.flush()?;
+                    return Ok(got);
+                }
+                Err(Fetch::Stop(e)) => return Err(e),
+                Err(Fetch::Dropped(e)) => e,
+            };
+            failed = if got > before { 1 } else { failed + 1 };
+            if failed > DOWNLOAD_TRIES {
+                return Err(e.context(format!("download stopped at {} MB", got >> 20)));
+            }
+            tokio::time::sleep(RETRY_AFTER * failed).await;
+            self.ev(
+                "progress",
+                &format!("connection lost at {} MB, going on from there", got >> 20),
+            )
+            .await;
+        }
+    }
+
+    /// One connection's worth of [`Self::download`], from byte `got` on.
+    async fn fetch_from(
+        &self,
+        url: &str,
+        f: &mut std::io::BufWriter<std::fs::File>,
+        got: &mut u64,
+        next: &mut u64,
+    ) -> std::result::Result<(), Fetch> {
+        use std::io::{Seek, SeekFrom, Write};
+        let lost = |e: reqwest::Error| Fetch::Dropped(e.into());
+        let disk = |e: std::io::Error| Fetch::Stop(e.into());
+        let mut req = self.http.get(url);
+        if *got > 0 {
+            req = req.header(reqwest::header::RANGE, format!("bytes={got}-"));
+        }
+        let mut r = req.send().await.map_err(lost)?;
+        if r.status().is_client_error() {
+            return Err(Fetch::Stop(anyhow::anyhow!("GET {url}: {}", r.status())));
+        }
+        r = r.error_for_status().map_err(lost)?;
+        // A server without ranges sends the whole file again.
+        if *got > 0 && r.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+            *got = 0;
+            f.seek(SeekFrom::Start(0)).map_err(disk)?;
+        }
+        let total = r.content_length().map_or(0, |n| n + *got);
+        while let Some(chunk) = r.chunk().await.map_err(lost)? {
+            f.write_all(&chunk).map_err(disk)?;
+            *got += chunk.len() as u64;
+            if total > 0 && *got * 100 / total >= *next {
                 self.ev(
                     "progress",
                     &format!("downloaded {next} % of the Windows image"),
                 )
                 .await;
-                next += 10;
+                *next += 10;
             }
         }
-        f.flush()?;
-        if total > 0 && got != total {
-            bail!("download of {url} ended at {got} of {total} bytes");
+        if total > 0 && *got != total {
+            return Err(Fetch::Dropped(anyhow::anyhow!(
+                "download of {url} ended at {got} of {total} bytes"
+            )));
         }
-        Ok(got)
+        Ok(())
     }
+}
+
+/// Failures in a row without a new byte before a download is given up.
+const DOWNLOAD_TRIES: u32 = 10;
+/// The wait after a dropped connection, longer with each failure in a row.
+const RETRY_AFTER: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 0 } else { 5 });
+
+/// Why a download's connection ended early.
+enum Fetch {
+    /// The connection or the server failed: worth another try.
+    Dropped(anyhow::Error),
+    /// The server refused, or the disk failed.
+    Stop(anyhow::Error),
 }
 
 fn run(cmd: &str, args: &[&str], input: Option<&str>) -> Result<String> {
@@ -163,6 +220,8 @@ pub async fn install(session_url: &str) -> Result<()> {
     }
     let http = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(20))
+        // A connection that went silent counts as dropped, so the download goes on.
+        .read_timeout(std::time::Duration::from_secs(120))
         .build()?;
     let cfg: PeConfig = {
         let mut last = None;
@@ -435,6 +494,77 @@ mod tests {
         Details for image : W:\\mdm-install.wim\r\n\r\n\
         Index : 1\r\nName : Windows 11 Home\r\nDescription : Windows 11 Home\r\nSize : 1 bytes\r\n\r\n\
         Index : 6\r\nName : Windows 11 Pro\r\nDescription : Windows 11 Pro\r\nSize : 2 bytes\r\n";
+
+    /// A server that closes every connection after `per_connection` bytes of the file.
+    async fn flaky_server(file: Vec<u8>, per_connection: usize, ranges: bool) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/install.wim", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            loop {
+                let (mut c, _) = l.accept().await.unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(c.read_u8().await.unwrap());
+                }
+                let head = String::from_utf8(head).unwrap().to_ascii_lowercase();
+                if head.starts_with("post") {
+                    let _ = c
+                        .write_all(b"HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n")
+                        .await;
+                    continue;
+                }
+                let from: usize = match head.split_once("range: bytes=") {
+                    Some((_, r)) if ranges => r.split('-').next().unwrap().parse().unwrap(),
+                    _ => 0,
+                };
+                let status = if from > 0 {
+                    "206 Partial Content"
+                } else {
+                    "200 OK"
+                };
+                let left = &file[from..];
+                let _ = c
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 {status}\r\ncontent-length: {}\r\n\r\n",
+                            left.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+                let _ = c.write_all(&left[..left.len().min(per_connection)]).await;
+            }
+        });
+        url
+    }
+
+    fn session(url: &str) -> Session {
+        crate::net::install_crypto();
+        Session {
+            http: reqwest::Client::new(),
+            events: url.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_download_goes_on_after_dropped_connections() {
+        let file: Vec<u8> = (0..1_000_000u32).map(|i| (i % 251) as u8).collect();
+        let url = flaky_server(file.clone(), 300_000, true).await;
+        let to = std::env::temp_dir().join(format!("mdm-pe-{}", std::process::id()));
+        assert_eq!(session(&url).download(&url, &to).await.unwrap(), 1_000_000);
+        assert!(std::fs::read(&to).unwrap() == file);
+        std::fs::remove_file(&to).ok();
+    }
+
+    #[tokio::test]
+    async fn a_download_without_ranges_starts_again_and_gives_up() {
+        let url = flaky_server(vec![7; 1000], 400, false).await;
+        let to = std::env::temp_dir().join(format!("mdm-pe-old-{}", std::process::id()));
+        let e = session(&url).download(&url, &to).await.unwrap_err();
+        assert!(format!("{e:#}").contains("download stopped"), "{e:#}");
+        std::fs::remove_file(&to).ok();
+    }
 
     #[test]
     fn finds_the_edition() {

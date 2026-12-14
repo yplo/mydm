@@ -116,7 +116,15 @@ pub(crate) fn respond(
         .unwrap_or_default()
 }
 
-async fn serve(st: &AppState, sha256: &str, media_type: &str) -> ApiResult<Response> {
+/// A public download from the content store, with byte ranges: a phone's download manager resumes
+/// an interrupted agent download with `Range`, and a `200` to that ends the download with
+/// "cannot resume" (QR spike, docs/design/android-kiosk-mode-and-qr-provisioning.md).
+async fn serve(
+    st: &AppState,
+    sha256: &str,
+    media_type: &str,
+    headers: &HeaderMap,
+) -> ApiResult<Response> {
     let store = st.content.as_ref().ok_or(ApiError::NotFound)?;
     let file = store.open(sha256).await.ok_or(ApiError::NotFound)?;
     let len = file
@@ -124,26 +132,30 @@ async fn serve(st: &AppState, sha256: &str, media_type: &str) -> ApiResult<Respo
         .await
         .map_err(|e| ApiError::Internal(e.into()))?
         .len();
-    let body = Body::from_stream(tokio_util::io::ReaderStream::with_capacity(file, 64 * 1024));
-    let mut resp = (StatusCode::OK, body).into_response();
-    let h = resp.headers_mut();
-    h.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
-    h.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_str(media_type)
-            .unwrap_or(HeaderValue::from_static("application/octet-stream")),
-    );
-    h.insert(
-        header::ETAG,
-        HeaderValue::from_str(&format!("\"{sha256}\""))
-            .map_err(|e| ApiError::Internal(e.into()))?,
-    );
-    // Content-addressed: the bytes behind a hash never change.
-    h.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=31536000, immutable"),
-    );
-    Ok(resp)
+    // A resumed download names the file it began with (`If-Match`); `/mdm/byod/app.apk` may have
+    // moved on to a newer release since, and mixing the two files' bytes is never right.
+    let moved = headers
+        .get(header::IF_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim() != "*" && !v.contains(sha256));
+    if moved {
+        return Ok(respond(
+            Source::File(file),
+            len,
+            sha256,
+            media_type,
+            &HeaderMap::new(),
+            false,
+        ));
+    }
+    Ok(respond(
+        Source::File(file),
+        len,
+        sha256,
+        media_type,
+        headers,
+        false,
+    ))
 }
 
 /// `GET /device/v1/content/{sha256}` (with byte ranges; upstream blobs through pass-through)
@@ -176,12 +188,19 @@ pub async fn device_download(
 pub async fn agent_apk(
     State(st): State<AppState>,
     Path(file): Path<String>,
+    headers: HeaderMap,
 ) -> ApiResult<Response> {
     let sha256 = file.strip_suffix(".apk").ok_or(ApiError::NotFound)?;
     if !mdm_content::is_sha256(sha256) || !apps::is_release_blob(&st.pool, sha256).await? {
         return Err(ApiError::NotFound);
     }
-    serve(&st, sha256, "application/vnd.android.package-archive").await
+    serve(
+        &st,
+        sha256,
+        "application/vnd.android.package-archive",
+        &headers,
+    )
+    .await
 }
 
 /// `GET /mdm/agent/{sha256}`: a published Windows or Linux agent package, public like the Android
@@ -189,6 +208,7 @@ pub async fn agent_apk(
 pub async fn agent_package(
     State(st): State<AppState>,
     Path(sha256): Path<String>,
+    headers: HeaderMap,
 ) -> ApiResult<Response> {
     if !mdm_content::is_sha256(&sha256) {
         return Err(ApiError::NotFound);
@@ -196,14 +216,15 @@ pub async fn agent_package(
     if !apps::is_release_blob(&st.pool, &sha256).await? && !fetch_listed(&st, &sha256).await? {
         return Err(ApiError::NotFound);
     }
-    serve(&st, &sha256, "application/octet-stream").await
+    serve(&st, &sha256, "application/octet-stream", &headers).await
 }
 
 /// A package the publisher's signed index lists but the server hasn't stored yet: ask for it
 /// (staging downloads it from the internet, mdm-api copies it from the image's bundle) and wait
-/// up to two minutes, so the install script or agent that asked gets it in this request
-/// (PLAN.md, "Agent and server updates from the console"). `false`: not listed. Still not there
-/// after the wait: `503` with `Retry-After`.
+/// up to 50 seconds, so the install script or agent that asked usually gets it in this request
+/// (PLAN.md, "Agent and server updates from the console"). Reverse proxies end a request after
+/// 60 seconds by default, so it never waits longer. `false`: not listed. Still not there after
+/// the wait: `503`, which the install scripts and agents try again.
 async fn fetch_listed(st: &AppState, sha256: &str) -> ApiResult<bool> {
     use mdm_db::agent_updates as au;
     let Some((tenant_id, _)) = au::package_any_tenant(&st.pool, sha256).await? else {
@@ -212,7 +233,7 @@ async fn fetch_listed(st: &AppState, sha256: &str) -> ApiResult<bool> {
     let mut conn = st.pool.acquire().await?;
     au::want(&mut conn, tenant_id, sha256, "download").await?;
     drop(conn);
-    for _ in 0..60 {
+    for _ in 0..25 {
         if apps::is_release_blob(&st.pool, sha256).await? {
             return Ok(true);
         }
@@ -228,8 +249,14 @@ async fn fetch_listed(st: &AppState, sha256: &str) -> ApiResult<bool> {
 }
 
 /// An Android agent APK from the content store (the personal phone page's download).
-pub async fn serve_apk(st: &AppState, sha256: &str) -> ApiResult<Response> {
-    serve(st, sha256, "application/vnd.android.package-archive").await
+pub async fn serve_apk(st: &AppState, sha256: &str, headers: &HeaderMap) -> ApiResult<Response> {
+    serve(
+        st,
+        sha256,
+        "application/vnd.android.package-archive",
+        headers,
+    )
+    .await
 }
 
 /// `GET /mdm/a/{prefix}`: the short form of `/mdm/agent/android/{sha256}.apk` used in provisioning
@@ -237,6 +264,7 @@ pub async fn serve_apk(st: &AppState, sha256: &str) -> ApiResult<Response> {
 pub async fn agent_apk_short(
     State(st): State<AppState>,
     Path(prefix): Path<String>,
+    headers: HeaderMap,
 ) -> ApiResult<Response> {
     if prefix.len() < 12 || prefix.len() > 64 || !prefix.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(ApiError::NotFound);
@@ -244,5 +272,11 @@ pub async fn agent_apk_short(
     let sha = apps::android_release_by_prefix(&st.pool, &prefix.to_ascii_lowercase())
         .await?
         .ok_or(ApiError::NotFound)?;
-    serve(&st, &sha, "application/vnd.android.package-archive").await
+    serve(
+        &st,
+        &sha,
+        "application/vnd.android.package-archive",
+        &headers,
+    )
+    .await
 }

@@ -220,13 +220,28 @@ pub struct FrameworkQuery {
     limit: Option<i64>,
 }
 
+/// Controls of a framework: for one device with `device_id`, else across the devices in scope.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum ControlsAnswer {
+    Device {
+        framework: String,
+        device_id: Uuid,
+        items: Vec<refs::DeviceControlRow>,
+    },
+    Fleet {
+        framework: String,
+        items: Vec<refs::ControlRow>,
+    },
+}
+
 /// `GET /api/v1/compliance/frameworks/{framework}`: its controls across the fleet (failing on
 /// the most devices first), or with `device_id` that device's result per control.
 pub async fn framework(
     State(st): State<AppState>,
     Path(framework): Path<String>,
     Query(q): Query<FrameworkQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ControlsAnswer>> {
     check_len("framework", Some(&framework), 100)?;
     check_len("release", q.release.as_deref(), 300)?;
     let groups = crate::rbac::scope();
@@ -249,9 +264,11 @@ pub async fn framework(
             only_failing,
         )
         .await?;
-        return Ok(Json(
-            json!({"framework": framework, "device_id": device_id, "items": items}),
-        ));
+        return Ok(Json(ControlsAnswer::Device {
+            framework,
+            device_id,
+            items,
+        }));
     }
     let limit = q.limit.unwrap_or(500).clamp(1, 5000);
     let items = refs::controls(
@@ -264,5 +281,5 @@ pub async fn framework(
         limit,
     )
     .await?;
-    Ok(Json(json!({"framework": framework, "items": items})))
+    Ok(Json(ControlsAnswer::Fleet { framework, items }))
 }

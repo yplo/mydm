@@ -8,7 +8,8 @@
 //! before the first `-` is the release, split on `.` and `_` into segments compared one by one
 //! (numbers numerically, otherwise text case-insensitively, a number before text); missing
 //! segments count as 0 (`1.2` == `1.2.0`); a version with a pre-release tag sorts before the
-//! same release without one, and tags compare like SemVer identifiers.
+//! same release without one, and tags compare like SemVer identifiers. A FreeBSD port epoch
+//! (`,1` at the end) counts before everything else.
 
 use std::cmp::Ordering;
 
@@ -52,8 +53,23 @@ fn release_cmp(a: &str, b: &str) -> Ordering {
     Ordering::Equal
 }
 
+/// A FreeBSD port epoch: `3.4.1_1,2` is (2, `3.4.1_1`). Only one comma and a short number, so a
+/// Windows file version written `1, 2, 3, 4` isn't taken for one.
+fn epoch(v: &str) -> (u32, &str) {
+    match v.trim().split_once(',') {
+        Some((r, e)) if (1..=3).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_digit()) => {
+            (e.parse().unwrap_or(0), r)
+        }
+        _ => (0, v),
+    }
+}
+
 /// Compare two version strings.
 pub fn compare(a: &str, b: &str) -> Ordering {
+    let ((ea, a), (eb, b)) = (epoch(a), epoch(b));
+    if ea != eb {
+        return ea.cmp(&eb);
+    }
     let (ra, pa) = split(a);
     let (rb, pb) = split(b);
     match release_cmp(ra, rb) {
@@ -108,6 +124,10 @@ mod tests {
             ("2024.11.29", "2024.2.1", Greater),
             ("8.6.9", "8.6.10", Less),
             ("1.10a", "1.10", Greater),
+            // FreeBSD ports: revision and epoch.
+            ("3.4.1_1", "3.4.1", Greater),
+            ("1.0,1", "2.5_3", Greater),
+            ("1.0_2,1", "1.0_10,1", Less),
         ] {
             assert_eq!(compare(a, b), o, "{a} vs {b}");
             assert_eq!(compare(b, a), o.reverse(), "{b} vs {a}");

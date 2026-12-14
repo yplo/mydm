@@ -393,6 +393,10 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     if let Err(e) = crate::app_control::sync(&client, &store.dir).await {
         out.problems.push(format!("app control reports: {e:#}"));
     }
+    // Ransomware protection: programs stopped or reported since the last round (contract §47).
+    if let Err(e) = crate::ransomware::sync(&client, &store.dir).await {
+        out.problems.push(format!("ransomware reports: {e:#}"));
+    }
     // Temporary passwords: changed by the person, or run out (contract §40).
     if let Err(e) = crate::password_reset::sync(&client, &store.dir).await {
         out.problems.push(format!("password resets: {e:#}"));
@@ -436,7 +440,15 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         {
             let _current = crate::schedule::enter(gate.clone());
             let _plan = crate::install_plan::enter(plan.clone());
+            // What the settings need first (contract §48), then the settings.
+            let setup = crate::device_setup::prepare(&store.dir, sys, &m, now);
+            let setup_changed = setup.changed;
+            let _setup = crate::device_setup::enter(setup);
             out.settings = plugins::apply_all(plugins, sys, &m, &mut st.applied);
+            if crate::device_setup::settle(&store.dir, sys, &m, &st.applied, now) || setup_changed {
+                // The console shows what was set up or waits now, not with the next inventory.
+                st.inventory_at = None;
+            }
         }
         plan.settle(&out.settings);
         schedule_report(&mut out.settings, &gate);
@@ -467,6 +479,9 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         // App control: the lists of every held setting together, pins, the program watcher.
         out.problems
             .extend(crate::app_control::configure(&store.dir, sys, &m));
+        out.problems.extend(crate::ransomware::configure(
+            &store.dir, sys, &m, &st.server,
+        ));
         st.last_settings = out.settings.clone();
         st.last_checked_at = Some(Utc::now());
         // Saved before the requests end: the store reads the saved state, and between the two an app
@@ -533,6 +548,7 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     if o.merged.is_some() {
         st.mqtt_port = numbers.mqtt_port;
     }
+    crate::net::set_dns_memory_minutes(numbers.dns_memory_minutes);
     // Self-update: the outcome of an update this agent (or its predecessor) started.
     let mut update_events = vec![];
     if let Some(p) = crate::update::settle(&mut st, &store.dir, now) {
@@ -635,6 +651,9 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         crate::app_origin::annotate(&mut all, &store.dir);
         if let Some(p) = crate::provenance::section(&store.dir) {
             all.insert(mdm_core::provenance::SECTION.into(), p);
+        }
+        if let Some(s) = crate::device_setup::section(&store.dir, sys) {
+            all.insert(mdm_core::device_setup::SECTION.into(), s);
         }
         let mut inv = crate::inventory::changed(all, &st.inventory_hashes);
         let mut resp = client.post("/device/v1/inventory", &inv).await?;
@@ -986,6 +1005,7 @@ fn run_command(
         CommandType::AppControlAllow => {
             crate::app_control::allow_command(dir, &c.params, Utc::now())
         }
+        CommandType::RansomwareAction => crate::ransomware::command(dir, sys, &c.params),
         CommandType::AppControlSuspend => {
             crate::app_control::suspend_command(dir, &c.params, Utc::now())
         }
@@ -1002,6 +1022,14 @@ fn run_command(
             st.inventory_at = None;
             r
         }
+        // An admin approved setting up missing dependencies (contract §48): done in this round.
+        CommandType::DeviceSetup => crate::device_setup::approve(
+            dir,
+            sys,
+            &held_merged(st, sys.platform()),
+            &c.params,
+            Utc::now(),
+        ),
         // Queued for the script watcher; the final ack follows with the result
         // (docs/design/remote-commands-and-scripts.md).
         CommandType::RunScript => crate::scripts::accept(dir, sys, c),
@@ -1100,10 +1128,13 @@ fn unenroll_steps(
     } else {
         (vec![], plugins::remove_all(plugins, sys, &mut st.applied))
     };
-    // App control's pins and policies go with the agent (never kept on unenroll).
+    // App control's pins and policies go with the agent (never kept on unenroll), and so do the
+    // packages it installed for settings that aren't kept (contract §48).
     let errors = errors
         .into_iter()
+        .chain(crate::device_setup::remove_all(dir, sys, keep))
         .chain(crate::app_control::teardown_all(sys))
+        .chain(crate::ransomware::teardown_all(sys))
         .collect();
     Ok((kept, errors))
 }
@@ -1210,7 +1241,16 @@ pub fn enforce_offline(
     let mut reports = {
         let _current = crate::schedule::enter(gate.clone());
         let _plan = crate::install_plan::enter(plan.clone());
-        plugins::apply_all(plugins, sys, &merged, &mut st.applied)
+        let now = crate::clock::now();
+        let setup = crate::device_setup::prepare(&store.dir, sys, &merged, now);
+        let setup_changed = setup.changed;
+        let _setup = crate::device_setup::enter(setup);
+        let reports = plugins::apply_all(plugins, sys, &merged, &mut st.applied);
+        if crate::device_setup::settle(&store.dir, sys, &merged, &st.applied, now) || setup_changed
+        {
+            st.inventory_at = None;
+        }
+        reports
     };
     plan.settle(&reports);
     schedule_report(&mut reports, &gate);
@@ -1236,6 +1276,9 @@ pub fn enforce_offline(
     }
     for p in crate::app_control::configure(&store.dir, sys, &merged) {
         tracing::warn!(problem = %p, "app control");
+    }
+    for p in crate::ransomware::configure(&store.dir, sys, &merged, &st.server) {
+        tracing::warn!(problem = %p, "ransomware protection");
     }
     st.last_settings = reports.clone();
     st.last_checked_at = Some(Utc::now());
@@ -1263,6 +1306,7 @@ pub async fn run(store: &Store, sys: &dyn Sys) -> Result<()> {
     ));
     // Scripts: triggers (once, startup, sign-in, schedule) and the run queue.
     tokio::spawn(crate::scripts::watch(store.dir.clone(), nudge.clone()));
+    crate::ransomware::on_incident(&store.dir, nudge.clone());
     {
         let local = local.clone();
         tokio::spawn(async move {
@@ -1380,7 +1424,7 @@ pub fn backoff(start: u64, cap: u64, failures: u32) -> u64 {
 }
 
 /// A uniform number in `[0, 1)` for jitter.
-fn unit_random() -> f64 {
+pub(crate) fn unit_random() -> f64 {
     (rand_u64() >> 11) as f64 / (1u64 << 53) as f64
 }
 

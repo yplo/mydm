@@ -79,7 +79,7 @@ If the page says the code is wrong after a restart, copy the newest code from th
 
 Only on a **new** installation (no console account, device, group or policy yet), and each step only once (recorded in the database, so an upgrade or restart never repeats a step and nothing you deleted comes back):
 
-- **App feeds**: every public feed preset (Chocolatey, winget, Debian, Ubuntu, Rocky, Alma, EPEL, Fedora, Alpine, F-Droid and the vendors' repositories) is added as a feed. Staging reads them once it is connected (`MDM_STAGING=connected`). `MDM_DEFAULT_FEEDS=none` adds none. Details: README [First start](../README.md#first-start).
+- **App feeds**: every public feed preset (Chocolatey, winget, Debian, Ubuntu, Rocky, Alma, EPEL, Fedora, Alpine, FreeBSD, F-Droid and the vendors' repositories) is added as a feed. Staging reads them once it is connected (`MDM_STAGING=connected`). `MDM_DEFAULT_FEEDS=none` adds none. Details: README [First start](../README.md#first-start).
 
 ## What you set up yourself
 

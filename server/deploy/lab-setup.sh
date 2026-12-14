@@ -7,7 +7,7 @@
 # registers it, generates policy and command keys, signs key manifest v1 and activates the keys;
 # then the X.509 side: an offline root CA in $LAB/root-ca.json and the device identity and server TLS
 # intermediates it signs.
-# Idempotent: skips steps already done.
+# EXTRA_ROLES="staging edge" makes those intermediates too. Idempotent: skips steps already done.
 #
 #   API=http://127.0.0.1:8080 ADMIN=<token> LAB=.lab sh server/deploy/lab-setup.sh
 set -eu
@@ -58,7 +58,7 @@ if ! printf '%s' "$pki" | grep -q '"role":"root"'; then
   echo "registered root CA"
 fi
 tr -d '\n' < "$LAB/root-ca.json" | sed -n 's/.*"sha256": *"\([0-9a-f]*\)".*/\1/p' > "$LAB/ca_sha256.txt"
-for role in device_identity server_tls; do
+for role in device_identity server_tls ${EXTRA_ROLES:-}; do
   pki=$(curl -fsS -H "$H" "$API/api/v1/pki")
   if printf '%s' "$pki" | tr '}' '\n' | grep "\"role\":\"$role\"" | grep -q '"status":"active"'; then continue; fi
   ca=$(curl -fsS -H "$H" -H "$J" -d "{\"role\":\"$role\"}" "$API/api/v1/pki/intermediates")

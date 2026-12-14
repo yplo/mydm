@@ -53,6 +53,8 @@ pub const ROLLOUT_TYPES: &[&str] = &[
     "android.applications@1",
     // Alpine packages from Alpine feeds (PLAN.md, "Upstream updates", Alpine sources).
     "linux.apk_package@1",
+    // FreeBSD packages from pkg repositories (docs/design/freebsd-agent.md).
+    "freebsd.pkg_package@1",
 ];
 
 /// Length check with a minimum (trimmed text must not be empty when `min` is 1).
@@ -123,6 +125,8 @@ pub(crate) fn check_feed_options(kind: FeedKind, options: &Value) -> ApiResult<(
         mdm_feeds::apt::MAX_KEYRING + 4096
     } else if kind == FeedKind::Alpine {
         mdm_feeds::alpine::MAX_KEYS + 4096
+    } else if kind == FeedKind::Freebsd {
+        mdm_feeds::freebsd::MAX_KEYS + 4096
     } else {
         4096
     };
@@ -140,6 +144,9 @@ pub(crate) fn check_feed_options(kind: FeedKind, options: &Value) -> ApiResult<(
     }
     if kind == FeedKind::Alpine {
         mdm_feeds::alpine::options(options).map_err(ApiError::BadRequest)?;
+    }
+    if kind == FeedKind::Freebsd {
+        mdm_feeds::freebsd::options(options).map_err(ApiError::BadRequest)?;
     }
     if kind == FeedKind::Fdroid {
         mdm_feeds::fdroid::options(options).map_err(ApiError::BadRequest)?;
@@ -213,7 +220,7 @@ pub async fn list_feeds(State(st): State<AppState>) -> ApiResult<Json<Vec<FeedVi
     ))
 }
 
-/// Whether a feed publishes a list staging can read whole: an index (apt, rpm, Alpine, F-Droid)
+/// Whether a feed publishes a list staging can read whole: an index (apt, rpm, Alpine, FreeBSD, F-Droid)
 /// or a catalog (Chocolatey community, winget community).
 pub(crate) fn refreshable(f: &db::Feed) -> bool {
     let kind = FeedKind::parse(&f.kind);
@@ -229,7 +236,7 @@ pub async fn create_feed(
     check_len("name", &b.name, 1, 100)?;
     if FeedKind::parse(&b.kind) == FeedKind::Unknown {
         return Err(ApiError::BadRequest(
-            "kind is nuget_v2, nuget_v3, winget_github, winget_rest, apt or fdroid".into(),
+            "kind is nuget_v2, nuget_v3, winget_github, winget_rest, apt, rpm, alpine, freebsd or fdroid".into(),
         ));
     }
     check_url(&b.url, "url")?;

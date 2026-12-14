@@ -5,12 +5,13 @@ import { Fragment, useEffect, useState } from "react";
 import { CHANGED as EMERGENCY_CHANGED } from "./breakGlass";
 import { api } from "./api";
 import { createCredential } from "./webauthn";
-import { useLoad, fail, Msg, type Flash } from "./pages";
-import { ChevronDown, ChevronRight, CircleCheck, FileUp, Fingerprint, KeyRound, LogIn, Pencil, Plus, RotateCcw, Ban, Save, ScrollText, ShieldCheck, Smartphone, Trash2, UserCog, UserPlus, Users as UsersIcon } from "lucide-react";
+import { useLoad, useServerPage, fail, Msg, type Flash } from "./pages";
+import { ChevronDown, ChevronRight, CircleCheck, FileUp, Fingerprint, KeyRound, LogIn, Pencil, Plus, RotateCcw, Ban, Save, ScrollText, ShieldCheck, Smartphone, Trash2, UserCheck, UserCog, UserPlus, Users as UsersIcon } from "lucide-react";
+import { SignInAs, type Impersonating } from "./impersonate";
 import { accountsFromCsv, type AccountRow } from "./adminUsersCsv";
 import { Empty, NewPasswordFields, Note, passwordProblem, QrCode, Section, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
-import { isObj, JsonToggle, Pager, usePageSize, usePaged } from "./readable";
+import { isObj, JsonToggle, usePaged } from "./readable";
 import { DurationInput } from "./duration";
 import { roleName, RoleSelect, useRoles, type Role } from "./roles";
 import { SamlSso } from "./samlSso";
@@ -25,6 +26,8 @@ export interface Me {
   device_groups: string[] | null;
   /** Added 30 Nov 2026; missing from older servers. */
   preferences?: { locale?: string | null };
+  /** Set while signed in as another account; missing from older servers. */
+  impersonating?: Impersonating | null;
 }
 
 /** Whether the signed-in role grants a permission (the server checks again on every request). */
@@ -237,6 +240,8 @@ export function Users() {
   const [confirm, setConfirm] = useState("");
   const [reset, setReset] = useState<{ id: string; password: string; confirm: string } | null>(null);
   const [edit, setEdit] = useState<AccountEdit | null>(null);
+  const [as, setAs] = useState<string | null>(null);
+  const [me] = useLoad<Me>("/me");
   const pagedUsers = usePaged(rows, "consoleAccounts");
   const roles = useRoles();
   const [groups] = useLoad<{ id: string; name: string }[]>("/device-groups");
@@ -288,6 +293,7 @@ export function Users() {
                 <button
                   onClick={() => {
                     setReset(null);
+                    setAs(null);
                     setEdit(edit?.id === u.id ? null : { id: u.id, display: u.display, role: u.role, groups: u.device_group_ids ?? null, require_phishing_resistant: !!u.require_phishing_resistant });
                   }}
                 >
@@ -297,12 +303,27 @@ export function Users() {
                 <button
                   onClick={() => {
                     setEdit(null);
+                    setAs(null);
                     setReset(reset?.id === u.id ? null : { id: u.id, password: "", confirm: "" });
                   }}
                 >
                   <RotateCcw aria-hidden="true" />
                   {t("Reset")}
                 </button>{" "}
+                {me?.actor.startsWith("user:") && !me.impersonating && can(me, "user.impersonate") && !u.disabled_at && me.actor !== `user:${u.username}` && (
+                  <>
+                    <button
+                      onClick={() => {
+                        setEdit(null);
+                        setReset(null);
+                        setAs(as === u.id ? null : u.id);
+                      }}
+                    >
+                      <UserCheck aria-hidden="true" />
+                      {t("Sign in as")}
+                    </button>{" "}
+                  </>
+                )}
                 <button onClick={() => act(() => api.post(`/users/${u.id}/reset`, { disabled: !u.disabled_at }), u.disabled_at ? t("Enabled.") : t("Disabled."))}>
                   {u.disabled_at ? <CircleCheck aria-hidden="true" /> : <Ban aria-hidden="true" />}
                   {u.disabled_at ? t("Enable") : t("Disable")}
@@ -342,6 +363,13 @@ export function Users() {
                       }, t("Saved {username}.", { username: u.username }))
                     }
                   />
+                </td>
+              </tr>
+            )}
+            {as === u.id && (
+              <tr>
+                <td colSpan={6}>
+                  <SignInAs user={u} onCancel={() => setAs(null)} />
                 </td>
               </tr>
             )}
@@ -833,11 +861,11 @@ interface AuditEntry {
 export function Audit({ only = [] }: { only?: string[] }) {
   const [actor, from, until] = only.map(decodeURIComponent);
   const filter = actor && from && until ? `&${new URLSearchParams({ actor, from, until })}` : "";
-  const [data, err] = useLoad<{ chain_ok: boolean; first_bad_id: number | null; items: AuditEntry[] }>(`/audit?limit=200${filter}`);
+  // The hash chain is checked once, not for every page: the check reads the whole log.
+  const [chain, chainErr] = useLoad<{ chain_ok: boolean; first_bad_id: number | null }>("/audit?limit=1");
+  const paged = useServerPage<AuditEntry>(`/audit?verify=false${filter}`, "audit");
+  const items = paged.rows ?? [];
   const [open, setOpen] = useState<Set<number>>(new Set());
-  const [offset, setOffset] = useState(0);
-  const [limit, setLimit] = usePageSize("audit", 50);
-  const items = data?.items ?? [];
   const toggle = (id: number) => {
     const next = new Set(open);
     if (next.has(id)) next.delete(id);
@@ -846,10 +874,10 @@ export function Audit({ only = [] }: { only?: string[] }) {
   };
   return (
     <Section title={t("Audit log")} icon={ScrollText}>
-      {err && <Note tone="bad">{err}</Note>}
-      {data && (
-        <Note tone={data.chain_ok ? "ok" : "bad"}>
-          {data.chain_ok ? t("The hash chain verifies: no entry was changed or removed.") : t("The hash chain is broken at entry {first_bad_id}.", { first_bad_id: data.first_bad_id })}
+      {(paged.err ?? chainErr) && <Note tone="bad">{paged.err ?? chainErr}</Note>}
+      {chain && (
+        <Note tone={chain.chain_ok ? "ok" : "bad"}>
+          {chain.chain_ok ? t("The hash chain verifies: no entry was changed or removed.") : t("The hash chain is broken at entry {first_bad_id}.", { first_bad_id: chain.first_bad_id })}
         </Note>
       )}
       {filter && (
@@ -857,7 +885,7 @@ export function Audit({ only = [] }: { only?: string[] }) {
           {t("Only what {who} did from {from} to {until}.", { who: actor, from: fmtDateTime(from), until: fmtDateTime(until) })} <a href="#/audit">{t("Show everything")}</a>
         </Note>
       )}
-      {data && data.items.length === 0 && <Empty icon={ScrollText}>{t("No entries yet.")}</Empty>}
+      {paged.rows?.length === 0 && <Empty icon={ScrollText}>{t("No entries yet.")}</Empty>}
       <table>
         <thead>
           <tr>
@@ -869,7 +897,7 @@ export function Audit({ only = [] }: { only?: string[] }) {
           </tr>
         </thead>
         <tbody>
-          {items.slice(offset, offset + limit).map((e) => {
+          {items.map((e) => {
             const has = e.detail !== null && e.detail !== undefined && !(isObj(e.detail) && Object.keys(e.detail).length === 0);
             const shown = open.has(e.id);
             return (
@@ -902,7 +930,7 @@ export function Audit({ only = [] }: { only?: string[] }) {
           })}
         </tbody>
       </table>
-      <Pager offset={offset} limit={limit} total={items.length} onOffset={setOffset} onLimit={setLimit} />
+      {paged.pager}
     </Section>
   );
 }

@@ -9,6 +9,7 @@
 import { useState, type ReactNode } from "react";
 import { Braces, Check, Copy, Cpu, Table2 } from "lucide-react";
 import { fmtDateTime, fmtNumber, t, tn } from "./i18n";
+import { PAGE_SIZES, Pager } from "./pager";
 import { Empty, Status, nice } from "./ui";
 
 type Obj = Record<string, unknown>;
@@ -206,9 +207,6 @@ export function filterRows<T extends Obj>(rows: T[], q: string): T[] {
   });
 }
 
-/** Rows per page offered on every paged list (owner, 6 Dec 2026). */
-export const PAGE_SIZES = [25, 50, 100, 500, 1000];
-
 /** The page size for one list, remembered in this browser (same keys as the other paged lists). */
 export function usePageSize(list: string, fallback = 25): [number, (n: number) => void] {
   const storeKey = `mydm.pageSize.${list}`;
@@ -247,63 +245,6 @@ export function Paged<T>({ rows, list, children }: { rows: readonly T[]; list: s
       {children(page)}
       {pager}
     </>
-  );
-}
-
-/** Previous / Next and the rows-per-page choice, as on the other paged lists. */
-export function Pager({ offset, limit, total, onOffset, onLimit }: { offset: number; limit: number; total: number; onOffset: (o: number) => void; onLimit: (n: number) => void }) {
-  if (total <= PAGE_SIZES[0]) return null;
-  return (
-    <div className="row pager">
-      <span className="muted">{t("{from}–{to} of {total}", { from: offset + 1, to: Math.min(offset + limit, total), total })}</span>
-      <button disabled={offset === 0} onClick={() => onOffset(Math.max(0, offset - limit))}>
-        {t("Previous")}
-      </button>
-      <button disabled={offset + limit >= total} onClick={() => onOffset(offset + limit)}>
-        {t("Next")}
-      </button>
-      <label className="field">
-        <span className="label">{t("Rows")}</span>
-        <select
-          value={limit}
-          onChange={(e) => {
-            onLimit(Number(e.target.value));
-            onOffset(0);
-          }}
-        >
-          {PAGE_SIZES.map((n) => (
-            <option key={n}>{n}</option>
-          ))}
-        </select>
-      </label>
-    </div>
-  );
-}
-
-/** Previous / Next over server pages (cursor paging): `total`, when the server counted, shows "of N". */
-export function CursorPager({ offset, shown, limit, total, hasPrev, hasNext, onPrev, onNext, onLimit }: { offset: number; shown: number; limit: number; total?: number; hasPrev: boolean; hasNext: boolean; onPrev: () => void; onNext: () => void; onLimit: (n: number) => void }) {
-  if (!hasPrev && !hasNext && shown <= PAGE_SIZES[0]) return null;
-  const to = offset + shown;
-  return (
-    <div className="row pager">
-      <span className="muted">
-        {total === undefined ? t("{from}–{to}", { from: shown ? offset + 1 : 0, to }) : t("{from}–{to} of {total}", { from: shown ? offset + 1 : 0, to, total })}
-      </span>
-      <button disabled={!hasPrev} onClick={onPrev}>
-        {t("Previous")}
-      </button>
-      <button disabled={!hasNext} onClick={onNext}>
-        {t("Next")}
-      </button>
-      <label className="field">
-        <span className="label">{t("Rows")}</span>
-        <select value={limit} onChange={(e) => onLimit(Number(e.target.value))}>
-          {PAGE_SIZES.map((n) => (
-            <option key={n}>{n}</option>
-          ))}
-        </select>
-      </label>
-    </div>
   );
 }
 

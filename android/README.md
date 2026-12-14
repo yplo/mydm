@@ -101,7 +101,7 @@ profile). `android.work_profile@1` is `backend/WorkProfileManager`. BYOD setup s
 `ACTION_PROVISION_MANAGED_PROFILE` only on the person's tap (`provisioning/WorkProfileSetup`); the work
 copy enrolls through the same `Enrollment` queue and leaves the serial, IMEIs and networks out of every
 report. Apps install into the profile; where Android asks the person to confirm, a notification opens
-the prompt. Lab: `scripts/work-profile-emulator-test.sh` (31/31 on `mdm35`, 5 Dec 2026).
+the prompt. Lab: `scripts/work-profile-emulator-test.sh` (31/31 on `mdm35`, 5 Dec 2026). QR provisioning, fully managed and company-owned work profile, from the console's QR JSON: `scripts/qr-provisioning-emulator-test.sh` (14 Dec 2026; the emulator has no camera or setup wizard, so `scripts/qr/StartProvisioning.java` starts and finishes provisioning as the wizard does).
 
 Device identity: at enrollment the agent creates a P-256 key in the Android Keystore (never exported),
 sends a PKCS#10 request, checks the returned chain contains the pinned root (`ca_sha256`) and stores it

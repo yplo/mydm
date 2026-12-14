@@ -14,7 +14,7 @@ use axum::{
     Json,
 };
 use mdm_db::{audit, end_users};
-use mdm_http::{check_len, page_limit, ApiError, ApiResult};
+use mdm_http::{check_len, page_limit, page_offset, ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -26,6 +26,8 @@ pub const IMPORT_MAX: usize = 5000;
 pub struct Page<T> {
     items: Vec<T>,
     next_cursor: Option<String>,
+    /// Every user the filter matches, for numbered pages.
+    total: i64,
 }
 
 #[derive(Deserialize)]
@@ -36,6 +38,9 @@ pub struct ListQuery {
     hide_disabled: bool,
     cursor: Option<Uuid>,
     limit: Option<i64>,
+    /// Rows to skip, for numbered pages.
+    #[serde(default)]
+    offset: Option<i64>,
 }
 
 pub async fn list(
@@ -43,24 +48,26 @@ pub async fn list(
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<Page<end_users::EndUser>>> {
     let limit = page_limit(q.limit);
-    let items = end_users::list(
-        &st.pool,
-        st.tenant_id,
-        &end_users::Filter {
-            q: q.q
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && s.len() <= 100),
-            hide_disabled: q.hide_disabled,
-            after: q.cursor,
-            limit,
-        },
-    )
-    .await?;
+    let filter = end_users::Filter {
+        q: q.q
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 100),
+        hide_disabled: q.hide_disabled,
+        after: q.cursor,
+        limit,
+        offset: page_offset(q.offset),
+    };
+    let items = end_users::list(&st.pool, st.tenant_id, &filter).await?;
+    let total = end_users::count(&st.pool, st.tenant_id, &filter).await?;
     let next_cursor = (items.len() as i64 == limit)
         .then(|| items.last().map(|u| u.id.to_string()))
         .flatten();
-    Ok(Json(Page { items, next_cursor }))
+    Ok(Json(Page {
+        items,
+        next_cursor,
+        total,
+    }))
 }
 
 pub async fn get(

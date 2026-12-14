@@ -58,7 +58,7 @@ Windows Server lab VMs: `LAB_VMS=/e/LabVMs LOCALE=en-US IMAGE="Windows Server 20
 
 ### Linux VMs from cloud images
 
-Lab VMs: `server/deploy/lab-vm.sh <name> <cloud image> [ubuntu|rocky]` (VMware NAT, cloud-init user `lab` with `.lab/vm_ed25519`, VMs in `E:\VirtualMachines\mydm-lab`).
+Lab VMs: `server/deploy/lab-vm.sh <name> <cloud image> [ubuntu|rocky]` (VMware NAT, cloud-init user `lab` with `.lab/vm_ed25519`, VMs in `E:\VirtualMachines\mydm-lab`). `FIRMWARE=efi` boots the image with UEFI, and `SECURE_BOOT=1` also turns on Secure Boot (both cloud images boot that way; the BPF LSM spike used it). Without VMware Tools, which cloud-init installs from the internet, `vmrun getGuestIPAddress` waits forever: read the address from the VM's serial console (`serial0.fileType = "file"` in the .vmx). Rocky ignores `VM_IP` and takes a DHCP address.
 
 ### Linux lab VMs mdm-ubuntu and mdm-rocky, rebuilt by PXE
 
@@ -99,6 +99,8 @@ The Android SDK is at `%LOCALAPPDATA%\Android\Sdk`. Lab run against the shared s
 ## Container and load tests
 
 `deploy/container-test.sh` deploys the image + PostgreSQL on a podman network, bootstraps signing and PKI (offline keys in `.lab/container`), and tests Debian and Rocky agent containers (one-liner, certificate login, policy, MQTT push, unenroll); `down` removes it.
+
+Phase 1 exit test: `python server/deploy/lab-phase1-exit-test.py <static mydm-agent x86_64>` with `IMAGE` set to an image built from the commit under test (`agent/packaging/build.sh linux` with `ARCHES=x86_64` for the agent). On the podman network `mdmex` it starts PostgreSQL 17, the image (console on 127.0.0.1:18190 only) and an Ubuntu 24.04 client, runs `lab-setup.sh` into `.lab-exittest` (a fresh set every run), then checks enrollment over pinned TLS, a signed policy, a command over MQTT, a command by polling with port 8883 dropped by the client's firewall, renewal of an expired certificate through the recovery path, a Read-only token refused on publish, and a backup restored into a scratch database; it removes everything at the end (`--keep` leaves it, `--down` removes it). 14 Dec 2026: 19/19.
 
 MQTT broker load: `sh server/deploy/lab-mqtt-load.sh [devices] [groups]` (heavy job; release build in a rust container, own database `mdm_mqtt_lab`, ports 18960/18963; `clean` removes it) connects that many simulated devices with their own client certificates and prints connect rate, broker memory and CPU, and push latency; the phase 0 run held 20,000 (`docs/design/messaging-and-push-mqtt.md` "Load spike"). Run it again after changing `mdm-broker`.
 

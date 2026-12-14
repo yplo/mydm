@@ -15,8 +15,8 @@ use axum::{
 };
 use mdm_db::{audit, custom_roles};
 use mdm_http::{check_len, ApiError, ApiResult};
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use uuid::Uuid;
 
 /// Every permission with its area and plain words, in the order the console shows them.
@@ -54,6 +54,16 @@ pub const PERMISSIONS: &[(&str, &str, &str)] = &[
         "Create, change and delete location sites",
     ),
     (
+        "ransomware.view",
+        "Devices",
+        "See ransomware incidents, with file names",
+    ),
+    (
+        "ransomware.manage",
+        "Devices",
+        "Resolve ransomware incidents, release programs and cut devices off the network",
+    ),
+    (
         "device.offline_code",
         "Devices",
         "Create offline unlock codes",
@@ -67,6 +77,11 @@ pub const PERMISSIONS: &[(&str, &str, &str)] = &[
         "device.password_reset",
         "Devices",
         "Reset local account passwords and phone passcodes",
+    ),
+    (
+        "device.setup",
+        "Devices",
+        "Approve installing packages that settings need",
     ),
     (
         "secret.view_admin_password",
@@ -253,6 +268,11 @@ pub const PERMISSIONS: &[(&str, &str, &str)] = &[
         "Owner only",
         "Manage the emergency account",
     ),
+    (
+        "user.impersonate",
+        "Owner and Admin only",
+        "Sign in as another console account",
+    ),
 ];
 
 fn built_in_name(r: Role) -> &'static str {
@@ -312,20 +332,65 @@ pub async fn assign<'a>(
     }
 }
 
-fn built_in_json(r: Role, used_by: &custom_roles::RoleUse) -> Value {
-    json!({"key": r.as_str(), "name": built_in_name(r), "built_in": true,
-           "permissions": r.permissions(), "used_by": used_by})
+/// A built-in role.
+#[derive(Serialize)]
+pub struct BuiltInRole {
+    pub key: &'static str,
+    pub name: &'static str,
+    /// Always `true`.
+    pub built_in: bool,
+    pub permissions: &'static [&'static str],
+    pub used_by: custom_roles::RoleUse,
 }
 
-fn custom_json(r: &custom_roles::CustomRole, used_by: &custom_roles::RoleUse) -> Value {
-    let mut v = json!(r);
-    v["built_in"] = json!(false);
-    v["used_by"] = json!(used_by);
-    v
+/// A custom role.
+#[derive(Serialize)]
+pub struct CustomRoleView {
+    #[serde(flatten)]
+    pub role: custom_roles::CustomRole,
+    /// Always `false`.
+    pub built_in: bool,
+    pub used_by: custom_roles::RoleUse,
+}
+
+/// A role, built-in or custom.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum RoleView {
+    BuiltIn(BuiltInRole),
+    Custom(CustomRoleView),
+}
+
+/// A permission in the catalogue.
+#[derive(Serialize)]
+pub struct PermissionInfo {
+    pub permission: &'static str,
+    pub area: &'static str,
+    pub title: &'static str,
+    /// Whether a custom role may hold it.
+    pub assignable: bool,
+}
+
+fn built_in_json(r: Role, used_by: &custom_roles::RoleUse) -> RoleView {
+    RoleView::BuiltIn(BuiltInRole {
+        key: r.as_str(),
+        name: built_in_name(r),
+        built_in: true,
+        permissions: r.permissions(),
+        used_by: used_by.clone(),
+    })
+}
+
+fn custom_json(r: &custom_roles::CustomRole, used_by: &custom_roles::RoleUse) -> RoleView {
+    RoleView::Custom(CustomRoleView {
+        role: r.clone(),
+        built_in: false,
+        used_by: used_by.clone(),
+    })
 }
 
 /// Every role, built-in ones first, with its permissions and who holds it.
-pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<Value>>> {
+pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<RoleView>>> {
     let mut conn = st.pool.acquire().await?;
     let mut out = vec![];
     for r in Role::ALL {
@@ -340,7 +405,7 @@ pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Vec<Value>>> {
 }
 
 /// One role, by its key.
-pub async fn get(State(st): State<AppState>, Path(key): Path<String>) -> ApiResult<Json<Value>> {
+pub async fn get(State(st): State<AppState>, Path(key): Path<String>) -> ApiResult<Json<RoleView>> {
     let mut conn = st.pool.acquire().await?;
     let used = custom_roles::used_by(&mut conn, st.tenant_id, &key).await?;
     if let Some(r) = Role::parse(&key) {
@@ -353,12 +418,15 @@ pub async fn get(State(st): State<AppState>, Path(key): Path<String>) -> ApiResu
 }
 
 /// The permission catalogue: what each permission allows, and whether a custom role may hold it.
-pub async fn permissions() -> Json<Vec<Value>> {
+pub async fn permissions() -> Json<Vec<PermissionInfo>> {
     Json(
         PERMISSIONS
             .iter()
-            .map(|(p, area, title)| {
-                json!({"permission": p, "area": area, "title": title, "assignable": assignable(p)})
+            .map(|&(p, area, title)| PermissionInfo {
+                permission: p,
+                area,
+                title,
+                assignable: assignable(p),
             })
             .collect(),
     )
@@ -455,7 +523,7 @@ fn taken(e: sqlx::Error) -> ApiError {
 pub async fn create(
     State(st): State<AppState>,
     Json(b): Json<NewRole>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<RoleView>)> {
     let name = check_name(&b.name)?;
     check_len("description", Some(&b.description), 500)?;
     check_len("based_on", b.based_on.as_deref(), 100)?;
@@ -534,7 +602,7 @@ pub async fn update(
     State(st): State<AppState>,
     Path(key): Path<String>,
     Json(b): Json<RolePatch>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<RoleView>> {
     not_built_in(&key)?;
     let name = b.name.as_deref().map(check_name).transpose()?;
     check_len("description", b.description.as_deref(), 500)?;
@@ -649,6 +717,7 @@ pub async fn history(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     #[test]
     fn catalogue_is_complete() {
@@ -675,7 +744,7 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), PERMISSIONS.len());
         for (p, area, _) in PERMISSIONS {
-            assert_eq!(assignable(p), *area != "Owner only", "{p}");
+            assert_eq!(assignable(p), !area.ends_with(" only"), "{p}");
         }
     }
 

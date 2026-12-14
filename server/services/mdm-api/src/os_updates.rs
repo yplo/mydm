@@ -208,6 +208,9 @@ pub struct ListQuery {
     after: Option<String>,
     #[serde(default)]
     limit: Option<i64>,
+    /// Rows to skip, for numbered pages.
+    #[serde(default)]
+    offset: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -215,6 +218,8 @@ pub struct OsUpdateList {
     items: Vec<db::OsUpdate>,
     /// Pass as `after` for the next page; null on the last one.
     next: Option<String>,
+    /// Every update the filter matches, for numbered pages.
+    total: i64,
 }
 
 /// `GET /api/v1/os-updates`
@@ -233,24 +238,27 @@ pub async fn list(
         .filter(|p| !p.is_empty())
         .collect();
     let limit = mdm_http::page_limit(q.limit);
+    let filter = db::Filter {
+        q: q.q.as_deref(),
+        classification: q.classification.as_deref(),
+        include_superseded: q.include_superseded,
+        approved: q.approved,
+        products: &products,
+    };
     let items = db::list(
         &st.pool,
         st.tenant_id,
-        &db::Filter {
-            q: q.q.as_deref(),
-            classification: q.classification.as_deref(),
-            include_superseded: q.include_superseded,
-            approved: q.approved,
-            products: &products,
-        },
+        &filter,
         q.after.as_deref(),
         limit,
+        mdm_http::page_offset(q.offset),
     )
     .await?;
+    let total = db::count(&st.pool, st.tenant_id, &filter).await?;
     let next = (items.len() as i64 == limit)
         .then(|| items.last().map(|u| u.update_id.clone()))
         .flatten();
-    Ok(Json(OsUpdateList { items, next }))
+    Ok(Json(OsUpdateList { items, next, total }))
 }
 
 /// `GET /api/v1/os-updates/products`: the products of the imported catalog, with their current

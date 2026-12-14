@@ -7,6 +7,7 @@
   "x-platforms": [
     "windows",
     "linux",
+    "freebsd",
     "android"
   ],
   "x-impact": "Updates that are due wait until business hours end, a maintenance window opens or the user is idle, at most for the maximum deferral. With restarts set to \"when allowed\" the agent restarts the device itself after updates that need it, with a warning first. Without this setting updates install as soon as they are due, as before.",

@@ -149,12 +149,14 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(crate::kiosk_unlock::OfflineCodes),
         Box::new(crate::clock::SignedTime),
         Box::new(crate::install_plan::Setting),
+        Box::new(crate::device_setup::DeviceSetupPlugin),
         Box::new(crate::credentials::CredentialRotation),
         Box::new(crate::bitlocker::BitLocker),
         Box::new(crate::disk_encryption::DiskEncryption),
         Box::new(crate::admin_access::TemporaryAdmin),
         Box::new(crate::compliance_profile::ComplianceProfile),
         Box::new(crate::app_control::AppControl { dir: None }),
+        Box::new(crate::ransomware::RansomwareProtection),
         Box::new(crate::scripts::ScriptPlugin),
     ]
 }
@@ -225,6 +227,12 @@ pub fn apply_all(
         // Install plans (docs/contracts/v1.md §38): a new version the server holds is not
         // installed; what is installed stays (its record is kept, so nothing is undone).
         if let Some(why) = crate::install_plan::held_setting(s.type_name(), &s.id) {
+            reports.push(report(SettingState::Pending, Some(why)));
+            continue;
+        }
+        // Automatic setup (contract §48): what the setting needs waits for an approval, the
+        // allowed hours or a restart.
+        if let Some(why) = crate::device_setup::held_setting(s.type_name()) {
             reports.push(report(SettingState::Pending, Some(why)));
             continue;
         }

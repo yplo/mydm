@@ -64,6 +64,16 @@ interface ProfileSettings {
   ssh_keys?: string[];
   /** Container image a bootc install deploys (Bazzite and other image-based Linux). */
   bootc_image?: string;
+  /** Name (or index) of the Windows image inside install.wim. */
+  windows_edition?: string;
+  windows_timezone?: string;
+  windows_product_key?: string;
+  /** Updates Windows 7, 8 and 8.1 need before the agent, as content store files. */
+  windows_prereqs?: PrereqFile[];
+}
+interface PrereqFile {
+  name: string;
+  sha256: string;
 }
 interface Profile {
   id: string;
@@ -1129,7 +1139,54 @@ interface ProfileForm {
   accounts: Account[];
   ssh_server: boolean;
   bootc_image: string;
+  windows_edition: string;
+  windows_timezone: string;
+  windows_product_key: string;
+  windows_prereqs: PrereqFile[];
+  /** The profile's settings as loaded, so ones without a field here (SSH keys, trusted
+   * certificates, what a newer server adds) are kept when it is saved. */
+  loaded: ProfileSettings;
 }
+
+/** Windows 7, 8 and 8.1 media, as the server decides it (`mdm_netboot::arch::windows_legacy`). */
+export function windowsLegacy(version?: string): boolean {
+  const v = (version ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/^windows\s*/, "");
+  return [6, 7, 8].includes(parseInt(v, 10));
+}
+
+const WINDOWS_EDITIONS = [
+  "Windows 11 Pro", // i18n-ignore
+  "Windows 11 Enterprise", // i18n-ignore
+  "Windows 11 Education", // i18n-ignore
+  "Windows 11 Home", // i18n-ignore
+  "Windows 10 Pro", // i18n-ignore
+  "Windows 10 Enterprise", // i18n-ignore
+  "Windows 10 Education", // i18n-ignore
+  "Windows 10 Home", // i18n-ignore
+  "Windows 8.1 Pro", // i18n-ignore
+  "Windows 7 PROFESSIONAL", // i18n-ignore
+  "Windows 7 ULTIMATE", // i18n-ignore
+];
+const WINDOWS_TIMEZONES = [
+  "UTC",
+  "AUS Eastern Standard Time", // i18n-ignore
+  "Central Standard Time", // i18n-ignore
+  "China Standard Time", // i18n-ignore
+  "Eastern Standard Time", // i18n-ignore
+  "GMT Standard Time", // i18n-ignore
+  "India Standard Time", // i18n-ignore
+  "Korea Standard Time", // i18n-ignore
+  "Pacific Standard Time", // i18n-ignore
+  "Romance Standard Time", // i18n-ignore
+  "SE Asia Standard Time", // i18n-ignore
+  "Singapore Standard Time", // i18n-ignore
+  "Taipei Standard Time", // i18n-ignore
+  "Tokyo Standard Time", // i18n-ignore
+  "W. Europe Standard Time", // i18n-ignore
+];
 
 const BLANK_PROFILE: ProfileForm = {
   id: "",
@@ -1143,6 +1200,11 @@ const BLANK_PROFILE: ProfileForm = {
   accounts: [],
   ssh_server: false,
   bootc_image: "",
+  windows_edition: "",
+  windows_timezone: "",
+  windows_product_key: "",
+  windows_prereqs: [],
+  loaded: {},
 };
 
 function Profiles({ l, reload }: { l: Lookup; reload: () => void }) {
@@ -1161,6 +1223,11 @@ function Profiles({ l, reload }: { l: Lookup; reload: () => void }) {
       accounts: (p.settings.accounts ?? []).map((a) => ({ ...a })),
       ssh_server: !!p.settings.ssh_server,
       bootc_image: p.settings.bootc_image ?? "",
+      windows_edition: p.settings.windows_edition ?? "",
+      windows_timezone: p.settings.windows_timezone ?? "",
+      windows_product_key: p.settings.windows_product_key ?? "",
+      windows_prereqs: p.settings.windows_prereqs ?? [],
+      loaded: p.settings,
     });
   const save = async () => {
     if (!f) return;
@@ -1169,6 +1236,7 @@ function Profiles({ l, reload }: { l: Lookup; reload: () => void }) {
       image_id: f.image_id,
       device_group_id: f.device_group_id || undefined,
       settings: {
+        ...f.loaded,
         hostname: f.hostname,
         timezone: f.timezone,
         locale: f.locale,
@@ -1181,7 +1249,14 @@ function Profiles({ l, reload }: { l: Lookup; reload: () => void }) {
             admin: !!a.admin,
           })),
         ssh_server: f.ssh_server,
-        ...(f.bootc_image.trim() ? { bootc_image: f.bootc_image.trim() } : {}),
+        bootc_image: f.bootc_image.trim() || undefined,
+        windows_edition: f.windows_edition.trim() || undefined,
+        windows_timezone: f.windows_timezone.trim() || undefined,
+        windows_product_key:
+          f.windows_product_key.trim().toUpperCase() || undefined,
+        windows_prereqs: f.windows_prereqs.length
+          ? f.windows_prereqs
+          : undefined,
       },
     };
     try {
@@ -1299,6 +1374,138 @@ function Profiles({ l, reload }: { l: Lookup; reload: () => void }) {
       )}
       <Msg msg={msg} />
     </Section>
+  );
+}
+
+/** Edition, time zone, key and (Windows 7, 8 and 8.1) the updates to install first. */
+function WindowsFields({
+  f,
+  setF,
+  legacy,
+}: {
+  f: ProfileForm;
+  setF: (f: ProfileForm) => void;
+  legacy: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<Flash>(null);
+  const upload = async (files: File[]) => {
+    setBusy(true);
+    const added: PrereqFile[] = [];
+    try {
+      for (const file of files) {
+        setMsg(t("Uploading {name}…", { name: file.name }));
+        const b = await api.upload<{ sha256: string }>("/content", file);
+        added.push({ name: file.name, sha256: b.sha256 });
+      }
+      setMsg(null);
+    } catch (e) {
+      setMsg(fail(e));
+    }
+    const kept = f.windows_prereqs.filter(
+      (p) => !added.some((a) => a.name === p.name),
+    );
+    setF({ ...f, windows_prereqs: [...kept, ...added] });
+    setBusy(false);
+  };
+  return (
+    <fieldset disabled={busy}>
+      <legend>Windows</legend> {/* i18n-ignore */}
+      <div className="form-grid">
+        <label>
+          {t("Edition")}
+          <input
+            list="windows-editions"
+            value={f.windows_edition}
+            placeholder={t("The image's Pro edition")}
+            onChange={(e) => setF({ ...f, windows_edition: e.target.value })}
+          />
+        </label>
+        <label>
+          {t("Windows time zone")}
+          <input
+            list="windows-timezones"
+            value={f.windows_timezone}
+            placeholder="UTC" /* i18n-ignore */
+            onChange={(e) => setF({ ...f, windows_timezone: e.target.value })}
+          />
+        </label>
+        <label>
+          {t("Product key (optional)")}
+          <input
+            className="mono"
+            autoComplete="off"
+            value={f.windows_product_key}
+            placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" /* i18n-ignore */
+            onChange={(e) =>
+              setF({ ...f, windows_product_key: e.target.value })
+            }
+          />
+        </label>
+      </div>
+      <datalist id="windows-editions">
+        {WINDOWS_EDITIONS.map((e) => (
+          <option key={e} value={e} />
+        ))}
+      </datalist>
+      <datalist id="windows-timezones">
+        {WINDOWS_TIMEZONES.map((z) => (
+          <option key={z} value={z} />
+        ))}
+      </datalist>
+      <p className="hint">
+        {t(
+          "The edition must be in the ISO, with the name Windows setup shows for it.",
+        )}
+      </p>
+      {legacy && (
+        <>
+          <div className="field-label">{t("Updates to install first")}</div>
+          <p className="hint">
+            {t(
+              "Windows 7, 8 and 8.1 can't run the agent without a few Microsoft updates. Upload them in the order they install: on Windows 7 KB4490628, KB4474419, .NET Framework 4.8 (offline installer) and KB3191566.",
+            )}
+          </p>
+          <ol>
+            {f.windows_prereqs.map((p) => (
+              <li key={p.name}>
+                <span className="mono" style={{ overflowWrap: "anywhere" }}>
+                  {p.name}
+                </span>{" "}
+                <button
+                  type="button"
+                  className="icon-only"
+                  title={t("Remove")}
+                  onClick={() =>
+                    setF({
+                      ...f,
+                      windows_prereqs: f.windows_prereqs.filter((x) => x !== p),
+                    })
+                  }
+                >
+                  <X aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ol>
+          <label className="button">
+            <Upload aria-hidden="true" />
+            {t("Upload updates (.msu, .exe)")}
+            <input
+              type="file"
+              accept=".msu,.exe"
+              multiple
+              hidden
+              onChange={(e) => {
+                upload([...(e.target.files ?? [])]);
+                e.target.value = "";
+              }}
+            />
+          </label>
+        </>
+      )}
+      <Msg msg={msg} />
+    </fieldset>
   );
 }
 
@@ -1441,6 +1648,9 @@ function ProfileEditor({
             )}
           </p>
         </fieldset>
+      )}
+      {img?.os_family === "windows" && (
+        <WindowsFields f={f} setF={setF} legacy={windowsLegacy(img.version)} />
       )}
       <fieldset>
         <legend>{t("Where it goes")}</legend>
@@ -1605,6 +1815,171 @@ function ProfileEditor({
 
 // ---- boot images ----
 
+/** An ISO in the server's boot image folder (`GET /boot/folder`). */
+interface FolderFile {
+  path: string;
+  size: number;
+  os_family?: string | null;
+  last?: { status: string; error?: string | null } | null;
+}
+interface Folder {
+  configured: boolean;
+  error?: string | null;
+  files: FolderFile[];
+  truncated: boolean;
+}
+
+/** ISOs the server's admin mounted (MDM_BOOT_IMAGE_DIR): added without uploading them. */
+function ImageFolder({ onAdded }: { onAdded: () => void }) {
+  const [folder, , reload] = useLoad<Folder>("/boot/folder");
+  const [filter, setFilter] = useState("");
+  const [families, setFamilies] = useState<Record<string, string>>({});
+  const [msg, setMsg] = useState<Flash>(null);
+  const copying = (folder?.files ?? []).filter(
+    (f) => f.last?.status === "downloading",
+  ).length;
+  // Copies run on the server: look again while there is one, and refresh the images after it.
+  const before = useRef(0);
+  useEffect(() => {
+    if (copying < before.current) onAdded();
+    before.current = copying;
+    if (!copying) return;
+    const timer = setInterval(reload, 3000);
+    return () => clearInterval(timer);
+  }, [copying]);
+  if (!folder?.configured) return null;
+  const add = async (f: FolderFile) => {
+    try {
+      await api.post("/boot/folder", {
+        path: f.path,
+        os_family: families[f.path] || f.os_family || undefined,
+      });
+      setMsg(null);
+      reload();
+    } catch (e) {
+      setMsg(fail(e));
+    }
+  };
+  const shown = folder.files.filter((f) =>
+    f.path.toLowerCase().includes(filter.trim().toLowerCase()),
+  );
+  return (
+    <>
+      <h3>{t("From the server's folder")}</h3>
+      <p className="hint">
+        {t(
+          "Installation ISOs in the folder your server's administrator connected. Adding one copies it into MyDM and checks it; the folder isn't changed.",
+        )}
+      </p>
+      {folder.error ? (
+        <Note tone="bad">
+          {t("The server can't read the folder: {error}", {
+            error: folder.error,
+          })}
+        </Note>
+      ) : (
+        <>
+          <input
+            type="search"
+            aria-label={t("Find an ISO")}
+            placeholder={t("Find an ISO")}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {shown.length === 0 ? (
+            <Empty icon={Disc3}>{t("No ISO files found.")}</Empty>
+          ) : (
+            <div
+              className="table-scroll"
+              style={{ maxHeight: "24rem", overflow: "auto" }}
+            >
+              <table>
+                <thead>
+                  <tr>
+                    <th>{t("File")}</th>
+                    <th>{t("Size")}</th>
+                    <th>{t("OS")}</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((f) => {
+                    const family = families[f.path] ?? f.os_family ?? "";
+                    const state = f.last?.status;
+                    return (
+                      <tr key={f.path}>
+                        <td style={{ overflowWrap: "anywhere" }}>
+                          {f.path}
+                          {state === "failed" && (
+                            <p className="hint">
+                              {t("Not added: {error}", {
+                                error: f.last?.error ?? "",
+                              })}
+                            </p>
+                          )}
+                        </td>
+                        <td>
+                          {t("{size} GB", { size: (f.size / 1e9).toFixed(2) })}
+                        </td>
+                        <td>
+                          <select
+                            aria-label={t("OS")}
+                            value={family}
+                            onChange={(e) =>
+                              setFamilies({
+                                ...families,
+                                [f.path]: e.target.value,
+                              })
+                            }
+                          >
+                            <option value="">{t("Choose…")}</option>
+                            <FamilyOptions />
+                          </select>
+                        </td>
+                        <td>
+                          {state === "downloading" ? (
+                            <Status value="queued" label={t("Copying…")} />
+                          ) : (
+                            <button disabled={!family} onClick={() => add(f)}>
+                              <Plus aria-hidden="true" />
+                              {state === "added" ? t("Add again") : t("Add")}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {folder.truncated && (
+            <p className="hint">
+              {t("The folder has more ISO files than can be listed here.")}
+            </p>
+          )}
+        </>
+      )}
+      <Msg msg={msg} />
+    </>
+  );
+}
+
+/** The operating systems a boot image can be. */
+function FamilyOptions() {
+  return (
+    <>
+      <option value="ubuntu">Ubuntu</option> {/* i18n-ignore */}
+      <option value="rocky">{t("Rocky / Alma / RHEL")}</option>
+      <option value="fedora">
+        {t("Fedora netinstall (Bazzite and other bootc images)")}
+      </option>
+      <option value="debian">{t("Debian (not yet)")}</option>
+      <option value="windows">{t("Windows 10 / 11")}</option>
+    </>
+  );
+}
+
 function Images({ images, reload }: { images: Image[]; reload: () => void }) {
   const [f, setF] = useState({
     name: "",
@@ -1731,6 +2106,7 @@ function Images({ images, reload }: { images: Image[]; reload: () => void }) {
           </tbody>
         </table>
       )}
+      <ImageFolder onAdded={reload} />
       <h3>{t("Add a boot image")}</h3>
       <div className="row">
         <label className="button">
@@ -1753,13 +2129,7 @@ function Images({ images, reload }: { images: Image[]; reload: () => void }) {
           value={f.os_family}
           onChange={(e) => setF({ ...f, os_family: e.target.value })}
         >
-          <option value="ubuntu">Ubuntu</option> {/* i18n-ignore */}
-          <option value="rocky">{t("Rocky / Alma / RHEL")}</option>
-          <option value="fedora">
-            {t("Fedora netinstall (Bazzite and other bootc images)")}
-          </option>
-          <option value="debian">{t("Debian (not yet)")}</option>
-          <option value="windows">{t("Windows 10 / 11")}</option>
+          <FamilyOptions />
         </select>
         <input
           placeholder={t("Version")}
@@ -1870,9 +2240,7 @@ function Hardware({ l, canManage }: { l: Lookup; canManage: boolean }) {
                       </div>
                     </div>
                   )}
-                  {canManage
-                    ? assign.button(h, true)
-                    : !knownProfile(h) && "—"}
+                  {canManage ? assign.button(h, true) : !knownProfile(h) && "—"}
                 </td>
                 <td>
                   {h.reinstall_until && new Date(h.reinstall_until) > new Date()
@@ -2276,9 +2644,7 @@ export function DeviceReinstall({
     images: images ?? [],
     groups: groups ?? [],
   };
-  const host = hosts?.find(
-    (h) => (h.device?.id ?? h.device_id) === deviceId,
-  );
+  const host = hosts?.find((h) => (h.device?.id ?? h.device_id) === deviceId);
   const armed =
     host?.reinstall_until && new Date(host.reinstall_until) > new Date();
   const last = l.profiles.find(

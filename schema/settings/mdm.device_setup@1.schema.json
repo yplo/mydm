@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/mdm.device_setup@1",
+  "title": "Automatic setup of what settings need",
+  "description": "Some settings need a package that a Linux device may not have, such as nftables for the firewall. This setting decides whether the agent only reports the gap, installs the package after an admin's approval, or installs it by itself. The agent knows a fixed list of packages; a policy can only allow them, never name others. Contract docs/contracts/v1.md §48.",
+  "x-category": "Agent",
+  "x-platforms": [
+    "linux"
+  ],
+  "x-impact": "With Approve or Automatic, devices install small distribution packages from the repositories they already use, within the allowed update hours. Packages the agent installed are removed again once no setting needs them; packages that were there before are never touched. Devices without a reachable repository report the package manager's reason and try again later.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "report",
+        "approve",
+        "auto"
+      ],
+      "default": "report",
+      "title": "When something is missing",
+      "x-enum-descriptions": {
+        "report": "Report it only; install nothing (default)",
+        "approve": "Install it after an admin approved it on the device's page",
+        "auto": "Install it automatically"
+      }
+    },
+    "recipes": {
+      "type": "array",
+      "title": "Only these",
+      "description": "What may be installed. Leave empty to allow everything the agent knows.",
+      "uniqueItems": true,
+      "maxItems": 50,
+      "default": [],
+      "items": {
+        "type": "string",
+        "enum": [
+          "nftables",
+          "systemd-cryptsetup",
+          "tpm2-tools"
+        ],
+        "x-enum-descriptions": {
+          "nftables": "nftables, for the firewall",
+          "systemd-cryptsetup": "systemd-cryptenroll, for unlocking an encrypted drive with the TPM",
+          "tpm2-tools": "tpm2-tools, for unlocking an encrypted drive with the TPM"
+        }
+      }
+    },
+    "restart": {
+      "type": "string",
+      "enum": [
+        "never",
+        "when_allowed"
+      ],
+      "default": "never",
+      "title": "If it needs a restart",
+      "description": "None of today's packages needs one. The restart follows the update schedule.",
+      "x-enum-descriptions": {
+        "never": "Don't install it (default)",
+        "when_allowed": "Install it and restart when the update schedule allows"
+      }
+    }
+  }
+}

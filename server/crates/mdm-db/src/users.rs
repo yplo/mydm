@@ -201,6 +201,27 @@ pub async fn delete(conn: &mut PgConnection, tenant_id: Uuid, id: Uuid) -> sqlx:
     Ok(done)
 }
 
+/// Whether the account asked not to be prompted to set up a second step at sign-in.
+pub async fn prompt_off(pool: &PgPool, user: Uuid) -> sqlx::Result<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT second_factor_prompt_off FROM admin_users WHERE id = $1")
+            .bind(user)
+            .fetch_optional(pool)
+            .await?
+            .unwrap_or(false),
+    )
+}
+
+/// Remember (or forget) that choice.
+pub async fn set_prompt_off(conn: &mut PgConnection, user: Uuid, off: bool) -> sqlx::Result<()> {
+    sqlx::query("UPDATE admin_users SET second_factor_prompt_off = $2 WHERE id = $1")
+        .bind(user)
+        .bind(off)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Enabled Owner accounts other than `except` (the emergency account never counts), locked until
 /// the transaction ends so two admins can't each remove one of the last two Owners at the same time.
 pub async fn other_owners(
@@ -220,14 +241,15 @@ pub async fn other_owners(
 }
 
 /// End every console session of a local account (after a role, scope, password or state change:
-/// sessions carry the role they were opened with).
+/// sessions carry the role they were opened with), and those others opened with its rights.
 pub async fn end_sessions(conn: &mut PgConnection, tenant_id: Uuid, id: Uuid) -> sqlx::Result<u64> {
     Ok(sqlx::query(
         "UPDATE admin_sessions SET revoked_at = now()
-          WHERE tenant_id = $1 AND subject = $2 AND revoked_at IS NULL",
+          WHERE tenant_id = $1 AND (subject = $2 OR impersonated_user_id = $3) AND revoked_at IS NULL",
     )
     .bind(tenant_id)
     .bind(format!("local:{id}"))
+    .bind(id)
     .execute(conn)
     .await?
     .rows_affected())

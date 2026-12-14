@@ -279,6 +279,27 @@ async fn components_as_of_and_timeline(opts: PgPoolOptions, connect: PgConnectOp
     }
     assert_eq!(seen, all);
 
+    // Numbered pages hold the same rows in the same order, each exactly once.
+    let whole = admin_get(&a, &format!("/api/v1/devices/{id}/timeline?limit=200")).await;
+    let mut paged = Vec::new();
+    for offset in (0..all + 2).step_by(2) {
+        let p = admin_get(
+            &a,
+            &format!("/api/v1/devices/{id}/timeline?limit=2&offset={offset}"),
+        )
+        .await;
+        assert_eq!(p["total"], all, "{p}");
+        paged.extend(p["items"].as_array().unwrap().clone());
+    }
+    assert_eq!(&paged, whole["items"].as_array().unwrap());
+    let apps = admin_get(
+        &a,
+        &format!("/api/v1/devices/{id}/timeline?kinds=apps&limit=1&offset=1"),
+    )
+    .await;
+    assert_eq!(apps["total"], 2);
+    assert_eq!(apps["items"].as_array().unwrap().len(), 1);
+
     // Fleet question: which devices changed Chrome.
     let f = admin_get(&a, "/api/v1/inventory/changes?section=apps&item=chrome").await;
     let f = f["items"].as_array().unwrap();

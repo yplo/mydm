@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Device timeline and the past-inventory view (docs/contracts/v1.md §44).
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { History } from "lucide-react";
-import { api } from "./api";
 import { fmtDateTime, t, tn } from "./i18n";
+import { useServerPage } from "./pages";
 import { Empty, nice, Section } from "./ui";
 
 export type TimelineRow = {
@@ -89,26 +89,7 @@ export function rowText(r: TimelineRow): { title: string; lines: string[] } {
 
 export function DeviceTimeline({ id }: { id: string }) {
   const [kind, setKind] = useState("");
-  const [rows, setRows] = useState<TimelineRow[]>([]);
-  const [next, setNext] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const load = async (before: string | null) => {
-    const q = new URLSearchParams({ limit: "50" });
-    if (kind) q.set("kinds", kind);
-    if (before) q.set("before", before);
-    try {
-      const r = await api.get<{ items: TimelineRow[]; next_cursor: string | null }>(`/devices/${id}/timeline?${q}`);
-      setRows((old) => (before ? [...old, ...r.items] : r.items));
-      setNext(r.next_cursor);
-      setErr(null);
-    } catch (e) {
-      setErr(String(e));
-    }
-  };
-  useEffect(() => {
-    void load(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, kind]);
+  const { rows, err, pager } = useServerPage<TimelineRow>(`/devices/${id}/timeline${kind ? `?kinds=${kind}` : ""}`, "timeline");
   return (
     <Section
       title={t("Timeline")}
@@ -125,12 +106,12 @@ export function DeviceTimeline({ id }: { id: string }) {
       }
     >
       {err && <p className="error">{err}</p>}
-      {rows.length === 0 && !err ? (
+      {rows?.length === 0 && !err ? (
         <Empty icon={History}>{t("Nothing recorded for this device yet.")}</Empty>
       ) : (
         <table>
           <tbody>
-            {rows.map((r, i) => {
+            {rows?.map((r, i) => {
               const x = rowText(r);
               return (
                 <tr key={`${r.at}-${i}`}>
@@ -150,9 +131,7 @@ export function DeviceTimeline({ id }: { id: string }) {
           </tbody>
         </table>
       )}
-      {next && (
-        <button onClick={() => void load(next)}>{t("Load more")}</button>
-      )}
+      {pager}
     </Section>
   );
 }

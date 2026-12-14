@@ -153,27 +153,43 @@ pub struct Filter<'a> {
     /// Cursor: users after this id.
     pub after: Option<Uuid>,
     pub limit: i64,
+    /// Rows to skip after the cursor (numbered pages).
+    pub offset: i64,
 }
+
+/// The filter of [`list`] and [`count`] (`$1` tenant, `$2` search, `$3` hide disabled).
+const FILTER: &str = "tenant_id = $1
+            AND ($2::text IS NULL OR username ILIKE '%' || $2 || '%' OR display_name ILIKE '%' || $2 || '%'
+                 OR email ILIKE '%' || $2 || '%' OR department ILIKE '%' || $2 || '%'
+                 OR employee_id ILIKE '%' || $2 || '%')
+            AND (NOT $3 OR disabled_at IS NULL)";
 
 pub async fn list(pool: &PgPool, tenant_id: Uuid, f: &Filter<'_>) -> sqlx::Result<Vec<EndUser>> {
     sqlx::query_as(&format!(
         "SELECT {COLS} FROM end_users
-          WHERE tenant_id = $1
-            AND ($2::text IS NULL OR username ILIKE '%' || $2 || '%' OR display_name ILIKE '%' || $2 || '%'
-                 OR email ILIKE '%' || $2 || '%' OR department ILIKE '%' || $2 || '%'
-                 OR employee_id ILIKE '%' || $2 || '%')
-            AND (NOT $3 OR disabled_at IS NULL)
+          WHERE {FILTER}
             AND ($4::uuid IS NULL OR id > $4)
           ORDER BY id
-          LIMIT $5"
+          LIMIT $5 OFFSET $6"
     ))
     .bind(tenant_id)
     .bind(f.q)
     .bind(f.hide_disabled)
     .bind(f.after)
     .bind(f.limit)
+    .bind(f.offset)
     .fetch_all(pool)
     .await
+}
+
+/// How many users the filter matches (cursor, limit and offset ignored).
+pub async fn count(pool: &PgPool, tenant_id: Uuid, f: &Filter<'_>) -> sqlx::Result<i64> {
+    sqlx::query_scalar(&format!("SELECT count(*) FROM end_users WHERE {FILTER}"))
+        .bind(tenant_id)
+        .bind(f.q)
+        .bind(f.hide_disabled)
+        .fetch_one(pool)
+        .await
 }
 
 pub async fn get(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> sqlx::Result<Option<EndUser>> {

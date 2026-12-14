@@ -13,7 +13,7 @@ use axum::{
     http::StatusCode,
     Json,
 };
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use mdm_core::{
     envelope::{parse_payload, Envelope},
     keys::{KeyRole, PayloadType},
@@ -814,10 +814,59 @@ pub(crate) async fn sign_settings(
     })
 }
 
+/// A published policy version with its decoded payload.
+#[derive(Serialize)]
+pub struct VersionView {
+    pub version: i64,
+    pub payload_sha256: String,
+    pub kid: String,
+    pub published_by: String,
+    pub published_at: DateTime<Utc>,
+    pub policy: Value,
+    pub envelope: Value,
+}
+
+/// A group's assignments and the revision of its latest signed manifest.
+#[derive(Serialize)]
+pub struct GroupPolicies {
+    pub revision: Option<i64>,
+    pub assignments: Vec<policies::Assignment>,
+}
+
+/// A group manifest just signed.
+#[derive(Serialize)]
+pub struct SignedAssignments {
+    pub revision: i64,
+    pub assignments: Vec<mdm_core::policy::PolicyRef>,
+    pub kid: String,
+}
+
+/// Answer of the offline unlock page.
+#[derive(Serialize)]
+pub struct UnlockAnswer {
+    pub device_id: Uuid,
+    pub action: String,
+    pub challenge: String,
+    pub code: String,
+}
+
+/// The version a key manifest was published as.
+#[derive(Serialize)]
+pub struct ManifestVersion {
+    pub version: i64,
+}
+
+/// The latest published key manifest.
+#[derive(Serialize)]
+pub struct LatestManifest {
+    pub version: i64,
+    pub envelope: Value,
+}
+
 pub async fn get_version(
     State(st): State<AppState>,
     Path((id, version)): Path<(Uuid, i64)>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<VersionView>> {
     let mut conn = st.pool.acquire().await?;
     let row = policies::version(&mut conn, st.tenant_id, id, version)
         .await?
@@ -829,11 +878,15 @@ pub async fn get_version(
             .map_err(|e| ApiError::Internal(e.into()))?,
     )
     .map_err(|e| ApiError::Internal(e.into()))?;
-    Ok(Json(
-        json!({"version": row.version, "payload_sha256": row.payload_sha256, "kid": row.kid,
-                   "published_by": row.published_by, "published_at": row.published_at,
-                   "policy": payload, "envelope": row.envelope}),
-    ))
+    Ok(Json(VersionView {
+        version: row.version,
+        payload_sha256: row.payload_sha256,
+        kid: row.kid,
+        published_by: row.published_by,
+        published_at: row.published_at,
+        policy: payload,
+        envelope: row.envelope,
+    }))
 }
 
 fn now_secs() -> chrono::DateTime<Utc> {
@@ -860,7 +913,7 @@ pub struct Assign {
 pub async fn get_group_policies(
     State(st): State<AppState>,
     Path(group_id): Path<Uuid>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<GroupPolicies>> {
     let mut conn = st.pool.acquire().await?;
     if !groups::exists(&mut conn, st.tenant_id, group_id).await? {
         return Err(ApiError::NotFound);
@@ -869,7 +922,10 @@ pub async fn get_group_policies(
     let rev = policies::latest_group_manifest(&st.pool, st.tenant_id, group_id)
         .await?
         .map(|m| m.revision);
-    Ok(Json(json!({"revision": rev, "assignments": a})))
+    Ok(Json(GroupPolicies {
+        revision: rev,
+        assignments: a,
+    }))
 }
 
 /// Replace a group's assignments (assign, unassign, roll back) and sign the
@@ -878,7 +934,7 @@ pub async fn put_group_policies(
     State(st): State<AppState>,
     Path(group_id): Path<Uuid>,
     Json(body): Json<Assign>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<SignedAssignments>> {
     signer(&st)?;
     if body.assignments.len() > 100 {
         return Err(ApiError::BadRequest(
@@ -964,7 +1020,7 @@ pub async fn sign_group_assignments(
     group_id: Uuid,
     items: &[(Uuid, i64, i32)],
     actor: &str,
-) -> ApiResult<Value> {
+) -> ApiResult<SignedAssignments> {
     let signer = signer(st)?;
     let revision = policies::replace_assignments(&mut *tx, st.tenant_id, group_id, items).await?;
     let refs: Vec<PolicyRef> = policies::assignments(&mut *tx, st.tenant_id, group_id)
@@ -1009,7 +1065,11 @@ pub async fn sign_group_assignments(
     )
     .await?;
     push(&mut *tx, json!({"kind": "policy", "tenant_id": st.tenant_id, "group_id": group_id, "revision": revision})).await?;
-    Ok(json!({"revision": revision, "assignments": manifest.policies, "kid": env.kid}))
+    Ok(SignedAssignments {
+        revision,
+        assignments: manifest.policies,
+        kid: env.kid,
+    })
 }
 
 // ---- commands -----------------------------------------------------------------------
@@ -1058,6 +1118,11 @@ pub async fn create_command(
         return Err(ApiError::BadRequest(
             "scripts run through /api/v1/scripts/{id}/run and /api/v1/devices/{id}/run-command"
                 .into(),
+        ));
+    }
+    if ty == CommandType::DeviceSetup {
+        return Err(ApiError::BadRequest(
+            "missing packages are approved through /api/v1/devices/{id}/setup".into(),
         ));
     }
     if ty == CommandType::ResetPassword {
@@ -1143,6 +1208,8 @@ pub async fn create_command(
     }
     // Lost mode and locate: their own permissions and parameter checks (contract §42).
     crate::locations::check_command(ty, &device, &params)?;
+    // Releasing programs and cutting devices off: the same (contract §47).
+    crate::ransomware::check_command(&st, ty, &device, &params).await?;
     if ty == CommandType::Unenroll {
         check_unenroll_params(&st, &device, &params).await?;
     }
@@ -1317,7 +1384,7 @@ pub async fn unlock_code(
     State(st): State<AppState>,
     Path(device_id): Path<Uuid>,
     Json(body): Json<UnlockRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<UnlockAnswer>> {
     let signer = signer(&st)?;
     if !unlock::ACTIONS.contains(&body.action.as_str()) {
         return Err(ApiError::BadRequest(format!(
@@ -1375,9 +1442,12 @@ pub async fn unlock_code(
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(
-        json!({"device_id": device_id, "action": body.action, "challenge": challenge, "code": code}),
-    ))
+    Ok(Json(UnlockAnswer {
+        device_id,
+        action: body.action.clone(),
+        challenge: challenge.to_string(),
+        code,
+    }))
 }
 
 /// AAD binding a sealed offline secret to its device (shared with mdm-device).
@@ -1786,7 +1856,7 @@ pub struct PublishManifest {
 pub async fn publish_manifest(
     State(st): State<AppState>,
     Json(body): Json<PublishManifest>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<ManifestVersion>)> {
     let mut tx = st.pool.begin().await?;
     let version = mdm_signer::publish_manifest(&mut tx, &st.pool, st.tenant_id, &body.envelope)
         .await
@@ -1801,14 +1871,17 @@ pub async fn publish_manifest(
     )
     .await?;
     tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(json!({"version": version}))))
+    Ok((StatusCode::CREATED, Json(ManifestVersion { version })))
 }
 
-pub async fn latest_manifest(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+pub async fn latest_manifest(State(st): State<AppState>) -> ApiResult<Json<LatestManifest>> {
     let m = dbkeys::latest_manifest(&st.pool, st.tenant_id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok(Json(json!({"version": m.version, "envelope": m.body})))
+    Ok(Json(LatestManifest {
+        version: m.version,
+        envelope: m.body,
+    }))
 }
 
 #[cfg(test)]

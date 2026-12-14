@@ -1,4 +1,6 @@
 {
+  "Ransomware protection": "勒索软件防护",
+  "Automatic setup of what settings need": "自动设置所需组件",
   "Agent logs and storage budget": "代理日志和存储预算",
   "{duration} (granted at once)": "{duration}（立即授予）",
   "{from}–{to} of {total}": "第 {from}–{to} 个，共 {total} 个",

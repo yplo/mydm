@@ -503,7 +503,7 @@ pub fn take(package: &str) -> Option<Vec<Traced>> {
 pub use session::run;
 
 #[cfg(windows)]
-mod session {
+pub(crate) mod session {
     use super::{hash, key, Event, Traced, Tracker, MAX_FILES};
     use std::collections::HashSet;
     use std::io;
@@ -512,9 +512,9 @@ mod session {
     use windows_sys::Win32::System::Diagnostics::Etw::{
         CloseTrace, ControlTraceW, EnableTraceEx2, OpenTraceW, ProcessTrace, StartTraceW,
         CONTROLTRACE_HANDLE, EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_RECORD,
-        EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES,
-        EVENT_TRACE_REAL_TIME_MODE, PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME,
-        TRACE_LEVEL_VERBOSE, WNODE_FLAG_TRACED_GUID,
+        EVENT_TRACE_CONTROL_FLUSH, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW,
+        EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE, PROCESS_TRACE_MODE_EVENT_RECORD,
+        PROCESS_TRACE_MODE_REAL_TIME, TRACE_LEVEL_VERBOSE, WNODE_FLAG_TRACED_GUID,
     };
 
     const NAME: &str = "MyDM install trace";
@@ -666,20 +666,18 @@ mod session {
         bad: u32,
     }
 
-    unsafe extern "system" fn on_event(rec: *mut EVENT_RECORD) {
-        // SAFETY: Windows passes a valid record whose context is the `Mutex<State>` of `run`,
-        // which outlives ProcessTrace; UserData has UserDataLength bytes.
-        let Some(r) = rec.as_ref() else { return };
-        let Some(state) = (r.UserContext as *const Mutex<State>).as_ref() else {
-            return;
-        };
+    /// Reads a record of the two providers; `None` for one of another.
+    ///
+    /// # Safety
+    /// `r` is a record Windows passed to the event callback.
+    pub(crate) unsafe fn read(r: &EVENT_RECORD) -> Option<Result<Option<Event>, ()>> {
         let h = &r.EventHeader;
         let same = |a: &GUID, b: &GUID| {
             a.data1 == b.data1 && a.data2 == b.data2 && a.data3 == b.data3 && a.data4 == b.data4
         };
         let file = same(&h.ProviderId, &FILE);
         if !file && !same(&h.ProviderId, &PROCESS) {
-            return;
+            return None;
         }
         let data = if r.UserData.is_null() {
             &[][..]
@@ -687,14 +685,24 @@ mod session {
             std::slice::from_raw_parts(r.UserData as *const u8, r.UserDataLength as usize)
         };
         const SMALL: u16 = 0x20; // EVENT_HEADER_FLAG_32_BIT_HEADER
-        let e = parse(
+        Some(parse(
             file,
             h.EventDescriptor.Id,
             h.EventDescriptor.Version,
             h.ProcessId,
             h.Flags & SMALL != 0,
             data,
-        );
+        ))
+    }
+
+    unsafe extern "system" fn on_event(rec: *mut EVENT_RECORD) {
+        // SAFETY: Windows passes a valid record whose context is the `Mutex<State>` of `run`,
+        // which outlives ProcessTrace; UserData has UserDataLength bytes.
+        let Some(r) = rec.as_ref() else { return };
+        let Some(state) = (r.UserContext as *const Mutex<State>).as_ref() else {
+            return;
+        };
+        let Some(e) = read(r) else { return };
         let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
         match e {
             Ok(Some(e)) => s.tracker.event(e),
@@ -728,9 +736,9 @@ mod session {
     }
 
     /// Stops the session; the number of events and buffers Windows lost, or `None` if unknown.
-    fn stop(session: CONTROLTRACE_HANDLE) -> Option<u32> {
+    fn stop(session: CONTROLTRACE_HANDLE, name: &str) -> Option<u32> {
         let mut props = properties();
-        let name = wide(NAME);
+        let name = wide(name);
         let p = props.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES;
         // SAFETY: valid properties buffer and NUL-terminated name.
         unsafe {
@@ -740,14 +748,23 @@ mod session {
     }
 
     /// Stops the session however `run` ends.
-    struct Session(CONTROLTRACE_HANDLE, bool);
+    pub(crate) struct Session(CONTROLTRACE_HANDLE, bool, &'static str);
 
     impl Session {
-        fn end(&mut self) -> Option<u32> {
+        /// Hands over what Windows still holds back, which it else does once a second.
+        pub(crate) fn flush(&self) {
+            let mut props = properties();
+            let name = wide(self.2);
+            let p = props.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES;
+            // SAFETY: valid properties buffer and NUL-terminated name.
+            unsafe { ControlTraceW(self.0, name.as_ptr(), p, EVENT_TRACE_CONTROL_FLUSH) };
+        }
+
+        pub(crate) fn end(&mut self) -> Option<u32> {
             if std::mem::replace(&mut self.1, true) {
                 return None;
             }
-            stop(self.0)
+            stop(self.0, self.2)
         }
     }
 
@@ -757,8 +774,8 @@ mod session {
         }
     }
 
-    fn start() -> Result<Session, String> {
-        let name = wide(NAME);
+    pub(crate) fn start(called: &'static str) -> Result<Session, String> {
+        let name = wide(called);
         let mut session = CONTROLTRACE_HANDLE::default();
         let mut rc = 0;
         for _ in 0..2 {
@@ -775,12 +792,12 @@ mod session {
             if rc != 183 {
                 break;
             }
-            stop(CONTROLTRACE_HANDLE::default());
+            stop(CONTROLTRACE_HANDLE::default(), called);
         }
         if rc != 0 {
             return Err(format!("StartTrace: error {rc}"));
         }
-        let s = Session(session, false);
+        let s = Session(session, false, called);
         for (provider, keywords) in [(PROCESS, PROCESS_KEYWORDS), (FILE, FILE_KEYWORDS)] {
             // SAFETY: the session runs; no filter parameters.
             let rc = unsafe {
@@ -810,27 +827,37 @@ mod session {
     }
 
     fn consume(state: &Mutex<State>) -> Result<(), String> {
-        let mut name = wide(NAME);
-        // SAFETY: zero is a valid value for every field; name and state outlive ProcessTrace,
-        // which returns when the session is stopped.
-        unsafe {
-            let mut log: EVENT_TRACE_LOGFILEW = std::mem::zeroed();
-            log.LoggerName = name.as_mut_ptr();
-            log.Anonymous1.ProcessTraceMode =
-                PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
-            log.Anonymous2.EventRecordCallback = Some(on_event);
-            log.Context = state as *const Mutex<State> as *mut _;
-            let h = OpenTraceW(&mut log);
-            if h.Value == u64::MAX {
-                return Err(format!("OpenTrace: {}", io::Error::last_os_error()));
-            }
-            let rc = ProcessTrace(&h, 1, std::ptr::null(), std::ptr::null());
-            CloseTrace(h);
-            if rc == 0 {
-                Ok(())
-            } else {
-                Err(format!("ProcessTrace: error {rc}"))
-            }
+        // SAFETY: the callback takes a `Mutex<State>`, which outlives the call.
+        unsafe { consume_with(NAME, on_event, state as *const Mutex<State> as *mut _) }
+    }
+
+    /// Hands the session's events to `callback` until the session is stopped.
+    ///
+    /// # Safety
+    /// `context` is what `callback` expects and outlives the call.
+    pub(crate) unsafe fn consume_with(
+        name: &str,
+        callback: unsafe extern "system" fn(*mut EVENT_RECORD),
+        context: *mut core::ffi::c_void,
+    ) -> Result<(), String> {
+        let mut name = wide(name);
+        // Zero is a valid value for every field; the name outlives ProcessTrace.
+        let mut log: EVENT_TRACE_LOGFILEW = std::mem::zeroed();
+        log.LoggerName = name.as_mut_ptr();
+        log.Anonymous1.ProcessTraceMode =
+            PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
+        log.Anonymous2.EventRecordCallback = Some(callback);
+        log.Context = context;
+        let h = OpenTraceW(&mut log);
+        if h.Value == u64::MAX {
+            return Err(format!("OpenTrace: {}", io::Error::last_os_error()));
+        }
+        let rc = ProcessTrace(&h, 1, std::ptr::null(), std::ptr::null());
+        CloseTrace(h);
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(format!("ProcessTrace: error {rc}"))
         }
     }
 
@@ -944,7 +971,7 @@ mod session {
         };
         let plain = || command().output();
         let record = last_record();
-        let mut session = match start() {
+        let mut session = match start(NAME) {
             Ok(s) => s,
             Err(e) => return (plain(), Err(e)),
         };

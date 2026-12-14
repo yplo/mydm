@@ -90,7 +90,15 @@ if (-not $sha) { throw "mydm: this server has no agent package for $key yet (upl
 $work = New-MyDMPrivateDir
 try {
 $msi = Join-Path $work 'mydm-agent.msi'
-Invoke-WebRequest -UseBasicParsing -Uri "$From/mdm/agent/$sha" -OutFile $msi
+# A package the server is still downloading answers 503: keep asking for up to 15 minutes.
+for ($try = 1; ; $try++) {
+    try { Invoke-WebRequest -UseBasicParsing -Uri "$From/mdm/agent/$sha" -OutFile $msi; break }
+    catch {
+        $code = 0; if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
+        if ($try -ge 45 -or ($code -ne 502 -and $code -ne 503 -and $code -ne 504)) { throw }
+        Start-Sleep -Seconds 20
+    }
+}
 $got = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($got -ne $sha) {
     throw "mydm: agent package hash mismatch (got $got, expected $sha); not installing"

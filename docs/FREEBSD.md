@@ -1,8 +1,9 @@
 # FreeBSD devices
 
-**Status: in development** (branch `feature/freebsd`, phase 18). The agent, its settings and the
-one-line install are written and unit-tested; they have not been run on a FreeBSD machine yet, and
-there are no screenshots yet. How it works inside: [`docs/design/freebsd-agent.md`](design/freebsd-agent.md).
+**Status: lab-tested** (phase 18). The agent, its settings and the one-line install ran on
+FreeBSD 14.3 (5 Dec 2026) and 14.5 (13 Dec 2026, with self-update and rollback, scripts, signed time,
+business hours and packages from FreeBSD repositories); CI builds the packages for x86_64 and
+aarch64. There are no screenshots, since FreeBSD devices have no tray. How it works inside: [`docs/design/freebsd-agent.md`](design/freebsd-agent.md).
 
 <!-- toc:begin -->
 **Contents**
@@ -27,7 +28,8 @@ there are no screenshots yet. How it works inside: [`docs/design/freebsd-agent.m
 FreeBSD 14 and 15 on x86_64 (amd64) and aarch64 (arm64). The agent is the same Rust agent as on
 Windows and Linux: it holds the signed policy and keeps applying it with the server unreachable,
 puts back values changed by hand, and gives the machine back as it was when a setting is dropped.
-There is no tray, App Store, app allow list, kiosk or MyDM sign-in on FreeBSD yet; settings for
+Scripts, signed server time and branch-site download sources work as on Linux. There is no tray,
+App Store, app allow list, kiosk or MyDM sign-in on FreeBSD yet; settings for
 those report `unsupported`, which counts as compliant.
 
 ## Enrolling (one-line install)
@@ -85,9 +87,17 @@ MyDM server cuts the device off until the setting is changed by hand.
 
 `freebsd.pkg_package@1` installs one package from the content store with `pkg add` and locks it,
 so `pkg upgrade` doesn't replace it; the version the policy names is the one installed.
-Dependencies come from the machine's own repositories. With **Remove**, or when the setting is
-dropped with **Remove when the setting is dropped**, the agent unlocks and deletes it. FreeBSD
-package repositories as app feeds come later; for now upload the `.pkg` file under **Apps**.
+Dependencies come from the machine's own repositories (the `pkg` configuration it has), so a
+package that needs others installs only where those repositories can be reached. With **Remove**, or when the setting is
+dropped with **Remove when the setting is dropped**, the agent unlocks and deletes it.
+
+The packages can come from a FreeBSD repository: add one as a feed (FreeBSD's own are ready as
+presets), pick the packages and approve their versions as for any app
+([Searching a FreeBSD repository](APP-STORE.md#searching-a-freebsd-repository)). Or upload a `.pkg`
+file under **Apps**. A package from a feed is marked with the release and processor it was built
+for (its ABI, such as `FreeBSD:14:amd64`); machines with another one report the setting as not
+supported instead of failed. To serve FreeBSD 14 and 15 machines, add one feed for each and give
+each its own setting.
 
 ### System updates
 
@@ -95,7 +105,9 @@ package repositories as app feeds come later; for now upload the `.pkg` file und
 the packages (`pkg upgrade`) every **Check every** hours. **Notify** reports waiting updates as
 `pending`; **Install** installs them inside the maintenance window (local time). With
 **Restart: when needed**, a machine whose new kernel waits restarts in the window, with five
-minutes' notice to signed-in users.
+minutes' notice to signed-in users. **Business hours and update timing**
+(`mdm.update_schedule@1`) holds both back as well: during business hours, outside its maintenance
+windows and, on a laptop, while it runs on its battery, up to the deadline set there.
 
 ### Settings shared with Windows and Linux
 

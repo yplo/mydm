@@ -14,20 +14,77 @@ use chrono::{DateTime, Duration, Utc};
 use mdm_core::secrets;
 use mdm_db::{api_tokens, audit, groups, preferences};
 use mdm_http::{check_len, page_limit, ApiError, ApiResult};
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use uuid::Uuid;
+
+/// Answer of `GET /api/v1/me`.
+#[derive(Serialize)]
+pub struct Me {
+    pub actor: String,
+    pub role: String,
+    pub role_name: Option<String>,
+    pub permissions: Vec<String>,
+    /// Device groups the caller is limited to; `null` = all.
+    pub device_groups: Option<Vec<Uuid>>,
+    pub preferences: preferences::Preferences,
+    /// Whose rights the caller is using, while signed in as another account.
+    pub impersonating: Option<crate::impersonate::Impersonating>,
+}
+
+/// The console language saved for the caller.
+#[derive(Serialize)]
+pub struct Locale {
+    pub locale: Option<String>,
+}
+
+/// Answer of `POST /api/v1/api-tokens`: the secret, shown only here.
+#[derive(Serialize)]
+pub struct CreatedToken {
+    pub token: String,
+    pub api_token: api_tokens::ApiToken,
+}
+
+/// Whether the audit log's hash chain verifies, and the first row that breaks it.
+#[derive(Serialize)]
+pub struct Chain {
+    pub chain_ok: bool,
+    pub first_bad_id: Option<i64>,
+}
+
+/// Answer of `GET /api/v1/audit`; without `verify=false` it also checks the chain.
+#[derive(Serialize)]
+pub struct AuditAnswer {
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub chain: Option<Chain>,
+    pub items: Vec<audit::AuditEntry>,
+    pub total: i64,
+}
 
 /// Who am I and what may I do (the console hides what the role can't do; the server still checks).
 /// `preferences` (added 30 Nov 2026) holds the person's console language; older consoles ignore it.
-pub async fn me(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    let (actor, role, scope) = rbac::PRINCIPAL
-        .try_with(|p| (p.actor.clone(), p.role.clone(), p.device_groups.clone()))
-        .unwrap_or_else(|_| ("system".into(), Role::ReadOnly.into(), None));
+/// `impersonating` is set while the person uses another account's rights (`impersonate.rs`).
+pub async fn me(State(st): State<AppState>) -> ApiResult<Json<Me>> {
+    let (actor, role, scope, impersonating) = rbac::PRINCIPAL
+        .try_with(|p| {
+            (
+                p.actor.clone(),
+                p.role.clone(),
+                p.device_groups.clone(),
+                p.impersonating.clone(),
+            )
+        })
+        .unwrap_or_else(|_| ("system".into(), Role::ReadOnly.into(), None, None));
     let prefs = preferences::get(&st.pool, st.tenant_id, &preference_key()).await?;
-    Ok(Json(
-        json!({"actor": actor, "role": role.key(), "role_name": role.name(), "permissions": role.permissions(), "device_groups": scope, "preferences": prefs}),
-    ))
+    Ok(Json(Me {
+        role: role.key().to_string(),
+        role_name: role.name().map(str::to_string),
+        permissions: role.permissions().into_iter().map(str::to_string).collect(),
+        actor,
+        device_groups: scope,
+        preferences: prefs,
+        impersonating,
+    }))
 }
 
 /// Whose preferences: the session subject (stable across sessions), else the audit actor (tokens).
@@ -62,7 +119,7 @@ pub fn valid_locale(s: &str) -> bool {
 pub async fn put_preferences(
     State(st): State<AppState>,
     Json(b): Json<PreferencesBody>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Locale>> {
     let locale = b.locale.as_deref().map(str::trim).filter(|s| !s.is_empty());
     if let Some(l) = locale {
         if !valid_locale(l) {
@@ -84,7 +141,9 @@ pub async fn put_preferences(
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({"locale": locale})))
+    Ok(Json(Locale {
+        locale: locale.map(str::to_string),
+    }))
 }
 
 #[cfg(test)]
@@ -124,7 +183,7 @@ pub struct NewToken {
 pub async fn create(
     State(st): State<AppState>,
     Json(b): Json<NewToken>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<CreatedToken>)> {
     let name = b.name.trim();
     if name.is_empty() {
         return Err(ApiError::BadRequest("`name` is required".into()));
@@ -182,7 +241,10 @@ pub async fn create(
     tx.commit().await?;
     Ok((
         StatusCode::CREATED,
-        Json(json!({"token": secret, "api_token": row})),
+        Json(CreatedToken {
+            token: secret,
+            api_token: row,
+        }),
     ))
 }
 
@@ -224,21 +286,42 @@ pub struct AuditQuery {
     /// Only entries up to this time (RFC 3339).
     #[serde(default)]
     until: Option<DateTime<Utc>>,
+    /// Rows to skip, for numbered pages.
+    #[serde(default)]
+    offset: Option<i64>,
+    /// `false` leaves out the check of the hash chain (and `chain_ok`, `first_bad_id`): it reads
+    /// the whole log, so a reader turning pages asks for it once.
+    #[serde(default)]
+    verify: Option<bool>,
 }
 
-/// Newest audit entries, plus whether the hash chain still verifies.
+/// Newest audit entries and how many there are, plus whether the hash chain still verifies.
 pub async fn audit(
     State(st): State<AppState>,
     Query(q): Query<AuditQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<AuditAnswer>> {
     let filter = audit::Filter {
         actor: q.actor,
         from: q.from,
         until: q.until,
     };
-    let entries = audit::recent(&st.pool, st.tenant_id, page_limit(q.limit), &filter).await?;
+    let (limit, offset) = (page_limit(q.limit), mdm_http::page_offset(q.offset));
+    let entries = audit::recent(&st.pool, st.tenant_id, limit, offset, &filter).await?;
+    let total = audit::count(&st.pool, st.tenant_id, &filter).await?;
+    if q.verify == Some(false) {
+        return Ok(Json(AuditAnswer {
+            chain: None,
+            items: entries,
+            total,
+        }));
+    }
     let broken_at = audit::verify_chain(&st.pool, st.tenant_id).await?;
-    Ok(Json(
-        json!({"chain_ok": broken_at.is_none(), "first_bad_id": broken_at, "items": entries}),
-    ))
+    Ok(Json(AuditAnswer {
+        chain: Some(Chain {
+            chain_ok: broken_at.is_none(),
+            first_bad_id: broken_at,
+        }),
+        items: entries,
+        total,
+    }))
 }

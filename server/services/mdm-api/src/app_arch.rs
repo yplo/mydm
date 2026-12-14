@@ -23,13 +23,15 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-pub const DESKTOP_TYPES: [&str; 4] = [
+pub const DESKTOP_TYPES: [&str; 5] = [
     "desktop.applications@1",
     "desktop.store_app@1",
     "desktop.app_upgrade@1",
     // Alpine packages: the server doesn't read .apk files here, so the list staging wrote from
     // the signed index stays (cut to known names).
     "linux.apk_package@1",
+    // FreeBSD packages: the same, from the signed catalogue.
+    "freebsd.pkg_package@1",
 ];
 pub const ANDROID_TYPE: &str = "android.applications@1";
 /// Largest .deb or .rpm read into memory to find its architecture.

@@ -487,7 +487,17 @@ fn run_installer(sys: &dyn Sys, a: &App, file: &str) -> Result<Option<String>, S
             // first, and the new one locked again, so `pkg upgrade` leaves it to the MDM.
             let p = a.package_name.as_deref().unwrap_or_default();
             let _ = sys.run("pkg", &["unlock", "-y", "-q", p]);
-            let r = out_text(sys.run("pkg", &["add", "-q", "-f", file]));
+            let mut r = out_text(sys.run("pkg", &["add", "-q", "-f", file]));
+            if !r.0 {
+                // `pkg add` never fetches: a package whose dependencies aren't there yet is
+                // installed by `pkg install`, which takes them from the device's repositories.
+                let i = out_text(sys.run("pkg", &["install", "-y", "-q", file]));
+                r = if i.0 {
+                    i
+                } else {
+                    (false, i.1, format!("{} / {}", r.2, i.2))
+                };
+            }
             if r.0 {
                 let _ = sys.run("pkg", &["lock", "-y", "-q", p]);
             }
@@ -1273,6 +1283,27 @@ mod tests {
                 sys.ran()
             );
         }
+    }
+
+    #[test]
+    fn freebsd_packages_get_their_dependencies_from_the_repositories() {
+        let v = json!({"name": "Tmux", "package_name": "tmux", "version": "3.5a",
+            "mdm": {"sha256": "c".repeat(64), "local_path": "/var/db/mydm/content/c.pkg"}});
+        let sys = FakeSys::new(Platform::Freebsd);
+        sys.answer("pkg query", 1, "");
+        sys.answer("pkg add", 1, "Missing dependency 'libevent'");
+        PkgPackages.apply(&sys, "tmux", &v, None);
+        let ran = sys.ran();
+        let i = ran
+            .iter()
+            .position(|c| c == "pkg install -y -q /var/db/mydm/content/c.pkg")
+            .unwrap_or_else(|| panic!("no pkg install: {ran:?}"));
+        assert_eq!(ran[i + 1], "pkg lock -y -q tmux", "{ran:?}");
+        // Neither works: both reasons are reported.
+        sys.answer("pkg install", 70, "No packages available");
+        let r = PkgPackages.apply(&sys, "tmux", &v, None);
+        let d = r.detail.unwrap_or_default();
+        assert!(d.contains("libevent") && d.contains("No packages"), "{d}");
     }
 
     #[test]

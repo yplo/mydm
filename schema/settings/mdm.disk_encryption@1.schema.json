@@ -60,6 +60,32 @@
       "when": {
         "escrow_recovery_key": true
       }
+    },
+    {
+      "id": "systemd-cryptsetup",
+      "title": "systemd-cryptenroll",
+      "where": "device",
+      "platforms": [
+        "linux"
+      ],
+      "check": {
+        "kind": "recipe",
+        "name": "systemd-cryptsetup"
+      },
+      "fix": "Install the package systemd-cryptsetup, or allow Automatic setup of what settings need"
+    },
+    {
+      "id": "tpm2-tools",
+      "title": "tpm2-tools",
+      "where": "device",
+      "platforms": [
+        "linux"
+      ],
+      "check": {
+        "kind": "recipe",
+        "name": "tpm2-tools"
+      },
+      "fix": "Install the package tpm2-tools, or allow Automatic setup of what settings need"
     }
   ],
   "x-amapi": {

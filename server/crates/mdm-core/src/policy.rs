@@ -329,6 +329,12 @@ pub enum CommandType {
     /// plans; optional `params.body` replaces the notification text
     /// (docs/design/compliance-configuration.md, "How actions are built").
     PauseWorkApps,
+    /// Windows, Linux: release a blocked program, cut the device off or reconnect it
+    /// (`params`: `mdm_core::ransomware::CommandParams`; docs/contracts/v1.md §47).
+    RansomwareAction,
+    /// Linux: set up the missing dependencies in `params.recipes` once, where the device's policy
+    /// asks for an approval (`mdm_core::device_setup`; docs/contracts/v1.md §48).
+    DeviceSetup,
     #[serde(other)]
     Unknown,
 }
@@ -358,7 +364,9 @@ impl CommandType {
             CommandType::ResetSigninFactors => "reset_signin_factors",
             CommandType::RunScript => "run_script",
             CommandType::Locate => "locate",
+            CommandType::RansomwareAction => "ransomware_action",
             CommandType::PauseWorkApps => "pause_work_apps",
+            CommandType::DeviceSetup => "device_setup",
             CommandType::Unknown => "unknown",
         }
     }

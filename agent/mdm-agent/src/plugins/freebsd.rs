@@ -549,6 +549,19 @@ fn base_ready(sys: &dyn Sys) -> bool {
         .is_ok_and(|o| o.code == 0)
 }
 
+/// Whether a kernel is installed that only runs after a restart.
+pub fn new_kernel_waits(sys: &dyn Sys) -> bool {
+    let v = |f: &str| run_ok(sys, "freebsd-version", &[f]).map(|s| s.trim().to_string());
+    matches!((v("-k"), v("-r")), (Ok(a), Ok(b)) if !a.is_empty() && a != b)
+}
+
+/// Why updates wait although the window is open: business hours or a battery
+/// (`mdm.update_schedule@1`, crate::schedule). `None`: go ahead.
+fn held(kind: mdm_core::update_schedule::Kind, item: &str, security: bool) -> Option<String> {
+    let d = crate::schedule::check(kind, item, security);
+    (!d.goes()).then(|| d.detail().unwrap_or_else(|| "update schedule".into()))
+}
+
 impl Plugin for Updates {
     fn name(&self) -> &'static str {
         "freebsd.updates"
@@ -560,6 +573,7 @@ impl Plugin for Updates {
         &[Platform::Freebsd]
     }
     fn apply(&self, sys: &dyn Sys, _id: &str, value: &Value, prev: Option<&Value>) -> Applied {
+        use mdm_core::update_schedule::Kind;
         let mode = |k: &str| value[k].as_str().unwrap_or("notify");
         let (base, packages) = (mode("base"), mode("packages"));
         for m in [base, packages] {
@@ -599,7 +613,13 @@ impl Plugin for Updates {
                 }
             }
             if base_ready(sys) {
-                if base == "install" && open {
+                // Base system updates are security and errata fixes: the shorter deferral applies.
+                let wait = (base == "install" && open)
+                    .then(|| held(Kind::Os, "freebsd:base", true))
+                    .flatten();
+                if let Some(why) = wait {
+                    notes.push(format!("base system updates waiting: {why}"));
+                } else if base == "install" && open {
                     match run_ok(
                         sys,
                         "freebsd-update",
@@ -624,12 +644,18 @@ impl Plugin for Updates {
             match pkg_pending(sys) {
                 Ok(0) => {}
                 Ok(n) if (packages == "install" || (pkgbase && base == "install")) && open => {
-                    match run_ok(sys, "pkg", &["upgrade", "-y", "-q"]) {
-                        Ok(_) => {
-                            changed = true;
-                            notes.push(format!("{n} packages upgraded"));
+                    // With pkgbase the same upgrade carries the base system.
+                    let kind = if pkgbase { Kind::Os } else { Kind::App };
+                    if let Some(why) = held(kind, "freebsd:packages", pkgbase) {
+                        notes.push(format!("{n} package upgrades waiting: {why}"));
+                    } else {
+                        match run_ok(sys, "pkg", &["upgrade", "-y", "-q"]) {
+                            Ok(_) => {
+                                changed = true;
+                                notes.push(format!("{n} packages upgraded"));
+                            }
+                            Err(e) => errors.push(e),
                         }
-                        Err(e) => errors.push(e),
                     }
                 }
                 Ok(n) => notes.push(format!("{n} package upgrades waiting")),
@@ -640,12 +666,14 @@ impl Plugin for Updates {
             rec["checked"] = json!(now.timestamp());
         }
         // A new kernel runs only after a restart.
-        let installed = run_ok(sys, "freebsd-version", &["-k"]).map(|s| s.trim().to_string());
-        let running_k = run_ok(sys, "freebsd-version", &["-r"]).map(|s| s.trim().to_string());
-        let needs_reboot =
-            matches!((&installed, &running_k), (Ok(a), Ok(b)) if !a.is_empty() && a != b);
+        let needs_reboot = new_kernel_waits(sys);
         if needs_reboot {
-            if reboot && open {
+            let wait = (reboot && open)
+                .then(|| held(Kind::Restart, "", false))
+                .flatten();
+            if let Some(why) = wait {
+                notes.push(format!("restart for the new kernel waiting: {why}"));
+            } else if reboot && open {
                 let _ = sys.run(
                     "shutdown",
                     &["-r", "+5", "MyDM: restarting for system updates"],
@@ -1112,6 +1140,29 @@ mod tests {
             .ran()
             .contains(&"freebsd-update fetch --not-running-from-cron".to_string()));
         assert!(!sys.ran().iter().any(|c| c == "pkg upgrade -y -q"));
+        // Open, but held by `mdm.update_schedule@1` while the machine runs on its battery.
+        let v = json!({"base": "install", "packages": "install", "window": {"start_hour": 0, "hours": 24}});
+        {
+            use mdm_core::update_schedule::{Activity, Schedule};
+            let gate = crate::schedule::Gate::with(
+                Some(Schedule::from_value(
+                    &json!({"hold_while": {"on_battery": true}}),
+                )),
+                Activity {
+                    on_battery: Some(true),
+                    ..Default::default()
+                },
+                chrono::Utc::now(),
+                0,
+            );
+            let _g = crate::schedule::enter(std::sync::Arc::new(gate));
+            let a = Updates.apply(&sys, "default", &v, a.record.as_ref());
+            assert_eq!(a.state, SettingState::Pending);
+            let d = a.detail.unwrap();
+            assert!(d.starts_with("2 package upgrades waiting: "), "{d}");
+            assert!(d.contains("battery"), "{d}");
+            assert!(!sys.ran().iter().any(|c| c == "pkg upgrade -y -q"));
+        }
         // Always open: installed.
         let v = json!({"base": "install", "packages": "install", "window": {"start_hour": 0, "hours": 24}});
         let a = Updates.apply(&sys, "default", &v, a.record.as_ref());

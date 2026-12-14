@@ -1881,8 +1881,22 @@ button.small {
   justify-content: flex-end;
   gap: 6px;
 }
+.page-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.page-links button {
+  justify-content: center;
+  min-width: 34px;
+  padding: 6px 8px;
+  margin: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
 .pager .field {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
   gap: 6px;
   margin: 0;
@@ -2920,6 +2934,13 @@ td.history-changed {
   background: var(--ok);
 }
 
+/* ---- signed in as another account (impersonate.tsx): stays in sight while scrolling ---- */
+.impersonation-banner {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
 /* ---- policy draft banner (pages.tsx DraftBanner) ---- */
 .draft-banner {
   margin-bottom: 12px;
@@ -3655,6 +3676,29 @@ table.too-wide > tbody > tr > td:last-child:has(button) {
   }
   .pager {
     justify-content: flex-start;
+  }
+  /* The count, then the numbers (fewer of them) on a line of their own, then the buttons and the rows. */
+  .pager > .muted,
+  .page-links {
+    flex: 1 1 100%;
+  }
+  .pager > button,
+  .pager > .field {
+    order: 1;
+  }
+  .pager > .field {
+    flex: none;
+    width: auto;
+  }
+  .pager > .field > select {
+    width: auto;
+  }
+  .page-links button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .page-links .edge {
+    display: none;
   }
 
   /* Dialogs: a sheet at the bottom of the screen, its buttons in reach of the thumb. */

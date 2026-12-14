@@ -394,7 +394,7 @@ async fn existing_web_apps_are_queued_by_the_migration(pool: PgPool) {
         .unwrap();
     }
     all.run(&pool).await.unwrap();
-    let apps = db::list(&pool, DEFAULT_TENANT_ID, None, None, 10)
+    let apps = db::list(&pool, DEFAULT_TENANT_ID, None, None, 10, 0)
         .await
         .unwrap();
     let got: Vec<_> = apps

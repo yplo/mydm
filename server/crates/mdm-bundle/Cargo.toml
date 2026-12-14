@@ -1,0 +1,17 @@
+[package]
+name = "mdm-bundle"
+description = "Staging bundles: signed work and results bundles between the server and a remote staging machine (bundle_format 1)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ed25519-dalek.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+thiserror.workspace = true
+

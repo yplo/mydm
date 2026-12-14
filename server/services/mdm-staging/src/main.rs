@@ -2,7 +2,207 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 use anyhow::Context;
-use mdm_staging::Staging;
+use mdm_staging::{remote, Staging};
+use std::path::{Path, PathBuf};
+
+const USAGE: &str = "mdm-staging: the staging service, and the commands of a remote staging machine
+
+  mdm-staging                              run the service
+  mdm-staging setup <file> [--offline] [--request <file>]
+                                           pair with the server, from its setup file; --offline
+                                           writes a join request to bring to the server
+  mdm-staging status                       what this machine is paired with, and how far it got
+  mdm-staging sync                         exchange bundles with the server now
+  mdm-staging sync-folder <folder> [--part-mb <n>]
+                                           exchange through a carried or mirrored folder
+  mdm-staging import-work <file>           take in a work bundle
+  mdm-staging export-results <file or folder> [--full]
+                                           write a results bundle; --full: files sent before too
+  mdm-staging rotate-key                   start replacing the key that signs results bundles
+  mdm-staging --new-feed-key [kid]         make a feed-credential key pair
+  mdm-staging --db-grants [role]           SQL grants for a login role";
+
+fn env(k: &str) -> Option<String> {
+    std::env::var(k).ok().filter(|v| !v.trim().is_empty())
+}
+
+/// Where a remote staging machine keeps its state (its database is elsewhere).
+fn state_dir() -> PathBuf {
+    env("MDM_STAGING_STATE_DIR")
+        .unwrap_or_else(|| "/var/lib/mdm/staging".into())
+        .into()
+}
+
+/// Pair from the setup file; without a connection, write the join request to `request`.
+async fn run_setup(dir: &Path, file: &Path, offline: bool, request: &Path) -> anyhow::Result<()> {
+    let b = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
+    let setup: remote::Setup = serde_json::from_slice(&b).context("not a setup file")?;
+    let name = setup.name.clone();
+    match remote::setup(dir, setup, offline).await? {
+        remote::Joined::Online => println!(
+            "Paired as {name}. The service exchanges bundles with the server by itself now."
+        ),
+        remote::Joined::Request(body) => {
+            remote::write_private(request, &serde_json::to_vec_pretty(&body)?)?;
+            println!(
+                "Join request written to {} (it holds the one-time join token: keep it secret).\n\
+                 On the server's side: mydmctl staging join {name} {}",
+                request.display(),
+                request.file_name().unwrap_or_default().to_string_lossy()
+            );
+        }
+    }
+    println!("The setup file isn't needed any more: delete it.");
+    Ok(())
+}
+
+/// A whole number from the environment.
+fn number(k: &str, default: u64) -> anyhow::Result<u64> {
+    match env(k) {
+        Some(v) => v.trim().parse().with_context(|| k.to_string()),
+        None => Ok(default),
+    }
+}
+
+/// This machine's rounds, with their database, content store and network settings.
+fn staging_for(pool: sqlx::PgPool, tenant_id: uuid::Uuid) -> anyhow::Result<Staging> {
+    // MDM_FEED_KEYS: private halves of the feed-credential keys, newest first (never MDM_KEK).
+    let feed_keys = match env("MDM_FEED_KEYS") {
+        Some(spec) => mdm_db::app_updates::parse_feed_keys(&spec).map_err(anyhow::Error::msg)?,
+        None => {
+            tracing::warn!("MDM_FEED_KEYS is not set; feeds with credentials can't be polled");
+            vec![]
+        }
+    };
+    // The proxy itself comes from the global settings (network.*; MDM_PROXY, MDM_NO_PROXY,
+    // MDM_PROXY_USER and MDM_PROXY_PASSWORD override them). MDM_PROXY_CA: a PEM file of roots
+    // for a proxy that inspects TLS. Environment proxies (HTTP_PROXY…) are not used implicitly.
+    let mut egress = mdm_feeds::net::Egress::default();
+    if let Some(path) = env("MDM_PROXY_CA") {
+        let pem = std::fs::read(&path).with_context(|| format!("MDM_PROXY_CA {path}"))?;
+        reqwest_check_pem(&pem)?;
+        egress.extra_roots_pem.push(pem);
+    }
+    Ok(Staging {
+        pool,
+        tenant_id,
+        store: mdm_content::ContentStore::new(
+            std::env::var("MDM_CONTENT_DIR").unwrap_or_else(|_| "content".into()),
+        ),
+        feed_keys,
+        max_bytes: number("MDM_CONTENT_MAX_MB", 4096)? * 1024 * 1024,
+        egress,
+    })
+}
+
+/// A remote staging machine's own database, with its schema up to date.
+async fn own_database(st: &remote::State) -> anyhow::Result<sqlx::PgPool> {
+    let url = env("MDM_DATABASE_URL").context(
+        "MDM_DATABASE_URL is not set (a remote staging machine has a database of its own)",
+    )?;
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(8)
+        .connect(&url)
+        .await
+        .context("connecting to this machine's database")?;
+    remote::prepare_database(&pool, st).await?;
+    Ok(pool)
+}
+
+/// The commands of a remote staging machine; `false` when `args` is none of them.
+async fn remote_command(dir: &Path, args: &[String]) -> anyhow::Result<bool> {
+    let Some(cmd) = args.first() else {
+        return Ok(false);
+    };
+    let flag = |f: &str| args.iter().any(|a| a == f);
+    let value = |f: &str| -> Option<String> {
+        let i = args.iter().position(|a| a == f)?;
+        args.get(i + 1).cloned()
+    };
+    let path = |what: &str| -> anyhow::Result<PathBuf> {
+        args.get(1)
+            .filter(|a| !a.starts_with("--"))
+            .map(PathBuf::from)
+            .with_context(|| format!("{what} is missing\n\n{USAGE}"))
+    };
+    let cmd = cmd.trim_start_matches("--");
+    match cmd {
+        "help" => println!("{USAGE}"),
+        "setup" => {
+            let file = path("the setup file")?;
+            let request = value("--request").unwrap_or_else(|| "join-request.json".into());
+            run_setup(dir, &file, flag("--offline"), Path::new(&request)).await?;
+        }
+        "status" | "sync" | "sync-folder" | "import-work" | "export-results" | "rotate-key" => {
+            let st = remote::State::load(dir)
+                .context("this isn't a remote staging machine yet: run setup first")?;
+            if cmd == "status" {
+                println!("{}", serde_json::to_string_pretty(&st.summary())?);
+                return Ok(true);
+            }
+            let staging = staging_for(own_database(&st).await?, st.tenant_id)?;
+            let done = match cmd {
+                "sync" => remote::sync(&staging, dir).await?,
+                "sync-folder" => {
+                    let mb = value("--part-mb")
+                        .map(|v| v.parse::<u64>().context("--part-mb"))
+                        .transpose()?;
+                    anyhow::ensure!(
+                        mb.is_none_or(|m| (1..=4096).contains(&m)),
+                        "--part-mb must be between 1 and 4096 (for FAT32 media at most 4095)"
+                    );
+                    remote::sync_folder(&staging, dir, &path("the folder")?, mb).await?
+                }
+                "import-work" => {
+                    remote::import_work(&staging.pool, dir, &path("the work bundle")?).await?
+                }
+                "export-results" => {
+                    let dest = path("where to write the results bundle")?;
+                    match remote::export_results(&staging, dir, &dest, flag("--full")).await? {
+                        Some(p) => serde_json::json!({ "file": p }),
+                        None => serde_json::json!({ "file": null, "nothing_new": true }),
+                    }
+                }
+                _ => {
+                    serde_json::json!({ "next_bundle_key": remote::rotate_key(&staging.pool, dir).await? })
+                }
+            };
+            println!("{}", serde_json::to_string_pretty(&done)?);
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// A remote staging machine exchanges bundles on a timer: over HTTPS when it is paired that way,
+/// and through `MDM_STAGING_TRANSFER_DIR` when that is set.
+fn spawn_exchange(staging: std::sync::Arc<Staging>, dir: PathBuf, every: u64) {
+    let folder = env("MDM_STAGING_TRANSFER_DIR").map(PathBuf::from);
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(every));
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            every.tick().await;
+            let online = remote::State::load(&dir).is_ok_and(|s| s.server_url.is_some());
+            if online {
+                match remote::sync(&staging, &dir).await {
+                    Ok(r) => tracing::info!(result = %r, "exchanged bundles with the server"),
+                    Err(e) => {
+                        tracing::warn!(error = %format!("{e:#}"), "exchange with the server failed")
+                    }
+                }
+            }
+            if let Some(f) = &folder {
+                match remote::sync_folder(&staging, &dir, f, None).await {
+                    Ok(r) => tracing::info!(result = %r, "exchanged bundles through the folder"),
+                    Err(e) => {
+                        tracing::warn!(error = %format!("{e:#}"), "exchange through the folder failed")
+                    }
+                }
+            }
+        }
+    });
+}
 
 fn getrandom_fill(buf: &mut [u8]) -> anyhow::Result<()> {
     use rand::RngCore;
@@ -60,8 +260,47 @@ async fn main() -> anyhow::Result<()> {
         );
         return Ok(());
     }
+    let dir = state_dir();
+    if remote_command(&dir, &args[1..]).await? {
+        return Ok(());
+    }
+    if let Some(a) = args.get(1) {
+        anyhow::bail!("unknown command `{a}`\n\n{USAGE}");
+    }
+    // A container set up without a shell: the setup file named here is used once.
+    if let Some(file) = env("MDM_STAGING_SETUP_FILE").filter(|_| !remote::is_set_up(&dir)) {
+        std::fs::create_dir_all(&dir)?;
+        run_setup(
+            &dir,
+            Path::new(&file),
+            false,
+            &dir.join("join-request.json"),
+        )
+        .await?;
+    }
+    if remote::is_set_up(&dir) {
+        let st = remote::State::load(&dir)?;
+        let pool = loop {
+            match own_database(&st).await {
+                Ok(p) => break p,
+                Err(e) => {
+                    tracing::warn!(error = %format!("{e:#}"), "waiting for this machine's database");
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                }
+            }
+        };
+        tracing::info!(name = %st.name, staging_id = %st.staging_id, "remote staging machine");
+        let staging = std::sync::Arc::new(staging_for(pool, st.tenant_id)?);
+        let every = number("MDM_STAGING_SYNC_SECS", 600)?.max(30);
+        spawn_exchange(staging.clone(), dir, every);
+        return serve(staging).await;
+    }
+    serve_beside_the_server().await
+}
+
+/// Staging beside the server: its database, through the restricted role `mdm-api` makes.
+async fn serve_beside_the_server() -> anyhow::Result<()> {
     let db_url = std::env::var("MDM_DATABASE_URL").context("MDM_DATABASE_URL is not set")?;
-    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
     let opts = mdm_db::roles::staging_connect_options(
         &db_url,
         env("MDM_STAGING_DATABASE_URL").as_deref(),
@@ -106,54 +345,14 @@ async fn main() -> anyhow::Result<()> {
             waited += 5;
         }
     }
-    // MDM_FEED_KEYS: private halves of the feed-credential keys, newest first (never MDM_KEK).
-    let feed_keys = match std::env::var("MDM_FEED_KEYS") {
-        Ok(spec) if !spec.trim().is_empty() => {
-            mdm_db::app_updates::parse_feed_keys(&spec).map_err(anyhow::Error::msg)?
-        }
-        _ => {
-            tracing::warn!("MDM_FEED_KEYS is not set; feeds with credentials can't be polled");
-            vec![]
-        }
-    };
-    let dir = std::env::var("MDM_CONTENT_DIR").unwrap_or_else(|_| "content".into());
-    let max_mb: u64 = std::env::var("MDM_CONTENT_MAX_MB")
-        .ok()
-        .map(|v| v.parse())
-        .transpose()
-        .context("MDM_CONTENT_MAX_MB")?
-        .unwrap_or(4096);
+    let staging = staging_for(pool, mdm_core::DEFAULT_TENANT_ID)?;
+    serve(std::sync::Arc::new(staging)).await
+}
+
+/// The rounds, until the process is told to stop.
+async fn serve(staging: std::sync::Arc<Staging>) -> anyhow::Result<()> {
     // How often to look for due feeds (each feed has its own poll interval).
-    let tick: u64 = std::env::var("MDM_STAGING_TICK_SECS")
-        .ok()
-        .map(|v| v.parse())
-        .transpose()
-        .context("MDM_STAGING_TICK_SECS")?
-        .unwrap_or(300)
-        .max(10);
-    // MDM_PROXY: forward proxy for feed traffic (http(s)://host:port), MDM_PROXY_USER and
-    // MDM_PROXY_PASSWORD for basic authentication, MDM_NO_PROXY for hosts reached directly,
-    // MDM_PROXY_CA: a PEM file of roots for a proxy that inspects TLS. Environment proxies
-    // (HTTP_PROXY…) are not used implicitly.
-    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
-    // The proxy itself comes from the global settings (network.*; MDM_PROXY, MDM_NO_PROXY,
-    // MDM_PROXY_USER and MDM_PROXY_PASSWORD override them). MDM_PROXY_CA: a PEM file of roots
-    // for a proxy that inspects TLS.
-    let mut egress = mdm_feeds::net::Egress::default();
-    if let Some(path) = env("MDM_PROXY_CA") {
-        let pem = std::fs::read(&path).with_context(|| format!("MDM_PROXY_CA {path}"))?;
-        reqwest_check_pem(&pem)?;
-        egress.extra_roots_pem.push(pem);
-    }
-    let staging = Staging {
-        pool,
-        tenant_id: mdm_core::DEFAULT_TENANT_ID,
-        store: mdm_content::ContentStore::new(dir),
-        feed_keys,
-        max_bytes: max_mb * 1024 * 1024,
-        egress,
-    };
-    let staging = std::sync::Arc::new(staging);
+    let tick = number("MDM_STAGING_TICK_SECS", 300)?.max(10);
     // Pass-through downloads: the fetch endpoint mdm-device asks for upstream files (PLAN.md,
     // "Pass-through downloads"). Loopback only; the supervisor sets the address and a per-start key.
     if let Some(listen) = env("MDM_STAGING_FETCH_LISTEN") {
@@ -222,6 +421,30 @@ async fn main() -> anyhow::Result<()> {
             }
         });
     }
+    // Agent packages someone needs, and index checks an admin asked for (PLAN.md, "Agent and
+    // server updates from the console"): their own task, woken at once and every minute, so an
+    // install script waiting for a package never waits behind a feed round (the first refresh of
+    // every preset feed after a start takes many minutes).
+    {
+        let staging = staging.clone();
+        let mut listener = sqlx::postgres::PgListener::connect_with(&staging.pool).await?;
+        listener
+            .listen(mdm_db::agent_updates::FETCH_CHANNEL)
+            .await?;
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                tokio::select! {
+                    _ = every.tick() => {}
+                    n = listener.recv() => if let Err(e) = n {
+                        tracing::warn!(error = %e, "agent package listener");
+                        every.tick().await;
+                    }
+                }
+                agent_round(&staging).await;
+            }
+        });
+    }
     // Feed catalogs for offline search (Chocolatey pages slowly): their own task, checked every
     // minute for due feeds and refresh requests, so they never hold up searches or rounds.
     {
@@ -245,25 +468,12 @@ async fn main() -> anyhow::Result<()> {
     // picks up any that arrived while the listener was down.
     let mut listener = sqlx::postgres::PgListener::connect_with(&staging.pool).await?;
     listener.listen("mdm_feed_lookup").await?;
-    // Agent packages someone needs, and index checks an admin asked for (PLAN.md, "Agent and
-    // server updates from the console").
-    listener
-        .listen(mdm_db::agent_updates::FETCH_CHANNEL)
-        .await?;
     loop {
         tokio::select! {
             n = listener.recv() => {
-                let agents = match &n {
-                    Ok(n) => n.channel() == mdm_db::agent_updates::FETCH_CHANNEL,
-                    Err(e) => {
-                        tracing::warn!(error = %e, "lookup listener");
-                        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                        false
-                    }
-                };
-                if agents {
-                    agent_round(&staging).await;
-                    continue;
+                if let Err(e) = &n {
+                    tracing::warn!(error = %e, "lookup listener");
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                 }
                 if let Err(e) = staging.run_lookups().await {
                     tracing::warn!(error = %format!("{e:#}"), "package search failed");
@@ -281,7 +491,6 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
             _ = interval.tick() => {
-                agent_round(&staging).await;
                 if let Err(e) = staging.run_lookups().await {
                     tracing::warn!(error = %format!("{e:#}"), "package search failed");
                 }

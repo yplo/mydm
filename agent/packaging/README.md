@@ -30,7 +30,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 <!-- modules:begin -->
 | File | What it holds |
 | --- | --- |
-| `build-freebsd.sh` | Build the FreeBSD agent package on FreeBSD (docs/design/freebsd-agent.md): dist/mydm-agent-<version>-freebsd-<arch>.pkg pkg(8) package: /usr/local/sbin/mydm-agent, the rc.d service mydm_agent, licence texts Run from the repository root on … |
+| `build-freebsd-cross.sh` | Cross-build the FreeBSD agent packages on Linux, in a rust:1-bookworm container (CI and the dev PC): dist/mydm-agent-<version>-freebsd-<arch>.pkg for every architecture in ARCHES (default: x86_64 aarch64) docker run --rm -v "$PWD:/src" … |
+| `build-freebsd.sh` | Build the FreeBSD agent package (docs/design/freebsd-agent.md): dist/mydm-agent-<version>-freebsd-<arch>.pkg pkg(8) package: /usr/local/sbin/mydm-agent, the rc.d service mydm_agent, licence texts On FreeBSD: run from the repository root … |
 | `build-linux.sh` | Build the Linux agent packages inside a rust:1-bookworm container (see build.sh), for every architecture in ARCHES (default: x86_64 aarch64 i686), cross-compiled from an x86_64 host: dist/mydm-agent-<version>-<arch> static (musl) binary … |
 | `build-msi.sh` | Build (and optionally Authenticode-sign) the Windows agent MSI inside a debian:bookworm-slim container with msitools' wixl and osslsigncode (see build.sh). |
 | `build-windows-cross.sh` | Cross-build the Windows agent and tray on Linux and wrap them in an unsigned MSI, for each architecture in ARCHES (default: x86_64 i686 aarch64). |
@@ -39,6 +40,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `linux-desktop-setup.sh` | Lab only: installs the desktop, the virtual screen and a browser inside linux-desktop.Containerfile's image. |
 | `sign-rpm.sh` | Signs .rpm packages with the release OpenPGP key (rpmsign --addsign), so dnf, yum and zypper can check them with gpgcheck=1 once the public key is imported (docs/design/key-inventory-and-rotation.md, "Release signing"). |
 | `tray-desktop.sh` | Lab only: show mdm-tray on an Ubuntu 24.04 desktop in a container and take screenshots, without a desktop VM. |
+| `make-freebsd-pkg.py` | Write a FreeBSD package (.pkg) without FreeBSD's `pkg create` (docs/design/freebsd-agent.md). |
 | `tray-fake-agent.py` | Lab only: answers agent_local@1 on a Unix socket with a fixed, enrolled status, so the tray can be shown on a desktop container without an enrolled agent (agent/packaging/tray-desktop.sh). |
 | `tray-menu.py` | Lab only: list the tray's dbusmenu items, or click one by label (python3 menu.py [label]). |
 | `build-win7.ps1` | Build the Windows 7, 8 and 8.1 agent and tray (PLAN.md "Windows 7, 8 and 8.1 agent"). |

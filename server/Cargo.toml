@@ -15,6 +15,8 @@ members = [
     "crates/mdm-netboot",
     "crates/mdm-pki",
     "crates/mdm-feeds",
+    "crates/mdm-bundle",
+    "crates/mdm-exchange",
     "services/mdm-api",
     "services/mdm-device",
     "services/mdm-supervisor",
@@ -62,6 +64,9 @@ mdm-user-sync = { path = "../ui/mdm-user-sync" }
 mdm-feeds = { path = "crates/mdm-feeds" }
 mdm-api = { path = "services/mdm-api" }
 mdm-device = { path = "services/mdm-device" }
+mdm-bundle = { path = "crates/mdm-bundle" }
+mdm-edge = { path = "services/mdm-edge" }
+mdm-exchange = { path = "crates/mdm-exchange" }
 
 anyhow = "1"
 # Backups encrypted to offline keys (docs/design/backup-upgrade-and-rollback.md).
@@ -93,6 +98,8 @@ rand = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+# BLAKE2b sums of FreeBSD packages.
+blake2 = "0.10"
 png = "0.17"
 rusqlite = { version = "0.32", features = ["bundled"] }
 zune-jpeg = "0.4"

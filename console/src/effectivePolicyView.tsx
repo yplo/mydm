@@ -156,7 +156,7 @@ function DevicesHolding({ h }: { h: Holding }) {
  * The Effective policy tab. `deviceId` for a device (its group's policies merged for its platform,
  * with what the device reported); otherwise `groupId`, with a platform switch.
  */
-export function EffectivePolicyView({ deviceId, groupId }: { deviceId?: string; groupId?: string }) {
+export function EffectivePolicyView({ deviceId, groupId, canSetup = false }: { deviceId?: string; groupId?: string; canSetup?: boolean }) {
   const [platform, setPlatform] = useState<string | null>(null);
   const path = deviceId ? `/devices/${deviceId}/effective-policy` : `/device-groups/${groupId}/effective-policy${platform ? `?platform=${platform}` : ""}`;
   const [eff, err] = useLoad<EffectivePolicy>(path, [path]);
@@ -311,7 +311,7 @@ export function EffectivePolicyView({ deviceId, groupId }: { deviceId?: string; 
           )}
         </>
       )}
-      {deviceId && <DeviceReadinessSection deviceId={deviceId} />}
+      {deviceId && <DeviceReadinessSection deviceId={deviceId} canSetup={canSetup} />}
       {deviceId && <InstallPlanSection deviceId={deviceId} />}
     </>
   );

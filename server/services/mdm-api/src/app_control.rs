@@ -564,11 +564,54 @@ fn rule_kind_ok(platform: &str, r: &Rule) -> bool {
     }
 }
 
+/// An entry added to a list (`created: false`: it was there already).
+#[derive(Serialize)]
+pub struct EntryAdded {
+    pub id: String,
+    pub created: bool,
+}
+
+/// An auto-approve rule added to a list.
+#[derive(Serialize)]
+pub struct RuleAdded {
+    pub id: Uuid,
+}
+
+/// What a decision on suggestions did.
+#[derive(Serialize)]
+pub struct Decided {
+    pub entries_added: usize,
+    /// Keys that matched no suggestion.
+    pub unknown: Vec<String>,
+}
+
+/// What running the auto-approve rules now did.
+#[derive(Serialize)]
+pub struct AutoApproved {
+    pub approved: usize,
+    /// Versions learnt from install traces.
+    pub learnt: usize,
+}
+
+/// The command that suspends app control on the device.
+#[derive(Serialize)]
+pub struct Suspended {
+    pub command_id: Uuid,
+}
+
+/// Quiet reporting since a day: per rule, and the quiet groups.
+#[derive(Serialize)]
+pub struct QuietAnswer {
+    pub since: chrono::NaiveDate,
+    pub rules: Vec<db::QuietRuleRow>,
+    pub groups: Vec<db::QuietGroupRow>,
+}
+
 pub async fn add_entry(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(b): Json<NewEntry>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<EntryAdded>)> {
     unscoped()?;
     let list = load_list(&st, id).await?;
     let (rule, default_name) = match (&b.rule, &b.program, &b.app_key) {
@@ -674,7 +717,7 @@ pub async fn add_entry(
         } else {
             StatusCode::OK
         },
-        Json(json!({"id": eid, "created": created})),
+        Json(EntryAdded { id: eid, created }),
     ))
 }
 
@@ -1126,7 +1169,7 @@ pub async fn add_rule(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(rule): Json<AutoRule>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<RuleAdded>)> {
     unscoped()?;
     let list = load_list(&st, id).await?;
     check_auto_rule(&rule, &list.platform, &list.kind)?;
@@ -1170,7 +1213,7 @@ pub async fn add_rule(
     if rule.name() == "self_update" {
         crate::self_update::sync(&st, &list, &me).await?;
     }
-    Ok((StatusCode::CREATED, Json(json!({"id": rid}))))
+    Ok((StatusCode::CREATED, Json(RuleAdded { id: rid })))
 }
 
 pub async fn remove_rule(
@@ -1213,7 +1256,7 @@ pub async fn decide(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(b): Json<DecideBody>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Decided>> {
     unscoped()?;
     let list = load_list(&st, id).await?;
     if !["approved", "blocked", "ignored", "pending"].contains(&b.state.as_str()) {
@@ -1291,7 +1334,10 @@ pub async fn decide(
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({"entries_added": added, "unknown": missing})))
+    Ok(Json(Decided {
+        entries_added: added,
+        unknown: missing,
+    }))
 }
 
 /// Runs a list's auto-approve rules over what devices reported; returns how many programs were
@@ -1391,7 +1437,7 @@ pub async fn run_auto_approve(st: &AppState, list: &db::AppList, actor: &str) ->
 pub async fn auto_approve_now(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<AutoApproved>> {
     unscoped()?;
     let list = load_list(&st, id).await?;
     if list.kind != "allow" {
@@ -1399,7 +1445,10 @@ pub async fn auto_approve_now(
     }
     let n = run_auto_approve(&st, &list, &actor()).await?;
     let learnt = crate::trace_learning::round(&st, &list).await?;
-    Ok(Json(json!({"approved": n, "learnt": learnt})))
+    Ok(Json(AutoApproved {
+        approved: n,
+        learnt,
+    }))
 }
 
 /// Names of tracked feed packages and catalog apps, lower case (for the Catalog rule), without
@@ -2076,7 +2125,7 @@ pub async fn suspend(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(b): Json<SuspendBody>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<Suspended>)> {
     device_in_scope(&st, id).await?;
     check_len("reason", b.reason.as_deref(), 500)?;
     if b.minutes > SUSPEND_MAX_MINUTES {
@@ -2107,7 +2156,7 @@ pub async fn suspend(
     )
     .await?;
     tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(json!({"command_id": cmd.id}))))
+    Ok((StatusCode::CREATED, Json(Suspended { command_id: cmd.id })))
 }
 
 // =============================================================================================
@@ -2408,7 +2457,7 @@ pub struct QuietQuery {
 pub async fn quiet(
     State(st): State<AppState>,
     Query(q): Query<QuietQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<QuietAnswer>> {
     let days = q.days.unwrap_or(30).clamp(1, 400);
     let since = (Utc::now() - chrono::Duration::days(days)).date_naive();
     let rules = db::quiet_by_rule(&st.pool, st.tenant_id, since).await?;
@@ -2420,7 +2469,9 @@ pub async fn quiet(
         q.limit.unwrap_or(200).clamp(1, 1000),
     )
     .await?;
-    Ok(Json(
-        json!({"since": since, "rules": rules, "groups": groups}),
-    ))
+    Ok(Json(QuietAnswer {
+        since,
+        rules,
+        groups,
+    }))
 }

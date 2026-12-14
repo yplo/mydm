@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Folder as FolderIcon, FolderOpen, FolderUp, LayoutTemplate, Monitor, Plus, Search, Trash2, User, X } from "lucide-react";
 import { api } from "./api";
+import { Pager } from "./pager";
 import { Empty, Note, Section } from "./ui";
 
 import { t, tj, tn } from "./i18n";
@@ -238,8 +239,9 @@ const PAGE = 100;
 function usePolicyList(q: string, cls: Cls | "", category: string | null, direct: boolean, enabled: boolean) {
   const [res, setRes] = useState<{ total: number; items: PolicySummary[] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [limit, setLimit] = useState(PAGE);
-  useEffect(() => setLimit(PAGE), [q, cls, category, direct]);
+  const key = JSON.stringify([q, cls, category, direct]);
+  const [at, setAt] = useState({ key, offset: 0 });
+  const offset = at.key === key ? at.offset : 0;
   // Another folder: drop the last one's list at once rather than show it until the answer comes.
   useEffect(() => setRes(null), [cls, category, direct]);
   useEffect(() => {
@@ -250,7 +252,7 @@ function usePolicyList(q: string, cls: Cls | "", category: string | null, direct
     let live = true;
     const t = setTimeout(
       () => {
-        const p = new URLSearchParams({ q, limit: String(Math.min(limit, 200)) });
+        const p = new URLSearchParams({ q, limit: String(PAGE), offset: String(offset) });
         if (cls) p.set("class", cls);
         if (category) p.set("category", category);
         if (direct) p.set("direct", "true");
@@ -265,8 +267,8 @@ function usePolicyList(q: string, cls: Cls | "", category: string | null, direct
       live = false;
       clearTimeout(t);
     };
-  }, [q, cls, category, direct, limit, enabled]);
-  return { res, err, more: () => setLimit((l) => Math.min(l + PAGE, 200)), canMore: limit < 200 };
+  }, [q, cls, category, direct, offset, enabled]);
+  return { res, err, offset, setOffset: (o: number) => setAt({ key, offset: o }) };
 }
 
 const classLabel = (c: string) => (c === "machine" ? t("Computer") : c === "user" ? t("User") : t("Computer or user"));
@@ -459,7 +461,7 @@ export function PolicyBrowser({ onPick, onClose }: { onPick: (p: PolicySummary, 
                         : where === "root"
                           ? tn(n, "{n} policy in {folder}", "{n} policies in {folder}", { folder: rootTitle })
                           : tn(n, "{n} policy", "{n} policies");
-                    return n > list.res.items.length ? t("{count}, showing the first {shown}.", { count, shown: list.res.items.length }) : t("{count}.", { count });
+                    return t("{count}.", { count });
                   })()}
                 </p>
                 <ul className="admx-results">
@@ -477,12 +479,7 @@ export function PolicyBrowser({ onPick, onClose }: { onPick: (p: PolicySummary, 
                     </li>
                   ))}
                 </ul>
-                {list.res.total > list.res.items.length &&
-                  (list.canMore ? (
-                    <button onClick={list.more}>{t("Show more")}</button>
-                  ) : (
-                    <p className="hint">{t("Narrow the search or pick a smaller folder to see the rest.")}</p>
-                  ))}
+                <Pager offset={list.offset} limit={PAGE} total={list.res.total} onOffset={list.setOffset} />
               </>
             )}
           </div>

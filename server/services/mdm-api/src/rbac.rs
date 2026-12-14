@@ -84,9 +84,12 @@ impl Role {
                 "device.locate",
                 "device.lost_mode",
                 "location.manage",
+                "ransomware.view",
+                "ransomware.manage",
                 "device.offline_code",
                 "device.admin_access",
                 "device.password_reset",
+                "device.setup",
                 "secret.view_admin_password",
                 "secret.view_recovery_key",
                 "secret.view_breakglass",
@@ -116,6 +119,7 @@ impl Role {
                 "site.manage",
                 "user.view",
                 "user.manage",
+                "user.impersonate",
                 "end_user.factors.manage",
                 "end_user.tokens.import",
                 "user_sync.view",
@@ -165,6 +169,7 @@ impl Role {
             ],
             Role::Helpdesk => &[
                 "device.view",
+                "ransomware.view",
                 "user.view",
                 "user.manage",
                 "end_user.factors.manage",
@@ -192,6 +197,7 @@ impl Role {
             ],
             Role::Auditor => &[
                 "device.view",
+                "ransomware.view",
                 "user.view",
                 "user_sync.view",
                 "group.view",
@@ -278,11 +284,13 @@ impl CallerRole {
 /// Whether a custom role may hold `perm`: only what some built-in role other than Owner holds. So
 /// everything that is Owner-only (`role.manage`, `token.manage`, with which an account could be
 /// made an Owner, `key.manage`, `setting.edit_security`, `server.update`, and any later one) stays
-/// with Owners, and no custom role can equal Owner.
+/// with Owners, and no custom role can equal Owner. Signing in as another account is for Owners and
+/// Admins only: a custom role holding it could borrow permissions it was not given.
 pub fn assignable(perm: &str) -> bool {
-    Role::ALL
-        .into_iter()
-        .any(|r| r != Role::Owner && r.permissions().contains(&perm))
+    perm != "user.impersonate"
+        && Role::ALL
+            .into_iter()
+            .any(|r| r != Role::Owner && r.permissions().contains(&perm))
 }
 
 /// Who is calling, as resolved by the auth middleware.
@@ -297,6 +305,9 @@ pub struct Principal {
     pub subject: Option<String>,
     /// The session (`admin_sessions.id`) for session callers, for step-up.
     pub session_id: Option<Uuid>,
+    /// Set while the person uses another account's role and device groups (`impersonate.rs`);
+    /// `actor` and `subject` stay their own.
+    pub impersonating: Option<crate::impersonate::Impersonating>,
 }
 
 tokio::task_local! {
@@ -328,7 +339,8 @@ pub fn scope() -> Option<Vec<Uuid>> {
 pub fn required(method: &Method, path: &str) -> Option<&'static str> {
     let get = method == Method::GET;
     Some(match path {
-        "/api/v1/me" | "/api/v1/me/preferences" => "session",
+        "/api/v1/me" | "/api/v1/me/preferences" | "/api/v1/me/impersonation" => "session",
+        "/api/v1/users/{id}/impersonate" | "/api/v1/impersonation/accounts" => "user.impersonate",
         "/api/v1/sites" | "/api/v1/sites/{id}" | "/api/v1/sites/{id}/edges" => {
             if get {
                 "site.view"
@@ -337,6 +349,30 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
             }
         }
         "/api/v1/edges/{id}" | "/api/v1/edges/{id}/join-token" => "site.manage",
+        "/api/v1/staging-machines" => {
+            if get {
+                "site.view"
+            } else {
+                "site.manage"
+            }
+        }
+        "/api/v1/staging-machines/{id}"
+        | "/api/v1/staging-machines/{id}/keys/{kid}"
+        | "/api/v1/staging-machines/{id}/work"
+        | "/api/v1/staging-machines/{id}/join-token"
+        | "/api/v1/staging-machines/{id}/join"
+        | "/api/v1/staging-machines/{id}/results" => "site.manage",
+        "/api/v1/staging-machines/{id}/bundles" => "site.view",
+        "/api/v1/staging-machines/{id}/results/uploads"
+        | "/api/v1/staging-machines/{id}/results/uploads/{upload}" => {
+            if get {
+                "site.view"
+            } else {
+                "site.manage"
+            }
+        }
+        "/api/v1/staging-machines/{id}/results/uploads/{upload}/parts/{n}"
+        | "/api/v1/staging-machines/{id}/results/uploads/{upload}/complete" => "site.manage",
         "/api/v1/device-groups" => {
             if get {
                 "group.view"
@@ -389,6 +425,11 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
             "device.locate"
         }
         "/api/v1/devices/{id}/lost-mode" => "device.lost_mode",
+        "/api/v1/ransomware/incidents" => "ransomware.view",
+        "/api/v1/devices/{id}/ransomware/incidents/{incident_id}/resolve"
+        | "/api/v1/devices/{id}/ransomware/incidents/{incident_id}/reopen"
+        | "/api/v1/devices/{id}/ransomware/actions" => "ransomware.manage",
+        "/api/v1/devices/{id}/setup" => "device.setup",
         "/api/v1/location-sites" | "/api/v1/location-sites/{id}" => {
             if get {
                 "device.locate"
@@ -899,6 +940,7 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         "/api/v1/boot/images"
         | "/api/v1/boot/images/{id}"
         | "/api/v1/boot/image-presets"
+        | "/api/v1/boot/folder"
         | "/api/v1/boot/downloads"
         | "/api/v1/boot/profiles"
         | "/api/v1/boot/profiles/{id}"
@@ -959,6 +1001,10 @@ mod tests {
         assert!(Role::Admin.grants("device.password_reset"));
         assert!(!Role::Auditor.grants("device.password_reset"));
         assert!(!Role::PolicyAuthor.grants("device.password_reset"));
+        // Installing packages on devices (contract §48): Owner and Admin only.
+        assert!(Role::Owner.grants("device.setup") && Role::Admin.grants("device.setup"));
+        assert!(!Role::Helpdesk.grants("device.setup"));
+        assert!(!Role::PolicyAuthor.grants("device.setup"));
         assert!(Role::Helpdesk.grants("device.admin_access"));
         assert!(Role::Admin.grants("device.admin_access"));
         assert!(!Role::Auditor.grants("device.admin_access"));
@@ -991,6 +1037,7 @@ mod tests {
             "*",
             "role.manage",
             "user.break_glass",
+            "user.impersonate",
             "token.manage",
             "key.manage",
             "setting.edit_security",

@@ -16,7 +16,7 @@ import { Empty, Note, PlatformIcon, platformLabel, Section, Status } from "./ui"
 import { t, tj, tn } from "./i18n";
 import { appCategoryKey, appCategoryLabel, categoryCounts } from "./packageCategories";
 import { usePaged } from "./readable";
-import { AppUpdateDetail, AppUpdatesTab, type Source } from "./appUpdates";
+import { AppUpdateDetail, AppUpdatesTab, installOnlyKind, type Source } from "./appUpdates";
 import { StoreRequests } from "./storeRequests";
 import { AppTemplates } from "./appTemplates";
 import { PackageBrowser } from "./packageBrowser";
@@ -537,7 +537,7 @@ function Err({ msg }: { msg: string | null }) {
 export function AddToPolicyDialog({ app, go, onClose, onDone }: { app: CatalogApp; go: Go; onClose: () => void; onDone: () => void }) {
   const [policies] = useLoad<{ id: string; name: string; managed_group_id?: string | null }[]>("/policies");
   const src = app.sources?.[0];
-  const installOnly = src?.feed_kind === "alpine" || app.platform === "android";
+  const installOnly = installOnlyKind(src?.feed_kind) || app.platform === "android";
   const [policy, setPolicy] = useState("");
   const [mode, setMode] = useState(installOnly ? "install" : "upgrade");
   const [busy, setBusy] = useState(false);

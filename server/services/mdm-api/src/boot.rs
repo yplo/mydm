@@ -28,7 +28,8 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 /// `fedora`: a Fedora netinstall ISO, the installer for container images (bootc, e.g. Bazzite).
-const OS_FAMILIES: &[&str] = &["ubuntu", "rocky", "fedora", "debian", "windows", "other"];
+pub(crate) const OS_FAMILIES: &[&str] =
+    &["ubuntu", "rocky", "fedora", "debian", "windows", "other"];
 
 fn in_scope(group: Option<Uuid>) -> ApiResult<()> {
     if let Some(mine) = rbac::scope() {
@@ -1417,6 +1418,24 @@ pub(crate) fn extra_body(e: &mdm_feeds::boot_images::Extra) -> DownloadBody {
     }
 }
 
+/// Adds a download's ISO, now in the content store, as a boot image (checked like an upload).
+pub(crate) async fn add_stored(
+    st: &AppState,
+    d: &mdm_db::boot_downloads::Download,
+    sha256: &str,
+) -> ApiResult<boot::Image> {
+    let body = NewImage {
+        name: d.name.clone(),
+        os_family: d.os_family.clone(),
+        version: None,
+        sha256: sha256.into(),
+        kernel_path: None,
+        initrd_path: None,
+        arch: None,
+    };
+    add_image(st, body).await
+}
+
 /// Adds the ISOs staging stored as boot images (checked like an upload). Returns how many.
 pub async fn add_downloaded(st: &AppState) -> anyhow::Result<usize> {
     let mut added = 0;
@@ -1424,16 +1443,7 @@ pub async fn add_downloaded(st: &AppState) -> anyhow::Result<usize> {
         let Some(sha256) = d.sha256.clone() else {
             continue;
         };
-        let body = NewImage {
-            name: d.name.clone(),
-            os_family: d.os_family.clone(),
-            version: None,
-            sha256,
-            kernel_path: None,
-            initrd_path: None,
-            arch: None,
-        };
-        match add_image(st, body).await {
+        match add_stored(st, &d, &sha256).await {
             Ok(img) => {
                 let mut conn = st.pool.acquire().await?;
                 mdm_db::boot_downloads::set_added(&mut conn, st.tenant_id, d.id, img.id).await?;

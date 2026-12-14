@@ -18,6 +18,9 @@ import java.net.URL;
 import java.net.UnknownHostException;
 import java.util.Collections;
 
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import javax.net.ssl.HandshakeCompletedListener;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SNIHostName;
@@ -31,16 +34,41 @@ import javax.net.ssl.SSLSocketFactory;
  * console's name, while the TLS server name, the certificate check and the {@code Host} header keep
  * the device's name. With a DNS record everything is as before.
  */
-final class DeviceRoute {
+public final class DeviceRoute {
     private DeviceRoute() {}
+
+    /** {@code mdm.agent_config@1} {@code dns_memory_minutes} until a policy says otherwise. */
+    public static final int DEFAULT_MEMORY_MINUTES = 60;
+
+    private static volatile long memoryNanos = TimeUnit.MINUTES.toNanos(DEFAULT_MEMORY_MINUTES);
+    /** Device addresses found without a DNS record, and when ({@link System#nanoTime}). */
+    private static final Map<String, Long> NO_RECORD = new ConcurrentHashMap<>();
+
+    /** How long a missing record is remembered, from the merged policy (0 = not at all). */
+    public static void setMemoryMinutes(int minutes) {
+        memoryNanos = TimeUnit.MINUTES.toNanos(Math.max(0, Math.min(1440, minutes)));
+        if (minutes <= 0) NO_RECORD.clear();
+    }
+
+    /** Whether a lookup that found no record at {@code seen} still counts at {@code now}. */
+    static boolean stillMissing(Long seen, long now, long memory) {
+        return seen != null && now - seen < memory;
+    }
 
     /** Where to connect for {@code host}: itself, or the console's name when it has no record. */
     static String connectHost(String host) {
         String parent = DeviceAddress.dnsFallback(host);
-        // With a final dot, so the network's search domain isn't added: a wildcard record there
-        // would answer for a name that has no record.
-        if (parent == null || resolves(host.endsWith(".") ? host : host + ".") || !resolves(parent)) return host;
-        return parent;
+        if (parent == null) return host;
+        if (!stillMissing(NO_RECORD.get(host), System.nanoTime(), memoryNanos)) {
+            // With a final dot, so the network's search domain isn't added: a wildcard record
+            // there would answer for a name that has no record.
+            if (resolves(host.endsWith(".") ? host : host + ".")) {
+                NO_RECORD.remove(host);
+                return host;
+            }
+            if (memoryNanos > 0) NO_RECORD.put(host, System.nanoTime());
+        }
+        return resolves(parent) ? parent : host;
     }
 
     private static boolean resolves(String host) {

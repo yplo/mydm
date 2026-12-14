@@ -17,6 +17,7 @@ It is one program for Windows, Linux and macOS with no runtime to install.
 - [What it covers](#what-it-covers)
 - [Offline keys (`mydmctl keytool`)](#offline-keys-mydmctl-keytool)
 - [Examples](#examples)
+- [Remote staging: regular sync](#remote-staging-regular-sync)
 - [Notes](#notes)
 - [App control](#app-control)
 <!-- toc:end -->
@@ -106,12 +107,13 @@ device users take a username or ID.
 | Location sites | `location-sites list`, `create -d '{"name":"Depot","ssids":["Depot-WiFi"],"subnets":["10.20.0.0/16"]}'`, `update <id> -d …`, `delete <id> --yes` |
 | Groups | `groups list`, `create`, `delete`, `policies <group>`, `assign <group> --policy Baseline --policy "Wi-Fi@3:10"` (policy, optional version, optional priority; replaces the group's list), `unassign`, `settings` |
 | Policies | `policies list`, `get`, `version <policy> [n]`, `create`, `update`, `publish <policy> -f settings.json`, `draft <policy> [-f settings.json]` (show or save the unpublished draft), `draft-publish`, `draft-discard`, `templates`, `from-template <id>`, `setting-types` |
+| Remote staging | `staging list` (state, version, last bundles), `add <name> [--setup-file f]` (writes the setup file with the one-time join token; never overwrites a file), `join-token <machine>` (a new setup file while it hasn't joined), `join <machine> <request.json>` (an air-gapped machine's join request), `keys`, `revoke --yes`, `revoke-key <machine> <kid> --yes`, `export-work <machine> [--out file or folder]`, `import <machine> <results.tar or .parts.json> [--part-mb 1-4096]` (in fixed-size parts, streamed from disk, up to 4 GiB each; run it again after a break to send only the missing parts), `uploads`, `discard-upload`, `bundles`, `sync <machine> --dir <folder> [--every minutes] [--part-mb …]` (see below); offline, no server needed: `split <bundle> [--part-mb 1024] [--out folder]` (up to 4096; 4095 for FAT32), `join-parts <bundle.parts.json> [--out file]` |
 | Sites and edges | `sites list`, `create <name> --group …`, `groups <site> --group …` (replaces the list; a group moves from another site), `rename`, `delete --yes` (revokes its edges), `edges`, `add-edge <site> <name> --url http://edge1.branch.lan:8081` (prints the one-time join token), `join-token <edge>`, `revoke-edge <edge> --yes` |
 | Enrollment | `enroll tokens`, `create-token`, `revoke-token`, `one-liner` (Linux and Windows install commands), `android-qr [--svg qr.svg] [--wifi-ssid …] [--mode cope_work_profile]`, `android-byod [--svg qr.svg]` (link and QR code for personal phones with a work profile) |
 | Apps | `apps list`, `get`, `origins <app>` (how the app got onto each device), `upload-android <apk>`, `upload-desktop <msi/exe/deb/rpm>`, `upload <file>` (content store), `content`, `installed [--not-in-catalog]`, `add-from-device <platform> <app key>` (an app devices report, into the catalog without a feed), `releases`, `feeds` (with each list's app count and refresh state), `refresh-feed <feed>`, `packages [--feed <feed>] [-q …]` (every feed's packages), `add-to-policy <app> <policy> [--mode install\|upgrade\|store] [--when-approved]`, `block <app> [--list <id>]` and `unblock <app>`, `allow <app> [--list <id>]` and `unallow <app> [--list <id>]` (the app's approval on allow lists), `edit <app> [--name …] [--category …] [--publisher …] [--description …]` (the app's details; policies take them at their next publish), `sources`, `matches <feed> <package>` (the same app in your other feeds), `untrack <source>` (stop tracking; devices and policies keep what they have), `group <app> [--with <app>] [--separate]` (which apps the catalog shows as one), `versions`, `approve`/`reject <source> <version>` |
 | Windows updates | `updates list`, `get`, `catalogs`, `import <wsusscn2.cab>`, `approvals`, `approve <update> --group … [--action optional] [--deadline …]`, `revoke` |
 | Driver updates | `drivers list [--group …] [--needed]`, `add <file.cab> [--title …] [--version …] [--hardware-id …] [--dry-run]` (name, version and hardware IDs are read from the package), `approve <update ID> --group … [--action optional]`, `remove` |
-| Network boot | `boot images`, `add-image`, `retire-image`, `profiles`, `add-profile -f`, `update-profile`, `retire-profile`, `hosts`, `add-host`, `assign-profile --profile <p> --host <id> --device <id>` (`--clear` takes it away), `delete-host`, `pairings`, `approve <id> --number …`, `reject`, `codes`, `add-code`, `revoke-code`, `sessions`, `session`, `cancel-session`; arm a reinstall with `devices reinstall <id>` |
+| Network boot | `boot images`, `folder` (ISOs in the server's boot image folder), `add-from-folder <path> [--name …] [--os-family …]`, `add-image`, `retire-image`, `profiles`, `add-profile -f`, `update-profile`, `retire-profile`, `hosts`, `add-host`, `assign-profile --profile <p> --host <id> --device <id>` (`--clear` takes it away), `delete-host`, `pairings`, `approve <id> --number …`, `reject`, `codes`, `add-code`, `revoke-code`, `sessions`, `session`, `cancel-session`; arm a reinstall with `devices reinstall <id>` |
 | Device users | `users list`, `get`, `create --username …`, `update`, `delete`, `import users.csv` |
 | Hardware tokens | `signin-tokens list [--q …] [--retired]`, `import <file.xml or .csv> [--dry-run] [--preshared-key \| --password]` (the key or password is asked for, or read from standard input), `assign <serial> <user>`, `unassign <serial>`, `retire <serial> --reason …` |
 | Settings sync | `user-sync list`, `get <user>`, `limit <user> --mb n`/`--clear`, `group-limit <group> --mb n`/`--clear`, `link-code <user>`, `links <device>`, `link <device> --account … --user …`, `unlink <device> --account …`, `reset <user> --yes`, `apps`, `app <id>`, `app-upload <file>`, `app-remove <id>` (names and sizes only: the data is encrypted; [guide](USER-SYNC.md)) |
@@ -249,6 +251,51 @@ export MYDMCTL_SERVER=https://mdm.example.com
 export MYDMCTL_TOKEN="$(cat /run/secrets/mdm-readonly)"
 mydmctl -o json devices list --all | jq -r '.items[] | select(.compliance != "compliant") | .hostname'
 ```
+
+## Remote staging: regular sync
+
+A remote staging machine fetches apps, updates and drivers away from the server
+(`docs/design/network-edge-and-staging-sites.md`, "Remote staging"). Connected over HTTPS it
+syncs by itself; an air-gapped one exchanges bundles through a transfer folder (a USB station,
+a share both sides see through a one-way transfer device). One command does the server's side
+of a pass, so it can run on a schedule:
+
+```sh
+mydmctl staging add vault-1                       # writes mydm-staging-vault-1.json (secret)
+# on the staging machine: mdm-staging setup mydm-staging-vault-1.json
+mydmctl staging join vault-1 join-request.json    # air-gapped: the request it wrote
+mydmctl staging sync vault-1 --dir /srv/transfer  # once; or --every 30 to keep running
+```
+
+`sync` imports every results bundle in `<dir>/inbox` in bundle-number order (whole `.tar` files
+and split ones through their `.parts.json`), moves each to `done/` (also one the server already
+had) or to `failed/` with a `.error.txt` beside it, and writes a new work bundle to `<dir>/outbox`
+once the staging side has taken the previous one away (a work bundle is written under a temporary
+name first, so a copier never takes half a file). Schedule it with cron
+(`*/30 * * * * mydmctl staging sync vault-1 --dir /srv/transfer`) or Task Scheduler; it signs in
+like any other command (`MYDMCTL_TOKEN` with an API token of role Admin, or a saved profile).
+
+On the staging machine, the same image run with `MDM_ROLE=staging`, a PostgreSQL database of its
+own (`MDM_DATABASE_URL`), its content store and a volume for `MDM_STAGING_STATE_DIR` (default
+`/var/lib/mdm/staging`; it holds the machine's private keys):
+
+```sh
+mdm-staging setup mydm-staging-vault-1.json            # over HTTPS: paired, done
+mdm-staging setup mydm-staging-vault-1.json --offline  # air-gapped: writes join-request.json
+mdm-staging sync-folder /srv/transfer [--part-mb 1024] # air-gapped: takes outbox/, fills inbox/
+mdm-staging sync                                       # over HTTPS, now instead of on the timer
+mdm-staging status                                     # paired with whom, how far it got
+mdm-staging rotate-key                                 # replace the key that signs results
+```
+
+The running service exchanges by itself every `MDM_STAGING_SYNC_SECS` (default 600): over HTTPS when
+it is paired that way, and through `MDM_STAGING_TRANSFER_DIR` when that is set. A container can be
+set up without a shell: mount the setup file and name it in `MDM_STAGING_SETUP_FILE`; it is used
+once. The setup file and `join-request.json` hold the one-time join token: delete them afterwards.
+Feeds with credentials also need the private feed key, `MDM_FEED_KEYS`, on the staging machine.
+
+For media with a file size limit (FAT32: 4 GB), `split` and `join-parts` cut a bundle into parts
+of a fixed size and put it back together, naming a missing or damaged part.
 
 ## Notes
 

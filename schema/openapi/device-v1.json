@@ -1143,6 +1143,46 @@
     }
    }
   },
+  "/device/v1/ransomware/incidents": {
+   "post": {
+    "operationId": "ransomware.report",
+    "tags": [
+     "/device/v1/ransomware"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/core.ransomware.IncidentsRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/core.ransomware.IncidentsResponse"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/device/v1/recover/acks": {
    "post": {
     "operationId": "recover.acks",
@@ -4997,6 +5037,189 @@
        "elevated",
        "other_account",
        "blocked"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.ransomware.Action": {
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "reported",
+       "stopped",
+       "not_stopped"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.ransomware.Incident": {
+    "description": "What happened on a device.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Made on the device; sent again after a lost answer, it counts once."
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "verdict": {
+      "$ref": "#/components/schemas/core.ransomware.Verdict"
+     },
+     "action": {
+      "$ref": "#/components/schemas/core.ransomware.Action"
+     },
+     "detail": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "blocked": {
+      "type": "boolean",
+      "description": "The program's file can't start again."
+     },
+     "isolated": {
+      "type": "boolean",
+      "description": "The device was cut off from the network."
+     },
+     "points": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "signs": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.ransomware.Sign"
+      }
+     },
+     "files": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "folders": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "destroyed": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "ending": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "examples": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "cpu_percent": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "took_ms": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "program": {
+      "$ref": "#/components/schemas/core.app_control.ProgramIdentity"
+     },
+     "script": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "For an interpreter: the script it ran."
+     },
+     "parent": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The program that started it."
+     },
+     "user": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The account it ran as."
+     }
+    },
+    "required": [
+     "id",
+     "at",
+     "verdict",
+     "program"
+    ]
+   },
+   "core.ransomware.IncidentsRequest": {
+    "description": "`POST /device/v1/ransomware/incidents`",
+    "type": "object",
+    "properties": {
+     "incidents": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.ransomware.Incident"
+      }
+     }
+    },
+    "required": [
+     "incidents"
+    ]
+   },
+   "core.ransomware.IncidentsResponse": {
+    "type": "object",
+    "properties": {
+     "accepted": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many were new."
+     }
+    },
+    "required": [
+     "accepted"
+    ]
+   },
+   "core.ransomware.Sign": {
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "content_destroyed",
+       "decoy_changed",
+       "new_ending",
+       "note_in_folders",
+       "many_folders",
+       "high_cpu",
+       "user_writable_program"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.ransomware.Verdict": {
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "fast_writer",
+       "ransomware"
       ]
      },
      {

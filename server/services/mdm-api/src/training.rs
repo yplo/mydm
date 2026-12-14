@@ -41,12 +41,8 @@ fn install(src: &app_updates::Source, version: &app_updates::Upstream) -> Option
     value
         .as_object_mut()?
         .insert("action".into(), json!("install"));
-    let alpine = mdm_feeds::FeedKind::parse(&src.feed_kind) == mdm_feeds::FeedKind::Alpine;
-    let setting_type = if alpine {
-        "linux.apk_package@1"
-    } else {
-        "desktop.applications@1"
-    };
+    let setting_type =
+        crate::app_discovery::own_setting_type(&src.feed_kind).unwrap_or("desktop.applications@1");
     let format = value.get("format").and_then(Value::as_str);
     Some(Setting {
         setting_type: setting_type.into(),
@@ -199,7 +195,10 @@ async fn apps(
         let mut settings = payload_of(&a.envelope)?.settings;
         settings.retain(|s| {
             let t = s.setting_type.as_str();
-            matches!(t, "desktop.applications@1" | "linux.apk_package@1")
+            matches!(
+                t,
+                "desktop.applications@1" | "linux.apk_package@1" | "freebsd.pkg_package@1"
+            )
         });
         elsewhere.extend(apps_of(&settings));
     }

@@ -62,9 +62,14 @@ Every branch below is pushed to GitLab and has its own folder beside the main ch
 
 | Branch | Folder | What it holds | Status |
 | --- | --- | --- | --- |
-| `feature/staging-remote` | `mydm-staging` | Network edge and staging sites phase 2: staging over HTTPS, bundles; up to date with the 12 Dec merges, migrations renumbered to `20261209000500` to `000520` | **in progress** (staging's own-database mode, tests, lab run) |
 
 Merged 13 Dec 2026 on the owner's instruction ("Deploy with this config"): `feature/device-proxy-443` (devices through a reverse proxy on 443, optionally with only the console's name in DNS; guide `docs/REVERSE-PROXY.md`; real agents behind Nginx Proxy Manager 10/10, `server/deploy/lab-proxy443-test.sh`; still to do: an Android device through the proxy) and `feature/wizard-preset-code`.
+
+Merged 13 Dec 2026 with the owner's security review ("Approve" in its thread): `feature/impersonate` (Owners and Admins sign in as another console account, Admins not as Owners or other Admins, `mdm-api/src/impersonate.rs`, migration `20261212000100`; and **Don't ask me again** for setting up two-step sign-in).
+
+Merged 13 Dec 2026 with the owner's approval ("Approve", after the security review notes in the thread): `feature/device-setup` (automatic setup of what settings need, contract §48, no migration), `feature/staging-remote` (remote staging, migrations `20261209000500` to `000520`) and `feature/page-numbers` (numbered pages in console lists).
+
+Merged 14 Dec 2026 with the owner's security review ("Approve" in its thread, 13 Dec 2026): `feature/ransomware-protection` (ransomware protection, `desktop.ransomware_protection@1`, contract §47, migration `20261212000400`; lab runs Ubuntu 23/23 and Windows 11 22/23, the miss was the test's own check, since fixed; the incidents screenshot added).
 
 Merged 12 Dec 2026 on the owner's instruction ("check gitlab for un-merged branches and merge them to main"): `feature/installed-app-categories` (!41), `feature/effective-policy-devices` (!38), `feature/linux-session-inhibitors` (!37), `feature/location-android` (!40), `feature/train-installs` (with `feature/allowed-files` and `feature/file-deviations`; migrations `20261209000200` and `000300`), `feature/ps-oneliner`, `feature/backup-status-warning`, and the design document of `feature/readiness-setup` (still a proposal: no code before the owner approves it). Their lab runs still due are in section 5. Second round the same day: `feature/pause-work-apps` (compliance plans and **Pause work apps** on Android; migration `20261209000400`), `feature/agent-storage` (`mdm.agent_storage@1`: agent storage job and log limits, usage per device) `feature/track-all-platforms` (**All platforms** also takes packages known only by name) and `feature/server-version` (images built from `main` report the commit's date version; goes out with the next GitHub sync).
 
@@ -104,13 +109,13 @@ Every planned work item, under the phase of [`PLAN.md`](PLAN.md) it belongs to; 
 - [ ] Monorepo and CI for Rust, Java and web; release signing for APK, MSI, .deb and .rpm. Left: the owner creates the signing keys and adds the release secrets (AGENTS.md §5), then a tagged release checks every signature
 - [x] Contracts fixed
 - [x] Test lab ready
-- [ ] **Spike:** QR provisioning from a local HTTP URL with Wi-Fi in the QR, fully managed and company-owned work profile, on the emulator
+- [x] **Spike:** QR provisioning from a local HTTP URL with Wi-Fi in the QR, fully managed and company-owned work profile, on the emulator (14 Dec 2026, `android/scripts/qr-provisioning-emulator-test.sh`; found and fixed the unquoted SSID and APK downloads that could not resume; docs/design/android-kiosk-mode-and-qr-provisioning.md "QR spike results")
 - [ ] **Spike:** BYOD work profile created by the company portal app; silent APK install in each mode
 - [ ] **Spike:** AMAPI on a Google Play emulator image: bind a test enterprise, enroll with an AMAPI token, patch a policy, run the Java app as an extension app (AMAPI SDK) and receive a Pub/Sub status
-- [ ] **Spike:** Launcher3 fork builds outside the AOSP tree and runs as the home app
+- [x] **Spike:** Launcher3 fork builds outside the AOSP tree and runs as the home app. Result 14 Dec 2026 (branch `feature/launcher3-spike`, [spike](docs/design/android-launcher3-spike.md)): fails as planned, since no release builds outside AOSP and Android 17's Launcher3 is mostly Kotlin. Owner's choice (14 Dec 2026): fork Launcher3 from Android 13 (Java, Gradle) and keep it at that release
 - [ ] **Spike:** `clearDeviceOwnerApp`, `resetPasswordWithToken` and foreground-service time limits on current Android versions
 - [x] **Spike:** embedded MQTT broker holding 2× the target device count with certificate auth (20,000 held)
-- [ ] **Spike:** BPF LSM availability and an Aya test program on Ubuntu LTS and RHEL 9 kernels, Secure Boot on and off
+- [x] **Spike:** BPF LSM availability and an Aya test program on Ubuntu LTS and RHEL 9 kernels, Secure Boot on and off (14 Dec 2026, branch `feature/bpf-lsm-spike`, [results](docs/design/linux-bpf-lsm-spike.md)): passes on Ubuntu 24.04 and Rocky 9.9 with Secure Boot on and off; on by default on RHEL 9, Ubuntu needs `lsm=…,bpf` and a reboot; an attach there succeeds but never runs, so the agent must check the active LSM list. fanotify stays the default
 - [ ] Exit test: contracts reviewed and frozen; every spike has a written pass/fail and, where it failed, the fallback chosen.
 
 ### Phase 1 — Core platform (weeks 4–8)
@@ -124,11 +129,11 @@ Every planned work item, under the phase of [`PLAN.md`](PLAN.md) it belongs to; 
   - [x] Install plans and short-lived signed approvals (contract §38)
 - [ ] Device API and sync. Done 6 Dec 2026: signed discovery, busy answers with `Retry-After` and a shared backoff library (contract §37, `feature/signed-discovery`, merged with the owner's security review). The ingest queue (build spec in docs/design/scalability-device-side-decisions-queues-and-server-pools.md, approved by the owner 7 Dec 2026, migration `20261207001300`) was merged 9 Dec 2026 (load run with 10,000 devices in the design). Left: rollout pacing per group, per-service connection pools and CPU shares from the supervisor, append-only partitioned tables, batched COPY, summary tables
 - [x] Recovery endpoint for expired certificates; signed server timestamps
-  - [ ] Signed time lab run on FreeBSD
-- [ ] Settings registry and dependencies. Left: device-side states and automatic setup (step 2 of docs/design/dependency-checks-and-automatic-setup.md: contract section, agent checks, setup with restarts, per-group controls; spec proposed 9 Dec 2026 on `feature/readiness-setup`, waiting for the owner's approval)
+  - [x] Signed time lab run on FreeBSD (13 Dec 2026, FreeBSD 14.5: a clock in 2000 still syncs)
+- [ ] Settings registry and dependencies. Left: step 2 of docs/design/dependency-checks-and-automatic-setup.md (automatic setup on Linux, contract §48, approved by the owner 12 Dec 2026) merged 13 Dec 2026 (contract §48); left: a lab run of the two disk encryption recipes on a VM with a TPM and an encrypted root drive
   - [x] Declared requirements (`x-requires`), server checks and the readiness report in the console and `mydmctl` (step 1, approved by the owner and merged 6 Dec 2026)
 - [x] Storage budget and log controls library (shared with agents)
-  - [ ] Agent pruning job (installer cache, logs, offline queue), log controls as settings, per-device usage on the Storage page, pruning of server history tables and local backups
+  - [ ] Agent pruning job (installer cache, logs, offline queue), log controls as settings, per-device usage on the Storage page, pruning of server history tables and local backups. Server history and local backups done 14 Dec 2026 (branch `feature/history-pruning`: settings `history.*`, `mdm_db::cleanup::HISTORY`, migration `20261214000100`; local backups were already kept by `backup.keep_*`). Left: the agent's offline queue and Android
 - [ ] Users and RBAC. Left: BYOD enrollment through OIDC
   - [x] Custom roles (merged 7 Dec 2026)
   - [x] Emergency Owner account (break-glass, merged 9 Dec 2026 with the owner's security review)
@@ -136,10 +141,11 @@ Every planned work item, under the phase of [`PLAN.md`](PLAN.md) it belongs to; 
   - [x] Request, query and answer schemas in the generated OpenAPI spec (branch `feature/openapi-schemas`)
   - [x] API documentation page in the console (merged 9 Dec 2026)
   - [x] Typed answers for most handlers that returned free-form JSON (merged 9 Dec 2026; the JSON is unchanged)
-  - [ ] Typed answers for the rest: `app_control`, `app_discovery`, `app_approve` and `policy`, `accounts`, `tokens`, `settings`, `agent_settings` and `roles`, `backups`, and `effective`, `readiness`, `setting_support`, `app_block` and the two-shaped answers of `baselines` and `play`
-- [ ] Nightly backups with WAL archiving and weekly restore test
+  - [x] Typed answers for the rest (14 Dec 2026, branch `feature/typed-answers-rest`; the JSON is unchanged): `app_control`, `app_discovery`, `app_approve`, `policy`, `tokens`, `settings`, `agent_settings`, `roles`, `backups`, `effective`, `readiness`, `setting_support`, `app_block`, `baselines`, `play`, and the account list and import
+  - [ ] Typed answers for the four local sign-in steps in `accounts.rs` (`login`, `verify`, `add_factor`, `start_step_up`): left as free-form JSON on purpose, since their keys depend on the sign-in state (security path: change them only with a review)
+- [x] Nightly backups with WAL archiving and weekly restore test (built on `feature/backups`, merged 5 Dec 2026; lab run again on main db1aaccb, 14 Dec 2026: `server/deploy/lab-backup-test.sh` 14/14, including the restore check into a scratch database and a point-in-time restore. Later: S3 targets and restore from the console, phase 9 drills)
   - [x] The backup warning on the supervisor's status page
-- [ ] Exit test: a test client enrolls, pulls a signed policy, gets a command over MQTT and by polling with the broker stopped, renews an expired certificate through the recovery path; a Read-only token can't publish; a backup restores into a scratch database.
+- [x] Exit test: a test client enrolls, pulls a signed policy, gets a command over MQTT and by polling with the broker stopped, renews an expired certificate through the recovery path; a Read-only token can't publish; a backup restores into a scratch database. Scripted as `server/deploy/lab-phase1-exit-test.py` (the mdm image, PostgreSQL 17 and an Ubuntu 24.04 client with the static agent on a podman network of their own; the broker is cut off by the client's firewall, the certificate expired in `issued_certs`): 19/19 on main, 14 Dec 2026.
 
 ### Phase 2 — Admin console MVP (weeks 9–10)
 
@@ -172,7 +178,7 @@ Every planned work item, under the phase of [`PLAN.md`](PLAN.md) it belongs to; 
 
 ### Phase 4 — Android kiosk, location and app distribution (weeks 16–19), then Android pilot (weeks 20–21)
 
-- [ ] Kiosk launcher (Launcher3 fork): allowed apps only, locked layout, single- and multi-app, admin gesture, timed exit and re-entry, progress banner, optional settings and store buttons
+- [ ] Kiosk launcher (Launcher3 fork from Android 13; first: the fork builds in the agent's Gradle project and runs as the home app): allowed apps only, locked layout, single- and multi-app, admin gesture, timed exit and re-entry, progress banner, optional settings and store buttons
 - [ ] Location (server, console and `mydmctl` merged 11 Dec 2026, MR !32, contract §42; the Android agent (reports and their queue, lost-mode screen, offline `exit_lost_mode`, `locate`) merged 12 Dec 2026, MR !40; left: the emulator run `android/scripts/location-emulator-test.sh`): GPS and Wi-Fi site mapping, scheduled, shutdown and last-gasp reports, lost mode, power menu hidden in kiosk and lost mode; console map
 - [ ] Shared devices: secondary and ephemeral users on devices that support them, provisioned remotely
 - [ ] Content store and signed bundle import/export
@@ -346,7 +352,7 @@ Every planned work item, under the phase of [`PLAN.md`](PLAN.md) it belongs to; 
 - [x] Spec with the owner's decisions
 - [ ] Phase 1, edge content cache. Left: a lab run with a branch VM
 - [x] Devices report misbehaving edges and the server revokes them
-- [ ] Phase 2, staging over HTTPS and bundles (branch `feature/staging-remote`): staging certificate and pairing, `/staging/v1` work, results and blobs, staging without database access; bundle key, export, import (console, `mydmctl bundle import`), request bundles; tests; lab run
+- [ ] Phase 2, staging over HTTPS and bundles (branch `feature/staging-remote`): built, see the design's "Built so far"; lab run `server/deploy/lab-staging-test.py` 20/20 (13 Dec 2026, connected and air-gapped); merged 13 Dec 2026 with the owner's approval
 - [ ] Phase 3 (optional): edge relay of the device API for branches offline from the WAN
 - [ ] Today's `MDM_ROLE=edge` with a database URL: deprecation warning for one release, then removed (docs/UPGRADING.md)
 
@@ -354,11 +360,12 @@ Every planned work item, under the phase of [`PLAN.md`](PLAN.md) it belongs to; 
 
 - [x] `freebsd` platform value on the server, console and device API
 - [x] Agent on FreeBSD with its setting types
-- [ ] Inventory on FreeBSD. Left: check disks (GELI) and network from the sysinfo crate in the lab
-- [ ] One-line install, rc.d script, `pkg` package, self-update and self-removal. Left: a lab run of self-update
-- [ ] Cross-build for `x86_64-unknown-freebsd` and `aarch64-unknown-freebsd` and CI jobs
-- [ ] FreeBSD pkg repositories as app feeds on staging
-- [ ] FreeBSD lab runs of features merged after the agent: signed time, remote scripts, the business-hours gate for `freebsd.updates@1` (with `hw.acpi.acline`), `pam_mydm` on OpenPAM
+- [x] Inventory on FreeBSD (GELI and network checked in the lab, 13 Dec 2026)
+- [x] One-line install, rc.d script, `pkg` package, self-update and self-removal (self-update 0.9.1 to 0.9.2 and the rollback of a broken 0.9.3 lab-run on 14.5, 13 Dec 2026)
+- [x] Cross-build for `x86_64-unknown-freebsd` and `aarch64-unknown-freebsd` and CI jobs (`agent/packaging/build-freebsd-cross.sh`, GitLab `agent-packages-freebsd`, GitHub `packages`; both packages built 13 Dec 2026, the x86_64 one lab-run and checked to install under ABI FreeBSD:15)
+- [x] FreeBSD pkg repositories as app feeds on staging (12 Dec 2026, branch `feature/freebsd-next`; new pinned signing fingerprint, approved by the owner 12 Dec 2026)
+- [ ] Branch `feature/freebsd-next`: lab run on FreeBSD 14.5 done (13 Dec 2026, 66 of 68; the 2 failures were the test script's and are fixed); left: rerun those two checks, delete the VM `mdm-freebsd`, hand over for merging
+- [ ] FreeBSD lab runs of features merged after the agent: the business-hours gate holding `freebsd.updates@1` (with `hw.acpi.acline`), `pam_mydm` on OpenPAM. Done 13 Dec 2026: signed time, remote scripts, `mdm.update_schedule@1` and `mdm.content_sources@1` applied
 - [x] Lab run on a FreeBSD 14 VM
 - [ ] Exit test: as in PLAN.md phase 18.
 
@@ -415,6 +422,8 @@ What is still missing from features that are otherwise built and on `main`.
 
 ### Lab runs not done yet
 
+- [x] Ransomware protection on the Windows 11 and Ubuntu VMs (`server/deploy/lab-ransomware-test.py` with the harmless simulators `lab-ransomware-sim.cs` and `.py`; 14 Dec 2026: Ubuntu 23/23, Windows 22/23)
+- [ ] App control's fanotify watcher on an Arm device (`O_LARGEFILE` corrected there, not tested)
 - [ ] Android location and lost mode on the emulator (`android/scripts/location-emulator-test.sh`)
 - [ ] The new Windows one-liner (`feature/ps-oneliner`) on the Windows 11 VM after its merge
 - [ ] Desktop apps: an MSI that only runs an EXE and registers no product (Mozilla's Firefox MSI) is installed again in every round, because its product code never shows up; report it instead and fall back to the display name (found on the Windows 11 VM, 8 Dec 2026)
@@ -451,7 +460,7 @@ What is still missing from features that are otherwise built and on `main`.
 ### Apps, feeds and updates
 
 - [ ] Offline mirror of a .deb's dependencies
-- [ ] Air-gapped bundle transport (with `feature/staging-remote`), scan results in bundles
+- [x] Air-gapped bundle transport with scan results in bundles: merged 13 Dec 2026 with `feature/staging-remote`
 - [ ] Authenticode signer continuity
 - [ ] Script packages (`desktop.script_package@1`)
 - [ ] Malware scan: automatic rescans before automatic approval (`scan.max_age_hours`), VirusTotal upload, measure clamd's memory in the lab
@@ -523,7 +532,7 @@ Design: [`docs/design/identity-sso-and-sign-in-security.md`](docs/design/identit
 - [x] NIST SP 800-53 Rev. 5 and PCI DSS 4.0 templates and the "stricter wins" merge (owner, 7 Dec 2026; merged 7 Dec 2026; `docs/CIS-HARDENING.md`)
 - [ ] NIST and PCI DSS templates: lab run on Windows 11, Ubuntu, Rocky and the emulator (control numbers checked against published sources on 7 Dec 2026, see `schema/templates/frameworks/map.mjs`)
 - [x] Platforms of policies and templates (owner, 7 Dec 2026; branch `feature/template-platforms`): a policy shows the platforms its settings are sent to; compliance, CIS and Microsoft baseline templates and demo mode's Workstation security and Phone security name their platforms
-- [ ] Four setting types list FreeBSD in `x-platforms` but their agent plugins run on Windows and Linux only, so FreeBSD devices report them `unsupported`: `mdm.script@1`, `mdm.signed_time@1`, `mdm.content_sources@1`, `desktop.signin_factor@1` (found 7 Dec 2026; `docs/os-support.json` has them right). Turn the plugins on for FreeBSD with a lab run, or drop FreeBSD from the schemas (contract §32 and §35 name it); then let `scripts/os-support.py --check` compare the schemas too. `android.web_app@1` likewise: the Android agent doesn't have it yet
+- [ ] `desktop.signin_factor@1` lists FreeBSD in `x-platforms` but its agent plugin runs on Windows and Linux only, so FreeBSD devices report it `unsupported` (found 7 Dec 2026; `docs/os-support.json` has it right; needs `pam_mydm` on OpenPAM). `mdm.script@1`, `mdm.signed_time@1` and `mdm.content_sources@1` run on FreeBSD since `feature/freebsd-next` (lab-run 13 Dec 2026), and `scripts/os-support.py --check` compares the schemas too. `android.web_app@1` likewise: the Android agent doesn't have it yet
 - [ ] Effective policy fleet view: which devices hold which effective policy (by merged hash): merged for device groups 12 Dec 2026 (MR !38); user-group assignments still to come, once they exist
 - [ ] Policies targeted at a user's devices (needs its own spec: user groups in the manifest merge)
 
@@ -567,7 +576,7 @@ Nothing waiting: a new ask goes here as a checkbox until it gets a phase, a back
 
 ## 7. Merge hazards
 
-- **Migration numbers:** a new migration takes a number after the highest in `server/crates/mdm-db/migrations/` on main and on the open branches above (check with `git ls-tree` on each); a branch that merges after another with a higher number renumbers its own. sqlx applies a lower, unapplied number too, but keep them in order. Main's highest is `20261209000300_training_installs`; `feature/pause-work-apps` carries `20261209000400` and `feature/staging-remote` `20261209000500` to `000520`.
+- **Migration numbers:** a new migration takes a number after the highest in `server/crates/mdm-db/migrations/` on main and on the open branches above (check with `git ls-tree` on each); a branch that merges after another with a higher number renumbers its own. sqlx applies a lower, unapplied number too, but keep them in order. Main's highest is `20261209000400_compliance_pause_apps`; `feature/staging-remote` carries `20261209000500` to `000520`.
 - **Contract section numbers:** §45 roaming, metered networks and user pause is the last on main (§44 inventory history, §43 replace device, §42 location and lost mode). Renumber when branches merge in another order.
 - Branches behind main merge main in first (or are merged with a merge commit); re-run `cargo test --workspace`, the Android JVM tests and the console tests after each merge.
 - **Android screens** are Material 3: a branch that changes one uses `AgentActivity` and the `Ui` helpers and keeps every word in `res/values*/strings.xml`.

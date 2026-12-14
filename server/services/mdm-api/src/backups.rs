@@ -20,6 +20,7 @@ use axum::{extract::State, http::StatusCode, Json};
 use chrono::{DateTime, Utc};
 use mdm_db::{audit, backups as db};
 use mdm_http::{ApiError, ApiResult};
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -65,22 +66,50 @@ pub fn config() -> Result<Config, String> {
     })
 }
 
+/// Answer of `GET /api/v1/backups`.
+#[derive(Serialize)]
+pub struct BackupsAnswer {
+    /// Whether backups are set up.
+    pub configured: bool,
+    /// Why they aren't, when they aren't.
+    pub problem: Option<String>,
+    /// The folder backups go to.
+    pub target: Option<String>,
+    /// Key IDs of the age recipients backups are encrypted to.
+    pub kids: Option<Vec<String>>,
+    /// PostgreSQL's WAL archive folder, when one is set.
+    pub wal_archive: Option<String>,
+    /// The recent runs, newest first.
+    pub items: Vec<db::Backup>,
+}
+
+/// Answer of `POST /api/v1/backups/run`.
+#[derive(Serialize)]
+pub struct Started {
+    /// Always `true`: the backup runs in the background.
+    pub started: bool,
+}
+
 /// `GET /api/v1/backups`: whether backups are set up, and the recent runs.
-pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+pub async fn list(State(st): State<AppState>) -> ApiResult<Json<BackupsAnswer>> {
     let items = db::list(&st.pool, st.tenant_id, 100).await?;
     let cfg = config();
-    Ok(Json(json!({
-        "configured": cfg.is_ok(),
-        "problem": cfg.as_ref().err(),
-        "target": cfg.as_ref().ok().map(|c| c.dir.display().to_string()),
-        "kids": cfg.as_ref().ok().map(|c| c.recipients.kids()),
-        "wal_archive": cfg.as_ref().ok().and_then(|c| c.wal_dir.as_ref()).map(|d| d.display().to_string()),
-        "items": items,
-    })))
+    Ok(Json(BackupsAnswer {
+        configured: cfg.is_ok(),
+        problem: cfg.as_ref().err().cloned(),
+        target: cfg.as_ref().ok().map(|c| c.dir.display().to_string()),
+        kids: cfg.as_ref().ok().map(|c| c.recipients.kids()),
+        wal_archive: cfg
+            .as_ref()
+            .ok()
+            .and_then(|c| c.wal_dir.as_ref())
+            .map(|d| d.display().to_string()),
+        items,
+    }))
 }
 
 /// `POST /api/v1/backups/run` (Owner): start a backup now; it runs in the background.
-pub async fn run_now(State(st): State<AppState>) -> ApiResult<(StatusCode, Json<Value>)> {
+pub async fn run_now(State(st): State<AppState>) -> ApiResult<(StatusCode, Json<Started>)> {
     if let Err(e) = config() {
         return Err(ApiError::BadRequest(format!("backups are not set up: {e}")));
     }
@@ -90,7 +119,7 @@ pub async fn run_now(State(st): State<AppState>) -> ApiResult<(StatusCode, Json<
             tracing::warn!(error = ?e, "backup failed");
         }
     });
-    Ok((StatusCode::ACCEPTED, Json(json!({"started": true}))))
+    Ok((StatusCode::ACCEPTED, Json(Started { started: true })))
 }
 
 /// Background loop: once a day at `backup.hour_utc`, as `system`; every five minutes it also tells

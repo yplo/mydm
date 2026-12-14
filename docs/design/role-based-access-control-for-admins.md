@@ -43,6 +43,7 @@ Every admin action in the console and API is checked against a permission, and e
 
 - [Build spec: custom roles](#build-spec-custom-roles)
 - [Build spec: break-glass owner account](#build-spec-break-glass-owner-account)
+- [Build spec: signing in as another account](#build-spec-signing-in-as-another-account)
 <!-- toc:end -->
 
 ## Build spec: custom roles
@@ -180,3 +181,65 @@ stateDiagram-v2
 ```
 
 Replacing the password or removing the account doesn't confirm its uses: their warnings stay.
+
+## Build spec: signing in as another account
+
+Status: asked for by the owner on 12 Dec 2026, for Admins too on 13 Dec 2026; built on branch `feature/impersonate`; security review (console sign-in and RBAC)
+approved by the owner on 13 Dec 2026.
+Code: `mdm-api/src/impersonate.rs`, `mdm_db::impersonation`, migration `20261212000100`, console
+`console/src/impersonate.tsx`, test `mdm-device/tests/impersonate_flow.rs`.
+
+**Goal.** An Owner or Admin sees the console as another admin sees it, for example to find out why that person misses a page
+or a device group, without asking for their password.
+
+**What it is.** A second session that borrows the other account's role and device groups. The person stays
+themselves: the session's `subject` is their own, so the audit log, their preferences and their second factor are
+theirs, and a request they made can't be approved by them under another name.
+
+**Who.** Owners and Admins (permission `user.impersonate`). An Owner can use every account; an Admin every one whose role
+is neither Owner nor Admin, custom roles included, which adds no rights: Admin holds every permission of the lesser
+built-in roles and custom roles hold nothing beyond those (test `an_admin_holds_what_lesser_roles_hold`). No custom role
+can hold the permission (`rbac::assignable`), since it could then borrow more than it was given.
+Only from a signed-in session with a normal account: not with an API or bootstrap token, not with the emergency
+account, not from inside another such session. The account must be another, enabled console account, not the emergency
+account. Someone limited to device groups can't sign in as an account that reaches others, so nobody gains rights.
+People who sign in through single sign-on have no console account of their own and can't be chosen.
+
+**Limits while it lasts** (refused with `403 impersonating`, whatever the borrowed role allows): changing accounts,
+API tokens, single sign-on, roles or the emergency account, starting another such session, and everything about
+one's own sign-in steps. The other account's password and factors are never shown or used.
+
+**Time.** `auth.impersonation_minutes` (default 60, at most 480, 0 turns the feature off; only Owners change it). The
+session never outlives the person's own.
+
+**Audit.** `admin.impersonate_start` (with the role, the end time and the optional reason) and
+`admin.impersonate_end`. Every other entry written during the session has the person as its actor and
+`acting_as: "user:<id>"` in its detail. A session that runs out leaves no entry of its own: its end time is in the
+start entry.
+
+**Console.** Settings → **Sign in as another account** lists the accounts one may use (Admins can't open Console
+accounts); Owners also have **Sign in as** beside an account under Console accounts. A banner on every page names the account, its role
+and the end time, with **Return to my account**. `mydmctl` has no command for it: it is for looking at the console.
+
+**API:** `GET /api/v1/impersonation/accounts` (the accounts the caller may use), `POST /api/v1/users/{id}/impersonate` (optional `reason`; answers the session's token once, the role and
+`expires_at`), `DELETE /api/v1/me/impersonation`; `GET /api/v1/me` gains `impersonating`.
+
+**Life of the session** (`mdm_db::impersonation` `start` and `end`, checked at every request by
+`mdm_db::oidc::live_session`):
+
+```mermaid
+stateDiagram-v2
+    [*] --> Active: Owner or Admin presses Sign in as
+    Active --> Returned: Return to my account
+    Active --> Expired: time limit, or the own session runs out
+    Active --> Revoked: own session ends, or the account is changed, disabled or deleted
+    Returned --> [*]: own session goes on
+    Expired --> [*]
+    Revoked --> [*]
+```
+
+**Not asked again to set up a second step.** While `auth.require_second_factor` is off, the sign-in page offers to set
+up a second step and lets the person skip. **Don't ask me again** keeps that choice on the account
+(`admin_users.second_factor_prompt_off`). It counts only while skipping is allowed: once two-step sign-in is required,
+for everyone or through a security key for the account, the person has to set one up. Resetting the account's password
+clears the choice. A second step can be set up at any time under **Your account**.

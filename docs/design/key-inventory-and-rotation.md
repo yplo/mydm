@@ -15,7 +15,7 @@ Agents no longer trust single hard-coded signing keys. They trust one **tenant t
 | --- | --- | --- | --- |
 | Trust root | Key manifests only | Offline: hardware token or encrypted removable media; 2-of-N admins to use | 10 years |
 | Policy signing key | Policy versions, group manifests, `agent_config`, `server_trust`, mesh ACLs, compliance profiles | `mdm-signer`; hardware token (PKCS#11) recommended, since publishing has an admin present | 2 years |
-| Command signing key | Commands, per-device plan approvals, signed timestamps, discovery documents | `mdm-signer`, always online | 1 year |
+| Command signing key | Commands, per-device plan approvals, signed timestamps, discovery documents, remote staging work bundles (over `mdm_bundle@1\n` + the manifest, so never valid as an envelope signature; `Signer::sign_bundle`) | `mdm-signer`, always online | 1 year |
 | Release signing key | Agent binaries and packages, upgrade bundles, content and update bundles | Offline, in the build pipeline and on staging, never on the server | 3 years |
 
 - **Key manifest:** lists each active key by `kid` with its role, valid-from and valid-until dates, and any revoked `kid`s. It is versioned, signed by the trust root and pinned into every agent at enrollment. Agents refuse a manifest with a lower version than they hold.
@@ -57,6 +57,7 @@ Agents no longer trust single hard-coded signing keys. They trust one **tenant t
 | Android reset token | When the passcode changes and after every use | Re-armed by the agent |
 | Device seal key (X25519, `kid` `dev-<hash>`, opens temporary passwords of remote resets) | By the device itself after every use and every 90 days | Made and kept on the device; the public half is in its `local_accounts` inventory. A replaced key stays 8 days, longer than a reset waits; an unknown `kid` means the admin resets again |
 | Rotating local admin passwords, BitLocker and LUKS recovery keys | After each view, and on a schedule (default 30 days for admin passwords) | Already in Remote unlock and password reset; versioned history and rollback handling in Credential vault |
+| Remote staging bundle key (Ed25519, per staging machine; signs its results bundles; docs/design/network-edge-and-staging-sites.md) | Made on the staging machine, private half never leaves it; rotate yearly or on demand: announce the next (`POST /staging/v1/keys`), switch (`…/keys/{kid}/activate`); the previous key stays accepted while `retiring` for 7 days, then `retired`; an admin revokes a `kid` at once (`DELETE /api/v1/staging-machines/{id}/keys/{kid}`) | The server accepts results signed by any `next`, `active` or `retiring` key of that machine (`staging_keys`); test `mdm-device/tests/staging_pairing_flow.rs` rotates while bundles keep verifying |
 | Credential vault key (X25519, seals escrowed passwords) | Yearly, or at once if exposed | New key announced in the key manifest; old one kept to open older versions while every stored version is re-sealed in the background |
 | Backup encryption key (age) | Every 3 years | New public key for new backups; old private keys kept offline as long as the backups they open |
 | Webhook secrets | On demand, or yearly | Two secrets valid at once during rotation; requests carry both signatures |

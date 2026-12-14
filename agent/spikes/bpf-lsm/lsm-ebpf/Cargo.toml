@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+# SPDX-License-Identifier: LGPL-3.0-only
+# Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+[package]
+name = "lsm-ebpf"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+aya-ebpf = "0.3"
+
+[[bin]]
+name = "lsm-ebpf"
+path = "src/main.rs"
+
+[profile.release]
+panic = "abort"
+debug = 2
+
+[profile.dev]
+panic = "abort"

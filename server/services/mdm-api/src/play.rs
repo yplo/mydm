@@ -15,6 +15,7 @@ use mdm_db::{apps, audit};
 use mdm_http::{check_len, ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use uuid::Uuid;
 
 /// Catalog identifiers of Play apps: `play:<package name>`.
 pub const PREFIX: &str = "play:";
@@ -76,6 +77,38 @@ pub struct PlayApp {
     setting: Value,
 }
 
+/// What became of one line of the text: `invalid` (with `reason`), `exists` or `added` (with the
+/// app as `GET /api/v1/apps/play` lists it).
+#[derive(Serialize)]
+pub struct AddResult {
+    input: String,
+    result: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    package: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    app_id: Option<Uuid>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    added: Option<PlayApp>,
+}
+
+impl AddResult {
+    fn package_name(&self) -> Option<&str> {
+        self.package
+            .as_deref()
+            .or(self.added.as_ref().map(|a| a.package.as_str()))
+    }
+}
+
+/// Answer of `POST /api/v1/apps/play`.
+#[derive(Serialize)]
+pub struct AddAnswer {
+    /// How many apps were added.
+    added: usize,
+    results: Vec<AddResult>,
+}
+
 fn entry(app: &apps::App) -> PlayApp {
     PlayApp {
         app: app.clone(),
@@ -121,7 +154,7 @@ pub struct AddPlay {
 pub async fn add(
     State(st): State<AppState>,
     Json(b): Json<AddPlay>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<AddAnswer>)> {
     if b.text.len() > 20_000 {
         return Err(ApiError::BadRequest("text: at most 20 KB".into()));
     }
@@ -158,8 +191,14 @@ pub async fn add(
     let mut added = 0;
     for (input, pkg, name) in items {
         let Some(pkg) = pkg else {
-            results.push(json!({"input": input.chars().take(200).collect::<String>(), "result": "invalid",
-                                "reason": "not a package name (com.example.app) or a Google Play link"}));
+            results.push(AddResult {
+                input: input.chars().take(200).collect(),
+                result: "invalid",
+                reason: Some("not a package name (com.example.app) or a Google Play link"),
+                package: None,
+                app_id: None,
+                added: None,
+            });
             continue;
         };
         let ident = format!("{PREFIX}{pkg}");
@@ -172,10 +211,19 @@ pub async fn add(
             &actor,
         )
         .await?;
-        if existing.contains(&ident) || results.iter().any(|r| r["package"] == json!(pkg)) {
-            results.push(
-                json!({"input": input, "package": pkg, "result": "exists", "app_id": app.id}),
-            );
+        if existing.contains(&ident)
+            || results
+                .iter()
+                .any(|r| r.package_name() == Some(pkg.as_str()))
+        {
+            results.push(AddResult {
+                input,
+                result: "exists",
+                reason: None,
+                package: Some(pkg),
+                app_id: Some(app.id),
+                added: None,
+            });
             continue;
         }
         audit::append(
@@ -188,11 +236,14 @@ pub async fn add(
         )
         .await?;
         added += 1;
-        let mut r = json!(entry(&app));
-        r["input"] = json!(input);
-        r["result"] = json!("added");
-        r["app_id"] = json!(app.id);
-        results.push(r);
+        results.push(AddResult {
+            input,
+            result: "added",
+            reason: None,
+            package: None,
+            app_id: Some(app.id),
+            added: Some(entry(&app)),
+        });
     }
     tx.commit().await?;
     if added > 0 {
@@ -204,7 +255,7 @@ pub async fn add(
         } else {
             StatusCode::OK
         },
-        Json(json!({"added": added, "results": results})),
+        Json(AddAnswer { added, results }),
     ))
 }
 

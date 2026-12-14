@@ -343,3 +343,197 @@ pub async fn database_sizes(pool: &PgPool, limit: i64) -> sqlx::Result<(i64, Vec
     .await?;
     Ok((total, tables))
 }
+
+/// How many rows one statement of the history pruning deletes at most, so a large first run
+/// never holds a long lock (docs/design/storage-limits-and-logging-controls.md, "Build spec:
+/// pruning of server history").
+pub const HISTORY_BATCH: i64 = 10_000;
+
+/// One table the nightly cleanup prunes by age: rows the condition matches (`t` is the row, `$2`
+/// the cutoff) are deleted; the condition also says what is always kept.
+pub struct HistoryRule {
+    /// Name in the cleanup report and the audit entry.
+    pub table: &'static str,
+    /// The setting with the days to keep (0 = keep forever).
+    pub setting: &'static str,
+    /// SQL condition on `t`, beside `t.tenant_id = $1`.
+    pub cond: &'static str,
+    /// Rows of another table that point at a deleted row without a cascade: (table, column),
+    /// deleted in the same statement.
+    pub child: Option<(&'static str, &'static str)>,
+    /// The deleted row's key, as the child's column names it.
+    pub key: &'static str,
+}
+
+/// Every history table the cleanup prunes, in order: script runs before commands, since a run
+/// keeps its command.
+pub const HISTORY: &[HistoryRule] = &[
+    HistoryRule {
+        table: "device_reports",
+        setting: "history.report_days",
+        // The newest report of each device stays: the device's state follows it.
+        cond: "t.received_at < $2 AND EXISTS (SELECT 1 FROM device_reports n
+                 WHERE n.device_id = t.device_id AND n.id > t.id)",
+        child: None,
+        key: "id",
+    },
+    HistoryRule {
+        table: "compliance_results",
+        setting: "history.compliance_days",
+        // The newest result of each device, setting and rule stays (evidence, Compliance page).
+        cond: "t.checked_at < $2 AND EXISTS (SELECT 1 FROM compliance_results n
+                 WHERE n.device_id = t.device_id AND n.setting_id = t.setting_id
+                   AND n.rule_id = t.rule_id AND n.id > t.id)",
+        child: None,
+        key: "id",
+    },
+    HistoryRule {
+        table: "script_runs",
+        setting: "history.script_run_days",
+        cond: "t.state NOT IN ('pending_approval', 'queued', 'held', 'running')
+               AND coalesce(t.finished_at, t.reported_at, t.queued_at) < $2",
+        child: None,
+        key: "run_id",
+    },
+    HistoryRule {
+        table: "device_commands",
+        setting: "history.command_days",
+        // Commands still waiting stay, and so do those a kept script run or password reset names.
+        cond: "t.status NOT IN ('queued', 'pending')
+               AND coalesce(t.result_at, t.expires_at, t.issued_at) < $2
+               AND NOT EXISTS (SELECT 1 FROM script_runs r WHERE r.command_id = t.id)
+               AND NOT EXISTS (SELECT 1 FROM password_resets p WHERE p.command_id = t.id)",
+        child: None,
+        key: "id",
+    },
+    HistoryRule {
+        table: "wsus_events",
+        setting: "history.wsus_event_days",
+        cond: "t.received_at < $2",
+        child: None,
+        key: "id",
+    },
+    HistoryRule {
+        table: "user_signin_events",
+        setting: "history.signin_event_days",
+        cond: "t.created_at < $2",
+        child: None,
+        key: "id",
+    },
+    HistoryRule {
+        table: "admin_access_requests",
+        setting: "history.request_days",
+        cond: "t.status NOT IN ('pending', 'approved', 'granted')
+               AND coalesce(t.removed_at, t.decided_at, t.request_expires_at, t.requested_at) < $2",
+        child: None,
+        key: "id",
+    },
+    HistoryRule {
+        table: "app_control_requests",
+        setting: "history.request_days",
+        // An approved request allows its program until `until`: it stays until then.
+        cond: "t.status <> 'pending' AND (t.until IS NULL OR t.until < now())
+               AND coalesce(t.until, t.decided_at, t.expires_at, t.requested_at) < $2",
+        child: None,
+        key: "id",
+    },
+    HistoryRule {
+        table: "store_requests",
+        setting: "history.request_days",
+        cond: "t.state <> 'pending' AND coalesce(t.decided_at, t.requested_at) < $2",
+        child: None,
+        key: "id",
+    },
+    HistoryRule {
+        table: "credential_requests",
+        setting: "history.request_days",
+        cond: "t.status <> 'pending' AND t.expires_at < now()
+               AND coalesce(t.used_at, t.decided_at, t.expires_at) < $2",
+        child: None,
+        key: "id",
+    },
+    HistoryRule {
+        table: "signin_requests",
+        setting: "history.request_days",
+        cond: "t.status NOT IN ('pending', 'authenticated') AND t.expires_at < now()
+               AND coalesce(t.used_at, t.decided_at, t.expires_at) < $2",
+        child: None,
+        key: "id",
+    },
+    HistoryRule {
+        table: "boot_sessions",
+        setting: "history.request_days",
+        // Sessions an enrollment token still names stay; their events go with them.
+        cond: "t.status NOT IN ('approved', 'installing', 'first_boot')
+               AND coalesce(t.finished_at, t.expires_at, t.created_at) < $2
+               AND NOT EXISTS (SELECT 1 FROM enrollment_tokens e WHERE e.boot_session_id = t.id)",
+        child: Some(("boot_session_events", "session_id")),
+        key: "id",
+    },
+    HistoryRule {
+        table: "inventory_changes",
+        setting: "history.inventory_change_days",
+        cond: "t.received_at < $2",
+        child: None,
+        key: "id",
+    },
+];
+
+/// Rows of `rule` the cleanup would delete for this cutoff (the preview).
+pub async fn history_count(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    rule: &HistoryRule,
+    cutoff: DateTime<Utc>,
+) -> sqlx::Result<i64> {
+    let sql = format!(
+        "SELECT count(*) FROM {} t WHERE t.tenant_id = $1 AND {}",
+        rule.table, rule.cond
+    );
+    sqlx::query_scalar(&sql)
+        .bind(tenant_id)
+        .bind(cutoff)
+        .fetch_one(pool)
+        .await
+}
+
+/// Delete the rows of `rule` older than the cutoff, at most [`HISTORY_BATCH`] per statement
+/// (each its own transaction), until none are left; the number deleted.
+pub async fn prune_history(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    rule: &HistoryRule,
+    cutoff: DateTime<Utc>,
+) -> sqlx::Result<i64> {
+    let (table, key) = (rule.table, rule.key);
+    let child = rule
+        .child
+        .map(|(c, col)| format!(", c AS (DELETE FROM {c} WHERE {col} IN (SELECT {key} FROM gone))"))
+        .unwrap_or_default();
+    let sql = format!(
+        "WITH gone AS (DELETE FROM {table} WHERE ctid IN (
+             SELECT ctid FROM {table} t WHERE t.tenant_id = $1 AND {} LIMIT {HISTORY_BATCH})
+           RETURNING {key}){child}
+         SELECT count(*) FROM gone",
+        rule.cond
+    );
+    let mut total = 0;
+    loop {
+        // Each batch is its own transaction; the flag lets the append-only guard of
+        // device_reports and inventory_changes allow this delete and nothing else.
+        let mut tx = pool.begin().await?;
+        sqlx::query("SELECT set_config('mdm.history_prune', 'on', true)")
+            .execute(&mut *tx)
+            .await?;
+        let n: i64 = sqlx::query_scalar(&sql)
+            .bind(tenant_id)
+            .bind(cutoff)
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        total += n;
+        if n < HISTORY_BATCH {
+            return Ok(total);
+        }
+    }
+}

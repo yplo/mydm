@@ -91,6 +91,7 @@ fn kind_format(k: mdm_feeds::FeedKind) -> &'static str {
         mdm_feeds::FeedKind::Apt => "deb",
         mdm_feeds::FeedKind::Rpm => "rpm",
         mdm_feeds::FeedKind::Alpine => "apk",
+        mdm_feeds::FeedKind::Freebsd => "pkg",
         _ => "",
     }
 }
@@ -108,6 +109,7 @@ fn kinds(platform: &str, native: Option<&str>) -> Vec<&'static str> {
         Apt,
         Rpm,
         Alpine,
+        Freebsd,
         Fdroid,
     ]
     .into_iter()

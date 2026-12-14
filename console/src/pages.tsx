@@ -62,6 +62,7 @@ import {
   UserCog,
   Wifi,
   type LucideIcon,
+  FileWarning,
 } from "lucide-react";
 import { api, ApiError, type Command, type Device, type DeviceCounts, type Group, type Policy, type PolicyDraft, type PolicyTemplate, type PolicyTemplateSummary, type Report, type Setting, type SettingType, type SigningKey } from "./api";
 import { appIdOf, FromApp, initialValue, prune, SchemaField, type Json } from "./schemaForm";
@@ -83,8 +84,10 @@ import { keptFromDetail, UnenrollPanel } from "./unenroll";
 import { NarrowFold } from "./narrow";
 import { ReplacePanel } from "./replace";
 import { DeviceLocation } from "./location";
+import { RansomwareIncidents } from "./ransomware";
 import { downloadsLine, heldText, type DownloadsSection } from "./downloads";
-import { CursorPager, Inventory, JsonSwitch, JsonToggle, usePageSize, usePaged } from "./readable";
+import { Pager } from "./pager";
+import { Inventory, JsonSwitch, JsonToggle, usePageSize, usePaged } from "./readable";
 import { asOfParam, DeviceTimeline } from "./timeline";
 
 import { fmtDateTime, t, tn, tj } from "./i18n";
@@ -120,39 +123,31 @@ export function useLoad<T>(path: string | null, deps: unknown[] = []): [T | null
 }
 
 /**
- * One server page of a cursor-paged list (`{items, next_cursor}`), with the remembered page size
- * of `list` and a pager. Going back reuses the cursors already seen; a new `path` (search,
- * filter) starts again on the first page. `total` is shown when the page carries one.
+ * One page of a list the server pages (`{items, total}`), with the remembered page size of `list`
+ * and the pager. A new `path` (search, filter) starts again on the first page. `total` reads the
+ * count where the answer carries it elsewhere.
  */
-export function useCursorPage<T, P extends { items: T[]; next_cursor?: string | null } = { items: T[]; next_cursor?: string | null }>(
-  path: string,
+export function useServerPage<T, P extends { items: T[]; total?: number } = { items: T[]; total?: number }>(
+  path: string | null,
   list: string,
-  total?: (p: P) => number | undefined,
+  total: (p: P) => number | undefined = (p) => p.total,
 ): { data: P | null; rows: T[] | undefined; err: string | null; reload: () => void; pager: ReactNode } {
   const [limit, setLimit] = usePageSize(list);
-  const [cursors, setCursors] = useState<string[]>([]);
-  useEffect(() => setCursors([]), [path, limit]);
-  const cursor = cursors[cursors.length - 1];
-  const sep = path.includes("?") ? "&" : "?";
-  const [data, err, reload] = useLoad<P>(`${path}${sep}limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+  // The offset belongs to the path it was chosen for, so another search never asks for an old page.
+  const [at, setAt] = useState({ path, offset: 0 });
+  const offset = at.path === path ? at.offset : 0;
+  const setOffset = (o: number) => setAt({ path, offset: o });
+  const [data, err, reload] = useLoad<P>(path && `${path}${path.includes("?") ? "&" : "?"}limit=${limit}&offset=${offset}`);
   const rows = data?.items;
-  const offset = cursors.length * limit;
-  const all = data ? total?.(data) : undefined;
-  const next = data?.next_cursor ?? null;
-  const hasNext = !!next && (all === undefined || offset + (rows?.length ?? 0) < all);
-  const pager = (
-    <CursorPager
-      offset={offset}
-      shown={rows?.length ?? 0}
-      limit={limit}
-      total={all}
-      hasPrev={cursors.length > 0}
-      hasNext={hasNext}
-      onPrev={() => setCursors((c) => c.slice(0, -1))}
-      onNext={() => next && setCursors((c) => [...c, next])}
-      onLimit={setLimit}
-    />
-  );
+  const all = data ? (total(data) ?? offset + data.items.length) : 0;
+  // The list got shorter (a delete, devices retired) and this page is gone: show the last one.
+  const last = Math.max(0, Math.ceil(all / limit) - 1) * limit;
+  const gone = !!rows && rows.length === 0 && offset > last;
+  useEffect(() => {
+    if (gone) setOffset(last);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gone, last]);
+  const pager = <Pager offset={offset} limit={limit} total={all} onOffset={setOffset} onLimit={setLimit} />;
   return { data, rows, err, reload, pager };
 }
 
@@ -197,7 +192,7 @@ export function Devices({ go }: { go: Go }) {
     return () => clearTimeout(t);
   }, [q]);
   // Server pages; the tiles count every device the filter matches, not just this page.
-  const paged = useCursorPage<Device, { items: Device[]; next_cursor?: string | null; counts?: DeviceCounts }>(
+  const paged = useServerPage<Device, { items: Device[]; counts?: DeviceCounts }>(
     `/devices?hide_retired=true&counts=true${search ? `&q=${encodeURIComponent(search)}` : ""}${unassigned ? "&unassigned=true" : ""}${held ? "&downloads_held=true" : ""}`,
     "devices",
     (p) => p.counts?.total,
@@ -410,7 +405,7 @@ export function sectionData(inv: { sections?: Record<string, unknown> } | null, 
 /** Inventory sections the device page shows as sections of their own. */
 const INVENTORY_ELSEWHERE = ["security_tools", "services"]; // i18n-ignore
 
-export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canResetFactors = false, canResetPasswords = false, canSeeSync = false, canManageSync = false, canManageBoot = false, canLocate = false, canLostMode = false, tab = "overview", scriptPerms, go }: { id: string; canAssign?: boolean; canSeeUsers?: boolean; canResetFactors?: boolean; canResetPasswords?: boolean; canSeeSync?: boolean; canManageSync?: boolean; canManageBoot?: boolean; canLocate?: boolean; canLostMode?: boolean; tab?: string; scriptPerms?: ScriptPerms; go?: Go }) {
+export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canResetFactors = false, canResetPasswords = false, canSeeSync = false, canManageSync = false, canManageBoot = false, canLocate = false, canLostMode = false, canSetup = false, canSeeRansomware = false, canManageRansomware = false, tab = "overview", scriptPerms, go }: { id: string; canAssign?: boolean; canSeeUsers?: boolean; canResetFactors?: boolean; canResetPasswords?: boolean; canSeeSync?: boolean; canManageSync?: boolean; canManageBoot?: boolean; canLocate?: boolean; canLostMode?: boolean; canSetup?: boolean; canSeeRansomware?: boolean; canManageRansomware?: boolean; tab?: string; scriptPerms?: ScriptPerms; go?: Go }) {
   const [d, err, reload] = useLoad<Device>(`/devices/${id}`);
   const [q, setQ] = useState("");
   const [cmds, , reloadCmds] = useLoad<Command[]>(`/devices/${id}/commands?limit=20`);
@@ -634,7 +629,7 @@ export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canRe
         )}
       </Section>
     ),
-    effective: () => <EffectivePolicyView deviceId={id} />,
+    effective: () => <EffectivePolicyView deviceId={id} canSetup={canSetup} />,
     compliance: () => (
       <Section title={t("Compliance")} icon={ClipboardCheck}>
         <DeviceCompliance deviceId={id} />
@@ -643,6 +638,11 @@ export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canRe
     "security-tools": () => (
       <Section title={t("Security tools")} icon={ShieldCheck}>
         {inv && <DeviceSecurityTools section={sectionData(inv, "security_tools")} />}
+      </Section>
+    ),
+    ransomware: () => (
+      <Section title={t("Ransomware")} icon={FileWarning}>
+        <RansomwareIncidents deviceId={id} canManage={canManageRansomware} />
       </Section>
     ),
     services: () => (
@@ -776,6 +776,7 @@ export function DeviceDetail({ id, canAssign = false, canSeeUsers = false, canRe
       label: t("Security"),
       nodes: [
         ...node("security-tools", t("Security tools"), ShieldCheck),
+        ...node("ransomware", t("Ransomware"), FileWarning, canSeeRansomware && (d.platform === "windows" || d.platform === "linux")),
         ...node("services", t("Windows services"), Cog, d.platform === "windows" && sectionData(inv, "services") !== undefined),
         ...node("app-control", t("App control"), ShieldBan, live),
         ...node("app-origins", t("Where apps came from"), Route),

@@ -503,24 +503,119 @@ pub async fn timeline(
     limit: i64,
     kinds: &[String],
 ) -> sqlx::Result<Vec<TimelineRow>> {
-    let fetch = limit + 50;
-    let inv: Vec<(String, DateTime<Utc>, String, i64, Value)> = sqlx::query_as(
+    let mut rows = timeline_rows(pool, tenant_id, device_id, before, limit + 50, kinds).await?;
+    let limit = limit.max(1) as usize;
+    if rows.len() > limit {
+        let last = rows[limit - 1].at;
+        let end = rows.iter().rposition(|r| r.at == last).unwrap_or(limit - 1) + 1;
+        rows.truncate(end);
+    }
+    Ok(rows)
+}
+
+/// One numbered page of [`timeline`]: the `limit` rows after the first `offset`, and how many
+/// rows there are in all.
+pub async fn timeline_page(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    device_id: Uuid,
+    before: Option<DateTime<Utc>>,
+    offset: i64,
+    limit: i64,
+    kinds: &[String],
+) -> sqlx::Result<(Vec<TimelineRow>, i64)> {
+    let total = timeline_count(pool, tenant_id, device_id, before, kinds).await?;
+    if offset >= total {
+        return Ok((Vec::new(), total));
+    }
+    // The page can come from any of the sources, so each is read up to the page's end.
+    let rows = timeline_rows(pool, tenant_id, device_id, before, offset + limit, kinds).await?;
+    let page = rows
+        .into_iter()
+        .skip(offset as usize)
+        .take(limit as usize)
+        .collect();
+    Ok((page, total))
+}
+
+/// The `kind` of a row of `inventory_changes` in the timeline.
+const CHANGE_KIND: &str = "CASE WHEN section = 'apps' THEN 'apps'
+                                WHEN section = 'hardware' THEN 'hardware'
+                                WHEN section IN ('security', 'security_tools', 'agent_protection',
+                                                 'disk_encryption') THEN 'security'
+                                ELSE 'inventory' END";
+
+/// How many rows [`timeline_rows`] finds without a limit.
+async fn timeline_count(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    device_id: Uuid,
+    before: Option<DateTime<Utc>>,
+    kinds: &[String],
+) -> sqlx::Result<i64> {
+    let mut total: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM (
+           SELECT DISTINCT section, received_at FROM inventory_changes
+            WHERE device_id = $1 AND ($2::timestamptz IS NULL OR received_at < $2)
+              AND {CHANGE_KIND} = ANY($3)) c"
+    ))
+    .bind(device_id)
+    .bind(before)
+    .bind(kinds)
+    .fetch_one(pool)
+    .await?;
+    if kinds.iter().any(|k| k == "management") {
+        total += sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM audit_log
+              WHERE tenant_id = $1 AND target = $2 AND ($3::timestamptz IS NULL OR at < $3)",
+        )
+        .bind(tenant_id)
+        .bind(format!("device:{device_id}"))
+        .bind(before)
+        .fetch_one(pool)
+        .await?;
+        total += sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM device_reports r, jsonb_array_elements(r.events) e
+              WHERE r.tenant_id = $1 AND r.device_id = $2
+                AND (r.events @> $3::jsonb OR r.events @> $4::jsonb)
+                AND e->>'type' IN ($5, $6)
+                AND ($7::timestamptz IS NULL OR (e->>'at')::timestamptz < $7)",
+        )
+        .bind(tenant_id)
+        .bind(device_id)
+        .bind(serde_json::json!([{"type": mdm_core::downloads::EVENT_PAUSE_STARTED}]))
+        .bind(serde_json::json!([{"type": mdm_core::downloads::EVENT_PAUSE_ENDED}]))
+        .bind(mdm_core::downloads::EVENT_PAUSE_STARTED)
+        .bind(mdm_core::downloads::EVENT_PAUSE_ENDED)
+        .bind(before)
+        .fetch_one(pool)
+        .await?;
+    }
+    Ok(total)
+}
+
+/// The newest timeline rows, at least `fetch` of them where there are that many.
+async fn timeline_rows(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    device_id: Uuid,
+    before: Option<DateTime<Utc>>,
+    fetch: i64,
+    kinds: &[String],
+) -> sqlx::Result<Vec<TimelineRow>> {
+    let inv: Vec<(String, DateTime<Utc>, String, i64, Value)> = sqlx::query_as(&format!(
         "SELECT section, received_at, kind, count(*),
                 to_jsonb((array_agg(jsonb_build_object('item', item, 'change', change,
                                                       'old', old_value, 'new', new_value)
                                     ORDER BY item))[1:$5])
-           FROM (SELECT *, CASE WHEN section = 'apps' THEN 'apps'
-                                WHEN section = 'hardware' THEN 'hardware'
-                                WHEN section IN ('security', 'security_tools', 'agent_protection',
-                                                 'disk_encryption') THEN 'security'
-                                ELSE 'inventory' END AS kind
+           FROM (SELECT *, {CHANGE_KIND} AS kind
                    FROM inventory_changes
                   WHERE device_id = $1 AND ($2::timestamptz IS NULL OR received_at < $2)) c
           WHERE kind = ANY($3)
           GROUP BY section, received_at, kind
           ORDER BY received_at DESC, section
-          LIMIT $4",
-    )
+          LIMIT $4"
+    ))
     .bind(device_id)
     .bind(before)
     .bind(kinds)
@@ -572,7 +667,7 @@ pub async fn timeline(
                 AND (r.events @> $3::jsonb OR r.events @> $4::jsonb)
                 AND e->>'type' IN ($5, $6)
                 AND ($7::timestamptz IS NULL OR (e->>'at')::timestamptz < $7)
-              ORDER BY 1 DESC LIMIT $8",
+              ORDER BY 1 DESC, r.id DESC, 2 LIMIT $8",
         )
         .bind(tenant_id)
         .bind(device_id)
@@ -593,12 +688,6 @@ pub async fn timeline(
         }));
     }
     rows.sort_by_key(|r| std::cmp::Reverse(r.at));
-    let limit = limit.max(1) as usize;
-    if rows.len() > limit {
-        let last = rows[limit - 1].at;
-        let end = rows.iter().rposition(|r| r.at == last).unwrap_or(limit - 1) + 1;
-        rows.truncate(end);
-    }
     Ok(rows)
 }
 

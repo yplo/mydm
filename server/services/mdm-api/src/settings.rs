@@ -9,6 +9,7 @@
 //! entries, the read-only view of the configuration that stays in the environment, and the public
 //! branding endpoint for the sign-in page.
 
+use crate::answers::Items;
 use crate::{rbac, AppState};
 use axum::{
     extract::{Path, Query, State},
@@ -16,12 +17,13 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use chrono::{DateTime, Utc};
 use mdm_db::{
     audit,
     settings::{self as reg, Change, Source, Values},
 };
 use mdm_http::{page_limit, ApiError, ApiResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -49,38 +51,111 @@ pub async fn secret(st: &AppState, key: &str) -> ApiResult<Option<String>> {
     ))
 }
 
-fn describe(v: &Values, d: &reg::Def) -> Value {
-    let mut out = d.describe();
+/// A setting with its effective value and where that comes from.
+#[derive(Serialize)]
+pub struct SettingView {
+    #[serde(flatten)]
+    pub def: reg::Description,
+    pub value: Value,
+    pub source: Source,
+    pub version: i32,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<DateTime<Utc>>,
+    pub can_edit: bool,
+    /// Secret settings only: whether a value is stored (it is never shown).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub set: Option<bool>,
+}
+
+/// A configuration value that stays in the environment, shown read-only.
+#[derive(Serialize)]
+pub struct EnvValue {
+    pub env: &'static str,
+    pub title: &'static str,
+    pub note: &'static str,
+    pub value: Option<String>,
+    pub secret: bool,
+}
+
+/// Answer of `GET /api/v1/settings`.
+#[derive(Serialize)]
+pub struct SettingsAnswer {
+    pub categories: &'static [reg::Category],
+    pub settings: Vec<SettingView>,
+    /// Only for callers who may change settings.
+    pub server: Vec<EnvValue>,
+    pub kek_available: bool,
+}
+
+/// Answer of `GET /api/v1/settings/export`.
+#[derive(Serialize)]
+pub struct Export {
+    pub settings_format: u32,
+    pub exported_at: DateTime<Utc>,
+    pub values: Map<String, Value>,
+    pub secrets_not_included: Vec<&'static str>,
+}
+
+/// A setting an import changes.
+#[derive(Serialize)]
+pub struct ImportChange {
+    pub key: String,
+    pub title: &'static str,
+    pub old: Value,
+    pub new: Value,
+    pub reset: bool,
+}
+
+/// A setting an import leaves alone, and why.
+#[derive(Serialize)]
+pub struct ImportSkip {
+    pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<&'static str>,
+    pub reason: &'static str,
+}
+
+/// Answer of `POST /api/v1/settings/import`.
+#[derive(Serialize)]
+pub struct ImportAnswer {
+    pub changes: Vec<ImportChange>,
+    pub skipped: Vec<ImportSkip>,
+    pub applied: bool,
+    /// With two-admin approval on: the request a second Owner must approve.
+    pub request: Option<Box<reg::ChangeRequest>>,
+}
+
+fn describe(v: &Values, d: &reg::Def) -> SettingView {
     let (value, source) = v.effective(d);
     let stored = v.stored(d.key);
-    out["value"] = value;
-    out["source"] = json!(source);
-    out["version"] = json!(v.version(d.key));
-    out["updated_by"] = json!(stored.map(|s| &s.updated_by));
-    out["updated_at"] = json!(stored.map(|s| s.updated_at));
-    out["can_edit"] = json!(source != Source::Environment && rbac::grants(d.edit.permission()));
-    if d.is_secret() {
-        out["set"] = json!(v.sealed(d.key).is_some());
+    SettingView {
+        def: d.describe(),
+        value,
+        source,
+        version: v.version(d.key),
+        updated_by: stored.map(|s| s.updated_by.clone()),
+        updated_at: stored.map(|s| s.updated_at),
+        can_edit: source != Source::Environment && rbac::grants(d.edit.permission()),
+        set: d.is_secret().then(|| v.sealed(d.key).is_some()),
     }
-    out
 }
 
 /// `GET /api/v1/settings`: registry, effective values and, for callers who may change settings,
 /// the configuration that stays in the environment.
-pub async fn list(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+pub async fn list(State(st): State<AppState>) -> ApiResult<Json<SettingsAnswer>> {
     let v = reg::load(&st.pool, st.tenant_id).await?;
-    let settings: Vec<Value> = reg::REGISTRY.iter().map(|d| describe(&v, d)).collect();
+    let settings: Vec<SettingView> = reg::REGISTRY.iter().map(|d| describe(&v, d)).collect();
     let server = if rbac::grants("setting.edit") {
         server_config(&st)
     } else {
         Vec::new()
     };
-    Ok(Json(json!({
-        "categories": reg::CATEGORIES,
-        "settings": settings,
-        "server": server,
-        "kek_available": st.signer.is_some(),
-    })))
+    Ok(Json(SettingsAnswer {
+        categories: reg::CATEGORIES,
+        settings,
+        server,
+        kek_available: st.signer.is_some(),
+    }))
 }
 
 #[derive(Deserialize)]
@@ -342,16 +417,16 @@ pub struct RequestsQuery {
 pub async fn requests(
     State(st): State<AppState>,
     Query(q): Query<RequestsQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Items<reg::ChangeRequest>>> {
     let items = reg::list_requests(&st.pool, st.tenant_id, q.open, page_limit(q.limit)).await?;
-    Ok(Json(json!({ "items": items })))
+    Ok(Json(Items { items }))
 }
 
 /// `POST /api/v1/settings/requests/{id}/approve`: a different Owner applies the change as asked.
 pub async fn approve(
     State(st): State<AppState>,
     Path(id): Path<uuid::Uuid>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<SettingsAnswer>> {
     crate::break_glass::refuse_as_second_admin(&st).await?;
     let actor = rbac::actor();
     let mut tx = st.pool.begin().await?;
@@ -464,7 +539,7 @@ pub const SETTINGS_FORMAT: u32 = 1;
 
 /// `GET /api/v1/settings/export`: the settings changed from their defaults, as a file another
 /// installation (or this one, later) can import. Secrets are never exported, only named.
-pub async fn export(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+pub async fn export(State(st): State<AppState>) -> ApiResult<Json<Export>> {
     let v = reg::load(&st.pool, st.tenant_id).await?;
     let mut values = Map::new();
     let mut secrets = Vec::new();
@@ -490,12 +565,12 @@ pub async fn export(State(st): State<AppState>) -> ApiResult<Json<Value>> {
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({
-        "settings_format": SETTINGS_FORMAT,
-        "exported_at": chrono::Utc::now(),
-        "values": values,
-        "secrets_not_included": secrets,
-    })))
+    Ok(Json(Export {
+        settings_format: SETTINGS_FORMAT,
+        exported_at: chrono::Utc::now(),
+        values,
+        secrets_not_included: secrets,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -512,7 +587,10 @@ pub struct Import {
 /// `dry_run`, apply the differences through the same checks, transaction and audit as `PATCH`.
 /// Keys this release doesn't know, secrets, values locked by the environment and settings the
 /// caller's role may not change are skipped and listed; an invalid value refuses the whole file.
-pub async fn import(State(st): State<AppState>, Json(b): Json<Import>) -> ApiResult<Json<Value>> {
+pub async fn import(
+    State(st): State<AppState>,
+    Json(b): Json<Import>,
+) -> ApiResult<Json<ImportAnswer>> {
     if b.settings_format != SETTINGS_FORMAT {
         return Err(ApiError::BadRequest(format!(
             "this server reads settings_format {SETTINGS_FORMAT}, the file is {}",
@@ -528,7 +606,11 @@ pub async fn import(State(st): State<AppState>, Json(b): Json<Import>) -> ApiRes
     let mut apply = Map::new();
     for (key, raw) in &b.values {
         let Some(d) = reg::find(key) else {
-            skipped.push(json!({"key": key, "reason": "unknown to this server version"}));
+            skipped.push(ImportSkip {
+                key: key.clone(),
+                title: None,
+                reason: "unknown to this server version",
+            });
             continue;
         };
         let reason = if d.is_secret() {
@@ -541,7 +623,11 @@ pub async fn import(State(st): State<AppState>, Json(b): Json<Import>) -> ApiRes
             None
         };
         if let Some(r) = reason {
-            skipped.push(json!({"key": key, "title": d.title, "reason": r}));
+            skipped.push(ImportSkip {
+                key: key.clone(),
+                title: Some(d.title),
+                reason: r,
+            });
             continue;
         }
         let (old, source) = v.effective(d);
@@ -554,9 +640,13 @@ pub async fn import(State(st): State<AppState>, Json(b): Json<Import>) -> ApiRes
         if new == old && (raw.is_null() == (source == Source::Default)) {
             continue;
         }
-        changes.push(
-            json!({"key": key, "title": d.title, "old": old, "new": new, "reset": raw.is_null()}),
-        );
+        changes.push(ImportChange {
+            key: key.clone(),
+            title: d.title,
+            old,
+            new,
+            reset: raw.is_null(),
+        });
         apply.insert(key.clone(), raw.clone());
     }
     let applied = !b.dry_run && !apply.is_empty();
@@ -569,13 +659,12 @@ pub async fn import(State(st): State<AppState>, Json(b): Json<Import>) -> ApiRes
             request = Some(r);
         }
     }
-    Ok(Json(json!({
-        "changes": changes,
-        "skipped": skipped,
-        "applied": applied && request.is_none(),
-        // With two-admin approval on: the request a second Owner must approve.
-        "request": request,
-    })))
+    Ok(Json(ImportAnswer {
+        changes,
+        skipped,
+        applied: applied && request.is_none(),
+        request,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -588,7 +677,7 @@ pub struct HistoryQuery {
 pub async fn history(
     State(st): State<AppState>,
     Query(q): Query<HistoryQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Items<reg::History>>> {
     if let Some(k) = &q.key {
         mdm_http::check_len("key", Some(k), 100)?;
     }
@@ -599,13 +688,13 @@ pub async fn history(
         page_limit(q.limit),
     )
     .await?;
-    Ok(Json(json!({ "items": rows })))
+    Ok(Json(Items { items: rows }))
 }
 
 /// `GET /api/v1/auth/branding` (public): what the sign-in page shows before anyone signs in.
-pub async fn branding(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+pub async fn branding(State(st): State<AppState>) -> ApiResult<Json<Map<String, Value>>> {
     let v = values(&st).await?;
-    Ok(Json(Value::Object(v.public())))
+    Ok(Json(v.public()))
 }
 
 /// Re-seal secret settings made under an older KEK with the newest one (at start, audited).
@@ -644,7 +733,7 @@ pub async fn rewrap_secrets(pool: &sqlx::PgPool, kek: &mdm_signer::Kek) -> anyho
 
 /// Configuration that stays in the environment (PLAN.md: infrastructure, secrets and addresses),
 /// shown read-only. Secrets are never shown: only whether they are set (and the KEK's key IDs).
-fn server_config(st: &AppState) -> Vec<Value> {
+fn server_config(st: &AppState) -> Vec<EnvValue> {
     const PLAIN: &[(&str, &str, &str)] = &[
         (
             "MDM_PUBLIC_URL",
@@ -688,19 +777,37 @@ fn server_config(st: &AppState) -> Vec<Value> {
         ("MDM_BIN_DIR", "Service binaries", ""),
         ("MDM_NETBOOT_URL", "Network boot address", ""),
         ("MDM_NETBOOT_DIR", "Network boot files", ""),
+        ("MDM_BOOT_IMAGE_DIR", "Boot image folder", ""),
         ("MDM_NETBOOT_TFTP_LISTEN", "TFTP listener", ""),
     ];
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
-    let mut out: Vec<Value> = PLAIN
+    let item = |env: &'static str, title, note, value, secret| EnvValue {
+        env,
+        title,
+        note,
+        value,
+        secret,
+    };
+    let mut out: Vec<EnvValue> = PLAIN
         .iter()
-        .map(|(k, title, note)| {
-            json!({"env": k, "title": title, "note": note, "value": env(k), "secret": false})
-        })
+        .map(|&(k, title, note)| item(k, title, note, env(k), false))
         .collect();
     let db = env("MDM_DATABASE_URL").map(|u| mask_url_password(&u));
-    out.push(json!({"env": "MDM_DATABASE_URL", "title": "Database", "note": "Password hidden", "value": db, "secret": false}));
+    out.push(item(
+        "MDM_DATABASE_URL",
+        "Database",
+        "Password hidden",
+        db,
+        false,
+    ));
     let kids = st.signer.as_ref().map(|s| s.kek.kids().join(", "));
-    out.push(json!({"env": "MDM_KEK", "title": "Key-encryption keys", "note": "Key IDs only, newest first; the keys are never shown", "value": kids, "secret": true}));
+    out.push(item(
+        "MDM_KEK",
+        "Key-encryption keys",
+        "Key IDs only, newest first; the keys are never shown",
+        kids,
+        true,
+    ));
     let tokens = env("MDM_ADMIN_TOKENS")
         .or_else(|| env("MDM_ADMIN_TOKEN"))
         .map(|t| {
@@ -709,12 +816,24 @@ fn server_config(st: &AppState) -> Vec<Value> {
                 t.split(',').filter(|s| !s.trim().is_empty()).count()
             )
         });
-    out.push(json!({"env": "MDM_ADMIN_TOKENS", "title": "Bootstrap admin tokens", "note": "Never shown", "value": tokens, "secret": true}));
+    out.push(item(
+        "MDM_ADMIN_TOKENS",
+        "Bootstrap admin tokens",
+        "Never shown",
+        tokens,
+        true,
+    ));
     for (k, title) in [
         ("MDM_TLS_KEY", "TLS private key file"),
         ("MDM_FEED_SEAL_KEY", "Feed credential key"),
     ] {
-        out.push(json!({"env": k, "title": title, "note": "Never shown", "value": env(k).map(|_| "set"), "secret": true}));
+        out.push(item(
+            k,
+            title,
+            "Never shown",
+            env(k).map(|_| "set".to_string()),
+            true,
+        ));
     }
     out
 }

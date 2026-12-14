@@ -4,7 +4,7 @@
 // The navigation tree (owner, 7 Dec 2026; docs/WEB-ADMIN.md "Pages"): a few areas in the sidebar, each
 // opening to its pages, and pages that used to have tabs opening to their parts. Every node is an
 // address. A new page gets a node in the area it belongs to, never an area of its own.
-import { AppWindow, Boxes, ClipboardCheck, CloudCog, Cog, Contact, Cpu, Disc3, Eye, FileCheck, FileSliders, FileUp, Globe, GraduationCap, HardDrive, Hourglass, Inbox, KeyRound, LayoutTemplate, Library, MapPinned, ListChecks, MonitorSmartphone, Network, Package, PackageCheck, PackageSearch, QrCode, RefreshCw, ScrollText, Settings as SettingsIcon, ShieldBan, ShieldCheck, ShieldOff, SquareTerminal, UserCog, Users, VolumeX, type LucideIcon } from "lucide-react";
+import { AppWindow, Boxes, ClipboardCheck, CloudCog, Cog, Contact, Cpu, Disc3, Eye, FileCheck, FileSliders, FileUp, FileWarning, Globe, GraduationCap, HardDrive, Hourglass, Inbox, KeyRound, LayoutTemplate, Library, MapPinned, ListChecks, MonitorSmartphone, Network, Package, PackageCheck, PackageSearch, QrCode, RefreshCw, ScrollText, Settings as SettingsIcon, ShieldBan, ShieldCheck, ShieldOff, SquareTerminal, UserCog, Users, VolumeX, type LucideIcon } from "lucide-react";
 import { t } from "./i18n";
 
 export interface NavNode {
@@ -119,6 +119,7 @@ export const NAV: NavNode[] = [
           part("compliance/import", t("Import"), FileUp),
         ],
       },
+      { route: "ransomware", label: t("Ransomware"), icon: FileWarning, perm: "ransomware.view", subtitle: t("Programs that devices stopped or reported because they destroyed many files.") },
       { route: "security-tools", label: t("Security tools"), icon: ShieldCheck, perm: "device.view", subtitle: t("Anti-malware, EDR, SIEM, vulnerability and network access agents on your devices, and how fresh their signatures are.") },
       { route: "audit", label: t("Audit log"), icon: ScrollText, perm: "audit.view", subtitle: t("Every change, who made it and when, in a hash chain that shows tampering.") },
     ],

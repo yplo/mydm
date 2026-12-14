@@ -14,9 +14,10 @@ use axum::{
     http::StatusCode,
     Json,
 };
+use chrono::{DateTime, Utc};
 use mdm_db::{app_discovery as db, app_updates, audit};
 use mdm_http::{check_len, ApiError, ApiResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cmp::Ordering;
 use uuid::Uuid;
@@ -178,6 +179,152 @@ pub struct PackageQuery {
     limit: Option<i64>,
 }
 
+/// How many stored packages are in a category (`none`: no category).
+#[derive(Serialize)]
+pub struct CategoryCount {
+    pub category: String,
+    pub count: i64,
+}
+
+/// A stored feed package, with whether it is tracked or blocked.
+#[derive(Serialize)]
+pub struct PackageView {
+    pub feed_id: Uuid,
+    pub feed_name: String,
+    pub feed_kind: String,
+    pub id: String,
+    pub name: String,
+    pub latest_version: String,
+    pub publisher: Option<String>,
+    pub description: Option<String>,
+    pub section: Option<String>,
+    pub homepage: Option<String>,
+    pub category: Option<String>,
+    /// The tracked app, when it is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracked: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<Uuid>,
+    /// The block pattern that matches it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
+}
+
+/// One page of stored feed packages.
+#[derive(Serialize)]
+pub struct PackagePage {
+    pub total: i64,
+    pub skip: i64,
+    pub packages: Vec<PackageView>,
+    /// The feed's index state (one feed only).
+    pub index: Option<mdm_db::feed_packages::IndexState>,
+    pub categories: Vec<CategoryCount>,
+}
+
+/// A refresh asked for.
+#[derive(Serialize)]
+pub struct Requested {
+    pub status: &'static str,
+}
+
+/// A type-ahead suggestion with its feed.
+#[derive(Serialize)]
+pub struct SuggestionView {
+    #[serde(flatten)]
+    pub suggestion: mdm_db::feed_packages::Suggestion,
+    pub feed_name: Option<String>,
+    pub feed_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
+}
+
+/// An installed app linked to a tracked app.
+#[derive(Serialize)]
+pub struct LinkView {
+    pub platform: String,
+    pub app_key: String,
+    pub name: String,
+    pub publisher: Option<String>,
+    pub source_id: Uuid,
+    pub tracked_name: String,
+    pub package_id: String,
+    pub feed_name: String,
+    pub approval: String,
+    pub newest_approved: Option<String>,
+    /// Devices in the caller's scope that have it.
+    pub devices: usize,
+    /// Of them, those that run something older than `newest_approved`.
+    pub behind: Option<usize>,
+    pub linked_by: String,
+    pub linked_at: DateTime<Utc>,
+    pub category: Option<String>,
+}
+
+/// Answer of `POST /api/v1/installed-apps/links`.
+#[derive(Serialize)]
+pub struct Linked {
+    pub source: app_updates::Source,
+    pub link: db::Link,
+    pub tracked_now: bool,
+}
+
+/// Answer of `POST /api/v1/app-blocklist`.
+#[derive(Serialize)]
+pub struct Blocked {
+    pub block: db::Block,
+    /// Tracked apps the pattern matches.
+    pub already_tracked: Vec<String>,
+}
+
+/// What became of one package of an import.
+#[derive(Serialize)]
+pub struct ImportResult {
+    pub feed_id: Uuid,
+    pub package_id: String,
+    /// `added`, `exists`, `blocked` or `invalid`.
+    pub result: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl ImportResult {
+    fn new(feed_id: Uuid, package_id: &str, result: &'static str) -> Self {
+        Self {
+            feed_id,
+            package_id: package_id.to_string(),
+            result,
+            pattern: None,
+            reason: None,
+            source_id: None,
+            error: None,
+        }
+    }
+}
+
+/// Answer of `POST /api/v1/app-sources/import`.
+#[derive(Serialize)]
+pub struct ImportAnswer {
+    pub added: usize,
+    pub results: Vec<ImportResult>,
+}
+
+/// An app setting added to a policy, published as `version`.
+#[derive(Serialize)]
+pub struct AppAdded {
+    pub policy_id: Uuid,
+    pub version: i64,
+    #[serde(rename = "type")]
+    pub setting_type: String,
+    pub setting_id: String,
+    pub package_version: String,
+}
+
 /// `GET /api/v1/app-feeds/{id}/packages?q=&category=&skip=&limit=`: the package list staging read
 /// from a feed that publishes a full index (apt), with the index's state and how many packages
 /// fall in each category (for the category filter; `none` = uncategorised). Nothing here reaches the
@@ -186,7 +333,7 @@ pub async fn feed_packages(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Query(q): Query<PackageQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<PackagePage>> {
     let feed = app_updates::feed(&st.pool, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -199,7 +346,7 @@ pub async fn feed_packages(
 pub async fn all_feed_packages(
     State(st): State<AppState>,
     Query(q): Query<PackageQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<PackagePage>> {
     package_page(&st, None, q).await.map(Json)
 }
 
@@ -208,7 +355,7 @@ async fn package_page(
     st: &AppState,
     feed: Option<app_updates::Feed>,
     q: PackageQuery,
-) -> ApiResult<Value> {
+) -> ApiResult<PackagePage> {
     let id = feed.as_ref().map(|f| f.id);
     let query = q.q.unwrap_or_default();
     check_len("q", Some(&query), 100)?;
@@ -227,14 +374,18 @@ async fn package_page(
     let (total, rows) =
         mdm_db::feed_packages::search(&st.pool, st.tenant_id, id, &query, category, skip, limit)
             .await?;
-    let categories: Vec<Value> = mdm_db::feed_packages::categories(&st.pool, st.tenant_id, id)
-        .await?
-        .into_iter()
-        .map(|(c, n)| json!({"category": if c.is_empty() { "none" } else { c.as_str() }, "count": n}))
-        .collect();
+    let categories: Vec<CategoryCount> =
+        mdm_db::feed_packages::categories(&st.pool, st.tenant_id, id)
+            .await?
+            .into_iter()
+            .map(|(c, count)| CategoryCount {
+                category: if c.is_empty() { "none".into() } else { c },
+                count,
+            })
+            .collect();
     let state = match id {
-        Some(id) => json!(mdm_db::feed_packages::state(&st.pool, st.tenant_id, id).await?),
-        None => Value::Null,
+        Some(id) => mdm_db::feed_packages::state(&st.pool, st.tenant_id, id).await?,
+        None => None,
     };
     let feeds: std::collections::HashMap<Uuid, app_updates::Feed> = match feed {
         Some(f) => [(f.id, f)].into(),
@@ -256,31 +407,37 @@ async fn package_page(
                 )
             })
             .collect();
-    let packages: Vec<Value> = rows
+    let packages: Vec<PackageView> = rows
         .into_iter()
         .filter_map(|p| {
             let f = feeds.get(&p.feed_id)?;
-            let mut v = json!({
-                "feed_id": f.id, "feed_name": f.name, "feed_kind": f.kind,
-                "id": p.package_id, "name": p.name.as_deref().unwrap_or(&p.package_id),
-                "latest_version": p.version,
-                "publisher": p.publisher, "description": p.description, "section": p.section,
-                "homepage": p.homepage,
-                "category": p.category.as_deref().filter(|c| !c.is_empty()),
-            });
-            if let Some((s, app)) = tracked.get(&(f.id, p.package_id.to_ascii_lowercase())) {
-                v["tracked"] = json!(s);
-                v["app_id"] = json!(app);
-            }
-            if let Some(b) = db::blocked_by(&blocks, f.id, &p.package_id) {
-                v["blocked"] = json!(b.pattern);
-            }
-            Some(v)
+            let tracked = tracked.get(&(f.id, p.package_id.to_ascii_lowercase()));
+            let blocked = db::blocked_by(&blocks, f.id, &p.package_id).map(|b| b.pattern.clone());
+            Some(PackageView {
+                feed_id: f.id,
+                feed_name: f.name.clone(),
+                feed_kind: f.kind.clone(),
+                name: p.name.clone().unwrap_or_else(|| p.package_id.clone()),
+                id: p.package_id,
+                latest_version: p.version,
+                publisher: p.publisher,
+                description: p.description,
+                section: p.section,
+                homepage: p.homepage,
+                category: p.category.filter(|c| !c.is_empty()),
+                tracked: tracked.map(|t| t.0),
+                app_id: tracked.map(|t| t.1),
+                blocked,
+            })
         })
         .collect();
-    Ok(
-        json!({"total": total, "skip": skip, "packages": packages, "index": state, "categories": categories}),
-    )
+    Ok(PackagePage {
+        total,
+        skip,
+        packages,
+        index: state,
+        categories,
+    })
 }
 
 /// `POST /api/v1/app-feeds/{id}/refresh`: ask staging to read the feed's index or catalog again
@@ -290,7 +447,7 @@ async fn package_page(
 pub async fn refresh_feed(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<Requested>)> {
     unscoped()?;
     let feed = app_updates::feed(&st.pool, st.tenant_id, id)
         .await?
@@ -298,7 +455,7 @@ pub async fn refresh_feed(
     let kind = mdm_feeds::FeedKind::parse(&feed.kind);
     if !crate::app_updates::refreshable(&feed) {
         return Err(ApiError::BadRequest(
-            "only apt, rpm, Alpine, F-Droid, Chocolatey (NuGet v2) and winget community feeds have an index or catalog to read; search other feeds instead".into(),
+            "only apt, rpm, Alpine, FreeBSD, F-Droid, Chocolatey (NuGet v2) and winget community feeds have an index or catalog to read; search other feeds instead".into(),
         ));
     }
     if !feed.enabled {
@@ -330,7 +487,12 @@ pub async fn refresh_feed(
     )
     .await?;
     tx.commit().await?;
-    Ok((StatusCode::ACCEPTED, Json(json!({"status": "requested"}))))
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(Requested {
+            status: "requested",
+        }),
+    ))
 }
 
 /// `GET /api/v1/app-feeds/presets`: ready-made feeds with their signing keys filled in
@@ -356,7 +518,7 @@ pub struct SuggestQuery {
 pub async fn suggest(
     State(st): State<AppState>,
     Query(q): Query<SuggestQuery>,
-) -> ApiResult<Json<Vec<Value>>> {
+) -> ApiResult<Json<Vec<SuggestionView>>> {
     unscoped()?;
     let text = q.q.trim();
     check_len("q", Some(text), 100)?;
@@ -382,18 +544,16 @@ pub async fn suggest(
         rows.into_iter()
             .map(|r| {
                 let feed = r.feed_id.and_then(|f| feeds.get(&f));
-                let mut v = json!({
-                    "kind": r.kind, "feed_id": r.feed_id, "package_id": r.package_id,
-                    "name": r.name, "version": r.version, "publisher": r.publisher,
-                    "feed_name": feed.map(|f| f.name.clone()),
-                    "feed_kind": feed.map(|f| f.kind.clone()),
-                });
-                if let (Some(f), Some(p)) = (r.feed_id, r.package_id.as_deref()) {
-                    if let Some(b) = db::blocked_by(&blocks, f, p) {
-                        v["blocked"] = json!(b.pattern);
-                    }
+                let blocked = match (r.feed_id, r.package_id.as_deref()) {
+                    (Some(f), Some(p)) => db::blocked_by(&blocks, f, p).map(|b| b.pattern.clone()),
+                    _ => None,
+                };
+                SuggestionView {
+                    feed_name: feed.map(|f| f.name.clone()),
+                    feed_kind: feed.map(|f| f.kind.clone()),
+                    suggestion: r,
+                    blocked,
                 }
-                v
             })
             .collect(),
     ))
@@ -404,7 +564,7 @@ pub async fn suggest(
 /// `GET /api/v1/installed-apps/links`: every link with its tracked app, the newest approved
 /// version, how many devices (in the caller's scope) run something older, and the category of
 /// the tracked app's catalog entry (for the console's category filter).
-pub async fn list_links(State(st): State<AppState>) -> ApiResult<Json<Vec<Value>>> {
+pub async fn list_links(State(st): State<AppState>) -> ApiResult<Json<Vec<LinkView>>> {
     let links = db::links(&st.pool, st.tenant_id).await?;
     let groups = caller_groups();
     let mut out = Vec::with_capacity(links.len());
@@ -437,13 +597,24 @@ pub async fn list_links(State(st): State<AppState>) -> ApiResult<Json<Vec<Value>
                 })
                 .count()
         });
-        out.push(json!({
-            "platform": l.platform, "app_key": l.app_key, "name": l.name, "publisher": l.publisher,
-            "source_id": l.source_id, "tracked_name": src.name, "package_id": src.package_id,
-            "feed_name": src.feed_name, "approval": src.approval,
-            "newest_approved": newest, "devices": holders.len(), "behind": behind,
-            "linked_by": l.created_by, "linked_at": l.created_at, "category": category,
-        }));
+        let devices = holders.len();
+        out.push(LinkView {
+            platform: l.platform,
+            app_key: l.app_key,
+            name: l.name,
+            publisher: l.publisher,
+            source_id: l.source_id,
+            tracked_name: src.name,
+            package_id: src.package_id,
+            feed_name: src.feed_name,
+            approval: src.approval,
+            newest_approved: newest,
+            devices,
+            behind,
+            linked_by: l.created_by,
+            linked_at: l.created_at,
+            category,
+        });
     }
     Ok(Json(out))
 }
@@ -481,7 +652,7 @@ pub struct NewLink {
 pub async fn create_link(
     State(st): State<AppState>,
     Json(b): Json<NewLink>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<Linked>)> {
     unscoped()?;
     check_platform(&b.platform)?;
     check_len("app_key", Some(&b.app_key), 300)?;
@@ -568,7 +739,11 @@ pub async fn create_link(
     tx.commit().await?;
     Ok((
         StatusCode::CREATED,
-        Json(json!({"source": source, "link": link, "tracked_now": created})),
+        Json(Linked {
+            source,
+            link,
+            tracked_now: created,
+        }),
     ))
 }
 
@@ -622,7 +797,7 @@ pub struct NewBlock {
 pub async fn add_block(
     State(st): State<AppState>,
     Json(b): Json<NewBlock>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<Blocked>)> {
     unscoped()?;
     let pattern = b.pattern.trim().to_string();
     check_len("pattern", Some(&pattern), 200)?;
@@ -674,7 +849,10 @@ pub async fn add_block(
         .collect();
     Ok((
         StatusCode::CREATED,
-        Json(json!({"block": row, "already_tracked": tracked})),
+        Json(Blocked {
+            block: row,
+            already_tracked: tracked,
+        }),
     ))
 }
 
@@ -733,7 +911,10 @@ pub struct Import {
 /// (`packages`). Each ends `added`, `exists` (already tracked), `blocked` (with the pattern) or
 /// `invalid` (with why). Staging is woken to check the new ones at once; a package the feed
 /// doesn't have shows its error on the tracked app.
-pub async fn import(State(st): State<AppState>, Json(b): Json<Import>) -> ApiResult<Json<Value>> {
+pub async fn import(
+    State(st): State<AppState>,
+    Json(b): Json<Import>,
+) -> ApiResult<Json<ImportAnswer>> {
     unscoped()?;
     if b.text.len() > 20_000 {
         return Err(ApiError::BadRequest("text: at most 20 KB".into()));
@@ -818,11 +999,15 @@ pub async fn import(State(st): State<AppState>, Json(b): Json<Import>) -> ApiRes
         let feed = &feeds[&feed_id];
         let key = (feed.id, id.to_ascii_lowercase());
         if tracked.contains(&key) {
-            out.push(json!({"feed_id": feed.id, "package_id": id, "result": "exists"}));
+            out.push(ImportResult::new(feed.id, &id, "exists"));
             continue;
         }
         if let Some(bl) = db::blocked_by(&blocks, feed.id, &id) {
-            out.push(json!({"feed_id": feed.id, "package_id": id, "result": "blocked", "pattern": bl.pattern, "reason": bl.reason}));
+            out.push(ImportResult {
+                pattern: Some(bl.pattern.clone()),
+                reason: Some(bl.reason.clone()),
+                ..ImportResult::new(feed.id, &id, "blocked")
+            });
             continue;
         }
         let mut body = extra.clone();
@@ -841,14 +1026,19 @@ pub async fn import(State(st): State<AppState>, Json(b): Json<Import>) -> ApiRes
             Ok(s) => {
                 added += 1;
                 tracked.push(key);
-                out.push(json!({"feed_id": feed.id, "package_id": id, "result": "added", "source_id": s.id}));
+                out.push(ImportResult {
+                    source_id: Some(s.id),
+                    ..ImportResult::new(feed.id, &id, "added")
+                });
             }
-            Err(ApiError::BadRequest(m)) => out.push(
-                json!({"feed_id": feed.id, "package_id": id, "result": "invalid", "error": m}),
-            ),
-            Err(ApiError::Conflict(m)) => out.push(
-                json!({"feed_id": feed.id, "package_id": id, "result": "exists", "error": m}),
-            ),
+            Err(ApiError::BadRequest(m)) => out.push(ImportResult {
+                error: Some(m),
+                ..ImportResult::new(feed.id, &id, "invalid")
+            }),
+            Err(ApiError::Conflict(m)) => out.push(ImportResult {
+                error: Some(m),
+                ..ImportResult::new(feed.id, &id, "exists")
+            }),
             Err(e) => return Err(e),
         }
     }
@@ -875,7 +1065,10 @@ pub async fn import(State(st): State<AppState>, Json(b): Json<Import>) -> ApiRes
     )
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({"added": added, "results": out})))
+    Ok(Json(ImportAnswer {
+        added,
+        results: out,
+    }))
 }
 
 // ---------- add a tracked app to a policy ----------
@@ -906,6 +1099,16 @@ fn rpm_list_name(id: &str) -> &str {
     }
 }
 
+/// Alpine and FreeBSD packages have their own setting types (older agents report them unsupported
+/// rather than failing on an unknown package format), with no app store or upgrade-only variant.
+pub(crate) fn own_setting_type(feed_kind: &str) -> Option<&'static str> {
+    match mdm_feeds::FeedKind::parse(feed_kind) {
+        mdm_feeds::FeedKind::Alpine => Some("linux.apk_package@1"),
+        mdm_feeds::FeedKind::Freebsd => Some("freebsd.pkg_package@1"),
+        _ => None,
+    }
+}
+
 pub(crate) fn platforms_for_format(format: Option<&str>) -> Vec<mdm_core::platform::Platform> {
     use mdm_core::platform::Platform;
     match format.map(str::to_ascii_lowercase).as_deref() {
@@ -923,7 +1126,7 @@ pub async fn add_to_policy(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
     Json(b): Json<AddToPolicy>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<AppAdded>)> {
     let out = add_app_setting(
         &st,
         id,
@@ -948,21 +1151,18 @@ pub(crate) async fn add_app_setting(
     setting_id: Option<String>,
     category: Option<&str>,
     actor: &str,
-) -> ApiResult<Value> {
+) -> ApiResult<AppAdded> {
     let src = app_updates::source(&st.pool, st.tenant_id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    // Alpine packages have their own setting type (older agents report it unsupported rather
-    // than failing on an unknown package format), with no app store or upgrade-only variant.
-    let alpine = mdm_feeds::FeedKind::parse(&src.feed_kind) == mdm_feeds::FeedKind::Alpine;
+    let own = own_setting_type(&src.feed_kind);
     let setting_type = match mode {
-        "install" if alpine => "linux.apk_package@1",
-        "upgrade" | "store" if alpine => {
+        "upgrade" | "store" if own.is_some() => {
             return Err(ApiError::BadRequest(
-                "Alpine packages can only be added to install (mode install)".into(),
+                "Alpine and FreeBSD packages can only be added to install (mode install)".into(),
             ))
         }
-        "install" => "desktop.applications@1",
+        "install" => own.unwrap_or("desktop.applications@1"),
         "upgrade" => "desktop.app_upgrade@1",
         "store" => "desktop.store_app@1",
         _ => {
@@ -1078,10 +1278,13 @@ pub(crate) async fn add_app_setting(
     )
     .await?;
     tx.commit().await?;
-    Ok(
-        json!({"policy_id": policy_id, "version": published.version, "type": setting_type,
-                "setting_id": setting_id, "package_version": newest.version}),
-    )
+    Ok(AppAdded {
+        policy_id,
+        version: published.version,
+        setting_type: setting_type.to_string(),
+        setting_id,
+        package_version: newest.version.clone(),
+    })
 }
 
 #[cfg(test)]

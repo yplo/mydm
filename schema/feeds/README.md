@@ -2,7 +2,7 @@
 
 `presets.json` lists ready-made feeds the console offers under **App updates → Feeds → Start
 from a preset**: Chocolatey and winget, Debian 11 to 13 and Ubuntu 22.04, 24.04 and 26.04 with their
-updates and security suites, Rocky, Alma, EPEL 9 and 10, Fedora 44 and 45 with their updates, Alpine 3.22, 3.23 and edge (main and community), vendor repositories (Microsoft, Visual Studio
+updates and security suites, Rocky, Alma, EPEL 9 and 10, Fedora 44 and 45 with their updates, Alpine 3.22, 3.23 and edge (main and community), FreeBSD 14 and 15 (quarterly, amd64), vendor repositories (Microsoft, Visual Studio
 Code, Docker, Google Chrome) and F-Droid. `mdm-feeds` embeds the file and the keys
 (`mdm_feeds::presets`); `GET /api/v1/app-feeds/presets` serves them with `options.signed_by`
 filled in. Picking a preset only fills the form: the admin adds the feed, and staging reads
@@ -54,6 +54,12 @@ SubjectPublicKeyInfo (`openssl pkey -pubin -in <file> -outform DER | sha256sum`)
 each architecture with its own keys; the Alpine presets carry the keys of x86_64, aarch64 and x86
 so changing the architecture needs no other key. They were checked against the copies in the
 `alpine:3.23` container image (`/usr/share/apk/keys`).
+
+FreeBSD repositories carry their key in the signed catalogue and are trusted by its fingerprint, so
+there is no key file: the FreeBSD presets pin
+`b0170035af3acc5f3f3ae1859dc717101b4e6c1d0a794ad554928ca0cbb2f438`, the SHA-256 FreeBSD ships in
+`share/keys/pkg/trusted/pkg.freebsd.org.2013102301` of its source tree (and as
+`/usr/share/keys/pkg/trusted` on every installation).
 
 To refresh a key: fetch it from the source above, compare the fingerprint with the one the
 publisher documents, replace the file (LF line endings), update the pin in

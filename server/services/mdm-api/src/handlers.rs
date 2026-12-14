@@ -12,7 +12,7 @@ use axum::{
 use chrono::{Duration, Utc};
 use mdm_core::{secrets, DeviceStatus, Platform};
 use mdm_db::{audit, devices, end_users, groups, inventory, tokens};
-use mdm_http::{check_len, page_limit, ApiError, ApiResult};
+use mdm_http::{check_len, page_limit, page_offset, ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -22,6 +22,9 @@ use uuid::Uuid;
 pub struct Page<T> {
     items: Vec<T>,
     next_cursor: Option<String>,
+    /// Every row the filter matches, on lists that can be read by `offset`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total: Option<i64>,
 }
 
 // ---- device groups ---------------------------------------------------------
@@ -358,6 +361,9 @@ pub struct DeviceQuery {
     device_group_id: Option<Uuid>,
     cursor: Option<Uuid>,
     limit: Option<i64>,
+    /// Rows to skip, for numbered pages (the total is in `counts`).
+    #[serde(default)]
+    offset: Option<i64>,
     /// Leave out retired devices (default false, so older clients see what they always saw).
     #[serde(default)]
     hide_retired: bool,
@@ -399,6 +405,7 @@ pub async fn list_devices(
         device_group_id: q.device_group_id,
         after: q.cursor,
         limit,
+        offset: page_offset(q.offset),
         hide_retired: q.hide_retired,
         q: q.q
             .as_deref()
@@ -532,12 +539,16 @@ pub async fn list_hardware(
 pub struct TimelineQuery {
     before: Option<chrono::DateTime<Utc>>,
     limit: Option<i64>,
+    /// Rows to skip, for numbered pages; a page then holds exactly `limit` rows.
+    #[serde(default)]
+    offset: Option<i64>,
     /// Comma-separated: apps, hardware, security, inventory, management. Default all.
     kinds: Option<String>,
 }
 
 /// `GET /api/v1/devices/{id}/timeline`: inventory changes, hardware and management events for
-/// one device, newest first (§44.4). `next_cursor` is the `before` of the next page.
+/// one device, newest first (§44.4). `next_cursor` is the `before` of the next page; with
+/// `offset` the answer also carries the `total`.
 pub async fn timeline(
     State(st): State<AppState>,
     Path(id): Path<Uuid>,
@@ -565,6 +576,17 @@ pub async fn timeline(
         }
     };
     let limit = page_limit(q.limit);
+    if let Some(offset) = q.offset {
+        let offset = page_offset(Some(offset));
+        let (items, total) =
+            inventory::timeline_page(&st.pool, st.tenant_id, id, q.before, offset, limit, &kinds)
+                .await?;
+        return Ok(Json(Page {
+            items,
+            next_cursor: None,
+            total: Some(total),
+        }));
+    }
     let items = inventory::timeline(&st.pool, st.tenant_id, id, q.before, limit, &kinds).await?;
     let next_cursor = (items.len() as i64 >= limit)
         .then(|| {
@@ -573,7 +595,11 @@ pub async fn timeline(
                 .map(|r| r.at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
         })
         .flatten();
-    Ok(Json(Page { items, next_cursor }))
+    Ok(Json(Page {
+        items,
+        next_cursor,
+        total: None,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -622,7 +648,11 @@ pub async fn fleet_changes(
                 .map(|i| i.to_string())
         })
         .flatten();
-    Ok(Json(Page { items, next_cursor }))
+    Ok(Json(Page {
+        items,
+        next_cursor,
+        total: None,
+    }))
 }
 
 pub async fn list_apps(
@@ -651,7 +681,11 @@ pub async fn list_changes(
     let next_cursor = (items.len() as i64 == limit)
         .then(|| items.last().map(|c| c.id.to_string()))
         .flatten();
-    Ok(Json(Page { items, next_cursor }))
+    Ok(Json(Page {
+        items,
+        next_cursor,
+        total: None,
+    }))
 }
 
 #[derive(Deserialize)]

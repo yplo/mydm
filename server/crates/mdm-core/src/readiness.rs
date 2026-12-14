@@ -9,6 +9,7 @@
 //! A device that doesn't report a fact is `not_reported`, never `blocked` (AGENTS.md rule 5).
 //! Pure: no database, no HTTP, so step 2 can run the same checks on the agent.
 
+use crate::device_setup;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -74,6 +75,9 @@ pub enum Check {
         #[serde(default)]
         present: bool,
     },
+    /// Something the agent can set up by itself (`mdm_core::device_setup::RECIPES`), from the
+    /// inventory section `device_setup`.
+    Recipe { name: String },
     /// A named server check (`SERVER_CHECKS`).
     Server { name: String },
 }
@@ -144,6 +148,11 @@ pub struct Outcome {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub fix: String,
     pub restart: bool,
+    /// The recipe that closes the gap and its state on the device.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recipe_state: Option<device_setup::State>,
 }
 
 /// The facts of one device: its platform and inventory sections (section name -> data).
@@ -151,6 +160,8 @@ pub struct Outcome {
 pub struct Device {
     pub platform: String,
     pub sections: BTreeMap<String, Value>,
+    /// The automatic setup its policy allows (`mdm.device_setup@1`).
+    pub setup: Option<device_setup::Setting>,
 }
 
 /// The requirements a schema declares; an error names what is malformed.
@@ -178,6 +189,9 @@ pub fn requirements(schema: &Value) -> Result<Vec<Requirement>, String> {
                     "x-requires {}: server checks go with `where: server`, the rest with `device`",
                     r.id
                 ))
+            }
+            (Check::Recipe { name }, _) if device_setup::recipe(name).is_none() => {
+                return Err(format!("x-requires {}: unknown recipe `{name}`", r.id))
             }
             (Check::Fact { pointer, .. }, _) if !pointer.starts_with('/') => {
                 return Err(format!("x-requires {}: pointer must start with /", r.id))
@@ -292,9 +306,52 @@ impl Device {
     }
 }
 
+/// A recipe's state on a device, read as readiness. A gap the device's policy lets the agent close
+/// is `setup`. Devices that don't send the section, or whose agent is older than the recipe, are
+/// not reported (AGENTS.md rule 5).
+fn check_recipe(name: &str, dev: &Device) -> (State, Option<String>, Option<device_setup::State>) {
+    use device_setup::State as S;
+    let Some(r) = device_setup::recipe(name) else {
+        return (State::Unknown, None, None);
+    };
+    let Some(report) = dev.sections.get(device_setup::SECTION) else {
+        return (State::NotReported, None, None);
+    };
+    let report = device_setup::SetupReport::from_value(report);
+    let Some(x) = report.get(name) else {
+        return (State::NotReported, None, None);
+    };
+    let allowed = dev.setup.as_ref().is_some_and(|s| s.allows(r));
+    let state = match x.state {
+        S::Ready | S::NotNeeded => State::Ready,
+        S::Unknown => State::NotReported,
+        // Under way on the device, whatever the policy says by now.
+        S::SettingUp | S::WaitingRestart => State::Setup,
+        S::Failed => State::Blocked,
+        S::Missing | S::WaitingApproval | S::WaitingTime if allowed && !x.packages.is_empty() => {
+            State::Setup
+        }
+        S::Missing | S::WaitingApproval | S::WaitingTime => State::Blocked,
+    };
+    let reason = (state != State::Ready).then(|| {
+        x.detail
+            .clone()
+            .unwrap_or_else(|| format!("{} is not installed", r.title))
+    });
+    (state, reason, Some(x.state))
+}
+
 /// Check one device requirement against what the device last reported.
 pub fn check_device(req: &Requirement, dev: &Device) -> Outcome {
+    let mut recipe = None;
+    let mut recipe_state = None;
     let (state, reason) = match &req.check {
+        Check::Recipe { name } => {
+            let (state, reason, rs) = check_recipe(name, dev);
+            recipe = Some(name.clone());
+            recipe_state = rs;
+            (state, reason)
+        }
         Check::OsMin { min } => {
             let key = match dev.platform.as_str() {
                 "linux" => dev
@@ -394,6 +451,8 @@ pub fn check_device(req: &Requirement, dev: &Device) -> Outcome {
         reason,
         fix: req.fix.clone(),
         restart: req.restart && state == State::Setup,
+        recipe,
+        recipe_state,
     }
 }
 
@@ -411,6 +470,8 @@ pub fn check_setting_type(setting_type: &str, dev: &Device) -> Option<Outcome> {
         reason: Some("the agent on this device can't apply this setting".into()),
         fix: "Update the agent, or use a setting this OS supports".into(),
         restart: false,
+        recipe: None,
+        recipe_state: None,
     })
 }
 
@@ -442,6 +503,7 @@ mod tests {
         Device {
             platform: platform.into(),
             sections: serde_json::from_value(sections).unwrap(),
+            setup: None,
         }
     }
 
@@ -472,6 +534,48 @@ mod tests {
         let dup = json!({"id": "x", "title": "X", "where": "device",
             "check": {"kind": "fact", "pointer": "/a/b", "present": true}});
         assert!(bad(json!([dup.clone(), dup])));
+    }
+
+    #[test]
+    fn recipes_follow_the_devices_report_and_its_policy() {
+        let req = |name: &str| {
+            json!([{"id": "nft", "title": "nftables", "where": "device",
+                    "check": {"kind": "recipe", "name": name}}])
+        };
+        assert!(requirements(&json!({"x-requires": req("curl")})).is_err());
+        let r = &reqs(req("nftables"))[0];
+        let with = |state: &str, mode: Option<&str>| {
+            let mut d = dev(
+                "linux",
+                json!({"device_setup": {"recipes": [
+                    {"id": "nftables", "state": state, "packages": ["nftables"]}]}}),
+            );
+            d.setup = mode.map(|m| serde_json::from_value(json!({"mode": m})).unwrap());
+            check_device(r, &d).state
+        };
+        assert_eq!(with("ready", None), State::Ready);
+        assert_eq!(with("not_needed", None), State::Ready);
+        assert_eq!(with("missing", None), State::Blocked);
+        assert_eq!(with("missing", Some("report")), State::Blocked);
+        assert_eq!(with("missing", Some("auto")), State::Setup);
+        assert_eq!(with("waiting_approval", Some("approve")), State::Setup);
+        assert_eq!(with("setting_up", None), State::Setup);
+        assert_eq!(with("failed", Some("auto")), State::Blocked);
+        assert_eq!(with("a_later_state", Some("auto")), State::NotReported);
+        // Older agents: no section, or a recipe they don't know.
+        for d in [json!({"os": {}}), json!({"device_setup": {"recipes": []}})] {
+            assert_eq!(check_device(r, &dev("linux", d)).state, State::NotReported);
+        }
+        let o = check_device(
+            r,
+            &dev(
+                "linux",
+                json!({"device_setup": {"recipes": [{"id": "nftables", "state": "missing"}]}}),
+            ),
+        );
+        assert_eq!(o.recipe.as_deref(), Some("nftables"));
+        assert_eq!(o.recipe_state, Some(device_setup::State::Missing));
+        assert_eq!(o.reason.as_deref(), Some("nftables is not installed"));
     }
 
     #[test]

@@ -329,6 +329,47 @@ impl Signer {
         Ok(env)
     }
 
+    /// Sign a staging work bundle (docs/design/network-edge-and-staging-sites.md, "Remote
+    /// staging: design (phase 2)") with the active **command** key, once a published manifest
+    /// lists it: `input` is `mdm_bundle::signing_input` (domain-tagged, so the signature can
+    /// never pass as an `envelope@1` one). Returns the key's `kid` and the Ed25519 signature;
+    /// checked against the registered public key before it is returned.
+    pub async fn sign_bundle(
+        &self,
+        tenant_id: Uuid,
+        input: &[u8],
+    ) -> Result<(String, [u8; 64]), SignerError> {
+        if !input.starts_with(b"mdm_bundle@1\n") {
+            return Err(SignerError::ManifestRule(
+                "only domain-tagged bundle manifests are signed here".into(),
+            ));
+        }
+        let role = KeyRole::Command;
+        let key = dbkeys::active(&self.pool, tenant_id, role)
+            .await?
+            .ok_or(SignerError::NoActiveKey(role))?;
+        let listed = self.latest_manifest(tenant_id).await?.is_some_and(|m| {
+            m.keys.iter().any(|k| k.kid == key.kid) && !m.revoked.contains(&key.kid)
+        });
+        if !listed {
+            return Err(SignerError::NotInManifest(key.kid));
+        }
+        let (kek_kid, wrapped) = dbkeys::material(&self.pool, tenant_id, &key.kid)
+            .await?
+            .ok_or_else(|| SignerError::NoMaterial(key.kid.clone()))?;
+        let seed: [u8; 32] = self
+            .kek
+            .unwrap(&kek_kid, &material_aad(tenant_id, &key.kid), &wrapped)?
+            .try_into()
+            .map_err(|_| SignerError::Decrypt)?;
+        let sig = ed25519_dalek::Signer::sign(&SigningKey::from_bytes(&seed), input);
+        let vk = mdm_core::envelope::verifying_key(&key.public_key)?;
+        if ed25519_dalek::Verifier::verify(&vk, input, &sig).is_err() {
+            return Err(SignerError::SelfCheck(key.kid));
+        }
+        Ok((key.kid, sig.to_bytes()))
+    }
+
     /// The role's active ML-DSA-65 key (kid, key, public key), once a published manifest lists it.
     async fn pq_key(
         &self,

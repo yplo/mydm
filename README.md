@@ -31,7 +31,7 @@ MyDM (My Device Management) is a self-hosted MDM for **Windows, Linux and Androi
 | Windows 10 and 11, Windows Server (lab-tested on 2022 and 2025) | Supported |
 | Linux: Debian, Ubuntu, RHEL family, Fedora, openSUSE, Alpine, Yocto Project images | Supported |
 | Android 8 and later | Supported |
-| FreeBSD 14 and later | Lab-tested, no CI build yet ([design](docs/design/freebsd-agent.md), [guide](docs/FREEBSD.md)) |
+| FreeBSD 14 and later | Lab-tested on 14.5, packages built in CI ([design](docs/design/freebsd-agent.md), [guide](docs/FREEBSD.md)) |
 | ChromeOS (managed Chromebooks) | Planned ([design](docs/design/chromeos.md)) |
 
 ## Features
@@ -78,14 +78,15 @@ Lifecycle diagrams by feature: [enrollment and device records](ARCHITECTURE.md#7
 | Guide | What it covers |
 | --- | --- |
 | [The web admin console](docs/WEB-ADMIN.md) | Signing in (single sign-on, local accounts with TOTP or security keys), every console page: devices, policies, groups, apps, enrollment, keys, access, audit |
+| [Ransomware protection](docs/RANSOMWARE-PROTECTION.md) | Stopping programs that destroy files: reporting first, allowed programs, decoy files, cutting a device off, incidents and what to do after an attack |
 | [Windows service hardening](docs/SERVICE-HARDENING.md) | Turning Windows services off with templates or by hand, overrides per group, protected and critical services, safe apply, the fleet's services and their findings, protecting the MyDM agent |
 | [The admin command line](docs/ADMIN-CLI.md) | `mydmctl`: sign in, manage devices, groups, policies and templates, enrollment, apps, updates, network boot, users and settings from a terminal or script |
 | [Enrolling Android devices](docs/ANDROID-ENROLLMENT.md) | QR code on a factory-reset phone, adb for the lab, what happens after enrollment, troubleshooting |
 | [Managing Android devices](docs/ANDROID-MANAGEMENT.md) | Policies, groups and rollback, apps, kiosk, remote actions, offline unlock codes, compliance and inventory |
 | [Windows and Linux devices](docs/WINDOWS-LINUX.md) | One-line install and enrollment, the tray, the settings the desktop agent applies, temporary admin rights, the vault and BitLocker keys |
 | [Linux sign-in with directory accounts](docs/LINUX-DIRECTORY-SIGNIN.md) | Entra ID or OpenID Connect accounts on Linux through Himmelblau, authd or SSSD: the app registration, the setting, admins and SSH, undoing it |
-| [FreeBSD devices](docs/FREEBSD.md) | One-line install on FreeBSD, the rc.d service, pf, sysctl, rc.conf, packages and system updates (in development) |
-| [App store management](docs/APP-STORE.md) | Adding apps from Chocolatey, NuGet, winget, apt repositories, yum/dnf (rpm) repositories, Alpine (apk) repositories, F-Droid and Google Play; searching feeds and type-ahead suggestions (`zip` finds NanaZip, 7-Zip…); offering apps in the store; what users see while an app installs on Windows, GNOME, KDE Plasma, Xfce and Android |
+| [FreeBSD devices](docs/FREEBSD.md) | One-line install on FreeBSD, the rc.d service, pf, sysctl, rc.conf, packages and system updates |
+| [App store management](docs/APP-STORE.md) | Adding apps from Chocolatey, NuGet, winget, apt repositories, yum/dnf (rpm) repositories, Alpine (apk) repositories, FreeBSD (pkg) repositories, F-Droid and Google Play; searching feeds and type-ahead suggestions (`zip` finds NanaZip, 7-Zip…); offering apps in the store; what users see while an app installs on Windows, GNOME, KDE Plasma, Xfce and Android |
 | [First start and demo mode](docs/FIRST-RUN.md) | What a new server sets up by itself, the signing keys and the rest you set up, demo mode's two stages and following or resuming them |
 | [Agent and server updates](docs/UPDATES.md) | The publisher's agent index, signed agent releases, rollout per group, trial, A/B test, Promote and stages, server image updates |
 | [Driver updates](docs/DRIVER-UPDATES.md) | Drivers for Windows PCs from the Microsoft Update Catalog through MyDM: approve, offer or roll back per group, add by hand |
@@ -213,7 +214,7 @@ Then open `http://<host>:8080`: a new installation shows the **first-run wizard*
 
 ### First start
 
-On the first start of a new installation (no console account, device, group or policy yet), `mdm-api` adds every public feed preset as a feed (Chocolatey, winget, Debian, Ubuntu, Rocky, Alma, EPEL, Fedora, Alpine, the Microsoft, VS Code, Docker and Google Chrome repositories, F-Droid), as **Start from a preset** on the App updates page would. Feeds need `MDM_STAGING=connected` before anything is downloaded; once staging is connected it reads each feed's index on its poll interval (6 hours), a few hundred MB in all, so delete or disable the feeds you don't use. Private repositories that need a password or token are never added: add those by hand. `MDM_DEFAULT_FEEDS=none` starts without feeds. Feeds you delete don't come back, and an upgraded installation gets none.
+On the first start of a new installation (no console account, device, group or policy yet), `mdm-api` adds every public feed preset as a feed (Chocolatey, winget, Debian, Ubuntu, Rocky, Alma, EPEL, Fedora, Alpine, FreeBSD, the Microsoft, VS Code, Docker and Google Chrome repositories, F-Droid), as **Start from a preset** on the App updates page would. Feeds need `MDM_STAGING=connected` before anything is downloaded; once staging is connected it reads each feed's index on its poll interval (6 hours), a few hundred MB in all, so delete or disable the feeds you don't use. Private repositories that need a password or token are never added: add those by hand. `MDM_DEFAULT_FEEDS=none` starts without feeds. Feeds you delete don't come back, and an upgraded installation gets none.
 
 #### Trying it out: demo mode
 
@@ -222,7 +223,7 @@ On the first start of a new installation (no console account, device, group or p
 **Stage 1: what any new server needs.**
 
 - **Signing keys and certificates.** The supervisor runs the key ceremony itself, as `server/deploy/lab-setup.sh` does in the lab: an offline trust root and key manifest v1, the policy, command and vault keys, a root CA and the device identity, server TLS and edge intermediates. The offline halves (trust root, root CA) are made by `mydmctl keytool` outside `mdm-api` and kept in `demo-offline-keys/` on the data volume, so the server holds DEMO keys: never let a demo server manage real devices. Then it restarts the services with the CA pin and the device address `https://localhost:8443` (set `MDM_PUBLIC_URL` and `MDM_TLS_NAMES` yourself for devices on other machines). The log and the console's **About** page say that this is a demo server.
-- **Internet access.** Staging reads every feed preset (Chocolatey, winget, Debian, Ubuntu, Rocky, Alma, EPEL, Fedora, Alpine, F-Droid and the vendors' repositories), directly or through the proxy in `MDM_PROXY`, and records whether it got through.
+- **Internet access.** Staging reads every feed preset (Chocolatey, winget, Debian, Ubuntu, Rocky, Alma, EPEL, Fedora, Alpine, FreeBSD, F-Droid and the vendors' repositories), directly or through the proxy in `MDM_PROXY`, and records whether it got through.
 - **The administrator** **demo** with the password **demo**, an Owner; two-step sign-in and the second administrator for Owner settings are off (Settings, **Require two-step sign-in**), so it signs in with the password alone.
 - **Agent packages** from the project's signed agent index on GitHub (unless the image or the settings name another), and an **enrollment command per demo group**: the Windows and Linux one-liners are in `demo-offline-keys/enrollment-*.txt` on the data volume, valid for 7 days and 20 devices.
 

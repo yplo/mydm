@@ -14,9 +14,11 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
 use serde::{de::DeserializeOwned, Serialize};
+use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The agent's version: the crate version, or `MDM_AGENT_VERSION` at build time (lab builds that
 /// test self-update with a version of their own).
@@ -156,17 +158,62 @@ pub fn time_client_for(st: &crate::state::State, device_key: Option<&str>) -> Re
     Client::with_config(&st.server, cfg, (!with_cert).then(|| st.credential.clone()))
 }
 
+/// `mdm.agent_config@1` `dns_memory_minutes` until a policy says otherwise.
+pub const DEFAULT_DNS_MEMORY_MINUTES: u64 = 60;
+
+static DNS_MEMORY_MINUTES: AtomicU64 = AtomicU64::new(DEFAULT_DNS_MEMORY_MINUTES);
+
+/// Device addresses found without a DNS record, and when. Kept in memory only: after a restart
+/// the agent looks once more.
+static NO_RECORD: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+
+/// How long a missing record is remembered, from the merged policy (0 = not at all).
+pub fn set_dns_memory_minutes(minutes: u64) {
+    DNS_MEMORY_MINUTES.store(minutes, Ordering::Relaxed);
+}
+
+/// Whether a lookup of `host` that found no record at `seen` still counts at `now`.
+fn still_missing(seen: Option<Instant>, now: Instant, minutes: u64) -> bool {
+    seen.is_some_and(|s| now.saturating_duration_since(s) < Duration::from_secs(minutes * 60))
+}
+
+fn no_record(host: &str) -> bool {
+    let minutes = DNS_MEMORY_MINUTES.load(Ordering::Relaxed);
+    let map = NO_RECORD.lock().unwrap_or_else(|e| e.into_inner());
+    still_missing(
+        map.as_ref().and_then(|m| m.get(host).copied()),
+        Instant::now(),
+        minutes,
+    )
+}
+
+fn note_record(host: &str, found: bool) {
+    let mut map = NO_RECORD.lock().unwrap_or_else(|e| e.into_inner());
+    let map = map.get_or_insert_with(HashMap::new);
+    if found {
+        map.remove(host);
+    } else if DNS_MEMORY_MINUTES.load(Ordering::Relaxed) > 0 {
+        map.insert(host.to_string(), Instant::now());
+    }
+}
+
 /// Addresses of `host`, or of the console's name when the device address has no DNS record
-/// (`mdm_core::device_address`). Only where to connect: TLS still checks `host`.
+/// (`mdm_core::device_address`). Only where to connect: TLS still checks `host`. A missing
+/// record is remembered for `dns_memory_minutes`, so that lookup isn't repeated meanwhile.
 pub async fn resolve(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
     if let Some(parent) = mdm_core::device_address::dns_fallback(host) {
-        // With a final dot, so the network's search domain isn't added: a wildcard record there
-        // would answer for a name that has no record.
-        let full = format!("{}.", host.trim_end_matches('.'));
-        for name in [full.as_str(), parent] {
-            if let Ok(a) = tokio::net::lookup_host((name, port)).await {
+        if !no_record(host) {
+            // With a final dot, so the network's search domain isn't added: a wildcard record
+            // there would answer for a name that has no record.
+            let full = format!("{}.", host.trim_end_matches('.'));
+            let found = tokio::net::lookup_host((full.as_str(), port)).await;
+            note_record(host, found.is_ok());
+            if let Ok(a) = found {
                 return Ok(a.collect());
             }
+        }
+        if let Ok(a) = tokio::net::lookup_host((parent, port)).await {
+            return Ok(a.collect());
         }
     }
     // Any other name, or one only this machine knows (a hosts file).
@@ -592,4 +639,20 @@ pub fn client_for(st: &crate::state::State, device_key: Option<&str>) -> Result<
         identity: device_key.map(|k| (st.cert_chain.as_slice(), k)),
     });
     Client::new(&st.server, tls, Some(st.credential.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::still_missing;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_missing_record_is_remembered_for_the_set_time() {
+        let seen = Instant::now();
+        let later = |m: u64| seen + Duration::from_secs(m * 60);
+        assert!(!still_missing(None, seen, 60));
+        assert!(still_missing(Some(seen), later(59), 60));
+        assert!(!still_missing(Some(seen), later(60), 60));
+        assert!(!still_missing(Some(seen), seen, 0));
+    }
 }

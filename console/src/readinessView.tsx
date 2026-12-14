@@ -6,7 +6,7 @@
 // server gaps first; on a device's Effective policy tab, what blocks it. Never blocks a publish.
 
 import { Fragment, useState } from "react";
-import { ClipboardList, RefreshCw } from "lucide-react";
+import { ClipboardList, PackageCheck, RefreshCw } from "lucide-react";
 import { api, type Setting } from "./api";
 import { t, tn } from "./i18n";
 import { fail, Msg, useLoad, type Flash } from "./pages";
@@ -21,6 +21,33 @@ export interface Outcome {
   reason?: string;
   fix?: string;
   restart: boolean;
+  /** What the agent can set up by itself (contract §48), and where that stands. */
+  recipe?: string;
+  recipe_state?: string;
+}
+
+/** A recipe's state in words, where it says more than the reason; null otherwise. */
+export function recipeLabel(state: string | undefined): string | null {
+  switch (state) {
+    case "waiting_approval":
+      return t("waiting for approval");
+    case "waiting_time":
+      return t("waiting for the allowed hours");
+    case "setting_up":
+      return t("being set up");
+    case "waiting_restart":
+      return t("waiting for a restart");
+    case "failed":
+      return t("setup failed, will be tried again");
+    default:
+      return null;
+  }
+}
+
+/** The recipes of a device's report an admin can approve now, each once. */
+export function toApprove(r: Readiness): string[] {
+  const ids = r.settings.flatMap((s) => (s.outcomes ?? []).filter((o) => o.recipe && o.recipe_state === "waiting_approval").map((o) => o.recipe!));
+  return [...new Set(ids)].sort();
 }
 
 interface DeviceEntry {
@@ -70,12 +97,14 @@ export function stateStatus(s: ReadinessState): { value: string; label: string }
 }
 
 function OutcomeLine({ o }: { o: Outcome }) {
+  const setup = recipeLabel(o.recipe_state);
   return (
     <li>
       <strong>{o.title}</strong>
       {o.reason ? `: ${o.reason}` : ""}
       {o.fix && <span className="muted"> · {o.fix}</span>}
       {o.restart && <span className="muted"> · {t("needs a restart")}</span>}
+      {setup && <span className="muted"> · {setup}</span>}
     </li>
   );
 }
@@ -207,14 +236,41 @@ export function PolicyReadiness({ policyId, settings }: { policyId: string; sett
 }
 
 /** Device page: what keeps this device from carrying out its effective policy; nothing when all is ready. */
-export function DeviceReadinessSection({ deviceId }: { deviceId: string }) {
+export function DeviceReadinessSection({ deviceId, canSetup = false }: { deviceId: string; canSetup?: boolean }) {
   const [r] = useLoad<Readiness>(`/devices/${deviceId}/readiness`, [deviceId]);
+  const [msg, setMsg] = useState<Flash>(null);
+  const [sent, setSent] = useState(false);
   if (!r) return null;
   const notReady = r.settings.filter((s) => s.state && s.state !== "ready");
   const serverGaps = r.server.some((o) => o.state === "blocked");
   if (notReady.length === 0 && !serverGaps) return null;
+  const waiting = toApprove(r);
+  const approve = async () => {
+    setSent(true);
+    setMsg(null);
+    try {
+      await api.post(`/devices/${deviceId}/setup`, { recipes: waiting });
+      setMsg(t("Approved. The device installs this at its next sync."));
+    } catch (e) {
+      setSent(false);
+      setMsg(fail(e));
+    }
+  };
   return (
-    <Section title={t("Readiness")} icon={ClipboardList}>
+    <Section
+      title={t("Readiness")}
+      icon={ClipboardList}
+      actions={
+        canSetup &&
+        waiting.length > 0 && (
+          <button onClick={() => void approve()} disabled={sent}>
+            <PackageCheck aria-hidden="true" />
+            {t("Set up {what}", { what: waiting.join(", ") })}
+          </button>
+        )
+      }
+    >
+      <Msg msg={msg} />
       <ServerGaps r={r} />
       <table className="data-table">
         <thead>

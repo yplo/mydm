@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { describe, expect, it } from "vitest";
-import { archFits, archLabel, osOf } from "./netboot";
+import { archFits, archLabel, osOf, windowsLegacy } from "./netboot";
 
 // Same cases as mdm_netboot::arch's what_fits test.
 describe("network boot architectures", () => {
@@ -30,5 +30,14 @@ describe("network boot architectures", () => {
     expect(osOf({ os_family: "ubuntu", version: "24.04" }).label).toBe(
       "Ubuntu 24.04",
     );
+  });
+});
+
+describe("Windows 7, 8 and 8.1 media", () => {
+  it("is recognised as the server does", () => {
+    for (const v of ["6.1.7601.17514", "6.3.9600", "7", "Windows 8.1"])
+      expect(windowsLegacy(v), v).toBe(true);
+    for (const v of [undefined, "", "10.0.26100.1", "11", "24H2"])
+      expect(windowsLegacy(v), v).toBe(false);
   });
 });

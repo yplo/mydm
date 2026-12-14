@@ -14,6 +14,7 @@ import android.os.UserManager;
 import com.github.openjson.JSONArray;
 import com.github.openjson.JSONObject;
 
+import net.yplo.mydm.agent.net.DeviceRoute;
 import net.yplo.mydm.agent.AdminReceiver;
 import net.yplo.mydm.agent.AgentStore;
 import net.yplo.mydm.agent.R;
@@ -452,6 +453,11 @@ public final class DpcBackend implements PolicyBackend {
                                 int mqttPort = ((JSONObject) s.value).optInt("mqtt_port", 0);
                                 if (mqttPort > 0 && mqttPort < 65536) bs.put("mqtt_port", mqttPort);
                                 else bs.remove("mqtt_port");
+                                // How long a device address without a DNS record is remembered.
+                                int dnsMemory = ((JSONObject) s.value).optInt("dns_memory_minutes",
+                                        DeviceRoute.DEFAULT_MEMORY_MINUTES);
+                                bs.put("dns_memory_minutes", dnsMemory);
+                                DeviceRoute.setMemoryMinutes(dnsMemory);
                             }
                             r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
                             break;

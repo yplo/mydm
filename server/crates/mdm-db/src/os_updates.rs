@@ -168,36 +168,57 @@ pub struct Filter<'a> {
     pub products: &'a [String],
 }
 
+/// The filter of [`list`] and [`count`]: `$1` to `$6`.
+const FILTER: &str = "tenant_id = $1
+            AND ($2::text IS NULL OR title ILIKE $2 OR kb ILIKE $2 OR update_id ILIKE $2)
+            AND ($3::text IS NULL OR classification = lower($3) OR classification_name ILIKE $3)
+            AND ($4 OR cardinality(superseded_by) = 0)
+            AND ($5::bool IS NULL OR $5 = EXISTS (SELECT 1 FROM update_approvals a WHERE a.tenant_id = o.tenant_id
+                 AND a.item_kind = 'os_update' AND a.item_id = o.update_id AND a.revoked_at IS NULL))
+            AND (cardinality($6::text[]) = 0 OR products && $6)";
+
+/// `%q%` for `ILIKE`, with the search's own wildcards taken literally.
+fn like(q: Option<&str>) -> Option<String> {
+    q.map(|q| format!("%{}%", q.replace('%', "\\%").replace('_', "\\_")))
+}
+
 pub async fn list(
     pool: &PgPool,
     tenant_id: Uuid,
     f: &Filter<'_>,
     after: Option<&str>,
     limit: i64,
+    offset: i64,
 ) -> sqlx::Result<Vec<OsUpdate>> {
-    let like =
-        f.q.map(|q| format!("%{}%", q.replace('%', "\\%").replace('_', "\\_")));
     sqlx::query_as(&format!(
-        "SELECT {COLS} FROM os_updates o WHERE tenant_id = $1
-            AND ($2::text IS NULL OR title ILIKE $2 OR kb ILIKE $2 OR update_id ILIKE $2)
-            AND ($3::text IS NULL OR classification = lower($3) OR classification_name ILIKE $3)
-            AND ($4 OR cardinality(superseded_by) = 0)
-            AND ($5::bool IS NULL OR $5 = EXISTS (SELECT 1 FROM update_approvals a WHERE a.tenant_id = o.tenant_id
-                 AND a.item_kind = 'os_update' AND a.item_id = o.update_id AND a.revoked_at IS NULL))
-            AND ($6::text IS NULL OR update_id > $6)
-            AND (cardinality($8::text[]) = 0 OR products && $8)
-          ORDER BY update_id LIMIT $7"
+        "SELECT {COLS} FROM os_updates o WHERE {FILTER}
+            AND ($7::text IS NULL OR update_id > $7)
+          ORDER BY update_id LIMIT $8 OFFSET $9"
     ))
     .bind(tenant_id)
-    .bind(like)
+    .bind(like(f.q))
     .bind(f.classification)
     .bind(f.include_superseded)
     .bind(f.approved)
+    .bind(f.products)
     .bind(after)
     .bind(limit)
-    .bind(f.products)
+    .bind(offset)
     .fetch_all(pool)
     .await
+}
+
+/// How many updates the filter matches.
+pub async fn count(pool: &PgPool, tenant_id: Uuid, f: &Filter<'_>) -> sqlx::Result<i64> {
+    sqlx::query_scalar(&format!("SELECT count(*) FROM os_updates o WHERE {FILTER}"))
+        .bind(tenant_id)
+        .bind(like(f.q))
+        .bind(f.classification)
+        .bind(f.include_superseded)
+        .bind(f.approved)
+        .bind(f.products)
+        .fetch_one(pool)
+        .await
 }
 
 /// One product of the catalog, with how many current (not superseded) updates it has.

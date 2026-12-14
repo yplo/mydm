@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-//! The edge's HTTPS client, trusting the server only through the tenant root CA, as the agents do
+//! The HTTPS client of an edge (and of a remote staging machine, `mdm-staging` `remote.rs`), trusting the server only through the tenant root CA, as the agents do
 //! (`mdm-agent` `net.rs`, mirrored here because the server image doesn't build the agent): the
 //! first start connects once, keeps the root whose SHA-256 matches `MDM_CA_SHA256`, saves it as
 //! `server-root.pem`, and from then on verifies the server normally against it (host name
@@ -21,7 +21,7 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-/// The client for `server`: pinned TLS (with the edge certificate when it has one: `identity`
+/// The client for `server`: pinned TLS (with the client certificate when there is one: `identity`
 /// is the chain and the PKCS#8 key, PEM), or plain HTTP for a lab server.
 pub async fn client(
     server: &str,
@@ -40,7 +40,7 @@ pub async fn client(
         return Ok(builder.build()?);
     }
     if !server.starts_with("https://") {
-        bail!("MDM_SERVER_URL must start with https:// (or http:// in a lab)");
+        bail!("the server address must start with https:// (or http:// in a lab)");
     }
     let saved = dir.join("server-root.pem");
     let root = match tokio::fs::read_to_string(&saved).await {
@@ -64,9 +64,9 @@ pub async fn client(
             let certs: Vec<CertificateDer<'static>> =
                 CertificateDer::pem_slice_iter(chain.as_bytes())
                     .collect::<Result<_, _>>()
-                    .context("bad edge certificate")?;
+                    .context("bad client certificate")?;
             let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(key.as_bytes())
-                .context("bad edge key")?;
+                .context("bad client key")?;
             b.with_client_auth_cert(certs, key)?
         }
         None => b.with_no_client_auth(),

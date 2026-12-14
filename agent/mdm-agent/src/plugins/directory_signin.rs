@@ -110,7 +110,7 @@ fn run_ok(sys: &dyn Sys, program: &str, args: &[&str]) -> Result<String, String>
     }
 }
 
-fn installed(sys: &dyn Sys, f: Family, pkg: &str) -> bool {
+pub(crate) fn installed(sys: &dyn Sys, f: Family, pkg: &str) -> bool {
     match f {
         Family::Debian => sys
             .run("dpkg-query", &["-W", "-f=${Status}", pkg])
@@ -119,7 +119,7 @@ fn installed(sys: &dyn Sys, f: Family, pkg: &str) -> bool {
     }
 }
 
-fn install(sys: &dyn Sys, f: Family, what: &[&str]) -> Result<(), String> {
+pub(crate) fn install(sys: &dyn Sys, f: Family, what: &[&str]) -> Result<(), String> {
     if what.is_empty() {
         return Ok(());
     }
@@ -147,7 +147,7 @@ fn install(sys: &dyn Sys, f: Family, what: &[&str]) -> Result<(), String> {
     }
 }
 
-fn uninstall(sys: &dyn Sys, f: Family, what: &[String]) -> Result<(), String> {
+pub(crate) fn uninstall(sys: &dyn Sys, f: Family, what: &[String]) -> Result<(), String> {
     if what.is_empty() {
         return Ok(());
     }

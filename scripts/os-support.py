@@ -18,7 +18,8 @@ It also checks the data against the code, so the tables can't claim more than th
 every setting schema in `schema/settings/` has a row and every row a schema; a desktop column
 is marked only where the agent has a plugin for that type on that OS (`impl Plugin`, its
 `platforms()`, and `winver::needs_windows_10` for Windows 7 to 8.1); the Android column only
-where the Android agent names the type; every FEATURES.md section has an entry; guides and
+where the Android agent names the type; both agree with the platforms the schema offers the
+setting on (`x-platforms`), or `not_yet` says why not; every FEATURES.md section has an entry; guides and
 images exist.
 
     python3 scripts/os-support.py --write    # update SETTING-TYPES.md, FEATURES.md, OPERATING-SYSTEMS.md
@@ -91,6 +92,29 @@ def sections():
     return out
 
 
+def schema_errors(rows, data):
+    """The platforms a schema offers a setting on (`x-platforms`) are the ones the table marks.
+    `not_yet` names the ones a schema lists before an agent carries them out, with the reason."""
+    errors = []
+    not_yet = data.get("not_yet", {})
+    for t in rows:
+        path = ROOT / "schema" / "settings" / f"{t['type']}.schema.json"
+        if not path.exists():
+            continue
+        offered = json.loads(path.read_text(encoding="utf-8")).get("x-platforms")
+        if not offered:
+            continue
+        marked = {DESKTOP.get(c, c).lower() for c, v in t["support"].items() if v != "—"}
+        waits = set(not_yet.get(t["type"], {}))
+        for p in sorted(set(offered) - marked - waits):
+            errors.append(f"{t['type']}: its schema lists {p}, but the table marks no support there (or say why in not_yet)")
+        for p in sorted(marked - set(offered)):
+            errors.append(f"{t['type']}: marked for {p}, but its schema's x-platforms leaves it out")
+        for p in sorted(waits & marked):
+            errors.append(f"{t['type']}: not_yet names {p}, but the table marks it")
+    return errors
+
+
 def check(data, dt):
     errors = []
     cols = [c["id"] for c in data["columns"]]
@@ -105,6 +129,7 @@ def check(data, dt):
             errors.append(f"{n}: no schema/settings/{n}.schema.json")
         if names.count(n) > 1:
             errors.append(f"{n}: listed twice")
+    errors += schema_errors(rows, data)
     plug = plugins(dt)
     elsewhere = data.get("not_in_agent", {})
     for t in rows:

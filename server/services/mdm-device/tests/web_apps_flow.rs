@@ -224,6 +224,22 @@ async fn web_apps_catalogue_and_publish(opts: PgPoolOptions, connect: PgConnectO
     .await;
     assert_eq!(s, StatusCode::CREATED, "{}", String::from_utf8_lossy(&b));
 
+    // Numbered pages.
+    let (_, b, _) = send(
+        &admin,
+        req(
+            Method::GET,
+            "/api/v1/web-apps?limit=1&offset=1",
+            ADMIN,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(
+        (&v(&b)["total"], &v(&b)["items"][0]["name"]),
+        (&json!(2), &json!("Wiki"))
+    );
+
     // Upload an SVG icon: a new set, version 2; unsafe SVGs refused.
     let (s, b, _) = send(
         &admin,

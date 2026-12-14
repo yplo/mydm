@@ -83,6 +83,8 @@ pub struct DeviceFilter<'a> {
     /// Cursor: return devices after this id (ids are UUIDv7, so this is enrollment order).
     pub after: Option<Uuid>,
     pub limit: i64,
+    /// Rows to skip after the cursor (numbered pages).
+    pub offset: i64,
     /// Leave out retired devices (unenrolled, wiped, replaced by a re-enrollment).
     pub hide_retired: bool,
     /// Search: hostname, serial, asset tag or IMEI (case-insensitive substring).
@@ -96,8 +98,8 @@ pub struct DeviceFilter<'a> {
     pub downloads_held: bool,
 }
 
-/// The filter of [`list`] and [`counts`]: `$2`–`$11` bound by [`bind_filter`] (`$5` cursor and
-/// `$6` limit are used by `list` only).
+/// The filter of [`list`] and [`counts`]: `$2`–`$12` bound by [`bind_filter`] (`$5` cursor,
+/// `$6` limit and `$12` offset are used by `list` only).
 const FILTER: &str = "tenant_id = $1
             AND ($2::text IS NULL OR platform = $2)
             AND ($3::text IS NULL OR status = $3)
@@ -131,6 +133,7 @@ fn bind_filter<'q, O>(
         .bind(f.primary_user_id)
         .bind(f.unassigned)
         .bind(f.downloads_held)
+        .bind(f.offset)
 }
 
 pub async fn list(
@@ -139,7 +142,7 @@ pub async fn list(
     f: &DeviceFilter<'_>,
 ) -> sqlx::Result<Vec<Device>> {
     let sql = format!(
-        "SELECT {COLS} FROM devices WHERE {FILTER} AND ($5::uuid IS NULL OR id > $5) ORDER BY id LIMIT $6"
+        "SELECT {COLS} FROM devices WHERE {FILTER} AND ($5::uuid IS NULL OR id > $5) ORDER BY id LIMIT $6 OFFSET $12"
     );
     bind_filter(sqlx::query_as(&sql), tenant_id, f)
         .fetch_all(pool)
@@ -168,7 +171,8 @@ pub async fn counts(
                 count(*) FILTER (WHERE compliance = 'non_compliant') AS non_compliant,
                 count(*) FILTER (WHERE last_seen IS NULL OR last_seen < now() - interval '1 day') AS not_seen_day
            FROM devices
-          WHERE {FILTER} AND ($5::uuid IS NULL OR TRUE) AND ($6::bigint IS NULL OR TRUE)"
+          WHERE {FILTER} AND ($5::uuid IS NULL OR TRUE) AND ($6::bigint IS NULL OR TRUE)
+                AND ($12::bigint IS NULL OR TRUE)"
     );
     bind_filter(sqlx::query_as(&sql), tenant_id, f)
         .fetch_one(pool)

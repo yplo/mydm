@@ -106,6 +106,11 @@ pub async fn create(
     .await
 }
 
+/// The filter of [`list`] and [`count`] (`$1` tenant, `$2` search).
+const FILTER: &str = "tenant_id = $1 AND deleted_at IS NULL
+            AND ($2::text IS NULL OR name ILIKE '%' || $2 || '%' OR short_name ILIKE '%' || $2 || '%'
+                 OR publisher ILIKE '%' || $2 || '%' OR start_url ILIKE '%' || $2 || '%')";
+
 /// Live entries, by name; `q` matches name, short name, publisher or start address.
 pub async fn list(
     pool: &PgPool,
@@ -113,21 +118,30 @@ pub async fn list(
     q: Option<&str>,
     after: Option<Uuid>,
     limit: i64,
+    offset: i64,
 ) -> sqlx::Result<Vec<WebApp>> {
     sqlx::query_as(&format!(
         "SELECT {COLS} FROM web_apps
-          WHERE tenant_id = $1 AND deleted_at IS NULL
-            AND ($2::text IS NULL OR name ILIKE '%' || $2 || '%' OR short_name ILIKE '%' || $2 || '%'
-                 OR publisher ILIKE '%' || $2 || '%' OR start_url ILIKE '%' || $2 || '%')
+          WHERE {FILTER}
             AND ($3::uuid IS NULL OR id > $3)
-          ORDER BY id LIMIT $4"
+          ORDER BY id LIMIT $4 OFFSET $5"
     ))
     .bind(tenant_id)
     .bind(q)
     .bind(after)
     .bind(limit)
+    .bind(offset)
     .fetch_all(pool)
     .await
+}
+
+/// How many entries the search matches.
+pub async fn count(pool: &PgPool, tenant_id: Uuid, q: Option<&str>) -> sqlx::Result<i64> {
+    sqlx::query_scalar(&format!("SELECT count(*) FROM web_apps WHERE {FILTER}"))
+        .bind(tenant_id)
+        .bind(q)
+        .fetch_one(pool)
+        .await
 }
 
 /// An entry, deleted or not (policy history still names deleted ones).

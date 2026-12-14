@@ -91,6 +91,10 @@ async fn main() -> anyhow::Result<()> {
     // MDM_CONTENT_DIR: where blobs live, by SHA-256 (default ./content).
     let content_dir = std::env::var("MDM_CONTENT_DIR").unwrap_or_else(|_| "content".into());
     state = state.with_content(mdm_content::ContentStore::new(content_dir));
+    // MDM_BOOT_IMAGE_DIR: a mounted folder of installation ISOs, added as boot images on request.
+    if let Some(dir) = env("MDM_BOOT_IMAGE_DIR") {
+        state = state.with_boot_image_dir(dir);
+    }
     // MDM_CONTENT_MAX_MB locks the `content.max_upload_mb` setting; checked here so a typo stops the start.
     if let Some(mb) = env("MDM_CONTENT_MAX_MB") {
         mb.trim().parse::<u64>().context("MDM_CONTENT_MAX_MB")?;
@@ -194,6 +198,8 @@ async fn main() -> anyhow::Result<()> {
     // Demo steps that wait for signing keys (the kiosk policies) are retried every minute.
     mdm_api::setup::spawn_pending(state.clone());
     mdm_api::setup::spawn_boot_downloads(state.clone());
+    // Copies from the boot image folder that a restart cut off.
+    mdm_db::boot_downloads::fail_interrupted_copies(&state.pool, state.tenant_id).await?;
     // Icons staging found on web apps' sites.
     mdm_api::web_app_detect::spawn(state.clone());
     // Nightly cleanup (replaced update approvals, old app versions, unused files).
@@ -230,6 +236,8 @@ async fn main() -> anyhow::Result<()> {
     if state.signer.is_some() {
         mdm_api::sites::spawn(state.clone());
     }
+    // Remote staging: end old bundle key overlaps, drop expired uploads.
+    mdm_api::staging_machines::spawn(state.clone());
     {
         // Categories of feed packages stored before they had one (migration 20261205000500).
         let pool = state.pool.clone();

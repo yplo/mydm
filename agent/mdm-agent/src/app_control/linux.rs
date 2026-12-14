@@ -124,7 +124,7 @@ pub fn configure(rt: &Arc<Runtime>, sys: &dyn Sys, cfg: &Config) -> Vec<String> 
     problems
 }
 
-fn is_root() -> bool {
+pub(crate) fn is_root() -> bool {
     std::fs::metadata("/proc/self")
         .map(|m| m.uid() == 0)
         .unwrap_or(false)
@@ -825,27 +825,27 @@ pub fn user_writable(path: &Path) -> bool {
 // fanotify
 // =============================================================================================
 
-const FAN_CLOEXEC: u32 = 0x0000_0001;
-const FAN_NONBLOCK: u32 = 0x0000_0002;
-const FAN_CLASS_CONTENT: u32 = 0x0000_0004;
-const FAN_UNLIMITED_QUEUE: u32 = 0x0000_0010;
-const FAN_MARK_ADD: u32 = 0x0000_0001;
-const FAN_MARK_MOUNT: u32 = 0x0000_0010;
-const FAN_OPEN_EXEC: u64 = 0x0000_1000;
-const FAN_OPEN_EXEC_PERM: u64 = 0x0004_0000;
+pub(crate) const FAN_CLOEXEC: u32 = 0x0000_0001;
+pub(crate) const FAN_NONBLOCK: u32 = 0x0000_0002;
+pub(crate) const FAN_CLASS_CONTENT: u32 = 0x0000_0004;
+pub(crate) const FAN_UNLIMITED_QUEUE: u32 = 0x0000_0010;
+pub(crate) const FAN_MARK_ADD: u32 = 0x0000_0001;
+pub(crate) const FAN_MARK_MOUNT: u32 = 0x0000_0010;
+pub(crate) const FAN_OPEN_EXEC: u64 = 0x0000_1000;
+pub(crate) const FAN_OPEN_EXEC_PERM: u64 = 0x0004_0000;
 const FAN_ALLOW: u32 = 0x01;
 const FAN_DENY: u32 = 0x02;
-const FAN_NOFD: i32 = -1;
+pub(crate) const FAN_NOFD: i32 = -1;
 
 #[repr(C)]
-struct EventMeta {
-    event_len: u32,
+pub(crate) struct EventMeta {
+    pub(crate) event_len: u32,
     vers: u8,
     reserved: u8,
     metadata_len: u16,
-    mask: u64,
-    fd: i32,
-    pid: i32,
+    pub(crate) mask: u64,
+    pub(crate) fd: i32,
+    pub(crate) pid: i32,
 }
 
 #[repr(C)]
@@ -912,31 +912,35 @@ struct Watcher {
 }
 
 extern "C" {
-    fn fanotify_init(flags: u32, event_f_flags: u32) -> i32;
-    fn fanotify_mark(
+    pub(crate) fn fanotify_init(flags: u32, event_f_flags: u32) -> i32;
+    pub(crate) fn fanotify_mark(
         fd: i32,
         flags: u32,
         mask: u64,
         dirfd: i32,
         path: *const std::os::raw::c_char,
     ) -> i32;
-    fn close(fd: i32) -> i32;
+    pub(crate) fn close(fd: i32) -> i32;
     fn write(fd: i32, buf: *const std::os::raw::c_void, n: usize) -> isize;
-    fn read(fd: i32, buf: *mut std::os::raw::c_void, n: usize) -> isize;
-    fn poll(fds: *mut PollFd, nfds: u64, timeout: i32) -> i32;
+    pub(crate) fn read(fd: i32, buf: *mut std::os::raw::c_void, n: usize) -> isize;
+    pub(crate) fn poll(fds: *mut PollFd, nfds: u64, timeout: i32) -> i32;
     fn getpid() -> i32;
 }
 
 #[repr(C)]
-struct PollFd {
-    fd: i32,
-    events: i16,
-    revents: i16,
+pub(crate) struct PollFd {
+    pub(crate) fd: i32,
+    pub(crate) events: i16,
+    pub(crate) revents: i16,
 }
 
-const O_RDONLY: u32 = 0;
-const O_LARGEFILE: u32 = 0o100000;
-const O_CLOEXEC: u32 = 0o2000000;
+pub(crate) const O_RDONLY: u32 = 0;
+/// Arm has its own number; the other one means O_NOFOLLOW there, which fanotify refuses.
+#[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+pub(crate) const O_LARGEFILE: u32 = 0o400000;
+#[cfg(not(any(target_arch = "aarch64", target_arch = "arm")))]
+pub(crate) const O_LARGEFILE: u32 = 0o100000;
+pub(crate) const O_CLOEXEC: u32 = 0o2000000;
 
 impl Watcher {
     fn mask(perm: bool) -> u64 {
@@ -1022,7 +1026,7 @@ impl Watcher {
     }
 }
 
-fn respond(group: i32, fd: i32, allow: bool) {
+pub(crate) fn respond(group: i32, fd: i32, allow: bool) {
     let r = Response {
         fd,
         response: if allow { FAN_ALLOW } else { FAN_DENY },
@@ -1038,7 +1042,7 @@ fn respond(group: i32, fd: i32, allow: bool) {
 }
 
 /// Whether `pid` is this agent or started by it (up to a few levels), read from /proc.
-fn ours(pid: i32, me: i32) -> bool {
+pub(crate) fn ours(pid: i32, me: i32) -> bool {
     let mut cur = pid;
     for _ in 0..6 {
         if cur == me {
@@ -1063,7 +1067,7 @@ fn ours(pid: i32, me: i32) -> bool {
     false
 }
 
-fn user_of(pid: i32) -> (Option<String>, Option<String>) {
+pub(crate) fn user_of(pid: i32) -> (Option<String>, Option<String>) {
     let uid = std::fs::read_to_string(format!("/proc/{pid}/status"))
         .ok()
         .and_then(|s| {

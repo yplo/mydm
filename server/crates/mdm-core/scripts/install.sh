@@ -57,7 +57,7 @@ if [ "$(uname -s)" = FreeBSD ]; then
   [ -n "$sha" ] || fail "this server has no agent package for pkg-$arch yet (upload one under Apps, Agent releases)"
   tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
   pkg="$tmp/mydm-agent.pkg"
-  if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 -o "$pkg" "$FROM/mdm/agent/$sha"
+  if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 30 --retry-delay 20 --retry-max-time 900 -o "$pkg" "$FROM/mdm/agent/$sha"
   else fetch -q -o "$pkg" "$FROM/mdm/agent/$sha"; fi || fail "downloading the agent package failed"
   got="$(sha256 -q "$pkg")"
   [ "$got" = "$sha" ] || fail "agent package hash mismatch (got $got, expected $sha); not installing"
@@ -134,8 +134,8 @@ done
 pkgtype="${want%-*}"
 
 fetch() {
-  if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 -o "$2" "$1"
-  elif command -v wget >/dev/null 2>&1; then wget -q -O "$2" "$1"
+  if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 30 --retry-delay 20 --retry-max-time 900 -o "$2" "$1"
+  elif command -v wget >/dev/null 2>&1; then wget -q --tries=30 --waitretry=20 --retry-on-http-error=502,503,504 -O "$2" "$1"
   else fail "curl or wget is required"; fi
 }
 

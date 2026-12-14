@@ -29,7 +29,7 @@ MyDM (My Device Management) is a self-hosted MDM for **Windows, Linux and Androi
 
 ## Features
 
-Policies with signed versions and rollback, Windows, Linux and Android settings, CIS hardening templates, compliance profiles, app catalogue with upstream updates (Chocolatey, winget, NuGet, apt, yum/dnf, Alpine, F-Droid, Google Play), app allow and block lists, Windows updates and drivers through a built-in WSUS endpoint, credential vault with rotating local admin passwords, BitLocker and LUKS recovery keys, temporary admin rights, network boot installs, branding, kiosks, inventory and an audit log, all in an English, Chinese, Japanese, Korean, Malay, Indonesian and German web console.
+Policies with signed versions and rollback, Windows, Linux and Android settings, CIS hardening templates, compliance profiles, app catalogue with upstream updates (Chocolatey, winget, NuGet, apt, yum/dnf, Alpine, FreeBSD, F-Droid, Google Play), app allow and block lists, Windows updates and drivers through a built-in WSUS endpoint, credential vault with rotating local admin passwords, BitLocker and LUKS recovery keys, temporary admin rights, network boot installs, branding, kiosks, inventory and an audit log, all in an English, Chinese, Japanese, Korean, Malay, Indonesian and German web console.
 
 ## Verifying the image
 

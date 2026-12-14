@@ -1,4 +1,6 @@
 {
+  "Ransomware protection": "랜섬웨어 보호",
+  "Automatic setup of what settings need": "설정에 필요한 항목 자동 설치",
   "Agent logs and storage budget": "에이전트 로그 및 저장소 예산",
   "{duration} (granted at once)": "{duration}(즉시 부여)",
   "{from}–{to} of {total}": "{total}개 중 {from}–{to}",

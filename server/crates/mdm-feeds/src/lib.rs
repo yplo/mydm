@@ -26,6 +26,7 @@ pub mod catalog;
 pub mod choco;
 pub mod fdroid;
 pub mod fetch;
+pub mod freebsd;
 pub mod hold;
 pub mod jar;
 pub mod matching;
@@ -131,6 +132,9 @@ pub enum FeedKind {
     /// An Alpine (apk) repository: `.apk` packages for Linux, read from its signed
     /// `APKINDEX.tar.gz` (v2) or `packages.adb` (apk-tools v3) ([`alpine`]).
     Alpine,
+    /// A FreeBSD pkg repository: `.pkg` packages for FreeBSD, read from its signed
+    /// `packagesite.pkg` ([`freebsd`]).
+    Freebsd,
     #[serde(other)]
     Unknown,
 }
@@ -149,6 +153,7 @@ impl FeedKind {
             FeedKind::Fdroid => "fdroid",
             FeedKind::Rpm => "rpm",
             FeedKind::Alpine => "alpine",
+            FeedKind::Freebsd => "freebsd",
             FeedKind::Unknown => "unknown",
         }
     }
@@ -161,16 +166,17 @@ impl FeedKind {
         match self {
             FeedKind::Apt | FeedKind::Rpm | FeedKind::Alpine => "linux",
             FeedKind::Fdroid => "android",
+            FeedKind::Freebsd => "freebsd",
             _ => "windows",
         }
     }
     /// Feeds whose whole package list staging reads as one signed index (apt, rpm, Alpine,
-    /// F-Droid), kept in `feed_packages` for the package browser, rather than searched on
+    /// FreeBSD, F-Droid), kept in `feed_packages` for the package browser, rather than searched on
     /// request.
     pub fn has_index(self) -> bool {
         matches!(
             self,
-            FeedKind::Apt | FeedKind::Fdroid | FeedKind::Rpm | FeedKind::Alpine
+            FeedKind::Apt | FeedKind::Fdroid | FeedKind::Rpm | FeedKind::Alpine | FeedKind::Freebsd
         )
     }
     /// Feeds without a signed index whose whole catalog staging can still copy for offline
@@ -242,6 +248,8 @@ pub enum Format {
     /// An Alpine package (Alpine feeds), for `linux.apk_package@1`. Not `Apk`, which is
     /// Android's.
     Alpine,
+    /// A FreeBSD package (FreeBSD feeds), for `freebsd.pkg_package@1`.
+    Freebsd,
     /// A format a newer staging wrote that this one doesn't know (must-ignore): never installed,
     /// always reviewed.
     #[serde(other)]
@@ -260,7 +268,7 @@ pub struct ApkPlan {
 /// A checksum the feed published for an installer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Checksum {
-    /// `sha256`, `sha512`, `sha1` or `md5`.
+    /// `sha256`, `sha512`, `blake2b` (512 bits, FreeBSD), `sha1` or `md5`.
     pub algorithm: String,
     pub hex: String,
 }
@@ -268,7 +276,7 @@ pub struct Checksum {
 impl Checksum {
     /// Strong enough to approve on its own (PLAN.md: MD5 and SHA-1 aren't).
     pub fn is_strong(&self) -> bool {
-        matches!(self.algorithm.as_str(), "sha256" | "sha512")
+        matches!(self.algorithm.as_str(), "sha256" | "sha512" | "blake2b")
     }
 }
 
@@ -300,6 +308,9 @@ pub struct InstallerPlan {
     /// Alpine packages: what the index says the downloaded `.apk` must be.
     #[serde(default)]
     pub alpine: Option<alpine::AlpinePlan>,
+    /// FreeBSD packages: the ABI the package is for (`FreeBSD:14:amd64`, `FreeBSD:14:*`).
+    #[serde(default)]
+    pub abi: Option<String>,
 }
 
 /// What a version resolves to: metadata, the installer plan, and why it needs a person.
@@ -356,6 +367,8 @@ pub struct FeedClient {
     rpm_index: std::sync::Mutex<Option<std::sync::Arc<rpm::Index>>>,
     /// The Alpine index read last (Alpine feeds).
     alpine_index: std::sync::Mutex<Option<std::sync::Arc<alpine::Index>>>,
+    /// The FreeBSD catalogue read last (FreeBSD feeds).
+    freebsd_index: std::sync::Mutex<Option<std::sync::Arc<freebsd::Index>>>,
 }
 
 impl FeedClient {
@@ -387,6 +400,7 @@ impl FeedClient {
             fdroid_index: std::sync::Mutex::new(None),
             rpm_index: std::sync::Mutex::new(None),
             alpine_index: std::sync::Mutex::new(None),
+            freebsd_index: std::sync::Mutex::new(None),
         }
     }
 
@@ -421,6 +435,39 @@ impl FeedClient {
     pub async fn resolve_alpine(&self, id: &str, version: &str) -> Result<Resolved> {
         let i = self.alpine_index(chrono::Duration::minutes(10)).await?;
         alpine::resolve(&i, id, version)
+    }
+
+    /// Start from a FreeBSD index read earlier.
+    pub fn with_freebsd_index(self, index: Option<std::sync::Arc<freebsd::Index>>) -> FeedClient {
+        *self.freebsd_index.lock().unwrap_or_else(|e| e.into_inner()) = index;
+        self
+    }
+
+    /// The FreeBSD index: the one held when read less than `max_age` ago, else the repository's
+    /// current one (parsed again only when the catalogue changed).
+    pub async fn freebsd_index(
+        &self,
+        max_age: chrono::Duration,
+    ) -> Result<std::sync::Arc<freebsd::Index>> {
+        let held = self
+            .freebsd_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(i) = &held {
+            if Utc::now() - i.fetched_at < max_age {
+                return Ok(i.clone());
+            }
+        }
+        let fresh = std::sync::Arc::new(freebsd::fetch_index(self, held.as_deref()).await?);
+        *self.freebsd_index.lock().unwrap_or_else(|e| e.into_inner()) = Some(fresh.clone());
+        Ok(fresh)
+    }
+
+    /// Resolve a FreeBSD version to its `.pkg`.
+    pub async fn resolve_freebsd(&self, id: &str, version: &str) -> Result<Resolved> {
+        let i = self.freebsd_index(chrono::Duration::minutes(10)).await?;
+        freebsd::resolve(&i, id, version)
     }
 
     /// Start from an apt index read earlier (staging keeps one per feed between rounds).
@@ -592,6 +639,10 @@ impl FeedClient {
                 let i = self.alpine_index(chrono::Duration::minutes(10)).await?;
                 Ok(alpine::search(&i, query, skip, limit))
             }
+            FeedKind::Freebsd => {
+                let i = self.freebsd_index(chrono::Duration::minutes(10)).await?;
+                Ok(freebsd::search(&i, query, skip, limit))
+            }
             FeedKind::Unknown => Err(FeedError::Parse("unknown feed kind".into())),
         }
     }
@@ -620,6 +671,11 @@ impl FeedClient {
                 let i = self.alpine_index(chrono::Duration::minutes(10)).await?;
                 // Newest first by apk's own version order.
                 return Ok(alpine::versions(&i, id));
+            }
+            FeedKind::Freebsd => {
+                let i = self.freebsd_index(chrono::Duration::minutes(10)).await?;
+                // Newest first by pkg's own version order.
+                return Ok(freebsd::versions(&i, id));
             }
             FeedKind::Unknown => return Err(FeedError::Parse("unknown feed kind".into())),
         };

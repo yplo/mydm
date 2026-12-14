@@ -156,6 +156,10 @@ pub type InstallerRun = (
 
 pub trait Sys: Send + Sync {
     fn platform(&self) -> mdm_core::Platform;
+    /// This device itself, not a stand-in for tests: watchers start only here.
+    fn is_real(&self) -> bool {
+        false
+    }
     /// When the OS last started (Unix seconds), to tell a reboot happened.
     fn boot_time(&self) -> Option<u64> {
         Some(sysinfo::System::boot_time())
@@ -391,6 +395,9 @@ impl Default for OsSys {
 }
 
 impl Sys for OsSys {
+    fn is_real(&self) -> bool {
+        true
+    }
     #[cfg(windows)]
     fn on_battery(&self) -> Option<bool> {
         use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -784,6 +791,9 @@ mod winreg_impl {
     }
 }
 
+/// A change a fake command makes.
+pub type FakeHook = Box<dyn Fn(&FakeSys) + Send + Sync>;
+
 /// In-memory OS for tests: files and registry in maps, commands recorded and answered from a
 /// script.
 pub struct FakeSys {
@@ -800,6 +810,8 @@ pub struct FakeSys {
     pub envs: Mutex<Vec<EnvRun>>,
     /// Command prefix -> file the command creates (an installer adding a shortcut).
     pub effects: Mutex<Vec<(String, PathBuf)>>,
+    /// Command prefix -> what running it changes ([`FakeSys::on`]).
+    pub hooks: Mutex<Vec<(String, FakeHook)>>,
     /// Named pipes that exist.
     pub pipes: Mutex<Vec<String>>,
     /// (endpoint, path) -> body of a local HTTP API answer.
@@ -830,6 +842,7 @@ impl FakeSys {
             inputs: Default::default(),
             envs: Default::default(),
             effects: Default::default(),
+            hooks: Default::default(),
             pipes: Default::default(),
             apis: Default::default(),
             prompts: Default::default(),
@@ -872,6 +885,14 @@ impl FakeSys {
             .lock()
             .unwrap()
             .push((prefix.into(), PathBuf::from(path)));
+    }
+    /// Running a command that starts with `prefix` changes the fake system (a package manager).
+    /// The change must not run commands itself.
+    pub fn on(&self, prefix: &str, change: impl Fn(&FakeSys) + Send + Sync + 'static) {
+        self.hooks
+            .lock()
+            .unwrap()
+            .push((prefix.into(), Box::new(change)));
     }
     pub fn ran(&self) -> Vec<String> {
         self.commands.lock().unwrap().clone()
@@ -928,6 +949,11 @@ impl Sys for FakeSys {
         for (prefix, path) in self.effects.lock().unwrap().iter() {
             if line.starts_with(prefix.as_str()) {
                 self.files.lock().unwrap().insert(path.clone(), vec![]);
+            }
+        }
+        for (prefix, change) in self.hooks.lock().unwrap().iter() {
+            if line.starts_with(prefix.as_str()) {
+                change(self);
             }
         }
         let answers = self.answers.lock().unwrap();

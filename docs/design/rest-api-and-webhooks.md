@@ -14,7 +14,7 @@ The MDM is API-first: the web console uses the same public REST API that scripts
   - **Per caller:** a signed-in caller gets the operations their role may use and only the types those need.
 - **Authentication:** admins use OIDC bearer tokens; scripts use API tokens. Both are checked by RBAC with their role and scope, so a token scoped to Site A only sees Site A's devices.
 - **Devices use a separate path** (`/device/v1`) that accepts only device certificates (mTLS), so admin and device traffic never share endpoints.
-- **Conventions:** JSON, cursor pagination, filtering and sorting on list endpoints, `Idempotency-Key` on create calls so retries never duplicate, and `ETag` / `If-Match` on policy edits so two admins can't overwrite each other.
+- **Conventions:** JSON, cursor pagination, filtering and sorting on list endpoints (lists the console shows with numbered pages also take `offset` and answer `total`), `Idempotency-Key` on create calls so retries never duplicate, and `ETag` / `If-Match` on policy edits so two admins can't overwrite each other.
 - **Bulk and slow actions** (wipe 200 devices, sync an app to a group) return `202 Accepted` with a job ID to poll or watch by webhook.
 - **Limits:** per-token rate limits, with clear `429` responses and retry hints. Every write is in the audit log with the token or user that made it.
 - **Versioning:** breaking changes go in `/api/v2`; `/api/v1` stays for at least 12 months after that, with `Deprecation` and `Sunset` headers. Rules for every interface are in Versioned APIs and backward compatibility.

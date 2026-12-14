@@ -446,6 +446,12 @@ async fn content_apps_and_qr(opts: PgPoolOptions, connect: PgConnectOptions) {
         prov["android.app.extra.PROVISIONING_WIFI_SECURITY_TYPE"],
         "WPA"
     );
+    // Android's provisioning wants the SSID quoted (WifiConfiguration.SSID); the password plain.
+    assert_eq!(prov["android.app.extra.PROVISIONING_WIFI_SSID"], "\"Lab\"");
+    assert_eq!(
+        prov["android.app.extra.PROVISIONING_WIFI_PASSWORD"],
+        "correct horse"
+    );
     let extras = &prov["android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE"];
     // Short keys keep the QR code small: s = server, t = token, p = pin (base64url).
     assert_eq!(extras["s"], "https://mdm.lan");
@@ -463,6 +469,28 @@ async fn content_apps_and_qr(opts: PgPoolOptions, connect: PgConnectOptions) {
     let (s, body) = send(&device, json_req(Method::GET, path, None, None)).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(body.len(), apk.len());
+    // An interrupted download resumes: the phone's download manager asks for the rest with
+    // `Range` (and the file it began with in `If-Match`), and a `200` would end it.
+    let ranged = |range: &str, if_match: Option<String>| {
+        let mut b = Request::builder()
+            .method(Method::GET)
+            .uri(path)
+            .header("range", range);
+        if let Some(m) = if_match {
+            b = b.header("if-match", m);
+        }
+        b.body(Body::empty()).unwrap()
+    };
+    let (s, rest) = send(&device, ranged("bytes=100-", None)).await;
+    assert_eq!(s, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(rest, apk[100..]);
+    let (s, whole) = send(&device, ranged("bytes=100-", Some("\"another\"".into()))).await;
+    assert_eq!(
+        s,
+        StatusCode::OK,
+        "another file than the one begun: start again"
+    );
+    assert_eq!(whole.len(), apk.len());
     // The token in the QR enrolls an Android device.
     let (s, _) = send(&device, json_req(Method::POST, "/device/v1/enroll", None,
         Some(json!({"token": qr["token"], "platform": "android", "management_mode": "fully_managed"})))).await;
