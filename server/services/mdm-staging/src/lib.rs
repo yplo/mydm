@@ -25,6 +25,8 @@
 pub mod agent_source;
 pub mod boot_images;
 pub mod drivers;
+pub mod os_catalog;
+pub mod package_sets;
 pub mod pass_through;
 pub mod remote;
 mod remote_https;
@@ -66,7 +68,18 @@ fn apt_max_age() -> chrono::Duration {
     chrono::Duration::minutes(10)
 }
 
-/// Actor written to the audit log for staging's own writes.
+/// Read every Linux repository again at its next use: an admin asked for today's packages.
+pub fn forget_indexes() {
+    APT_INDEXES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    RPM_INDEXES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
 /// Largest icon copied from a feed.
 const ICON_MAX: u64 = 256 * 1024;
 /// Largest non-MSI installer read into memory for its metadata (MSIs are read in place).
@@ -75,6 +88,7 @@ const INSPECT_MAX: u64 = 512 * 1024 * 1024;
 /// `.nupkg` against the feed's own record of it.
 pub const NO_PACKAGE_HASH: &str =
     "the feed gives no package hash: the .nupkg can't be checked against it";
+/// Actor written to the audit log for staging's own writes.
 pub const ACTOR: &str = "system:staging";
 
 pub struct Staging {
@@ -827,8 +841,12 @@ impl Staging {
             .filter(|k| k.baseline || (baseline && k.status == "approved"))
             .map(|k| k.version.as_str())
             .max_by(|a, b| mdm_feeds::version::compare(a, b));
+        // The last line for an older OS: versions from this one on are never taken in. What is
+        // recorded already keeps its state, so changing the limit never withdraws a version.
+        let below = src.prefs["version_below"].as_str();
         let fresh: Vec<_> = wanted
             .iter()
+            .filter(|v| below.is_none_or(|b| mdm_feeds::version::compare(&v.version, b).is_lt()))
             .filter(|v| !known.iter().any(|k| k.version == v.version))
             .filter(|v| floor.is_none_or(|f| mdm_feeds::version::compare(&v.version, f).is_gt()))
             .filter(|v| v.listed)
@@ -999,6 +1017,8 @@ impl Staging {
             .map(|a| a != "x86")
             .unwrap_or(true);
         let mut icon_bytes: Option<Vec<u8>> = None;
+        // What an apt or dnf package needs.
+        let mut sets = package_sets::Sets::default();
         let (resolved, bytes) = if client.kind.is_nuget() {
             let offered = offered.context("version is no longer on the feed")?;
             let url = offered
@@ -1097,6 +1117,8 @@ impl Staging {
                     r.review.push(note);
                 }
             }
+            sets = self.package_sets(src, &r.id, version).await?;
+            r.package_sets = std::mem::take(&mut sets.notes);
             (r, bytes)
         } else if client.kind == FeedKind::Alpine {
             // The .apk from the repository, checked against what its signed index says (the
@@ -1193,7 +1215,8 @@ impl Staging {
             resolved.review.extend(changed_since(&prev, &resolved));
         }
         let details = resolved.clone();
-        self.store_converted(src, version, resolved, bytes).await?;
+        self.store_converted(src, version, resolved, bytes, sets)
+            .await?;
         // The catalog's icon and description follow the newest version; a failure here never
         // fails the conversion.
         if let Err(e) = self
@@ -1413,6 +1436,7 @@ impl Staging {
         version: &str,
         mut resolved: Resolved,
         file: Option<fetch::Spooled>,
+        sets: package_sets::Sets,
     ) -> anyhow::Result<()> {
         let mut setting = None;
         let mut blob = None;
@@ -1521,6 +1545,10 @@ impl Staging {
                     stored.size as i64,
                 )
             };
+            let mut s = s;
+            if !sets.sets.is_empty() {
+                s["mdm"]["package_sets"] = json!(sets.sets);
+            }
             resolved.review.extend(notes);
             let mut tx = self.pool.begin().await?;
             let filename = plan
@@ -1625,7 +1653,7 @@ impl Staging {
                        "results": results.iter().map(|r| json!({"scanner": r.scanner, "verdict": r.verdict, "names": r.names})).collect::<Vec<_>>()}),
             )
             .await?;
-            if let Some(reason) = reject {
+            if let Some(reason) = reject.as_ref().or(sets.reject.as_ref()) {
                 if mdm_db::scans::reject_detected(&mut tx, self.tenant_id, src.id, version, reason)
                     .await?
                 {

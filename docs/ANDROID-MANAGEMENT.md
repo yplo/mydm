@@ -15,6 +15,9 @@ phone. Everything below works offline: the phone only needs your server, never t
 - [Kiosk](#kiosk)
 - [Wallpaper](#wallpaper)
 - [Work profiles](#work-profiles)
+  - [A group per mode](#a-group-per-mode)
+  - [Work apps turned off, and a removed work profile](#work-apps-turned-off-and-a-removed-work-profile)
+  - [Links that need a sign-in](#links-that-need-a-sign-in)
 - [Remote actions](#remote-actions)
 - [Replace a device](#replace-a-device)
 - [Location and lost mode](#location-and-lost-mode)
@@ -175,15 +178,77 @@ in a policy has **On Android phones with a work profile** in the policy editor:
 | **Work profile** | Not allowed | The work profile | The work profile |
 | **Personal side and device lock** | Not allowed | The phone's screen lock and passcode only | The phone's lock, restrictions and system updates for the personal side |
 
-A setting that has no place in a phone's mode (kiosk, branding, Wi-Fi and sign-in on work-profile
-phones; anything personal on a fully managed phone) is reported **not allowed** and counts as
-compliant. Apps are installed into the work profile; where Android asks the person to confirm an
+A setting that has no place in a phone's mode (kiosk, branding and sign-in on work-profile phones;
+anything personal on a fully managed phone) is reported **not allowed** and counts as compliant.
+**Wi-Fi networks** are added from the work profile on company-owned phones, and on personal phones
+only when the setting's **Also on personal phones with a work profile** is on: Android has no Wi-Fi
+network for work apps only, so such a network is the whole phone's and personal apps can use it too
+(the person can't see or change its password). Without that option a personal phone reports the
+setting not allowed. Apps are installed into the work profile; where Android asks the person to confirm an
 install, the phone shows a notification. The setting type **Work profile (Android)**
 (`android.work_profile@1`) controls copy and paste and sharing between work and personal apps, work
 contacts on the personal side, the profile's name and organisation, and how long the work profile of
 a company-owned phone may stay off before personal apps are suspended.
 
 The device page shows the mode, and for personal phones a note on what is not collected.
+
+### A group per mode
+
+**Settings → Enrollment and check-in → Android groups by mode** names the device group a phone joins
+when its QR code or link names none: one for company phones, one for personal phones with a work
+profile, one for company phones with personal use. **Create a group per mode** makes the missing
+groups and fills these settings. A QR code or link that names a group keeps it, and changing the
+settings moves no phone that is enrolled already.
+
+### Work apps turned off, and a removed work profile
+
+When the person turns work apps off, Android stops every work app, the MyDM app too, so the server
+hears nothing from the work side. The MyDM app on the personal side of a personal phone tells the
+server instead: it looks at the work profile every three hours and after a restart, and sends
+**work apps turned off**, **on** or **removed** with a key that can do nothing else (it can't read
+or change anything, and only for its own phone). The device page then shows **Work apps turned
+off** instead of offline. The next time the work side syncs, whatever a notice said is corrected.
+
+A removed work profile retires the phone (its certificates and keys are revoked, audited as
+`person_removed_work_profile`). If the work side syncs after that, the audit log records
+`work_profile.removal_disputed` once. A personal phone that tells nothing (the app was removed from
+the personal side, the phone was reset) and stays silent longer than **Personal phone likely
+removed after** (Settings, Enrollment and devices; 30 days, time with work apps off not counted)
+shows **Work profile likely removed**; after **Unenroll a likely removed personal phone after** (90
+days) it is retired. A phone that syncs again in between is back to normal. Company-owned phones
+are never marked: the person can't remove management alone. Phones set up before this release have
+no notice key and simply age as before.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Active: enrolled
+    Active --> WorkOff: work_off notice
+    WorkOff --> Active: work_on notice, or the work side syncs
+    Active --> LikelyRemoved: personal phone silent past byod_removed_after_days
+    LikelyRemoved --> Active: the work side syncs
+    LikelyRemoved --> Retired: byod_unenroll_after_days passed
+    Active --> Retired: removed notice (personal phones)
+    WorkOff --> Retired: removed notice (personal phones)
+    Retired --> Disputed: the work side syncs again (audited once)
+    Retired --> [*]
+```
+
+The states come from `devices.work_off_since`, `work_profile_likely_removed_at`,
+`work_profile_removed_at` and `work_profile_removal_disputed_at`, moved by `mdm-device`
+`work_profile.rs` (notices), `sync.rs` (a sync clears work off and likely removed) and `mdm-api`
+`work_profile_sweep.rs` (the hourly look at silent personal phones). Disputed is shown in the audit
+log only; the device stays retired.
+
+### Links that need a sign-in
+
+**Require sign-in** on a personal phone link (Enrollment, Personal Android phones) makes the person
+sign in with their work account before the phone enrolls; they become the phone's device user, as
+on Windows and Linux. Android's setup screens run first; then the MyDM app in the new work profile
+shows a notification **Sign in to finish setting up work apps**, which opens the sign-in page in
+the browser (never inside the app, so the app never sees the password). After the person approves,
+the phone enrolls with the one-time ticket. A forwarded link alone enrolls nothing: the server
+refuses it with `signin_required`, which an older MyDM app shows as a failed enrollment. It needs
+single sign-on (Settings, Single sign-on).
 
 ## Remote actions
 
@@ -193,6 +258,12 @@ profile and never touch personal data; the console hides **Wipe** for these phon
 for every work-profile phone. Commands are signed
 with the command key and expire (wipe and unenroll: 90 days); the phone verifies, runs and
 acknowledges each one once. Wipe and unenroll need the Admin role or higher.
+
+**Unenroll** on a fully managed phone releases it: the agent removes every setting it made
+(restrictions, passcode rules, Wi-Fi and certificates, kiosk and lost mode), gives up device owner
+and leaves apps and the person's data where they are. The MyDM app stays installed; the person can
+remove it in Android's settings. To erase the phone as well, send **Wipe** instead. Agents before
+this release answered `unsupported` and stayed managed.
 
 **Reset passcode** (fully managed phones) removes a forgotten passcode while the phone is online and
 asks the person to set a new one. It needs a reason and your own second factor, and works once the

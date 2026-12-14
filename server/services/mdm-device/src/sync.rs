@@ -107,6 +107,18 @@ pub async fn sync(
         .map(|c| envelope(c.envelope))
         .collect::<ApiResult<Vec<_>>>()?;
     devices::touch(&mut conn, dev.id).await?;
+    // The work side is running, whatever a work-off notice said (work_profile.rs).
+    if let Some(since) = mdm_db::work_profile::clear_work_off(&mut conn, dev.id).await? {
+        mdm_db::audit::append(
+            &mut conn,
+            dev.tenant_id,
+            &format!("device:{}", dev.id),
+            "work_profile.work_on",
+            &format!("device:{}", dev.id),
+            serde_json::json!({ "off_since": since, "by": "sync" }),
+        )
+        .await?;
+    }
     // Signatures added after these envelopes were stored (dual signing, contract §29).
     let mut command_envs = command_envs;
     for envs in [&mut group_manifests, &mut policy_envs, &mut command_envs] {

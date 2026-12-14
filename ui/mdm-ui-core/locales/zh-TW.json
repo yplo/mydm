@@ -509,5 +509,8 @@
   "Your request was approved. Confirm the Windows prompt with your own password.": "你的申請已獲核准。請在 Windows 提示中輸入你自己的密碼確認。",
   "Your request was closed without an answer. You can ask again.": "你的申請未獲回覆已關閉。你可以再次申請。",
   "Your security key's PIN is blocked. Type a code or ask IT.": "您的安全金鑰 PIN 已遭封鎖。請輸入驗證碼或聯絡 IT。",
-  "Your temporary admin rights have ended. Programs you started as administrator keep running until you close them.": "您的臨時管理員權限已結束。以系統管理員身分啟動的程式會繼續執行，直到您關閉它們。"
+  "Your temporary admin rights have ended. Programs you started as administrator keep running until you close them.": "您的臨時管理員權限已結束。以系統管理員身分啟動的程式會繼續執行，直到您關閉它們。",
+  "Runtimes": "執行階段",
+  "Kubernetes (k3s)": "Kubernetes (k3s)",
+  "Apps on Kubernetes": "Kubernetes 上的應用程式"
 }

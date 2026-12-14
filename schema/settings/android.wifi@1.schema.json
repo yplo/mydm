@@ -30,6 +30,12 @@
       "type": "string",
       "title": "Display name"
     },
+    "allowOnPersonalDevices": {
+      "type": "boolean",
+      "default": false,
+      "title": "Also on personal phones with a work profile",
+      "description": "Android has no Wi-Fi network for work apps only: a network added from a work profile is a network of the whole phone, and every app on it, personal apps too, can use it (the person can't see or change its password). Off: personal phones report this setting not allowed. Company-owned phones with a work profile always get the network."
+    },
     "Type": {
       "const": "WiFi",
       "title": "Type",

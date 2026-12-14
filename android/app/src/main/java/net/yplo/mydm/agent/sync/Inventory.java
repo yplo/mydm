@@ -72,6 +72,9 @@ public final class Inventory {
         // Location reports and lost mode (contract §42.3): never on a personal phone.
         if (!ManagementMode.BYOD.equals(ManagementMode.normalize(mode))) caps.put("location").put("lost_mode");
         mdm.put("capabilities", caps);
+        // The storage job's last check, in the desktop agent's shape (older servers keep it as part of the section).
+        JSONObject storage = net.yplo.mydm.agent.backend.StorageJob.report(AgentStore.get(ctx).backendState());
+        if (storage != null) mdm.put("storage", storage);
         s.put("mdm", mdm);
         ManagementMode.stripInventory(mode, s);
         return s;

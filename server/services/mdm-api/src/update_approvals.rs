@@ -87,6 +87,9 @@ pub async fn put(
     Json(b): Json<NewApproval>,
 ) -> ApiResult<(StatusCode, Json<db::Approval>)> {
     may_approve_for(b.group_id)?;
+    if b.action != "uninstall" {
+        crate::windows_update::refuse_with_own_wsus(&st, "Windows updates").await?;
+    }
     // `uninstall` rolls an update back: Windows Update removes it where it can be removed.
     if !matches!(b.action.as_str(), "install" | "optional" | "uninstall") {
         return Err(ApiError::BadRequest(
@@ -259,6 +262,9 @@ pub async fn list_rules(
 async fn check_rule(st: &AppState, r: &mdm_db::approval_rules::RuleIn) -> ApiResult<()> {
     r.validate().map_err(ApiError::BadRequest)?;
     may_approve_for(r.group_id)?;
+    if r.enabled {
+        crate::windows_update::refuse_with_own_wsus(st, "Windows updates").await?;
+    }
     if let Some(g) = r.group_id {
         let mut conn = st.pool.acquire().await?;
         if !groups::exists(&mut conn, st.tenant_id, g).await? {

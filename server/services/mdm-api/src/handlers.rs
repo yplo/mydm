@@ -122,6 +122,10 @@ pub struct CreateToken {
     /// any mode.
     #[serde(default)]
     pub(crate) management_mode: Option<String>,
+    /// Enroll only after a sign-in at the identity provider (part 5 of
+    /// docs/design/android-work-profile-follow-ups.md); default false.
+    #[serde(default)]
+    pub(crate) require_signin: bool,
 }
 
 #[derive(Serialize)]
@@ -212,10 +216,11 @@ pub(crate) async fn issue_token(
             expires_at: Utc::now() + Duration::hours(ttl_hours),
             created_by: &crate::rbac::actor(),
             management_mode: body.management_mode.as_deref(),
+            require_signin: body.require_signin,
         },
     )
     .await?;
-    let mut detail = json!({ "platform": row.platform, "device_group_id": row.device_group_id, "max_uses": max_uses, "expires_at": row.expires_at });
+    let mut detail = json!({ "platform": row.platform, "device_group_id": row.device_group_id, "max_uses": max_uses, "expires_at": row.expires_at, "require_signin": row.require_signin });
     if let (Some(d), Value::Object(extra)) = (detail.as_object_mut(), audit_detail) {
         d.extend(extra);
     }
@@ -317,7 +322,7 @@ pub async fn create_one_liners(
         &cfg.bootstrap_url,
         &cfg.server_url,
         &token,
-        cfg.ca_sha256.as_deref(),
+        st.ca_pin().await?.as_deref(),
         &mdm_core::install::render(&packages),
     )
     .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;

@@ -230,6 +230,10 @@ pub trait Sys: Send + Sync {
     }
     /// `key` like `HKLM\SOFTWARE\Policies\…`.
     fn reg_get(&self, key: &str, name: &str) -> io::Result<Option<RegValue>>;
+    /// The names of a key's values; none when the key doesn't exist (or off Windows).
+    fn reg_values(&self, _key: &str) -> io::Result<Vec<String>> {
+        Ok(vec![])
+    }
     fn reg_set(&self, key: &str, name: &str, value: &RegValue) -> io::Result<()>;
     fn reg_delete(&self, key: &str, name: &str) -> io::Result<()>;
     /// Whether a registry key exists (compliance checks on a key without a value).
@@ -666,6 +670,10 @@ impl Sys for OsSys {
         winreg_impl::delete(key, name)
     }
     #[cfg(windows)]
+    fn reg_values(&self, key: &str) -> io::Result<Vec<String>> {
+        winreg_impl::values(key)
+    }
+    #[cfg(windows)]
     fn reg_key_exists(&self, key: &str) -> io::Result<bool> {
         winreg_impl::key_exists(key)
     }
@@ -758,6 +766,15 @@ mod winreg_impl {
                 k.set_raw_value(name, &raw)
             }
             RegValue::MultiString(v) => k.set_value(name, v),
+        }
+    }
+
+    pub fn values(key: &str) -> io::Result<Vec<String>> {
+        let (hive, path) = split(key)?;
+        match hive.open_subkey_with_flags(path, KEY_READ) {
+            Ok(k) => k.enum_values().map(|v| v.map(|(name, _)| name)).collect(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(vec![]),
+            Err(e) => Err(e),
         }
     }
 
@@ -1118,6 +1135,15 @@ impl Sys for FakeSys {
         Ok(4000 + e.len() as u32)
     }
     /// A key exists when it or a subkey holds a value.
+    fn reg_values(&self, key: &str) -> io::Result<Vec<String>> {
+        let k = key.to_ascii_uppercase();
+        let reg = self.registry.lock().unwrap();
+        Ok(reg
+            .keys()
+            .filter(|(have, _)| *have == k)
+            .map(|(_, name)| name.clone())
+            .collect())
+    }
     fn reg_key_exists(&self, key: &str) -> io::Result<bool> {
         let k = key.to_ascii_uppercase();
         let sub = format!("{k}\\");

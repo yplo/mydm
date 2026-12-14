@@ -174,7 +174,7 @@ export const FEATURES: Feature[] = [
   {
     id: "windows_updates",
     name: t("Windows updates"),
-    what: t("Imports the Windows update catalog (wsusscn2.cab, about 700 MB) and serves approved updates through the built-in WSUS endpoint."),
+    what: t("Downloads and imports the Windows update catalog every week (wsusscn2.cab, about 700 MB) and serves approved updates through the built-in WSUS endpoint."),
     availability: "built",
     defaultOn: true,
     inContainer: true,
@@ -183,7 +183,7 @@ export const FEATURES: Feature[] = [
     internetMbps: 10,
     diskMbps: 30,
     switch: "on_demand",
-    how: t("Import a catalog on the Windows updates page; approve updates per group"),
+    how: t("Settings > Windows update catalog (schedule or by hand); approve updates per group"),
     priority: 70,
   },
   {

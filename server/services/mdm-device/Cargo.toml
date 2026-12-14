@@ -53,6 +53,7 @@ zip.workspace = true
 mdm-pkginfo.workspace = true
 rcgen.workspace = true
 mdm-pki.workspace = true
+mdm-ceremony.workspace = true
 tokio-rustls.workspace = true
 rustls.workspace = true
 mdm-content.workspace = true

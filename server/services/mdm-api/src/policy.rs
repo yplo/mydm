@@ -658,7 +658,7 @@ pub fn image_refs(s: &Setting) -> Vec<String> {
     let mut out = vec![];
     if matches!(
         s.type_name(),
-        "desktop.branding" | "android.branding" | "mdm.agent_ui"
+        "desktop.branding" | "android.branding" | "mdm.agent_ui" | "linux.k3s"
     ) {
         walk(&s.value, &mut out);
     }
@@ -696,6 +696,8 @@ pub async fn check_settings(
     for s in &settings {
         if let Err(e) = validate_setting(s) {
             problems.push(e);
+        } else if let Some(e) = mdm_core::k3s::problem(s.type_name(), &s.value) {
+            problems.push(format!("{} `{}`: {e}", s.setting_type, s.id));
         }
         if s.platforms.contains(&Platform::Unknown) {
             problems.push(format!(
@@ -722,7 +724,21 @@ pub async fn check_settings(
                 ));
             }
         }
-        if let Some(sha) = s.value.pointer("/mdm/sha256").and_then(Value::as_str) {
+        // The package, and the components installed before it.
+        let parts = crate::app_dependencies::held(&s.value);
+        let packages = s
+            .value
+            .pointer("/mdm/sha256")
+            .into_iter()
+            .chain(
+                parts
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| c.pointer("/mdm/sha256")),
+            )
+            .chain(crate::app_dependencies::set_hashes(&s.value))
+            .filter_map(Value::as_str);
+        for sha in packages {
             if mdm_db::apps::blob(&st.pool, st.tenant_id, sha)
                 .await?
                 .is_none()

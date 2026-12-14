@@ -134,12 +134,9 @@ pub fn installers(manifest: &Value) -> Vec<Value> {
     out
 }
 
-/// Pick an installer and turn it into a plan. `review` collects reasons a person must look.
-pub fn plan(
-    installers: &[Value],
-    prefs: &Prefs,
-    review: &mut Vec<String>,
-) -> Option<InstallerPlan> {
+/// The installer [`plan`] takes: the preferred processor first, then MSI before EXE, then machine
+/// scope before none given.
+fn choose<'a>(installers: &'a [Value], prefs: &Prefs) -> Option<&'a Value> {
     let scope_ok = |i: &Value| match s(&i["Scope"]).as_deref() {
         Some("user") => prefs.allow_user_scope,
         _ => true,
@@ -181,7 +178,16 @@ pub fn plan(
             best = Some(key);
         }
     }
-    let Some((_, _, _, i)) = best else {
+    best.map(|b| b.3)
+}
+
+/// Pick an installer and turn it into a plan. `review` collects reasons a person must look.
+pub fn plan(
+    installers: &[Value],
+    prefs: &Prefs,
+    review: &mut Vec<String>,
+) -> Option<InstallerPlan> {
+    let Some(i) = choose(installers, prefs) else {
         review.push(format!(
             "no installer for architectures {:?}{}",
             prefs.architectures,
@@ -305,9 +311,13 @@ pub fn plan(
     })
 }
 
-fn dependencies(installers: &[Value]) -> Vec<String> {
+/// What the chosen installer needs (installers for other processors may need other packages); every
+/// installer's where none was chosen.
+fn dependencies(installers: &[Value], prefs: &Prefs) -> Vec<String> {
+    let chosen = choose(installers, prefs);
     let mut out: Vec<String> = installers
         .iter()
+        .filter(|i| chosen.is_none_or(|c| std::ptr::eq(c, *i)))
         .flat_map(|i| {
             i["Dependencies"]["PackageDependencies"]
                 .as_array()
@@ -354,7 +364,7 @@ pub fn resolve_manifests(
         review,
         script: None,
         dropped: vec![],
-        dependencies: dependencies(&inst),
+        dependencies: dependencies(&inst, prefs),
         // Manifest 1.5+: `Icons: [{IconUrl, IconFileType, ...}]`, often missing.
         icon_url: locale["Icons"]
             .as_array()
@@ -363,6 +373,7 @@ pub fn resolve_manifests(
             .find_map(|i| s(&i["IconUrl"])),
         project_url: s(&locale["PackageUrl"]),
         anti_features: vec![],
+        package_sets: vec![],
         license: None,
     }
 }
@@ -707,6 +718,18 @@ ManifestVersion: 1.6.0
         assert_eq!(p.display_name.as_deref(), Some("PowerToys"));
         assert_eq!(r.dependencies, vec!["Microsoft.DotNet.DesktopRuntime.8"]);
         assert_eq!(r.publisher.as_deref(), Some("Microsoft Corporation"));
+        // Each installer names its own: only the chosen one's count.
+        let two: Vec<Value> = serde_json::from_value(serde_json::json!([
+            {"Architecture": "x64", "InstallerType": "exe", "Dependencies": {"PackageDependencies":
+                [{"PackageIdentifier": "Microsoft.VCRedist.2015+.x64", "MinimumVersion": "14.40"}]}},
+            {"Architecture": "arm64", "InstallerType": "exe", "Dependencies": {"PackageDependencies":
+                [{"PackageIdentifier": "Microsoft.VCRedist.2015+.arm64"}]}}
+        ]))
+        .unwrap();
+        assert_eq!(
+            dependencies(&two, &Prefs::default()),
+            vec!["Microsoft.VCRedist.2015+.x64@>=14.40"]
+        );
         // Only arm64 wanted: that installer.
         let arm = Prefs {
             architectures: vec!["arm64".into()],

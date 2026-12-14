@@ -62,6 +62,7 @@ Every branch below is pushed to GitLab and has its own folder beside the main ch
 
 | Branch | Folder | What it holds | Status |
 | --- | --- | --- | --- |
+| `feature/app-dependencies` | `mydm-app-deps` | Apps bring what they need (contract §46, migration `20261212000200`; security path: the server adds packages to signed policies) | **ready** (tests and the Linux lab run passed; owner's security review, then merge) |
 
 Merged 13 Dec 2026 on the owner's instruction ("Deploy with this config"): `feature/device-proxy-443` (devices through a reverse proxy on 443, optionally with only the console's name in DNS; guide `docs/REVERSE-PROXY.md`; real agents behind Nginx Proxy Manager 10/10, `server/deploy/lab-proxy443-test.sh`; still to do: an Android device through the proxy) and `feature/wizard-preset-code`.
 
@@ -70,6 +71,8 @@ Merged 13 Dec 2026 with the owner's security review ("Approve" in its thread): `
 Merged 13 Dec 2026 with the owner's approval ("Approve", after the security review notes in the thread): `feature/device-setup` (automatic setup of what settings need, contract §48, no migration), `feature/staging-remote` (remote staging, migrations `20261209000500` to `000520`) and `feature/page-numbers` (numbered pages in console lists).
 
 Merged 14 Dec 2026 with the owner's security review ("Approve" in its thread, 13 Dec 2026): `feature/ransomware-protection` (ransomware protection, `desktop.ransomware_protection@1`, contract §47, migration `20261212000400`; lab runs Ubuntu 23/23 and Windows 11 22/23, the miss was the test's own check, since fixed; the incidents screenshot added).
+
+Merged 15 Dec 2026 with the owner's security review ("Approve" in its thread, 13 Dec 2026), after `feature/app-dependencies` and `feature/runtime-templates`: `feature/container-hosts` (k3s and Helm chart settings `linux.k3s@1` and `linux.k3s_app@1`, kind `package` in `desktop.runtime@1`, container host, GitLab Runner and build tools templates; no migration; guide `docs/CONTAINER-HOSTS.md`). Lab runs still open (section 5).
 
 Merged 12 Dec 2026 on the owner's instruction ("check gitlab for un-merged branches and merge them to main"): `feature/installed-app-categories` (!41), `feature/effective-policy-devices` (!38), `feature/linux-session-inhibitors` (!37), `feature/location-android` (!40), `feature/train-installs` (with `feature/allowed-files` and `feature/file-deviations`; migrations `20261209000200` and `000300`), `feature/ps-oneliner`, `feature/backup-status-warning`, and the design document of `feature/readiness-setup` (still a proposal: no code before the owner approves it). Their lab runs still due are in section 5. Second round the same day: `feature/pause-work-apps` (compliance plans and **Pause work apps** on Android; migration `20261209000400`), `feature/agent-storage` (`mdm.agent_storage@1`: agent storage job and log limits, usage per device) `feature/track-all-platforms` (**All platforms** also takes packages known only by name) and `feature/server-version` (images built from `main` report the commit's date version; goes out with the next GitHub sync).
 
@@ -113,7 +116,7 @@ Every planned work item, under the phase of [`PLAN.md`](PLAN.md) it belongs to; 
 - [ ] **Spike:** BYOD work profile created by the company portal app; silent APK install in each mode
 - [ ] **Spike:** AMAPI on a Google Play emulator image: bind a test enterprise, enroll with an AMAPI token, patch a policy, run the Java app as an extension app (AMAPI SDK) and receive a Pub/Sub status
 - [x] **Spike:** Launcher3 fork builds outside the AOSP tree and runs as the home app. Result 14 Dec 2026 (branch `feature/launcher3-spike`, [spike](docs/design/android-launcher3-spike.md)): fails as planned, since no release builds outside AOSP and Android 17's Launcher3 is mostly Kotlin. Owner's choice (14 Dec 2026): fork Launcher3 from Android 13 (Java, Gradle) and keep it at that release
-- [ ] **Spike:** `clearDeviceOwnerApp`, `resetPasswordWithToken` and foreground-service time limits on current Android versions
+- [x] **Spike:** `clearDeviceOwnerApp`, `resetPasswordWithToken` and foreground-service time limits on current Android versions (14 Dec 2026, branch `feature/android-dpm-spike`: all pass on Android 15, 16 and 17 emulators, no fallback needed; a server unenroll now releases fully managed phones; [results](docs/design/android-device-owner-spike.md))
 - [x] **Spike:** embedded MQTT broker holding 2× the target device count with certificate auth (20,000 held)
 - [x] **Spike:** BPF LSM availability and an Aya test program on Ubuntu LTS and RHEL 9 kernels, Secure Boot on and off (14 Dec 2026, branch `feature/bpf-lsm-spike`, [results](docs/design/linux-bpf-lsm-spike.md)): passes on Ubuntu 24.04 and Rocky 9.9 with Secure Boot on and off; on by default on RHEL 9, Ubuntu needs `lsm=…,bpf` and a reboot; an attach there succeeds but never runs, so the agent must check the active LSM list. fanotify stays the default
 - [ ] Exit test: contracts reviewed and frozen; every spike has a written pass/fail and, where it failed, the fallback chosen.
@@ -133,7 +136,7 @@ Every planned work item, under the phase of [`PLAN.md`](PLAN.md) it belongs to; 
 - [ ] Settings registry and dependencies. Left: step 2 of docs/design/dependency-checks-and-automatic-setup.md (automatic setup on Linux, contract §48, approved by the owner 12 Dec 2026) merged 13 Dec 2026 (contract §48); left: a lab run of the two disk encryption recipes on a VM with a TPM and an encrypted root drive
   - [x] Declared requirements (`x-requires`), server checks and the readiness report in the console and `mydmctl` (step 1, approved by the owner and merged 6 Dec 2026)
 - [x] Storage budget and log controls library (shared with agents)
-  - [ ] Agent pruning job (installer cache, logs, offline queue), log controls as settings, per-device usage on the Storage page, pruning of server history tables and local backups. Server history and local backups done 14 Dec 2026 (branch `feature/history-pruning`: settings `history.*`, `mdm_db::cleanup::HISTORY`, migration `20261214000100`; local backups were already kept by `backup.keep_*`). Left: the agent's offline queue and Android
+  - [ ] Agent pruning job (installer cache, logs, offline queue), log controls as settings, per-device usage on the Storage page, pruning of server history tables and local backups. Server history and local backups done 14 Dec 2026 (branch `feature/history-pruning`: settings `history.*`, `mdm_db::cleanup::HISTORY`, migration `20261214000100`; local backups were already kept by `backup.keep_*`). Android done 14 Dec 2026 (branch `feature/android-storage`: `backend/StorageJob`, core `Storage` against `schema/test-vectors/storage-plan.json`; API 35 emulator 19/19 with `android/scripts/storage-emulator-test.sh`, 14 Dec 2026). The offline queue needs nothing: no agent keeps a queue of its own beyond the Android ones that have their own limits
 - [ ] Users and RBAC. Left: BYOD enrollment through OIDC
   - [x] Custom roles (merged 7 Dec 2026)
   - [x] Emergency Owner account (break-glass, merged 9 Dec 2026 with the owner's security review)
@@ -164,7 +167,7 @@ Every planned work item, under the phase of [`PLAN.md`](PLAN.md) it belongs to; 
 ### Phase 3 — Android agent and configuration (weeks 11–15)
 
 - [ ] QR provisioning with optional Wi-Fi and CA pin; provisioning activities; enrollment by token or OIDC
-- [ ] Modes: fully managed, BYOD work profile, company-owned work profile. Left (docs/design/android-management-modes.md "Not in this release"): pause compliance while the work profile is off, automatic groups per mode, detect a work profile removed by the person, Wi-Fi for work apps only, OIDC sign-in during BYOD setup
+- [ ] Modes: fully managed, BYOD work profile, company-owned work profile. The five follow-ups (work apps off, a group per mode, a removed profile, Wi-Fi from the work profile, sign-in for BYOD links; docs/design/android-work-profile-follow-ups.md, approved 14 Dec 2026) are built on `feature/work-profile-next` (14 Dec 2026). Server, console and Android tests pass; API 35 emulator 39/39 (14 Dec 2026, `android/scripts/work-profile-emulator-test.sh` with `NOTICES=1`: the personal side's notice key, work apps off and on, a removed profile retiring the phone, Wi-Fi only with the opt-in; it also found that Android refused BYOD setup without internet, now asked for offline with `EXTRA_PROVISIONING_ALLOW_OFFLINE`). Not lab-run: the sign-in-only link on a phone (tested on the server). The owner approved the security review of parts 4 and 5 (notice keys, sign-in-only links) on 14 Dec 2026; merged 15 Dec 2026 (migration renumbered to `20261214000800_work_profile_notices`, since `20261214000100` was taken by history pruning). Not built from the design: compliance plan timers and the offline alert skipping work-off time, the "likely removed" mark limiting the certificate to the recovery path and removing mesh access, per-group overrides of the two day settings, an admin's **Confirm removed**, the notice key hand-over on company-owned work profiles (the personal side makes the key only at BYOD setup)
 - [ ] Configuration: passcode, screen timeout, restrictions, CA and client certificates, Wi-Fi with WPA-Enterprise/EAP, system update policy, pinning mode, time and time zone
 - [x] MQTT in a foreground service, HTTPS polling, backoff and network-change retry
 - [ ] Remote actions: lock, wipe, passcode reset, remove work profile, unenroll (release, retire, wipe); user unenrollment requests
@@ -178,7 +181,7 @@ Every planned work item, under the phase of [`PLAN.md`](PLAN.md) it belongs to; 
 
 ### Phase 4 — Android kiosk, location and app distribution (weeks 16–19), then Android pilot (weeks 20–21)
 
-- [ ] Kiosk launcher (Launcher3 fork from Android 13; first: the fork builds in the agent's Gradle project and runs as the home app): allowed apps only, locked layout, single- and multi-app, admin gesture, timed exit and re-entry, progress banner, optional settings and store buttons
+- [ ] Kiosk launcher (Launcher3 fork from Android 13, `android/launcher3`; it builds in the agent's Gradle project and is part of the agent APK since 14 Dec 2026, branch `feature/launcher3-fork`; on the API 35 emulator it starts, draws its workspace and All apps, survives rotation and a restarted process and ships disabled, 15/15 with `android/scripts/launcher3-emulator-test.sh`; next: kiosk mode enables it and makes it home with `addPersistentPreferredActivity`): allowed apps only, locked layout, single- and multi-app, admin gesture, timed exit and re-entry, progress banner, optional settings and store buttons
 - [ ] Location (server, console and `mydmctl` merged 11 Dec 2026, MR !32, contract §42; the Android agent (reports and their queue, lost-mode screen, offline `exit_lost_mode`, `locate`) merged 12 Dec 2026, MR !40; left: the emulator run `android/scripts/location-emulator-test.sh`): GPS and Wi-Fi site mapping, scheduled, shutdown and last-gasp reports, lost mode, power menu hidden in kiosk and lost mode; console map
 - [ ] Shared devices: secondary and ephemeral users on devices that support them, provisioned remotely
 - [ ] Content store and signed bundle import/export
@@ -229,7 +232,8 @@ Every planned work item, under the phase of [`PLAN.md`](PLAN.md) it belongs to; 
 - [ ] Optional, for sites that already run WSUS: `wsus-publisher` agent plugin on the WSUS host (local publishing of MSI/MSP/EXE apps and the agent MSI, signed with the code-signing CA; target groups and approvals mirrored from rings); `windows_update_source` setting; agent writes Windows Update policy values; results merged with agent reports; fallback to agent install
 - [ ] `mdm-updates`: catalog parsing, supersedence, approvals per ring, .msu download on staging; agent offline scan and install; cached update pruning and component store cleanup
 - [ ] Chocolatey and NuGet-format feeds. Left: packages that need scripts (wait for `desktop.script_package@1`)
-- [ ] winget source. Left: dependencies converted with the app
+- [x] winget source
+- [x] App dependencies, Windows and Linux (owner, 12 Dec 2026; `docs/design/app-dependencies.md`, branch `feature/app-dependencies`)
 - [ ] Microsoft apps: Microsoft 365 Apps through the Office Deployment Tool from a local source; Edge, Office MSI, .NET and Visual C++ from Microsoft Update metadata
 - [ ] `mdm-mirror` for apt and dnf with the MDM's repo key; maintenance windows; edge and staging roles
 - [ ] Windows company portal and Linux UI agents. Left: Linux UI agents (GTK4/libadwaita with optional GNOME Shell extension, Qt 6/Kirigami for KDE, Tauri fallback) on `mdm-ui-core`; the WinUI 3 app linking `mdm-ui-core` (it takes its words from `mydm-tray --store-strings` today)
@@ -364,7 +368,7 @@ Every planned work item, under the phase of [`PLAN.md`](PLAN.md) it belongs to; 
 - [x] One-line install, rc.d script, `pkg` package, self-update and self-removal (self-update 0.9.1 to 0.9.2 and the rollback of a broken 0.9.3 lab-run on 14.5, 13 Dec 2026)
 - [x] Cross-build for `x86_64-unknown-freebsd` and `aarch64-unknown-freebsd` and CI jobs (`agent/packaging/build-freebsd-cross.sh`, GitLab `agent-packages-freebsd`, GitHub `packages`; both packages built 13 Dec 2026, the x86_64 one lab-run and checked to install under ABI FreeBSD:15)
 - [x] FreeBSD pkg repositories as app feeds on staging (12 Dec 2026, branch `feature/freebsd-next`; new pinned signing fingerprint, approved by the owner 12 Dec 2026)
-- [ ] Branch `feature/freebsd-next`: lab run on FreeBSD 14.5 done (13 Dec 2026, 66 of 68; the 2 failures were the test script's and are fixed); left: rerun those two checks, delete the VM `mdm-freebsd`, hand over for merging
+- [x] Branch `feature/freebsd-next` (merged 14 Dec 2026): lab run on FreeBSD 14.5, 68 of 68 on 15 Dec 2026 on a rebuilt VM (the test now allows 60 signed-time requests per hour, as the Linux clock test does)
 - [ ] FreeBSD lab runs of features merged after the agent: the business-hours gate holding `freebsd.updates@1` (with `hw.acpi.acline`), `pam_mydm` on OpenPAM. Done 13 Dec 2026: signed time, remote scripts, `mdm.update_schedule@1` and `mdm.content_sources@1` applied
 - [x] Lab run on a FreeBSD 14 VM
 - [ ] Exit test: as in PLAN.md phase 18.
@@ -429,7 +433,8 @@ What is still missing from features that are otherwise built and on `main`.
 - [ ] Desktop apps: an MSI that only runs an EXE and registers no product (Mozilla's Firefox MSI) is installed again in every round, because its product code never shows up; report it instead and fall back to the display name (found on the Windows 11 VM, 8 Dec 2026)
 - [ ] Ubuntu 26.04: TPM unlock of an encrypted drive with dracut (a VM with a virtual TPM and LUKS), and the GNOME desktop with the tray
 - [ ] Compliance enforce mode on a Windows VM
-- [ ] An apt-tracked app installed on a Linux VM
+- [x] An apt-tracked and a dnf-tracked app installed with their package sets on devices without any repository (13 Dec 2026, Ubuntu 24.04 and Rocky 9 containers, `server/deploy/lab-linux-appdeps-test.py`, 32/32)
+- [x] App dependencies on the Windows 11 VM: a Chocolatey app that needs a runtime, on a clean machine (14 Dec 2026, `server/deploy/lab-win-appdeps-test.py`: KeePassXC from Chocolatey with the Visual C++ runtime tracked from winget, 16/16)
 - [ ] Windows update optional/deadline behaviour on the VM
 - [x] CIS templates of the RHEL 9 family, on Rocky Linux 9 (8 Dec 2026; Red Hat Enterprise Linux and AlmaLinux themselves not run)
 - [ ] Microsoft baseline domain controller template (needs a domain)
@@ -440,6 +445,10 @@ What is still missing from features that are otherwise built and on `main`.
 - [ ] Security tools inventory on the lab VMs and the emulator
 - [ ] Dual signing: Windows and Linux agents and the emulator with a manifest that requires ML-DSA
 - [ ] Quiet reporting on the Windows 11 and Ubuntu VMs (rebuild loop, elevated run, copy out of the project)
+- [ ] Runtime templates (`feature/runtime-templates`): Visual C++ and .NET on the Windows 7, 8.1 and 11 VMs, .NET 10 on the Ubuntu VM, a restart after .NET Framework
+- [x] Container hosts on the Ubuntu 24.04 VM (15 Dec 2026, `server/deploy/lab-linux-k3s-test.py`, 19/19): k3s v1.37.3+k3s1 from the content store, node ready without Traefik, the GitLab Runner chart waiting for its token secret, installed with a stand-in secret in its own namespace with its pod quota, the value in no agent output or state file, chart, namespace and k3s removed again
+- [ ] Container hosts, still to run: a k3s update and the Rocky VM; WSL and Rancher Desktop on the Windows 11 VM
+- [ ] Container hosts, later: more nodes and the runner's token from MyDM (both need secrets delivered to devices), a feed kind for GitHub releases so k3s updates are found
 - [ ] Application templates applied on the Windows 11 and Ubuntu VMs and installed from the App Store
 - [ ] Web apps on the Windows 11 and Ubuntu VMs
 - [ ] Offline codes: the Windows Admin unlock tile
@@ -459,7 +468,8 @@ What is still missing from features that are otherwise built and on `main`.
 
 ### Apps, feeds and updates
 
-- [ ] Offline mirror of a .deb's dependencies
+- [x] A .deb's and .rpm's dependencies offline (package sets, branch `feature/app-dependencies`)
+- [ ] App dependencies: `apk` packages (Alpine) with their set; F-Droid has none
 - [x] Air-gapped bundle transport with scan results in bundles: merged 13 Dec 2026 with `feature/staging-remote`
 - [ ] Authenticode signer continuity
 - [ ] Script packages (`desktop.script_package@1`)
@@ -471,7 +481,9 @@ What is still missing from features that are otherwise built and on `main`.
 - [x] App details owned by the app (owner, 6 Dec 2026): name, category, publisher, description and platform kept on the catalog app, package fields (size, architecture, checksum) filled from the upload or feed and read-only in the policy editor; migration and UPGRADING note, device contract unchanged (branch `feature/app-details`)
 - [x] Settings with tree navigation (owner, 6 Dec 2026): every configuration item under Settings, a tree for quick access to each section on every configuration page, old addresses redirect (branch `feature/settings-tree`, 6 Dec 2026: `console/src/settingsTree.ts`, guide WEB-ADMIN "Settings"; screenshots wait for the lab container)
 - [ ] Flathub (Flatpak) as a feed, so Linux desktop apps from there join their app's catalog entry (needs a feed kind and an agent setting type)
-- [ ] Windows update catalog: staging downloads `wsusscn2.cab` itself on connected servers (the console import needs the file uploaded by hand today)
+- [x] Windows update catalog: staging downloads `wsusscn2.cab` itself, weekly (configurable), by hand only, or from a button (owner, 12 Dec 2026; branch `feature/wsus-catalog-download`, `docs/design/windows-updates-from-the-wsus-catalog.md` "Downloading the catalog")
+- [x] Choose the Windows Update server for every group (not managed, MyDM's WSUS function, an own WSUS server), with driver updates, in the first-run wizard and Settings (owner, 12 Dec 2026; same branch, design "Choosing the update server")
+- [ ] Windows update catalog: move policies with `windows.updates@1` to the newest catalog (they keep the one they were published with), and put this job into the work export of `feature/staging-remote` (staging without a database)
 - [ ] Web apps: available web apps in the App Store (`StoreApp.kind` `web`, `uninstall_web_app` on the local socket), inventory section `web_apps`
 - [ ] Web apps on Android: file uploads in the web view, web apps on the kiosk screen, and shortcuts without a prompt once there is an MDM launcher
 - [x] Web app icons found on the site (manifest, apple-touch-icon, favicon), uploaded or replaced, on the shortcuts of Windows, Linux and Android; existing web apps get theirs after the upgrade (branch `feature/web-app-icons`, 7 Dec 2026; security path: MyDM signs policy versions with the new icon by itself, owner approved 7 Dec 2026). Lab runs (7 Dec 2026, `server/deploy/lab-webapps-run.sh` and `lab-webapps-test.py`, icons from real sites): API 35 emulator 16/16, Windows 11 VM 10/10, Ubuntu 24.04 VM 9/9 (a static agent built before this branch, which changes nothing on Linux)

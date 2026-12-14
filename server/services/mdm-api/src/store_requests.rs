@@ -101,8 +101,11 @@ pub async fn approve(
     let source = match mdm_db::app_updates::sources(&st.pool, st.tenant_id)
         .await?
         .into_iter()
-        .find(|s| s.feed_id == r.feed_id && s.package_id.eq_ignore_ascii_case(&r.package_id))
-    {
+        .find(|s| {
+            s.feed_id == r.feed_id
+                && s.variant.is_empty()
+                && s.package_id.eq_ignore_ascii_case(&r.package_id)
+        }) {
         Some(s) => s,
         None => {
             let body: crate::app_updates::NewSource = serde_json::from_value(json!({

@@ -37,6 +37,7 @@ async fn prune_keeps_tombstones_and_approved_files_stay(pool: PgPool) {
         &db::NewSource {
             feed_id: feed.id,
             package_id: "app",
+            variant: "",
             app_id: app.id,
             approval: "manual",
             quarantine_days: 7,

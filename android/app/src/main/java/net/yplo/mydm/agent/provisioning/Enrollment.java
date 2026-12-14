@@ -39,6 +39,7 @@ public final class Enrollment {
         String pin = extras.getString("ca_sha256");
         if (pin == null && extras.getString("p") != null) pin = hex(java.util.Base64.getUrlDecoder().decode(extras.getString("p")));
         String mode = extras.getString("management_mode", extras.getString("m", "fully_managed"));
+        WorkProfileNotices.keepFromExtras(ctx.getApplicationContext(), extras.getString(WorkProfileNotices.EXTRA));
         startAsync(ctx, url, token, pin, mode);
     }
 
@@ -78,13 +79,40 @@ public final class Enrollment {
         if (p == null || store.isEnrolled()) return;
         byte[] token = store.getSecret("pending_token");
         if (token == null) return;
-        enroll(ctx, p.getString("server_url"), new String(token, java.nio.charset.StandardCharsets.UTF_8),
-                p.optString("ca_sha256", null), p.optString("management_mode", "fully_managed"));
+        String url = p.getString("server_url"), pin = p.optString("ca_sha256", null);
+        String mode = p.optString("management_mode", "fully_managed");
+        String tok = new String(token, java.nio.charset.StandardCharsets.UTF_8);
+        // A link that needs a sign-in (follow-ups part 5): wait for the person's sign-in, then enroll
+        // with its ticket instead of the token.
+        String ticket = null;
+        if (EnrollSignin.waiting(store)) {
+            ticket = EnrollSignin.poll(ctx, url, pin);
+            if (ticket == null) return; // still waiting; EnrollSignin scheduled the next look
+        }
+        try {
+            enroll(ctx, url, ticket == null ? tok : null, ticket, pin, mode);
+        } catch (SigninRequired e) {
+            EnrollSignin.start(ctx, url, pin, tok);
+            return;
+        }
+        EnrollSignin.clear(ctx);
         store.clearPendingEnrollment();
     }
 
+    /** The server wants a sign-in before this token enrolls anything (code {@code signin_required}). */
+    public static final class SigninRequired extends Exception {
+        SigninRequired() {
+            super("the enrollment link needs a sign-in");
+        }
+    }
+
     public static synchronized void enroll(Context ctx, String url, String token, String pin, String mode) throws Exception {
-        if (url == null || token == null) throw new IllegalArgumentException("server_url and enroll_token are required");
+        enroll(ctx, url, token, null, pin, mode);
+    }
+
+    /** Enroll with the token, or with a sign-in ticket (contract §34) when {@code ticket} is set. */
+    public static synchronized void enroll(Context ctx, String url, String token, String ticket, String pin, String mode) throws Exception {
+        if (url == null || (token == null && ticket == null)) throw new IllegalArgumentException("server_url and enroll_token are required");
         AgentStore store = AgentStore.get(ctx);
         if (store.isEnrolled()) {
             Log.i(TAG, "already enrolled; ignoring");
@@ -97,7 +125,8 @@ public final class Enrollment {
         mode = net.yplo.mydm.core.ManagementMode.normalize(mode);
         boolean personal = net.yplo.mydm.core.ManagementMode.BYOD.equals(mode);
         JSONObject req = new JSONObject();
-        req.put("token", token);
+        req.put("token", token == null ? "" : token);
+        if (ticket != null) req.put("signin_ticket", ticket);
         req.put("platform", "android");
         req.put("hostname", Build.MODEL);
         req.put("os_version", "Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
@@ -118,6 +147,7 @@ public final class Enrollment {
             Log.w(TAG, "no Keystore key; enrolling with the bearer credential only", e);
         }
         SyncEngine.Response r = new HttpClient(url, pin, null).post("/device/v1/enroll", req);
+        if (r.status == 403 && ticket == null && r.body != null && r.body.contains("\"signin_required\"")) throw new SigninRequired();
         if (r.status != 201) throw new IllegalStateException("enroll: HTTP " + r.status + " " + r.body);
         JSONObject e = new JSONObject(r.body);
 

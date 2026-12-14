@@ -1,0 +1,452 @@
+{
+  "app_template_format": 1,
+  "id": "container-host",
+  "name": "Container host tools (open source)",
+  "category": "containers",
+  "licensing": "open_source",
+  "description": "Installs what a container host needs. Windows 10 and 11: WSL and Rancher Desktop, which brings the Docker engine and k3s. Ubuntu and Debian: Docker with Buildx and Compose. Rocky, Alma and RHEL: Podman, with the docker command. k3s on Linux comes from the policy template Container host with k3s.",
+  "apps": [
+    {
+      "key": "wsl",
+      "name": "Windows Subsystem for Linux",
+      "homepage": "https://learn.microsoft.com/windows/wsl/",
+      "licence": "MIT",
+      "licence_kind": "open_source",
+      "group": "Windows",
+      "runtimes": [
+        {
+          "key": "host-wsl",
+          "name": "Windows Subsystem for Linux",
+          "source": "winget",
+          "package": "Microsoft.WSL",
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "19041",
+                "role": "client"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "Needs virtualization and the Windows feature Virtual Machine Platform: see the guide Container hosts."
+    },
+    {
+      "key": "rancher-desktop",
+      "name": "Rancher Desktop",
+      "homepage": "https://rancherdesktop.io/",
+      "licence": "Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Windows",
+      "runtimes": [
+        {
+          "key": "host-rancher-desktop",
+          "name": "Rancher Desktop",
+          "source": "winget",
+          "package": "SUSE.RancherDesktop",
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "19041",
+                "role": "client"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "The Docker engine and a one-node k3s in WSL 2, for Linux containers. Runs while somebody is signed in. The policy template Container host with k3s and Docker gives its first settings."
+    },
+    {
+      "key": "docker",
+      "name": "Docker (Rocky, Alma, RHEL: Podman)",
+      "homepage": "https://www.docker.com/",
+      "homepage_linux": "https://mobyproject.org/",
+      "licence": "Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Linux",
+      "runtimes": [
+        {
+          "key": "host-docker-ubuntu-24.04",
+          "name": "Docker (Ubuntu 24.04)",
+          "source": "apt",
+          "package": "docker.io",
+          "feeds": [
+            "ubuntu-24.04-updates-universe",
+            "ubuntu-24.04-universe"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "24.04",
+                "max_version": "24.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "host-docker-ubuntu-26.04",
+          "name": "Docker (Ubuntu 26.04)",
+          "source": "apt",
+          "package": "docker.io",
+          "feeds": [
+            "ubuntu-26.04-updates-universe",
+            "ubuntu-26.04-universe"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "26.04",
+                "max_version": "26.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "host-docker-debian-13",
+          "name": "Docker (Debian 13)",
+          "source": "apt",
+          "package": "docker.io",
+          "feeds": [
+            "debian-13"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "debian",
+                "min_version": "13",
+                "max_version": "13.99"
+              }
+            ]
+          }
+        },
+        {
+          "key": "host-docker-el9",
+          "name": "Docker (Rocky, Alma, RHEL 9)",
+          "source": "dnf",
+          "package": "podman",
+          "feeds": [
+            "rocky-9-appstream"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "9",
+                "max_version": "9.99"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "The distribution's own package, so its updates come from the device's own repositories. On Debian and Ubuntu, members of the group docker have the rights of root."
+    },
+    {
+      "key": "docker-cli",
+      "name": "Docker command line",
+      "homepage": "https://github.com/docker/cli",
+      "licence": "Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Linux",
+      "runtimes": [
+        {
+          "key": "host-docker-cli-debian-13",
+          "name": "Docker command line (Debian 13)",
+          "source": "apt",
+          "package": "docker-cli",
+          "feeds": [
+            "debian-13"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "debian",
+                "min_version": "13",
+                "max_version": "13.99"
+              }
+            ]
+          }
+        },
+        {
+          "key": "host-docker-cli-el9",
+          "name": "Docker command line (Rocky, Alma, RHEL 9)",
+          "source": "dnf",
+          "package": "podman-docker",
+          "feeds": [
+            "rocky-9-appstream"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "9",
+                "max_version": "9.99"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "Part of the Docker package on Ubuntu. On Rocky, Alma and RHEL it is the docker command for Podman."
+    },
+    {
+      "key": "docker-buildx",
+      "name": "Docker Buildx",
+      "homepage": "https://github.com/docker/buildx",
+      "licence": "Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Linux",
+      "runtimes": [
+        {
+          "key": "host-docker-buildx-ubuntu-24.04",
+          "name": "Docker Buildx (Ubuntu 24.04)",
+          "source": "apt",
+          "package": "docker-buildx",
+          "feeds": [
+            "ubuntu-24.04-updates-universe",
+            "ubuntu-24.04-universe"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "24.04",
+                "max_version": "24.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "host-docker-buildx-ubuntu-26.04",
+          "name": "Docker Buildx (Ubuntu 26.04)",
+          "source": "apt",
+          "package": "docker-buildx",
+          "feeds": [
+            "ubuntu-26.04-updates-universe",
+            "ubuntu-26.04-universe"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "26.04",
+                "max_version": "26.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "host-docker-buildx-debian-13",
+          "name": "Docker Buildx (Debian 13)",
+          "source": "apt",
+          "package": "docker-buildx",
+          "feeds": [
+            "debian-13"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "debian",
+                "min_version": "13",
+                "max_version": "13.99"
+              }
+            ]
+          }
+        },
+        {
+          "key": "host-docker-buildx-el9",
+          "name": "Docker Buildx (Rocky, Alma, RHEL 9)",
+          "source": "dnf",
+          "package": "buildah",
+          "feeds": [
+            "rocky-9-appstream"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "9",
+                "max_version": "9.99"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "On Rocky, Alma and RHEL: Buildah."
+    },
+    {
+      "key": "docker-compose",
+      "name": "Docker Compose",
+      "homepage": "https://github.com/docker/compose",
+      "licence": "Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Linux",
+      "runtimes": [
+        {
+          "key": "host-docker-compose-ubuntu-24.04",
+          "name": "Docker Compose (Ubuntu 24.04)",
+          "source": "apt",
+          "package": "docker-compose-v2",
+          "feeds": [
+            "ubuntu-24.04-updates-universe",
+            "ubuntu-24.04-universe"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "24.04",
+                "max_version": "24.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "host-docker-compose-ubuntu-26.04",
+          "name": "Docker Compose (Ubuntu 26.04)",
+          "source": "apt",
+          "package": "docker-compose-v2",
+          "feeds": [
+            "ubuntu-26.04-updates-universe",
+            "ubuntu-26.04-universe"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "26.04",
+                "max_version": "26.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "host-docker-compose-debian-13",
+          "name": "Docker Compose (Debian 13)",
+          "source": "apt",
+          "package": "docker-compose",
+          "feeds": [
+            "debian-13"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "debian",
+                "min_version": "13",
+                "max_version": "13.99"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "Not on Rocky, Alma and RHEL."
+    }
+  ]
+}

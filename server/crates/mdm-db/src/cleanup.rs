@@ -131,13 +131,16 @@ pub async fn retire_version(
 /// - every text column named `…sha256` in any other table (agent releases, Android apps,
 ///   catalogs, boot images, templates…), so new tables are covered without a change here;
 /// - update files only of updates with an active approval;
+/// - Windows update catalogs only the newest `os_catalog.keep_files` (a policy's own catalog is
+///   in its payload);
 /// - app version installers only of versions not retired, rejected or withdrawn.
 pub async fn referenced_blobs(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<BTreeSet<String>> {
     let columns: Vec<(String, String)> = sqlx::query_as(
         "SELECT table_name::text, column_name::text FROM information_schema.columns
           WHERE table_schema = current_schema() AND column_name LIKE '%sha256'
             AND data_type IN ('text', 'character varying')
-            AND table_name NOT IN ('content_blobs', 'os_update_files', 'app_upstream_versions', 'cleanup_runs')",
+            AND table_name NOT IN ('content_blobs', 'os_update_files', 'app_upstream_versions', 'cleanup_runs',
+                                   'os_updates', 'os_update_catalogs')",
     )
     .fetch_all(pool)
     .await?;
@@ -170,6 +173,17 @@ pub async fn referenced_blobs(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<BT
     .fetch_all(pool)
     .await?;
     out.extend(apps);
+    out.extend(crate::os_catalog::kept_catalogs(pool, tenant_id).await?);
+    // The packages that go with Linux apps (docs/design/app-dependencies.md).
+    let members: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT lower(p #>> '{}') FROM app_upstream_versions v,
+                jsonb_path_query(v.setting, '$.mdm.package_sets[*].packages[*].sha256') p
+          WHERE v.tenant_id = $1 AND v.status NOT IN ('retired', 'rejected', 'withdrawn')",
+    )
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await?;
+    out.extend(members);
     // Icon sets of web apps that aren't deleted (§28.3); the source image is a `…sha256` column.
     let icons: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT i->>'sha256' FROM web_apps w, jsonb_array_elements(w.icons) i

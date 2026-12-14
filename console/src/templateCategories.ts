@@ -18,6 +18,8 @@ export function templateCategoryLabel(id: string): string {
     case "games": return t("Games");
     case "entertainment": return t("Entertainment");
     case "ai": return t("AI and machine learning");
+    case "runtimes": return t("Runtimes");
+    case "containers": return t("Containers and build hosts");
     default: return id;
   }
 }

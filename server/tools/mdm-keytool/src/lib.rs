@@ -129,7 +129,8 @@ pub const USAGE: &str = "usage: mydmctl keytool root-new --version N [--alg ed25
        mydmctl keytool index-key-new --kid index-1 --out FILE | index-make --version X.Y.Z --dir DIR --base-url URL --serial N [--prev OLD-INDEX] [--keep 5] [--image REPO --digest sha256:HEX] [--min-from X.Y.Z] [--days 120] --out agent-index.json
        mydmctl keytool index-sign (--key FILE | --key-env VAR) --in agent-index.json [--out agent-index.json.sig]
        mydmctl keytool backup-key-new --kid backup-1 --out FILE
-       mydmctl keytool ca-root-new --out ROOT-CA.json [--name NAME] [--years 15] | ca-sign-intermediate --key ROOT-CA.json --csr CSR.pem --out CERT.pem [--years 5]";
+       mydmctl keytool ca-root-new --out ROOT-CA.json [--name NAME] [--years 15] | ca-sign-intermediate --key ROOT-CA.json --csr CSR.pem --out CERT.pem [--years 5]
+       mydmctl keytool kit-open --in RECOVERY-KIT.age --out DIR   (passphrase on standard input, or MYDMCTL_KIT_PASSPHRASE)";
 
 /// Wrong usage: the command line was not understood (`mydmctl keytool` and `mdm-keytool` exit 2).
 #[derive(Debug)]
@@ -166,6 +167,7 @@ pub fn run(args: &[String]) -> Result<()> {
         Some("index-sign") => index_sign(&args),
         Some("ca-root-new") => ca_root_new(&args),
         Some("ca-sign-intermediate") => ca_sign_intermediate(&args),
+        Some("kit-open") => kit_open(&args),
         _ => Err(Usage.into()),
     }
 }
@@ -389,6 +391,70 @@ fn backup_key_new(args: &[String]) -> Result<()> {
     eprintln!(
         "keep {} offline: every backup encrypted to {kid} needs it to be restored",
         out.display()
+    );
+    Ok(())
+}
+
+/// Turns a recovery kit from the console's key setup (`recovery_kit@1`, an age file) back into the
+/// files the other commands use: `root-<version>.json` per trust root (`root-pq-<version>.json`
+/// for ML-DSA), `root-ca.json`, `release-<version>.json`. The passphrase never goes on the command
+/// line (process lists): it comes from `MYDMCTL_KIT_PASSPHRASE` or the first line of standard input.
+fn kit_open(args: &[String]) -> Result<()> {
+    let file = std::fs::read(need(args, "--in")?)?;
+    let dir = PathBuf::from(need(args, "--out")?);
+    let pass = match std::env::var("MYDMCTL_KIT_PASSPHRASE") {
+        Ok(p) => p,
+        Err(_) => {
+            eprint!("recovery kit passphrase: ");
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            line.trim_end_matches(['\r', '\n']).to_string()
+        }
+    };
+    let kit = mdm_ceremony::kit::open(&file, &pass)?;
+    std::fs::create_dir_all(&dir)?;
+    let version = |kid: &str| kid.split('-').nth(1).unwrap_or("1").to_string();
+    let mut written = vec![];
+    for k in &kit.trust_roots {
+        let pq = if k.alg == mdm_core::pq::ALG {
+            "pq-"
+        } else {
+            ""
+        };
+        written.push((
+            format!("root-{pq}{}.json", version(&k.kid)),
+            serde_json::to_vec_pretty(k)?,
+        ));
+    }
+    for k in &kit.release_keys {
+        let pq = if k.alg == mdm_core::pq::ALG {
+            "pq-"
+        } else {
+            ""
+        };
+        written.push((
+            format!("release-{pq}{}.json", version(&k.kid)),
+            serde_json::to_vec_pretty(k)?,
+        ));
+    }
+    if let Some(ca) = &kit.root_ca {
+        written.push(("root-ca.json".into(), serde_json::to_vec_pretty(ca)?));
+    }
+    for (name, _) in &written {
+        if dir.join(name).exists() {
+            bail!(
+                "{} exists; refusing to overwrite a key",
+                dir.join(name).display()
+            );
+        }
+    }
+    for (name, data) in &written {
+        write_private(&dir.join(name), data)?;
+        eprintln!("wrote {}", dir.join(name).display());
+    }
+    eprintln!(
+        "trust root {}, root CA {}: keep these files offline",
+        kit.fingerprints.trust_root, kit.fingerprints.root_ca_sha256
     );
     Ok(())
 }

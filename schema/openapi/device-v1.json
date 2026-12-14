@@ -2309,6 +2309,88 @@
      }
     }
    }
+  },
+  "/device/v1/work-profile/notice": {
+   "post": {
+    "operationId": "work_profile.notice",
+    "summary": "Work apps off or on, or the profile removed, sent with a profile notice key.",
+    "tags": [
+     "/device/v1/work-profile"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/device.work_profile.Notice"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/device.work_profile.NoticeResponse"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/device/v1/work-profile/notice-key": {
+   "post": {
+    "operationId": "work_profile.notice_key",
+    "summary": "A new notice key for this device's personal side.",
+    "tags": [
+     "/device/v1/work-profile"
+    ],
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/device.work_profile.NoticeKeyRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/device.work_profile.NoticeKeyResponse"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -6777,6 +6859,83 @@
     "required": [
      "accepted",
      "ignored"
+    ]
+   },
+   "device.work_profile.Notice": {
+    "description": "A notice from the personal side.",
+    "type": "object",
+    "properties": {
+     "event": {
+      "$ref": "#/components/schemas/device.work_profile.NoticeEvent"
+     },
+     "at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "When the personal side saw it; the server's time when absent or in the future."
+     }
+    },
+    "required": [
+     "event"
+    ]
+   },
+   "device.work_profile.NoticeEvent": {
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "work_off",
+       "work_on",
+       "removed"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "device.work_profile.NoticeKeyRequest": {
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "A key the personal side made (`mdmwpn_` and at least 32 random characters)."
+     }
+    }
+   },
+   "device.work_profile.NoticeKeyResponse": {
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The key the server made, shown once; absent when the device sent its own."
+     },
+     "kid": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "kid"
+    ]
+   },
+   "device.work_profile.NoticeResponse": {
+    "type": "object",
+    "properties": {
+     "result": {
+      "type": "string",
+      "description": "`recorded`, or `unchanged` when the server already knew."
+     }
+    },
+    "required": [
+     "result"
     ]
    }
   }

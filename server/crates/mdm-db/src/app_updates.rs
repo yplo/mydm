@@ -143,6 +143,8 @@ pub struct Source {
     pub feed_name: String,
     pub feed_kind: String,
     pub package_id: String,
+    /// Which line of the package this is ("x86", "14.44-x64"); empty: the package as a whole.
+    pub variant: String,
     pub app_id: Uuid,
     pub name: String,
     pub description: Option<String>,
@@ -176,14 +178,20 @@ pub struct Source {
     /// [`all_sources`] and [`any_source`].
     pub untracked_at: Option<DateTime<Utc>>,
     pub untracked_by: Option<String>,
+    /// Track what the app needs without asking (docs/design/app-dependencies.md).
+    pub track_dependencies: bool,
+    /// Package IDs an admin marked "Not needed" for this app.
+    pub ignored_dependencies: Vec<String>,
+    /// The app that brought this one in as a dependency.
+    pub dependency_of: Option<Uuid>,
 }
 
-const SRC_SELECT: &str = "SELECT s.id, s.feed_id, f.name AS feed_name, f.kind AS feed_kind, s.package_id, s.app_id,
+const SRC_SELECT: &str = "SELECT s.id, s.feed_id, f.name AS feed_name, f.kind AS feed_kind, s.package_id, s.variant, s.app_id,
     a.name, a.description, a.icon_sha256, a.icon_url, a.details_synced_at, s.sync_details, s.approval, s.history_min_approvals, s.quarantine_days, s.min_watch_hours, s.include_prerelease, s.prefs, s.keep_versions, s.keep_previous_approved,
     s.baseline_done, s.halted_reason, s.halted_at, s.last_poll_at, s.last_error, f.trust_dates, s.created_at,
     (SELECT v.version FROM app_upstream_versions v WHERE v.tenant_id = s.tenant_id AND v.source_id = s.id
        AND v.status = 'approved' ORDER BY v.approved_at DESC LIMIT 1) AS approved_version,
-    s.scan_mode, s.untracked_at, s.untracked_by,
+    s.scan_mode, s.untracked_at, s.untracked_by, s.track_dependencies, s.ignored_dependencies, s.dependency_of,
     (SELECT COUNT(*) FROM app_upstream_versions v WHERE v.tenant_id = s.tenant_id AND v.source_id = s.id
        AND v.status IN ('quarantined', 'ready', 'needs_review')) AS pending
     FROM app_sources s JOIN app_feeds f ON f.tenant_id = s.tenant_id AND f.id = s.feed_id
@@ -192,6 +200,7 @@ const SRC_SELECT: &str = "SELECT s.id, s.feed_id, f.name AS feed_name, f.kind AS
 pub struct NewSource<'a> {
     pub feed_id: Uuid,
     pub package_id: &'a str,
+    pub variant: &'a str,
     pub app_id: Uuid,
     pub approval: &'a str,
     pub quarantine_days: i32,
@@ -209,8 +218,8 @@ pub async fn create_source(
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO app_sources (id, tenant_id, feed_id, package_id, app_id, approval, quarantine_days,
-            min_watch_hours, include_prerelease, prefs, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+            min_watch_hours, include_prerelease, prefs, created_by, variant)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
     )
     .bind(id)
     .bind(tenant_id)
@@ -223,6 +232,7 @@ pub async fn create_source(
     .bind(s.include_prerelease)
     .bind(s.prefs)
     .bind(actor)
+    .bind(s.variant)
     .execute(conn)
     .await?;
     Ok(id)
@@ -1338,6 +1348,150 @@ pub async fn staging_secret(
 }
 
 // ---------- icon and description from the feed ----------
+
+/// How an app's dependencies are handled; `None` leaves a value as it is.
+pub async fn set_dependencies(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    track: Option<bool>,
+    ignored: Option<&[String]>,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE app_sources SET track_dependencies = COALESCE($3, track_dependencies),
+            ignored_dependencies = COALESCE($4, ignored_dependencies)
+          WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .bind(track)
+    .bind(ignored)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The distribution releases this tenant's Linux devices run, the most common first. Agents that
+/// don't report `releases` yet count by their distribution's name and version.
+pub async fn device_releases(
+    pool: &PgPool,
+    tenant_id: Uuid,
+) -> sqlx::Result<Vec<(mdm_core::linux_pkg::Style, String)>> {
+    let rows: Vec<(Value, Option<String>, Option<String>, i64)> = sqlx::query_as(
+        "SELECT COALESCE(i.data->'releases', 'null'::jsonb), i.data->>'distribution', i.data->>'os_version', count(*)
+           FROM devices d JOIN device_inventory i ON i.device_id = d.id AND i.section = 'os'
+          WHERE d.tenant_id = $1 AND d.platform = 'linux' AND d.status = 'active'
+          GROUP BY 1, 2, 3 ORDER BY 4 DESC, 2, 3",
+    )
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await?;
+    let mut out = vec![];
+    for (told, distribution, version, _) in rows {
+        // A derivative's last one is the release it is built on.
+        let told = told
+            .as_array()
+            .and_then(|a| a.last()?.as_str().map(str::to_string));
+        let release = told.or_else(|| {
+            mdm_core::linux_pkg::release_of(distribution.as_deref()?, version.as_deref()?)
+        });
+        let Some(r) = release else { continue };
+        let r = (mdm_core::linux_pkg::style_of_release(&r), r);
+        if !out.contains(&r) {
+            out.push(r);
+        }
+    }
+    Ok(out)
+}
+
+/// Versions whose package sets staging is to work out again.
+pub async fn packages_requested(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Upstream>> {
+    sqlx::query_as(&format!(
+        "SELECT {UP_COLS} FROM app_upstream_versions
+          WHERE tenant_id = $1 AND packages_requested_at IS NOT NULL AND setting IS NOT NULL
+          ORDER BY packages_requested_at"
+    ))
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// Ask for them; false when there is no such converted version.
+pub async fn request_packages(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    source_id: Uuid,
+    version: &str,
+) -> sqlx::Result<bool> {
+    let r = sqlx::query(
+        "UPDATE app_upstream_versions SET packages_requested_at = now()
+          WHERE tenant_id = $1 AND source_id = $2 AND version = $3 AND setting IS NOT NULL",
+    )
+    .bind(tenant_id)
+    .bind(source_id)
+    .bind(version)
+    .execute(conn)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+/// The versions of a source that wait for it.
+pub async fn packages_waiting(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    source_id: Uuid,
+) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT version FROM app_upstream_versions
+          WHERE tenant_id = $1 AND source_id = $2 AND packages_requested_at IS NOT NULL",
+    )
+    .bind(tenant_id)
+    .bind(source_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// Store a version's package sets and what there is to say about them.
+pub async fn set_package_sets(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    source_id: Uuid,
+    version: &str,
+    sets: &Value,
+    notes: &Value,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE app_upstream_versions
+            SET setting = jsonb_set(setting, '{mdm,package_sets}', $4),
+                resolved = jsonb_set(COALESCE(resolved, '{}'::jsonb), '{package_sets}', $5),
+                packages_requested_at = NULL
+          WHERE tenant_id = $1 AND source_id = $2 AND version = $3 AND setting->'mdm' IS NOT NULL",
+    )
+    .bind(tenant_id)
+    .bind(source_id)
+    .bind(version)
+    .bind(sets)
+    .bind(notes)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Record which app brought this one in.
+pub async fn set_dependency_of(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    of: Uuid,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE app_sources SET dependency_of = $3 WHERE tenant_id = $1 AND id = $2")
+        .bind(tenant_id)
+        .bind(id)
+        .bind(of)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
 
 pub async fn set_sync_details(
     conn: &mut PgConnection,

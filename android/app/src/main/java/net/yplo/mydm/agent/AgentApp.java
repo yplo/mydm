@@ -54,6 +54,21 @@ public final class AgentApp extends Application {
         if (AgentStore.get(this).isEnrolled()) {
             SyncJobService.schedulePeriodic(this);
             startPush(this);
+        } else if (AgentStore.get(this).noticeState().has("server_url")) {
+            // The personal side of a work-profile phone: while this process runs, profile broadcasts
+            // (work apps off or on, profile removed) are heard at once; otherwise the job looks.
+            android.content.IntentFilter f = new android.content.IntentFilter();
+            f.addAction(android.content.Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE);
+            f.addAction(android.content.Intent.ACTION_MANAGED_PROFILE_AVAILABLE);
+            f.addAction(android.content.Intent.ACTION_MANAGED_PROFILE_REMOVED);
+            android.content.BroadcastReceiver r = new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(android.content.Context c, android.content.Intent i) {
+                    net.yplo.mydm.agent.sync.NoticeJobService.checkSoon(c);
+                }
+            };
+            if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, RECEIVER_NOT_EXPORTED);
+            else registerReceiver(r, f);
         }
     }
 }

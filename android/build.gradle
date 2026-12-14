@@ -4,6 +4,9 @@
 // Java only: no Kotlin sources or Kotlin-only libraries (AGENTS.md, Android conventions).
 plugins {
     id "com.android.application" version "8.5.0" apply false
+    id "com.android.library" version "8.5.0" apply false
+    // Launcher3 fork (launcher3/): its protos, as protobuf-lite.
+    id "com.google.protobuf" version "0.9.4" apply false
 }
 
 ext {
@@ -12,4 +15,5 @@ ext {
     junitVersion = "4.13.2"
     // Material Design 3 components (open source, no Play services): both flavours.
     materialVersion = "1.12.0"
+    protobufVersion = "3.25.5"
 }

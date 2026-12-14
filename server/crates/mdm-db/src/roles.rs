@@ -30,6 +30,8 @@ const STAGING_WRITE: &[&str] = &[
     // The publisher's agent index and its packages (staging agent_source.rs).
     "agent_source_state",
     "agent_source_packages",
+    // Downloads of the Windows update catalog (staging os_catalog.rs).
+    "os_catalog_sync",
 ];
 
 /// Insert-only for staging (new content, audit rows).
@@ -54,6 +56,7 @@ const STAGING_READ: &[&str] = &[
     "update_approvals",
     "setup_steps",
     "agent_releases",
+    "os_update_catalogs",
 ];
 
 /// The statements that let `role` (an existing login role: lower-case letters, digits, `_`) run
@@ -83,6 +86,10 @@ pub fn staging_grants(role: &str) -> Result<Vec<String>, String> {
         // Pass-through: staging marks blobs upstream, records upstream checks and stores them again.
         format!("GRANT UPDATE (location, upstream_kind, upstream_url, upstream_feed_id, upstream_status, upstream_error, upstream_checked_at, store_requested) ON content_blobs TO {r}"),
         format!("GRANT SELECT ON {} TO {r}", list(STAGING_READ)),
+        // A downloaded agent package becomes an agent release (agent_updates.rs `mark_cached`):
+        // a new row, and the flavour's current release moves to it. Nothing else changes there.
+        format!("GRANT INSERT ON agent_releases TO {r}"),
+        format!("GRANT UPDATE (is_current) ON agent_releases TO {r}"),
         // The first start's internet check (mdm-api setup.rs `internet_check`).
         format!("GRANT UPDATE (outcome) ON setup_steps TO {r}"),
         format!("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {r}"),

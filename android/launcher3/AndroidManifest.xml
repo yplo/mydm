@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+     SPDX-License-Identifier: LGPL-3.0-only
+     Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE. -->
+<!--
+  The kiosk launcher's components, taken from Launcher3's AndroidManifest-common.xml and
+  AndroidManifest.xml (upstream/, kept unchanged for reference). It runs inside the agent, a device
+  owner, so nothing here is exported: the home screen is enabled and made the persistent home app by
+  the agent while kiosk mode is on. Left out: widgets, notification dots, shortcut pinning, the grid
+  provider (exported without a permission upstream), the test provider, the secondary display
+  launcher, the session receiver and the backup agent.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name="com.android.launcher3.Launcher"
+            android:launchMode="singleTask"
+            android:clearTaskOnLaunch="true"
+            android:stateNotNeeded="true"
+            android:windowSoftInputMode="adjustPan"
+            android:screenOrientation="unspecified"
+            android:configChanges="keyboard|keyboardHidden|mcc|mnc|navigation|orientation|screenSize|screenLayout|smallestScreenSize"
+            android:resizeableActivity="true"
+            android:resumeWhilePausing="true"
+            android:taskAffinity=""
+            android:theme="@style/AppTheme"
+            android:lockTaskMode="if_whitelisted"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:enabled="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- The home screen's own data (workspace items); only the launcher reads it. -->
+        <provider
+            android:name="com.android.launcher3.LauncherProvider"
+            android:authorities="${applicationId}.settings"
+            android:exported="false" />
+
+        <activity
+            android:name="com.android.launcher3.settings.SettingsActivity"
+            android:label="@string/settings_button_text"
+            android:theme="@style/HomeSettings.Theme"
+            android:autoRemoveFromRecents="true"
+            android:exported="false" />
+    </application>
+</manifest>

@@ -12,7 +12,7 @@
 import { t } from "./i18n";
 
 /** A configuration page shown as a Settings section. */
-export type SettingsPageId = "accounts" | "sign-in-as" | "roles" | "api-tokens" | "sso" | "sso-apps" | "signing-keys" | "app-feeds" | "agent-server-updates" | "sites" | "export" | "server-config" | "history";
+export type SettingsPageId = "accounts" | "sign-in-as" | "roles" | "api-tokens" | "sso" | "sso-apps" | "signing-keys" | "key-setup" | "upgrade" | "app-feeds" | "agent-server-updates" | "sites" | "export" | "server-config" | "history";
 
 export interface TreePart {
   id: string;
@@ -63,13 +63,13 @@ export const TREE: TreeGroup[] = [
   {
     id: "keys",
     label: t("Keys and secrets"),
-    nodes: [all("keys", t("Signing keys and certificates"), page("signing-keys", t("Signing keys"), "key.view"), cat("signing", t("Signing and certificates"))), one(cat("vault", t("Credential vault")))],
+    nodes: [all("keys", t("Signing keys and certificates"), page("key-setup", t("Key setup"), "key.view"), page("signing-keys", t("Signing keys"), "key.view"), cat("signing", t("Signing and certificates"))), one(cat("vault", t("Credential vault")))],
   },
   {
     id: "devices",
     label: t("Devices"),
     nodes: [
-      all("devices", t("Enrollment and check-in"), cat("enrollment", t("Enrollment and devices")), cat("agent_timing", t("Agent timing"))),
+      all("devices", t("Enrollment and check-in"), cat("enrollment", t("Enrollment and devices")), cat("android_groups", t("Android groups by mode")), cat("agent_timing", t("Agent timing"))),
       all("people", t("Device users"), cat("user_signin", t("Device user sign-in")), cat("user_sync", t("Settings sync"))),
       all("elevated", t("Admin rights and scripts"), cat("admin_access", t("Temporary admin rights")), cat("scripts", t("Scripts"))),
       one(page("sites", t("Sites"), "site.view")),
@@ -82,8 +82,8 @@ export const TREE: TreeGroup[] = [
       one(page("app-feeds", t("App feeds"), "app.view")),
       all("app-updates", t("App updates"), cat("updates", t("App updates")), cat("app_rollout", t("App deployment"))),
       all("app-rules", t("App checks and rules"), cat("scan", t("Malware scan")), cat("app_control", t("App control")), cat("web_apps", t("Web apps"))),
-      all("windows-updates", t("Windows and driver updates"), cat("os_update_rollout", t("Windows update deployment")), cat("drivers", t("Driver updates"))),
-      all("mydm-updates", t("MyDM updates"), page("agent-server-updates", t("Agent and server updates"), "app.view"), cat("agent_source", t("Agent packages")), cat("agent_updates", t("Agent updates")), cat("server_updates", t("Server updates"))),
+      all("windows-updates", t("Windows and driver updates"), cat("windows_update", t("Windows Update server")), cat("os_catalog", t("Windows update catalog")), cat("os_update_rollout", t("Windows update deployment")), cat("drivers", t("Driver updates"))),
+      all("mydm-updates", t("MyDM updates"), page("upgrade", t("After the upgrade"), "setting.view"), page("agent-server-updates", t("Agent and server updates"), "app.view"), cat("agent_source", t("Agent packages")), cat("agent_updates", t("Agent updates")), cat("server_updates", t("Server updates"))),
     ],
   },
   {

@@ -25,6 +25,7 @@ pub mod driver_updates;
 pub mod firewall;
 pub mod freebsd;
 pub mod group_policy;
+pub mod k3s;
 pub mod kiosk;
 pub mod network;
 pub mod password;
@@ -32,6 +33,7 @@ pub mod pinned_apps;
 pub mod registry;
 pub mod regpol;
 pub mod remove_apps;
+pub mod runtimes;
 pub mod screen_lock;
 pub mod security_policy;
 pub mod services;
@@ -126,6 +128,9 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(applications::PkgPackages),
         Box::new(applications::StoreApps),
         Box::new(applications::AppUpgrade),
+        Box::new(runtimes::Runtimes),
+        Box::new(k3s::K3s),
+        Box::new(k3s::K3sApp),
         Box::new(time::Time),
         Box::new(network::Network),
         Box::new(group_policy::GroupPolicy),
@@ -248,11 +253,13 @@ pub fn apply_all(
         reports.push(report(a.state, a.detail));
     }
     // Undo what a later policy dropped.
-    let dropped: Vec<String> = applied
-        .keys()
-        .filter(|k| !current.contains(*k))
-        .cloned()
-        .collect();
+    let dropped = undo_order(
+        applied
+            .keys()
+            .filter(|k| !current.contains(*k))
+            .cloned()
+            .collect(),
+    );
     for key in dropped {
         let name = key.split('#').next().unwrap_or_default();
         match plugins.iter().find(|p| p.name() == name) {
@@ -272,6 +279,12 @@ pub fn apply_all(
     reports
 }
 
+/// The cluster goes last: the apps on it can only be uninstalled while it runs.
+fn undo_order(mut keys: Vec<String>) -> Vec<String> {
+    keys.sort_by_key(|k| k.split('#').next() == Some(mdm_core::k3s::TYPE_NAME));
+    keys
+}
+
 /// Undo everything (unenroll).
 pub fn remove_all(
     plugins: &[Box<dyn Plugin>],
@@ -279,8 +292,7 @@ pub fn remove_all(
     applied: &mut BTreeMap<String, Value>,
 ) -> Vec<String> {
     let mut errors = vec![];
-    let keys: Vec<String> = applied.keys().cloned().collect();
-    for key in keys {
+    for key in undo_order(applied.keys().cloned().collect()) {
         let name = key.split('#').next().unwrap_or_default();
         if let Some(p) = plugins.iter().find(|p| p.name() == name) {
             if let Err(e) = p.remove(sys, &applied[&key]) {

@@ -19,6 +19,7 @@ import { PackageName } from "./feedPackage";
 export function appModeLabel(type: string): string {
   switch (type) {
     case "desktop.applications@1":
+    case "desktop.runtime@1":
     case "linux.apk_package@1":
     case "freebsd.pkg_package@1":
       return t("Install everywhere");

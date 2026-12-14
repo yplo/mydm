@@ -58,7 +58,10 @@ public final class DpcBackend implements PolicyBackend {
     private final WorkAppsPause workApps;
     private final BrandingManager branding;
     private final WorkProfileManager workProfile;
-    /** Set by runCommand when a wipe, profile removal or work-profile unenroll was acked done. */
+    /**
+     * Set by runCommand when a wipe, profile removal, work-profile unenroll or fully managed
+     * unenroll ("release") was acked done; carried out by {@link #wipe()} after the acks.
+     */
     private String pendingWipe;
 
     /** @param http content-store downloads for app installs (null: app settings report failed) */
@@ -229,6 +232,7 @@ public final class DpcBackend implements PolicyBackend {
         boolean hasKiosk = false, signinPending = false;
         JSONObject signinValue = null;
         JSONObject userSyncValue = null;
+        JSONObject storageValue = null;
         for (PolicyMerge.Merged m : settings) {
             if ("android.kiosk".equals(m.setting.typeName())) hasKiosk = true;
             if ("android.user_signin".equals(m.setting.typeName()) && m.setting.major() == 1) signinValue = (JSONObject) m.setting.value;
@@ -245,7 +249,7 @@ public final class DpcBackend implements PolicyBackend {
             PolicyMerge.Setting s = m.setting;
             Result r;
             try {
-                ManagementMode.Placement where = ManagementMode.place(mode, s.scope, s.typeName());
+                ManagementMode.Placement where = ManagementMode.place(mode, s.scope, s.typeName(), s.value);
                 if (where.target == ManagementMode.Target.NOT_ALLOWED) {
                     r = new Result("not_allowed", where.reason);
                 } else if (where.target == ManagementMode.Target.PARENT && !"android.system_update".equals(s.typeName())) {
@@ -320,8 +324,10 @@ public final class DpcBackend implements PolicyBackend {
                         case "android.wifi":
                             if (s.major() != 1) {
                                 r = unsupportedMajor(s);
-                            } else if (!isDeviceOwner()) {
-                                r = new Result("not_allowed", "device-wide Wi-Fi needs device owner");
+                            } else if (!isDeviceOwner() && !isProfileOwner()) {
+                                // A work profile's owner may add networks too (follow-ups part 4); placement
+                                // above already kept it off personal phones without the opt-in.
+                                r = new Result("not_allowed", "Wi-Fi networks need device or profile owner");
                             } else {
                                 wifiGuids.add(((JSONObject) s.value).getString("GUID"));
                                 r = net.wifi((JSONObject) s.value, wifiState);
@@ -503,6 +509,12 @@ public final class DpcBackend implements PolicyBackend {
                                 r = location((JSONObject) s.value, mode);
                             }
                             break;
+                        case "mdm.agent_storage":
+                            // The budget is read by the storage job after the loop; the log fields
+                            // don't apply (Android's log buffer has its own limit).
+                            if (s.major() == 1) storageValue = (JSONObject) s.value;
+                            r = s.major() == 1 ? Result.of("compliant") : unsupportedMajor(s);
+                            break;
                         case "android.user_sync":
                             // Read by the My settings screen (ui/SyncActivity) from the merged policy.
                             if (s.major() == 1) userSyncValue = (JSONObject) s.value;
@@ -623,6 +635,12 @@ public final class DpcBackend implements PolicyBackend {
         bs.put("wifi", wifiState);
         bs.put("ca_certs", certState);
         bs.put("apps_state", appState);
+        // Storage budget (mdm.agent_storage@1, or its defaults), at most once an hour.
+        try {
+            StorageJob.run(ctx, storageValue, settings, out, bs, System.currentTimeMillis());
+        } catch (RuntimeException e) {
+            android.util.Log.w("mydm", "storage check: " + e);
+        }
         store.saveBackendState(bs);
         // Lost mode holds the screen whatever this round changed (lock task, restrictions, home app).
         LostModeManager.enforce(ctx);
@@ -913,6 +931,14 @@ public final class DpcBackend implements PolicyBackend {
             pendingWipe = how;
             return new Result("done", "remove_profile".equals(how) ? "removing the work profile" : null);
         }
+        if ("unenroll".equals(type)) {
+            // Fully managed (work profiles are handled above): release, as the design's default
+            // mode (docs/design/unenrollment-user-requests-and-remote-unenroll.md): every setting
+            // the agent made is undone and device owner given up; apps and data stay.
+            if (!isDeviceOwner()) return new Result("unsupported", "needs device owner");
+            pendingWipe = "release";
+            return new Result("done", "releasing the device: settings removed, apps and data kept");
+        }
         if (type.startsWith("app_control_")) {
             Result r = AppControlManager.command(store, type, c.optJSONObject("params"));
             return r != null ? r : new Result("unsupported", type + " is not implemented in this agent version");
@@ -1020,6 +1046,10 @@ public final class DpcBackend implements PolicyBackend {
     @SuppressWarnings("deprecation")
     public void wipe() {
         String how = pendingWipe == null ? "factory_reset" : pendingWipe;
+        if ("release".equals(how)) {
+            release();
+            return;
+        }
         if ("remove_profile".equals(how) || (!isDeviceOwner() && !ManagementMode.COPE.equals(currentMode(ctx)))) {
             dpm.wipeData(0); // a profile owner's wipe removes only its profile
             return;
@@ -1039,6 +1069,43 @@ public final class DpcBackend implements PolicyBackend {
             }
         }
         parent().wipeData(0);
+    }
+
+    /**
+     * Leave management keeping the person's data: undo everything the agent set (as when no
+     * policy holds any setting), end lost mode, remove the agent's state, then give up device
+     * owner. {@code clearDeviceOwnerApp} is deprecated but still works for the device owner itself
+     * on Android 8 to 17 (phase 0 spike, docs/design/android-device-owner-spike.md); Android
+     * removes the policies a device owner set when it goes, so a failure in the undo leaves none
+     * behind. The app stays installed: only the person can remove it once it is no longer owner.
+     */
+    @SuppressWarnings("deprecation")
+    public void release() {
+        try {
+            LostModeManager.stop(ctx, "unenroll");
+        } catch (RuntimeException ignored) {
+            // not in lost mode, or its state is gone: nothing to end
+        }
+        try {
+            apply(new ArrayList<>());
+        } catch (RuntimeException e) {
+            android.util.Log.w("mydm", "undoing settings at release: " + e);
+        }
+        try {
+            WebAppShortcuts.removeAll(ctx);
+        } catch (RuntimeException ignored) {
+            // best effort: shortcuts of a released device are harmless
+        }
+        if (isDeviceOwner()) {
+            try {
+                dpm.clearResetPasswordToken(admin);
+            } catch (RuntimeException ignored) {
+                // no token set
+            }
+        }
+        store.clear();
+        if (isDeviceOwner()) dpm.clearDeviceOwnerApp(ctx.getPackageName());
+        else if (isProfileOwner()) dpm.clearProfileOwner(admin);
     }
 
     static Map<String, Object> asMap(JSONObject o) {

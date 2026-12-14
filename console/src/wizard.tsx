@@ -5,12 +5,13 @@
 // "Choice 1: new server"): on a new installation the console shows this wizard instead of the
 // sign-in page. Setup code from the server's log, the Owner (and an optional second
 // administrator), the organization (name, region and time zone from this browser, language),
-// two-step sign-in, the app feeds to keep and the proxy, the first device groups, then a review
+// two-step sign-in, the app feeds to keep and the proxy, the first device groups, where Windows PCs
+// get updates (as they are, MyDM's WSUS function or an own WSUS server), then a review
 // before anything is written (POST /api/v1/setup/wizard).
 // The routes exist only while the server waits for setup; afterwards they answer 404.
 
 import { useEffect, useState } from "react";
-import { Boxes, Building2, CheckCircle2, ClipboardCheck, Globe, KeyRound, ShieldCheck, UserPlus } from "lucide-react";
+import { Boxes, Building2, CheckCircle2, ClipboardCheck, Download, Globe, KeyRound, ShieldCheck, UserPlus } from "lucide-react";
 import { Brand } from "./signin";
 import { LANGUAGES, locale, t } from "./i18n";
 import { browserLanguages, regionFromLanguages } from "./region";
@@ -33,7 +34,11 @@ export interface WizardInfo {
   proxy_locked?: boolean;
   /** Platforms the wizard can make a first device group for. */
   platforms?: { platform: string; group: string }[];
+  /** MyDM's WSUS function needs MDM_PUBLIC_URL. */
+  windows_updates?: { sources: string[]; mydm_available: boolean };
 }
+
+export type UpdateSource = "unmanaged" | "mydm" | "wsus";
 
 export interface AccountForm {
   username: string;
@@ -54,6 +59,7 @@ export interface WizardForm {
   no_proxy: string;
   /** Platforms to make a device group for. */
   groups: string[];
+  windows_updates: { source: UpdateSource; wsus_url: string; catalog: boolean; drivers: boolean };
 }
 
 const emptyAccount = (): AccountForm => ({ username: "", display: "", password: "", confirm: "" });
@@ -93,6 +99,8 @@ const CODE_SHAPE = "XXXX-XXXX-XXXX"; // i18n-ignore
 const PROXY_EXAMPLE = "http://proxy.example:3128"; // i18n-ignore
 const NO_PROXY_EXAMPLE = ".corp.lan, feeds.internal"; // i18n-ignore
 
+const WSUS_EXAMPLE = "https://wsus.example:8531"; // i18n-ignore
+
 const USERNAME = /^[a-z0-9._@-]{2,64}$/;
 
 /** What is wrong with one account's fields ([] when it is fine). */
@@ -105,14 +113,14 @@ export function accountProblems(a: AccountForm, min: number): string[] {
   return out;
 }
 
-/** What blocks each step: index 0 the code, 1 the accounts, 2 the organization, 4 the feeds and proxy. */
+/** What blocks each step: index 0 the code, 1 the accounts, 2 the organization, 4 the feeds and proxy, 6 Windows updates. */
 export function stepProblems(f: WizardForm, min: number): string[][] {
   const accounts = accountProblems(f.owner, min);
   if (f.second) {
     accounts.push(...accountProblems(f.second, min));
     if (f.second.username.trim().toLowerCase() === f.owner.username.trim().toLowerCase()) accounts.push(t("The second administrator needs another username"));
   }
-  return [f.code.replace(/[^A-Za-z0-9]/g, "").length >= 12 ? [] : [t("Enter the setup code")], accounts, f.organization.name.length > 100 ? [t("At most 100 characters")] : [], [], proxyProblems(f.proxy_url)];
+  return [f.code.replace(/[^A-Za-z0-9]/g, "").length >= 12 ? [] : [t("Enter the setup code")], accounts, f.organization.name.length > 100 ? [t("At most 100 characters")] : [], [], proxyProblems(f.proxy_url), [], wsusProblems(f.windows_updates)];
 }
 
 /** The proxy address: empty, or http(s):// without a user name or password. */
@@ -128,6 +136,18 @@ export function proxyProblems(url: string): string[] {
   return [t("The proxy needs an http:// or https:// address without user name or password")];
 }
 
+/** An own WSUS server needs its http(s):// address. */
+export function wsusProblems(w: WizardForm["windows_updates"]): string[] {
+  if (w.source !== "wsus") return [];
+  try {
+    const u = new URL(w.wsus_url.trim());
+    if ((u.protocol === "http:" || u.protocol === "https:") && u.hostname && !u.username && !u.password) return [];
+  } catch {
+    // Not a URL.
+  }
+  return [t("Your WSUS server needs an http:// or https:// address, e.g. {example}", { example: WSUS_EXAMPLE })];
+}
+
 /** The request body for POST /api/v1/setup/wizard. */
 export function applyBody(f: WizardForm) {
   const acc = (a: AccountForm) => ({ username: a.username.trim().toLowerCase(), display: a.display.trim() || null, password: a.password });
@@ -141,6 +161,7 @@ export function applyBody(f: WizardForm) {
     proxy_url: f.proxy_url.trim(),
     no_proxy: f.no_proxy.trim(),
     groups: f.groups,
+    windows_updates: { ...f.windows_updates, wsus_url: f.windows_updates.source === "wsus" ? f.windows_updates.wsus_url.trim() : "" },
   };
 }
 
@@ -171,7 +192,14 @@ const STEPS = [
   { icon: ShieldCheck, title: () => t("Sign-in security") },
   { icon: Globe, title: () => t("App feeds") },
   { icon: Boxes, title: () => t("Device groups") },
+  { icon: Download, title: () => t("Windows updates") },
   { icon: ClipboardCheck, title: () => t("Review") },
+];
+
+const UPDATE_SOURCES: { source: UpdateSource; title: () => string; hint: () => string }[] = [
+  { source: "unmanaged", title: () => t("Leave Windows Update as it is"), hint: () => t("PCs keep the update settings they have.") },
+  { source: "mydm", title: () => t("Use MyDM's WSUS function"), hint: () => t("PCs get only the updates you approve in MyDM. Until you approve some, they get none.") },
+  { source: "wsus", title: () => t("Use your own WSUS server"), hint: () => t("MyDM points PCs at your WSUS server. You approve updates there.") },
 ];
 
 export function FirstRunWizard({ info, onDone }: { info: WizardInfo; onDone: (username: string) => void }) {
@@ -195,6 +223,7 @@ export function FirstRunWizard({ info, onDone }: { info: WizardInfo; onDone: (us
     proxy_url: "",
     no_proxy: "",
     groups: (info.platforms ?? []).map((p) => p.platform),
+    windows_updates: { source: "unmanaged", wsus_url: "", catalog: true, drivers: true },
   }));
   const feeds = info.feeds ?? [];
   const platforms = info.platforms ?? [];
@@ -203,6 +232,10 @@ export function FirstRunWizard({ info, onDone }: { info: WizardInfo; onDone: (us
   const problems = stepProblems(f, min)[step] ?? [];
   const org = f.organization;
   const setOrg = (o: Partial<WizardForm["organization"]>) => setF({ ...f, organization: { ...org, ...o } });
+  const wu = f.windows_updates;
+  // With their own WSUS server, catalog and driver approvals happen there (owner, 13 Dec 2026).
+  const own = wu.source === "wsus";
+  const setWu = (w: Partial<WizardForm["windows_updates"]>) => setF({ ...f, windows_updates: { ...wu, ...w } });
   const regionLabel = (code: string) => (code ? regionName(code, info.regions.find((r) => r.code === code)?.name ?? code) : t("Not set"));
   const languageLabel = LANGUAGES.find((l) => l.tag === org.language)?.name ?? org.language;
 
@@ -216,8 +249,15 @@ export function FirstRunWizard({ info, onDone }: { info: WizardInfo; onDone: (us
         <p>{t("Sign in as {user}.", { user: done })}</p>
         <p className="muted">{f.require_second_factor ? t("The sign-in asks you to set up a second step (an authenticator app or a security key) and shows your recovery codes.") : t("You can set up a second step later under Your account.")}</p>
         {madeGroups.length > 0 && <p>{t("Device groups made: {groups}. After signing in, the Enrollment page makes the install command and QR code for each.", { groups: madeGroups.join(", ") })}</p>}
-        <p className="muted">{t("Next: set up the signing keys and certificates, then enroll your first devices (see the guide First start).")}</p>
-        <button className="primary" onClick={() => onDone(done)}>
+        <p className="muted">{t("Next, after you sign in: Key setup makes the signing keys and certificates in your browser (the private keys never reach the server), then you can enroll your first devices.")}</p>
+        <button
+          className="primary"
+          onClick={() => {
+            // The first page after the sign-in is key setup.
+            location.hash = "#/settings/key-setup";
+            onDone(done);
+          }}
+        >
           {t("Sign in")}
         </button>
       </div>
@@ -362,6 +402,41 @@ export function FirstRunWizard({ info, onDone }: { info: WizardInfo; onDone: (us
         </>
       );
       break;
+    case 6:
+      body = (
+        <>
+          <p className="muted">{t("Choose where Windows PCs get Windows updates. You can change it later under Settings, Windows and driver updates.")}</p>
+          {UPDATE_SOURCES.map(({ source, title, hint }) => {
+            const missing = source === "mydm" && !info.windows_updates?.mydm_available;
+            return (
+              <div key={source}>
+                <label className="check">
+                  <input type="radio" name="update-source" checked={wu.source === source} disabled={missing} onChange={() => setWu({ source })} />
+                  {title()}
+                </label>
+                <p className="small muted">{missing ? t("Needs the address devices reach this server at: set MDM_PUBLIC_URL.") : hint()}</p>
+              </div>
+            );
+          })}
+          {wu.source === "wsus" && (
+            <label className="field">
+              <span className="label">{t("Address of your WSUS server")}</span>
+              <input autoFocus value={wu.wsus_url} placeholder={WSUS_EXAMPLE} onChange={(e) => setWu({ wsus_url: e.target.value })} />
+            </label>
+          )}
+          <label className="check">
+            <input type="checkbox" checked={wu.catalog && !own} disabled={own} onChange={(e) => setWu({ catalog: e.target.checked })} />
+            {t("Download Microsoft's Windows update catalog every week (about 700 MB)")}
+          </label>
+          <p className="small muted">{own ? t("Not used with your own WSUS server") : t("MyDM needs it to list updates for you to approve. The first download starts once a Windows device is enrolled.")}</p>
+          <label className="check">
+            <input type="checkbox" checked={wu.drivers && !own} disabled={own} onChange={(e) => setWu({ drivers: e.target.checked })} />
+            {t("Look up Windows driver updates")}
+          </label>
+          <p className="small muted">{own ? t("Not used with your own WSUS server") : t("MyDM searches the Microsoft Update Catalog for your PCs' hardware. Drivers install only after you approve them.")}</p>
+        </>
+      );
+      break;
     default:
       body = (
         <>
@@ -395,6 +470,15 @@ export function FirstRunWizard({ info, onDone }: { info: WizardInfo; onDone: (us
             )}
             <dt>{t("Device groups")}</dt>
             <dd>{platforms.filter((p) => f.groups.includes(p.platform)).map((p) => p.group).join(", ") || "—"}</dd>
+            <dt>{t("Windows updates")}</dt>
+            <dd>
+              {UPDATE_SOURCES.find((x) => x.source === wu.source)?.title()}
+              {wu.source === "wsus" && ` (${wu.wsus_url.trim()})`}
+            </dd>
+            <dt>{t("Windows update catalog")}</dt>
+            <dd>{own ? t("Not used with your own WSUS server") : wu.catalog ? t("Every week") : t("Only when you start it.")}</dd>
+            <dt>{t("Driver updates")}</dt>
+            <dd>{own ? t("Not used with your own WSUS server") : wu.drivers ? t("On") : t("Off")}</dd>
           </dl>
         </>
       );

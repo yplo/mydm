@@ -6,6 +6,7 @@
 // sends (GET /api/v1/settings), so a new setting needs no console change. Values set by an
 // environment variable are shown locked; secrets are write-only.
 
+import { unusedBecause } from "./updateSource";
 import { BreakGlassSection } from "./breakGlass";
 import { useEffect, useMemo, useState } from "react";
 import { Archive, ArrowLeftRight, Download, Gauge, Globe, History, KeyRound, Languages, LifeBuoy, Lock, LogIn, Palette, RefreshCw, RotateCcw, Save, Server, Settings as SettingsIcon, Timer, Trash2, Boxes, Search, ShieldCheck, ShieldBan, Check, X, Clock, Smartphone, Undo2, Upload, Vault, Cpu, HardDrive, MapPin, type LucideIcon } from "lucide-react";
@@ -16,9 +17,11 @@ import { t, tj, tn } from "./i18n";
 import { CleanupReport } from "./cleanup";
 import { BackupsPanel } from "./backupsPanel";
 import { DeviceStoragePanel, StoragePanel } from "./storagePanel";
+import { WindowsCatalog } from "./osCatalog";
 import { IngestPanel } from "./ingestPanel";
 import { SizingSection } from "./sizingPanel";
 import { BannedClients } from "./bannedClients";
+import { AndroidModeGroups } from "./androidModeGroups";
 import { browserLanguages, regionFromLanguages } from "./region";
 import { useLoad } from "./pages";
 import { Feeds, type Feed } from "./appUpdates";
@@ -29,8 +32,12 @@ import { SsoApps } from "./ssoApps";
 import { SignInAsPage } from "./impersonate";
 import { Sites } from "./sites";
 import { Roles } from "./roles";
+import { KeySetup } from "./keySetup";
+import { UpgradeNotes } from "./upgradeWizard";
 import { pickNode, pickPart, searchTree, visibleTree, type TreePart } from "./settingsTree";
 import { TreeLayout } from "./sideTree";
+
+const noop = () => {};
 
 interface Kind {
   type: "integer" | "boolean" | "choice" | "text" | "multiline" | "url" | "email" | "color" | "language" | "secret";
@@ -141,9 +148,9 @@ function show(v: unknown): string {
   return String(v);
 }
 
-function Control({ s, value, onChange }: { s: Setting; value: unknown; onChange: (v: unknown) => void }) {
+function Control({ s, value, onChange, unused }: { s: Setting; value: unknown; onChange: (v: unknown) => void; unused?: boolean }) {
   const k = s.kind;
-  const disabled = !s.can_edit;
+  const disabled = !s.can_edit || !!unused;
   const id = `set-${s.key}`;
   switch (k.type) {
     case "integer":
@@ -242,8 +249,10 @@ function BrowserRegion({ s, value, pick }: { s: Setting; value: unknown; pick: (
   );
 }
 
-function CategoryCard({ cat, list, reload, refresh }: { cat: Category; list: Setting[]; reload: (r: SettingsResponse) => void; refresh: () => void }) {
+function CategoryCard({ cat, list, reload, refresh, source }: { cat: Category; list: Setting[]; reload: (r: SettingsResponse) => void; refresh: () => void; source?: unknown }) {
   const [drafts, setDrafts] = useState<Drafts>({});
+  // The Windows Update server as it would be saved: a choice not saved yet counts here too.
+  const updateSource = "windows_update.source" in drafts ? drafts["windows_update.source"] : source;
   const [msg, setMsg] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const changed = Object.keys(drafts);
@@ -309,6 +318,7 @@ function CategoryCard({ cat, list, reload, refresh }: { cat: Category; list: Set
       <p className="muted">{cat.description}</p>
       {list.map((s) => {
         const value = s.key in drafts ? drafts[s.key] : s.secret ? "" : s.value;
+        const unused = unusedBecause(s.key, updateSource);
         return (
           <div className="field setting" key={s.key}>
             <label className="label" htmlFor={`set-${s.key}`}>
@@ -316,7 +326,8 @@ function CategoryCard({ cat, list, reload, refresh }: { cat: Category; list: Set
               {s.description && <span className="small muted">{s.description}</span>}
             </label>
             <div className="field-body">
-              <Control s={s} value={value} onChange={(v) => set(s, v)} />
+              <Control s={s} value={value} onChange={(v) => set(s, v)} unused={!!unused} />
+              {unused && <span className="small muted">{unused}</span>}
               {s.key === "locale.region" && s.can_edit && s.source !== "environment" && <BrowserRegion s={s} value={value} pick={(v) => set(s, v)} />}
               {errors[s.key] && <span className="small bad">{errors[s.key]}</span>}
               <span className="setting-meta">
@@ -882,6 +893,10 @@ export function SettingsPage({ section, go, can = () => true }: { section?: stri
         return <Sso />;
       case "sso-apps":
         return <SsoApps can={can} go={go && ((r) => (r === `settings/${section}` ? showPart() : go(r)))} />;
+      case "key-setup":
+        return <KeySetup canManage={can("key.manage")} />;
+      case "upgrade":
+        return <UpgradeNotes canAcknowledge={can("setting.edit")} />;
       case "signing-keys":
         return <Keys />;
       case "app-feeds":
@@ -900,7 +915,8 @@ export function SettingsPage({ section, go, can = () => true }: { section?: stri
     const c = data.categories.find((x) => x.id === part.id);
     const list = data.settings.filter((s) => s.category === part.id);
     if (!c || !list.length) return null;
-    const card = <CategoryCard key={c.id} cat={c} list={list} reload={reload} refresh={refresh} />;
+    const source = data.settings.find((s) => s.key === "windows_update.source")?.value;
+    const card = <CategoryCard key={c.id} cat={c} list={list} reload={reload} refresh={refresh} source={source} />;
     // Panels that belong to a category sit right under its settings.
     switch (c.id) {
       case "sizing":
@@ -909,6 +925,13 @@ export function SettingsPage({ section, go, can = () => true }: { section?: stri
             {card}
             <SizingSection values={Object.fromEntries(list.map((s) => [s.key, s.value]))} />
             <IngestPanel canEdit={canEdit} />
+          </>
+        );
+      case "android_groups":
+        return (
+          <>
+            {card}
+            {can("group.view") && <AndroidModeGroups list={list} canEdit={canEdit && can("group.edit")} refresh={refresh} />}
           </>
         );
       case "protection":
@@ -923,6 +946,24 @@ export function SettingsPage({ section, go, can = () => true }: { section?: stri
           <>
             {card}
             <BackupsPanel canRun={canDecide} />
+          </>
+        );
+      case "os_catalog":
+        return (
+          <>
+            {card}
+            {can("app.view") && (
+              <section>
+                <WindowsCatalog inSettings onDone={noop} />
+              </section>
+            )}
+          </>
+        );
+      case "drivers":
+        return (
+          <>
+            {source === "wsus" && <Note>{t("PCs get drivers from your own WSUS server, so you approve drivers there, not in MyDM.")}</Note>}
+            {card}
           </>
         );
       case "storage":

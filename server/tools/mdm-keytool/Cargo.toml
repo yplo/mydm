@@ -11,6 +11,7 @@ mdm-backup.workspace = true
 anyhow.workspace = true
 ed25519-dalek.workspace = true
 mdm-core.workspace = true
+mdm-ceremony.workspace = true
 mdm-pki.workspace = true
 rand.workspace = true
 serde.workspace = true

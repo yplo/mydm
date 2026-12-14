@@ -3449,7 +3449,7 @@
         "schema": {
          "type": "array",
          "items": {
-          "$ref": "#/components/schemas/db.app_updates.Source"
+          "$ref": "#/components/schemas/api.app_updates.SourceRow"
          }
         }
        }
@@ -3736,6 +3736,102 @@
      }
     },
     "x-mydm-permission": "policy.publish"
+   }
+  },
+  "/api/v1/app-updates/sources/{id}/dependencies": {
+   "get": {
+    "operationId": "app_dependencies.get",
+    "summary": "What each version of a tracked app needs, whether it is there, and which tracked apps need this one.",
+    "tags": [
+     "/api/v1/app-updates"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.app_dependencies.Dependencies"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view"
+   }
+  },
+  "/api/v1/app-updates/sources/{id}/dependencies/track": {
+   "post": {
+    "operationId": "app_dependencies.track",
+    "summary": "Track what the app needs, with its approval mode and quarantine.",
+    "tags": [
+     "/api/v1/app-updates"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.app_dependencies.TrackRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.app_dependencies.TrackAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.feed.manage"
    }
   },
   "/api/v1/app-updates/sources/{id}/pause": {
@@ -4032,6 +4128,57 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/api.app_updates.StatusOut"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.update.approve"
+   }
+  },
+  "/api/v1/app-updates/sources/{id}/versions/{version}/packages": {
+   "post": {
+    "operationId": "app_dependencies.rework_packages",
+    "summary": "Work out again what an apt or dnf version needs, with today's repositories.",
+    "tags": [
+     "/api/v1/app-updates"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "version",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.app_dependencies.PackagesAnswer"
         }
        }
       }
@@ -13878,6 +14025,38 @@
     "x-mydm-permission": "key.manage"
    }
   },
+  "/api/v1/key-setup": {
+   "get": {
+    "operationId": "key_setup.get_state",
+    "summary": "Which signing keys and certificate authorities exist and which are missing, and the root CA hash devices pin with where it comes from.",
+    "tags": [
+     "/api/v1/key-setup"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.key_setup.KeySetup"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "key.view"
+   }
+  },
   "/api/v1/keys": {
    "get": {
     "operationId": "policy.list_keys",
@@ -14879,6 +15058,68 @@
      }
     },
     "x-mydm-permission": "app.view"
+   }
+  },
+  "/api/v1/os-updates/catalog-sync": {
+   "get": {
+    "operationId": "os_catalog.get",
+    "summary": "What the download of the Windows update catalog does now, how it ended last and when it runs next.",
+    "tags": [
+     "/api/v1/os-updates"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.os_catalog.CatalogSync"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view (GET), app.update.approve (others)"
+   },
+   "post": {
+    "operationId": "os_catalog.start",
+    "summary": "Download the Windows update catalog from Microsoft and import it now (202).",
+    "tags": [
+     "/api/v1/os-updates"
+    ],
+    "responses": {
+     "202": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.os_catalog.CatalogSync"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view (GET), app.update.approve (others)"
    }
   },
   "/api/v1/os-updates/catalogs": {
@@ -21163,6 +21404,63 @@
     "x-mydm-permission": "app.update.approve"
    }
   },
+  "/api/v1/upgrade": {
+   "get": {
+    "operationId": "upgrade.get_state",
+    "summary": "This version and the one before, the upgrade checks and the `UPGRADING.md` sections between them.",
+    "tags": [
+     "/api/v1/upgrade"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.upgrade.Upgrade"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "setting.view"
+   }
+  },
+  "/api/v1/upgrade/acknowledge": {
+   "post": {
+    "operationId": "upgrade.acknowledge",
+    "summary": "Marks this version's upgrade notes as read.",
+    "tags": [
+     "/api/v1/upgrade"
+    ],
+    "responses": {
+     "204": {
+      "description": "Success, no body."
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "setting.edit"
+   }
+  },
   "/api/v1/user-sync": {
    "get": {
     "operationId": "user_sync.list",
@@ -24828,6 +25126,513 @@
      "command_id"
     ]
    },
+   "api.app_dependencies.AppConflict": {
+    "description": "Two apps of one policy or device that need the same package in versions that exclude each other ([`Index::conflicts_among`]).",
+    "type": "object",
+    "properties": {
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "other_app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "other_name": {
+      "type": "string"
+     },
+     "package_id": {
+      "type": "string"
+     },
+     "range": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "What the first app needs."
+     },
+     "other_range": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "What the other one needs."
+     }
+    },
+    "required": [
+     "app_id",
+     "name",
+     "other_app_id",
+     "other_name",
+     "package_id",
+     "range",
+     "other_range"
+    ]
+   },
+   "api.app_dependencies.Conflict": {
+    "description": "Another tracked app that needs the same package in a version this one can't use.",
+    "type": "object",
+    "properties": {
+     "source_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     },
+     "package_id": {
+      "type": "string"
+     },
+     "range": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "What this app needs."
+     },
+     "other_range": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "What the other one needs."
+     }
+    },
+    "required": [
+     "source_id",
+     "app_id",
+     "name",
+     "package_id",
+     "range",
+     "other_range"
+    ]
+   },
+   "api.app_dependencies.Dependencies": {
+    "type": "object",
+    "properties": {
+     "supported": {
+      "type": "boolean",
+      "description": "Whether MyDM links this feed's dependencies to tracked apps (Chocolatey and winget)."
+     },
+     "track_dependencies": {
+      "type": "boolean"
+     },
+     "ignored": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "current": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The version the summary is about: the newest one waiting, else the newest approved."
+     },
+     "versions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_dependencies.VersionNeeds"
+      },
+      "description": "Newest first."
+     },
+     "needed_by": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_dependencies.NeededBy"
+      }
+     },
+     "conflicts": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_dependencies.Conflict"
+      },
+      "description": "Apps that shouldn't be on the same devices as this one (Chocolatey and winget)."
+     },
+     "packages": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_dependencies.VersionPackages"
+      },
+      "description": "apt and dnf: the packages devices get with each version, so they need no repository."
+     },
+     "groups_without": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_dependencies.GroupGap"
+      },
+      "description": "Groups that have the app without components it could have (added before this feature, or before a dependency was approved)."
+     }
+    },
+    "required": [
+     "supported",
+     "track_dependencies",
+     "ignored",
+     "current",
+     "versions",
+     "needed_by",
+     "conflicts",
+     "packages",
+     "groups_without"
+    ]
+   },
+   "api.app_dependencies.GroupGap": {
+    "type": "object",
+    "properties": {
+     "group_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "group_name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "group_id",
+     "group_name"
+    ]
+   },
+   "api.app_dependencies.NeedState": {
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "ready",
+       "waiting",
+       "untracked",
+       "blocked",
+       "not_needed"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "api.app_dependencies.NeedView": {
+    "type": "object",
+    "properties": {
+     "package_id": {
+      "type": "string"
+     },
+     "range": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The range as the feed wrote it, e.g."
+     },
+     "name": {
+      "type": "string"
+     },
+     "state": {
+      "$ref": "#/components/schemas/api.app_dependencies.NeedState"
+     },
+     "change": {
+      "$ref": "#/components/schemas/feeds.deps.Change",
+      "description": "Compared with the version before."
+     },
+     "source_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "app_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "version": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The approved version devices get."
+     },
+     "pending_version": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The newest version waiting for a decision or its quarantine, with its status."
+     },
+     "pending_status": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "error": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The last error of the feed for it."
+     },
+     "holds": {
+      "type": "boolean",
+      "description": "Automatic approval waits for this one."
+     }
+    },
+    "required": [
+     "package_id",
+     "name",
+     "state",
+     "change",
+     "holds"
+    ]
+   },
+   "api.app_dependencies.NeededBy": {
+    "type": "object",
+    "properties": {
+     "source_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "source_id",
+     "app_id",
+     "name"
+    ]
+   },
+   "api.app_dependencies.NotTracked": {
+    "type": "object",
+    "properties": {
+     "package_id": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "package_id",
+     "reason"
+    ]
+   },
+   "api.app_dependencies.PackagesAnswer": {
+    "type": "object",
+    "properties": {
+     "version": {
+      "type": "string"
+     },
+     "requested": {
+      "type": "boolean",
+      "description": "Staging works them out in its next round."
+     }
+    },
+    "required": [
+     "version",
+     "requested"
+    ]
+   },
+   "api.app_dependencies.ReleasePackages": {
+    "description": "What a version needs on one distribution release.",
+    "type": "object",
+    "properties": {
+     "release": {
+      "type": "string",
+      "description": "`noble`, `bookworm`, `el9`, `f45`."
+     },
+     "packages": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_dependencies.SetPackage"
+      }
+     },
+     "size": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Bytes of all packages; a device downloads only those it lacks."
+     },
+     "missing": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Needs no feed for this release has: devices get them from their own repositories."
+     },
+     "problems": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "release",
+     "packages",
+     "size",
+     "missing",
+     "problems"
+    ]
+   },
+   "api.app_dependencies.SetPackage": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "version": {
+      "type": "string"
+     },
+     "size": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "name",
+     "version",
+     "size"
+    ]
+   },
+   "api.app_dependencies.TrackAnswer": {
+    "type": "object",
+    "properties": {
+     "tracked": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_dependencies.Tracked"
+      }
+     },
+     "skipped": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_dependencies.NotTracked"
+      }
+     }
+    },
+    "required": [
+     "tracked",
+     "skipped"
+    ]
+   },
+   "api.app_dependencies.TrackRequest": {
+    "type": "object",
+    "properties": {
+     "package_ids": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "string"
+      },
+      "description": "Package IDs to track; absent: everything the current version needs and lacks."
+     }
+    }
+   },
+   "api.app_dependencies.Tracked": {
+    "type": "object",
+    "properties": {
+     "package_id": {
+      "type": "string",
+      "description": "The need as the app's feed names it."
+     },
+     "source_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "app_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "feed_name": {
+      "type": "string"
+     },
+     "tracked_as": {
+      "type": "string",
+      "description": "The package that is tracked: another one than `package_id` for a known app on winget."
+     }
+    },
+    "required": [
+     "package_id",
+     "source_id",
+     "app_id",
+     "feed_name",
+     "tracked_as"
+    ]
+   },
+   "api.app_dependencies.VersionNeeds": {
+    "type": "object",
+    "properties": {
+     "version": {
+      "type": "string"
+     },
+     "recorded": {
+      "type": "boolean",
+      "description": "False: nobody recorded what this version needs, which doesn't mean it needs nothing."
+     },
+     "needs": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_dependencies.NeedView"
+      }
+     },
+     "removed": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Packages the version before needed and this one doesn't."
+     }
+    },
+    "required": [
+     "version",
+     "recorded",
+     "needs",
+     "removed"
+    ]
+   },
+   "api.app_dependencies.VersionPackages": {
+    "type": "object",
+    "properties": {
+     "version": {
+      "type": "string"
+     },
+     "recorded": {
+      "type": "boolean",
+      "description": "False: staging hasn't worked them out, so devices use their own repositories."
+     },
+     "requested": {
+      "type": "boolean",
+      "description": "Staging was asked to work them out again and hasn't yet."
+     },
+     "sets": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_dependencies.ReleasePackages"
+      }
+     }
+    },
+    "required": [
+     "version",
+     "recorded",
+     "requested",
+     "sets"
+    ]
+   },
    "api.app_discovery.AddToPolicy": {
     "type": "object",
     "properties": {
@@ -24870,6 +25675,13 @@
      },
      "package_version": {
       "type": "string"
+     },
+     "missing_dependencies": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Dependencies the app needs that no tracked app provides (docs/design/app-dependencies.md)."
      }
     },
     "required": [
@@ -24877,7 +25689,8 @@
      "version",
      "type",
      "setting_id",
-     "package_version"
+     "package_version",
+     "missing_dependencies"
     ]
    },
    "api.app_discovery.Blocked": {
@@ -25665,6 +26478,13 @@
        "format": "uuid"
       }
      },
+     "chocolatey": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
      "apt": {
       "type": "array",
       "items": {
@@ -25697,6 +26517,23 @@
       }
      }
     }
+   },
+   "api.app_templates.Source": {
+    "description": "The kind of feed a package comes from.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "winget",
+       "chocolatey",
+       "apt",
+       "dnf"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
    },
    "api.app_templates.TemplateApp": {
     "type": "object",
@@ -25744,6 +26581,13 @@
         "type": "null"
        }
       ]
+     },
+     "runtimes": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_templates.TemplateRuntime"
+      },
+      "description": "The app is a shared runtime: these packages are installed (`desktop.runtime@1`), each on the releases it names, instead of being offered in the App Store."
      },
      "maturity": {
       "type": [
@@ -25823,6 +26667,49 @@
      "results"
     ]
    },
+   "api.app_templates.TemplateRuntime": {
+    "description": "One package of a runtime (docs/design/runtime-templates.md): where it comes from and which devices it is for.",
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string",
+      "description": "Unique over all templates; the setting is `tpl-<key>`."
+     },
+     "name": {
+      "type": "string"
+     },
+     "source": {
+      "$ref": "#/components/schemas/api.app_templates.Source"
+     },
+     "package": {
+      "type": "string"
+     },
+     "feeds": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Feed presets to take it from, in order."
+     },
+     "variant": {
+      "type": "string",
+      "description": "The tracked line when it isn't the plain package (`app_sources.variant`)."
+     },
+     "prefs": {
+      "description": "`prefs` of the tracked app (processor, `version_below`, installed name)."
+     },
+     "runtime": {
+      "$ref": "#/components/schemas/core.runtimes.Runtime"
+     }
+    },
+    "required": [
+     "key",
+     "name",
+     "source",
+     "package",
+     "runtime"
+    ]
+   },
    "api.app_templates.TemplateSummary": {
     "type": "object",
     "properties": {
@@ -25857,6 +26744,10 @@
      "preview": {
       "type": "integer",
       "minimum": 0
+     },
+     "installs": {
+      "type": "boolean",
+      "description": "Its apps are runtimes: installed on the group's devices, not offered in the App Store."
      }
     },
     "required": [
@@ -25868,7 +26759,8 @@
      "apps",
      "windows",
      "linux",
-     "preview"
+     "preview",
+     "installs"
     ]
    },
    "api.app_templates.WindowsRef": {
@@ -25892,7 +26784,7 @@
      "items": {
       "type": "array",
       "items": {
-       "$ref": "#/components/schemas/api.app_updates.VersionRef"
+       "$ref": "#/components/schemas/api.app_updates.VersionRef-Input"
       }
      },
      "reason": {
@@ -25931,6 +26823,10 @@
        "string",
        "null"
       ]
+     },
+     "with_dependencies": {
+      "type": "boolean",
+      "description": "Approving: also approve the newest fitting version of everything the version needs that only waits for a decision or its quarantine (docs/design/app-dependencies.md)."
      }
     }
    },
@@ -25970,6 +26866,16 @@
       "type": "integer",
       "minimum": 0,
       "description": "Apps added to the policies they waited for (Add to policy before any approval)."
+     },
+     "dependencies_tracked": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Apps tracked because another tracked app needs them (app_dependencies.rs)."
+     },
+     "waiting_for_dependencies": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Versions whose automatic approval waits for something new they need."
      }
     },
     "required": [
@@ -25980,7 +26886,9 @@
      "halted",
      "rolled_out",
      "template_apps_offered",
-     "policy_adds"
+     "policy_adds",
+     "dependencies_tracked",
+     "waiting_for_dependencies"
     ]
    },
    "api.app_updates.FeedPatch": {
@@ -26240,6 +27148,13 @@
      "package_id": {
       "type": "string"
      },
+     "variant": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "A second line of a package already tracked, with `prefs` of its own (another processor, `version_below`): lower-case letters, digits, `.` and `-`, 1 to 40."
+     },
      "name": {
       "type": [
        "string",
@@ -26270,7 +27185,14 @@
        "null"
       ]
      },
-     "prefs": {}
+     "prefs": {},
+     "track_dependencies": {
+      "type": [
+       "boolean",
+       "null"
+      ],
+      "description": "Also track what the app needs, now and when a later version needs something new (docs/design/app-dependencies.md)."
+     }
     },
     "required": [
      "feed_id",
@@ -26350,7 +27272,7 @@
      "items": {
       "type": "array",
       "items": {
-       "$ref": "#/components/schemas/api.app_updates.VersionRef"
+       "$ref": "#/components/schemas/api.app_updates.VersionRef-Input"
       }
      }
     },
@@ -26432,6 +27354,10 @@
        "null"
       ],
       "description": "An approved version; default the group's target (newest approved, or its pin)."
+     },
+     "components_only": {
+      "type": "boolean",
+      "description": "Keep the version the groups have and only put in the components it needs now (docs/design/app-dependencies.md, \"Add to policies now\")."
      }
     },
     "required": [
@@ -26588,8 +27514,46 @@
        "null"
       ],
       "description": "Malware scan mode for this app: `off`, `warn`, `block`, or `default` (the setting)."
+     },
+     "track_dependencies": {
+      "type": [
+       "boolean",
+       "null"
+      ],
+      "description": "Track what the app needs without asking."
+     },
+     "ignored_dependencies": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "string"
+      },
+      "description": "Package IDs devices have another way (\"Not needed\"): the whole list."
      }
     }
+   },
+   "api.app_updates.SourceRow": {
+    "description": "A tracked app in the list.",
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/db.app_updates.Source"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "dependencies_missing": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "How many things its current version needs that aren't tracked and approved."
+       }
+      },
+      "required": [
+       "dependencies_missing"
+      ]
+     }
+    ]
    },
    "api.app_updates.SourceVersion": {
     "allOf": [
@@ -26615,6 +27579,20 @@
     "properties": {
      "status": {
       "type": "string"
+     },
+     "dependencies_approved": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_updates.VersionRef"
+      },
+      "description": "Dependencies approved with it (`with_dependencies`)."
+     },
+     "dependencies_missing": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Needs that stay unmet: not tracked, in review, or no fitting version yet."
      }
     },
     "required": [
@@ -26755,6 +27733,22 @@
      "version"
     ]
    },
+   "api.app_updates.VersionRef-Input": {
+    "type": "object",
+    "properties": {
+     "source_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "version": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "source_id",
+     "version"
+    ]
+   },
    "api.app_updates.VersionRow": {
     "allOf": [
      {
@@ -26825,6 +27819,10 @@
        "integer",
        "null"
       ]
+     },
+     "require_signin": {
+      "type": "boolean",
+      "description": "The person signs in at the identity provider before the phone enrolls (part 5 of docs/design/android-work-profile-follow-ups.md); the link alone then enrolls nothing."
      }
     }
    },
@@ -28909,6 +29907,10 @@
      "lookups": {
       "$ref": "#/components/schemas/api.drivers.LookupSummary"
      },
+     "own_wsus": {
+      "type": "boolean",
+      "description": "PCs use the organization's own WSUS server: no lookups, downloads or approvals here."
+     },
      "catalog": {
       "$ref": "#/components/schemas/api.drivers.CatalogState"
      }
@@ -28918,6 +29920,7 @@
      "devices",
      "cache",
      "lookups",
+     "own_wsus",
      "catalog"
     ]
    },
@@ -30061,6 +31064,10 @@
        "null"
       ],
       "description": "Android only: the management mode enrolling devices must report (contract §31); absent = any mode."
+     },
+     "require_signin": {
+      "type": "boolean",
+      "description": "Enroll only after a sign-in at the identity provider (part 5 of docs/design/android-work-profile-follow-ups.md); default false."
      }
     }
    },
@@ -30338,6 +31345,155 @@
      }
     ]
    },
+   "api.key_setup.CaState": {
+    "type": "object",
+    "properties": {
+     "role": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "description": "`active`, `pending` (certificate request waiting for the offline root) or `missing`."
+     },
+     "id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "required": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "role",
+     "status",
+     "id",
+     "required"
+    ]
+   },
+   "api.key_setup.KeySetup": {
+    "type": "object",
+    "properties": {
+     "complete": {
+      "type": "boolean",
+      "description": "Every key and CA a working server needs is active."
+     },
+     "trust_roots": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.key_setup.KeyState"
+      },
+      "description": "Trust roots (Ed25519, and ML-DSA where registered)."
+     },
+     "keys": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.key_setup.KeyState"
+      }
+     },
+     "manifest_version": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "The newest published key manifest's version."
+     },
+     "root_ca": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "authorities": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.key_setup.CaState"
+      }
+     },
+     "pin": {
+      "$ref": "#/components/schemas/api.key_setup.Pin"
+     },
+     "kek": {
+      "type": "boolean",
+      "description": "Keys and certificates can be made (`MDM_KEK` is set)."
+     }
+    },
+    "required": [
+     "complete",
+     "trust_roots",
+     "keys",
+     "manifest_version",
+     "root_ca",
+     "authorities",
+     "pin",
+     "kek"
+    ]
+   },
+   "api.key_setup.KeyState": {
+    "type": "object",
+    "properties": {
+     "role": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "description": "`active`, `next` (made, waiting for a signed manifest) or `missing`."
+     },
+     "kid": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "algorithm": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "role",
+     "status",
+     "kid",
+     "algorithm"
+    ]
+   },
+   "api.key_setup.Pin": {
+    "type": "object",
+    "properties": {
+     "sha256": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "What devices pin now: the variable's value when set, else the database's root."
+     },
+     "source": {
+      "type": "string",
+      "description": "`environment`, `database` or `none`."
+     },
+     "database": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The database's active root, also when the variable wins."
+     },
+     "mismatch": {
+      "type": "boolean",
+      "description": "The variable and the database name different roots (the variable is most likely stale)."
+     }
+    },
+    "required": [
+     "sha256",
+     "source",
+     "database",
+     "mismatch"
+    ]
+   },
    "api.oidc.OidcConfig": {
     "type": "object",
     "properties": {
@@ -30428,6 +31584,144 @@
      "client_id",
      "redirect_uri",
      "role_mappings"
+    ]
+   },
+   "api.os_catalog.CatalogSync": {
+    "type": "object",
+    "properties": {
+     "status": {
+      "type": "string",
+      "description": "`idle`, `queued`, `downloading`, `verifying`, `downloaded` or `importing`."
+     },
+     "started_by": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Who started the running or last run: `schedule` or `admin`."
+     },
+     "requested_by": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "requested_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "progress_done": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "Bytes while downloading, updates while importing."
+     },
+     "progress_total": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "last_result": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "`imported`, `unchanged` or `failed`."
+     },
+     "last_error": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "last_finished_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "last_success_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "last_updates": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "Updates in the catalog imported last."
+     },
+     "signer": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Who signed the file downloaded last, and when."
+     },
+     "signed_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "mode": {
+      "type": "string",
+      "description": "`automatic` or `manual` (setting `os_catalog.mode`)."
+     },
+     "interval_days": {
+      "type": "integer"
+     },
+     "next_run": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "When the schedule runs next, unless it waits or is off."
+     },
+     "waiting_for_windows_device": {
+      "type": "boolean",
+      "description": "The schedule starts once a Windows device is enrolled or a catalog was imported."
+     },
+     "staging_running": {
+      "type": "boolean",
+      "description": "Whether a staging service has looked in the last minutes; without one nothing downloads."
+     },
+     "own_wsus": {
+      "type": "boolean",
+      "description": "PCs use the organization's own WSUS server: MyDM doesn't download or import the catalog."
+     }
+    },
+    "required": [
+     "status",
+     "started_by",
+     "requested_by",
+     "requested_at",
+     "progress_done",
+     "progress_total",
+     "last_result",
+     "last_error",
+     "last_finished_at",
+     "last_success_at",
+     "last_updates",
+     "signer",
+     "signed_at",
+     "mode",
+     "interval_days",
+     "next_run",
+     "waiting_for_windows_device",
+     "staging_running",
+     "own_wsus"
     ]
    },
    "api.os_updates.CatalogList": {
@@ -31627,12 +32921,20 @@
      {
       "type": "object",
       "properties": {
+       "app_conflicts": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/api.app_dependencies.AppConflict"
+        },
+        "description": "Apps that need the same package in versions that exclude each other (docs/design/app-dependencies.md, \"When dependencies change\")."
+       },
        "device_id": {
         "type": "string",
         "format": "uuid"
        }
       },
       "required": [
+       "app_conflicts",
        "device_id"
       ]
      }
@@ -31686,6 +32988,13 @@
      {
       "type": "object",
       "properties": {
+       "app_conflicts": {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/api.app_dependencies.AppConflict"
+        },
+        "description": "Apps that need the same package in versions that exclude each other (docs/design/app-dependencies.md, \"When dependencies change\")."
+       },
        "group_ids": {
         "type": [
          "array",
@@ -31699,6 +33008,7 @@
        }
       },
       "required": [
+       "app_conflicts",
        "group_ids"
       ]
      }
@@ -35180,6 +36490,164 @@
      "action"
     ]
    },
+   "api.upgrade.CheckResult": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/api.upgrade.Outcome"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "since": {
+        "type": "string",
+        "description": "The release that brought it."
+       },
+       "title": {
+        "type": "string"
+       },
+       "link": {
+        "type": "string",
+        "description": "Console address that fixes it."
+       }
+      },
+      "required": [
+       "id",
+       "since",
+       "title",
+       "link"
+      ]
+     }
+    ]
+   },
+   "api.upgrade.Outcome": {
+    "description": "What a check found.",
+    "anyOf": [
+     {
+      "type": "object",
+      "properties": {
+       "state": {
+        "const": "ok"
+       }
+      },
+      "required": [
+       "state"
+      ]
+     },
+     {
+      "type": "object",
+      "properties": {
+       "state": {
+        "const": "needs_attention"
+       },
+       "what": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "state",
+       "what"
+      ]
+     },
+     {
+      "type": "object",
+      "properties": {
+       "state": {
+        "const": "not_applicable"
+       }
+      },
+      "required": [
+       "state"
+      ]
+     },
+     {
+      "type": "object"
+     }
+    ]
+   },
+   "api.upgrade.Section": {
+    "description": "One release's part of `UPGRADING.md`.",
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "description": "The heading as written (`26.12.14`, or [`NEXT`])."
+     },
+     "version": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The release version, `None` for [`NEXT`]."
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Top-level items in Markdown, each with its sub-items."
+     }
+    },
+    "required": [
+     "title",
+     "version",
+     "items"
+    ]
+   },
+   "api.upgrade.Upgrade": {
+    "type": "object",
+    "properties": {
+     "current": {
+      "$ref": "#/components/schemas/db.server_versions.ServerVersion"
+     },
+     "previous": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/db.server_versions.ServerVersion"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The version that ran before this one, when known."
+     },
+     "downgrade": {
+      "type": "boolean",
+      "description": "The server runs an older release than before."
+     },
+     "acknowledged": {
+      "type": "boolean",
+      "description": "An admin read this version's notes (or the installation started with it)."
+     },
+     "show": {
+      "type": "boolean",
+      "description": "The wizard should open: not acknowledged, or a check needs attention."
+     },
+     "checks": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.upgrade.CheckResult"
+      }
+     },
+     "sections": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.upgrade.Section"
+      }
+     }
+    },
+    "required": [
+     "current",
+     "previous",
+     "downgrade",
+     "acknowledged",
+     "show",
+     "checks",
+     "sections"
+    ]
+   },
    "api.user_sync.LimitBody": {
     "type": "object",
     "properties": {
@@ -35781,6 +37249,16 @@
        "type": "string"
       },
       "description": "Platforms to make an empty device group for (`windows`, `linux`, `android`)."
+     },
+     "windows_updates": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.wizard.WindowsUpdates"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "required": [
@@ -35816,6 +37294,28 @@
        "string",
        "null"
       ]
+     }
+    }
+   },
+   "api.wizard.WindowsUpdates": {
+    "description": "Where Windows PCs get updates.",
+    "type": "object",
+    "properties": {
+     "source": {
+      "type": "string",
+      "description": "`unmanaged`, `mydm` or `wsus`."
+     },
+     "wsus_url": {
+      "type": "string",
+      "description": "The organization's own WSUS server (with `wsus`)."
+     },
+     "catalog": {
+      "type": "boolean",
+      "description": "Download the Windows update catalog on a schedule."
+     },
+     "drivers": {
+      "type": "boolean",
+      "description": "Look up driver updates for the devices' hardware."
      }
     }
    },
@@ -39472,6 +40972,95 @@
      "size"
     ]
    },
+   "core.runtimes.Kind": {
+    "description": "Which runtime a package installs.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "vcredist",
+       "dotnet",
+       "dotnet_desktop",
+       "aspnetcore",
+       "dotnet_framework",
+       "package"
+      ]
+     },
+     {
+      "type": "string"
+     }
+    ]
+   },
+   "core.runtimes.OsRange": {
+    "description": "One operating system a runtime is for: `windows` with build numbers, or an os-release `ID` with `VERSION_ID`s; the range includes both ends.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "min_version": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "max_version": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "role": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "`client` or `server` (Windows only: Windows 8 and Server 2012 have the same build)."
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "core.runtimes.Runtime": {
+    "description": "What a setting or a template says about the runtime it installs.",
+    "type": "object",
+    "properties": {
+     "runtime": {
+      "$ref": "#/components/schemas/core.runtimes.Kind"
+     },
+     "arch": {
+      "type": "string",
+      "description": "The runtime's own processor: `x64`, `x86` or `arm64`."
+     },
+     "release": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "description": ".NET Framework: the smallest `Release` number that counts as installed."
+     },
+     "pc_architectures": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "The PCs it is for, by their own processor."
+     },
+     "os": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/core.runtimes.OsRange"
+      },
+      "description": "Empty: every release of the setting's platforms."
+     }
+    },
+    "required": [
+     "runtime",
+     "arch"
+    ]
+   },
    "core.scripts.RunAs": {
     "anyOf": [
      {
@@ -41449,6 +43038,10 @@
      "package_id": {
       "type": "string"
      },
+     "variant": {
+      "type": "string",
+      "description": "Which line of the package this is (\"x86\", \"14.44-x64\"); empty: the package as a whole."
+     },
      "app_id": {
       "type": "string",
       "format": "uuid"
@@ -41577,6 +43170,25 @@
        "string",
        "null"
       ]
+     },
+     "track_dependencies": {
+      "type": "boolean",
+      "description": "Track what the app needs without asking (docs/design/app-dependencies.md)."
+     },
+     "ignored_dependencies": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Package IDs an admin marked \"Not needed\" for this app."
+     },
+     "dependency_of": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid",
+      "description": "The app that brought this one in as a dependency."
      }
     },
     "required": [
@@ -41585,6 +43197,7 @@
      "feed_name",
      "feed_kind",
      "package_id",
+     "variant",
      "app_id",
      "name",
      "description",
@@ -41611,7 +43224,10 @@
      "scan_mode",
      "pending",
      "untracked_at",
-     "untracked_by"
+     "untracked_by",
+     "track_dependencies",
+     "ignored_dependencies",
+     "dependency_of"
     ]
    },
    "db.app_updates.Untracked": {
@@ -44064,6 +45680,22 @@
        "null"
       ],
       "description": "That user's display name, or username when it has none."
+     },
+     "work_off_since": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "Work apps turned off since then, as the phone's personal side said (docs/design/android-work-profile-follow-ups.md, part 1); absent while on or not told."
+     },
+     "work_profile_likely_removed_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "A personal phone silent long enough to show \"Work profile likely removed\" (part 3)."
      }
     },
     "required": [
@@ -46807,6 +48439,42 @@
      "platform"
     ]
    },
+   "db.server_versions.ServerVersion": {
+    "type": "object",
+    "properties": {
+     "version": {
+      "type": "string"
+     },
+     "first_started_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "last_started_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "acknowledged_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "acknowledged_by": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "version",
+     "first_started_at",
+     "last_started_at",
+     "acknowledged_at",
+     "acknowledged_by"
+    ]
+   },
    "db.services.DeviceService": {
     "type": "object",
     "properties": {
@@ -48039,6 +49707,10 @@
        "null"
       ],
       "description": "Android management mode the token was made for (contract §31); `None` = any."
+     },
+     "require_signin": {
+      "type": "boolean",
+      "description": "Enrolls only with a sign-in ticket (docs/design/android-work-profile-follow-ups.md, part 5)."
      }
     },
     "required": [
@@ -48053,7 +49725,8 @@
      "created_at",
      "used_at",
      "revoked_at",
-     "management_mode"
+     "management_mode",
+     "require_signin"
     ]
    },
    "db.trace_learning.Learnt": {
@@ -49176,6 +50849,22 @@
     },
     "required": [
      "size"
+    ]
+   },
+   "feeds.deps.Change": {
+    "description": "How a need compares with the version before.",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "same",
+       "added",
+       "raised"
+      ]
+     },
+     {
+      "type": "string"
+     }
     ]
    },
    "feeds.presets.Preset": {

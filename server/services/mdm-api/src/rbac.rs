@@ -700,10 +700,14 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         }
         "/api/v1/app-updates/sources/{id}/versions/{version}/approve"
         | "/api/v1/app-updates/sources/{id}/versions/{version}/reject"
+        | "/api/v1/app-updates/sources/{id}/versions/{version}/packages"
         | "/api/v1/app-updates/run"
         | "/api/v1/app-updates/versions/decide"
         | "/api/v1/app-updates/versions/rescan" => "app.update.approve",
-        "/api/v1/app-updates/versions" => "app.view",
+        "/api/v1/app-updates/versions" | "/api/v1/app-updates/sources/{id}/dependencies" => {
+            "app.view"
+        }
+        "/api/v1/app-updates/sources/{id}/dependencies/track" => "app.feed.manage",
         "/api/v1/app-updates/sources/{id}/versions/{version}/scans" => "app.view",
         "/api/v1/store-requests" => "app.view",
         "/api/v1/store-requests/{id}/approve" | "/api/v1/store-requests/{id}/deny" => {
@@ -736,6 +740,14 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/os-updates/products"
         | "/api/v1/os-updates/{update_id}" => "app.view",
         "/api/v1/os-updates/import" | "/api/v1/os-updates/files" => "app.update.approve",
+        // Its download from Microsoft: anyone who sees updates sees how it goes.
+        "/api/v1/os-updates/catalog-sync" => {
+            if get {
+                "app.view"
+            } else {
+                "app.update.approve"
+            }
+        }
         // Backups: the list like settings; running one is the Owner's (it writes the whole
         // database to the backup target).
         "/api/v1/backups" => "setting.view",
@@ -858,7 +870,9 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/roles/{key}/history"
         | "/api/v1/permissions" => "role.manage",
         "/api/v1/audit" => "audit.view",
-        "/api/v1/pki" => "key.view",
+        "/api/v1/pki" | "/api/v1/key-setup" => "key.view",
+        "/api/v1/upgrade" => "setting.view",
+        "/api/v1/upgrade/acknowledge" => "setting.edit",
         "/api/v1/oidc" => "token.manage",
         "/api/v1/saml"
         | "/api/v1/saml/refresh"

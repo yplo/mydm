@@ -197,7 +197,10 @@ async fn apps(
             let t = s.setting_type.as_str();
             matches!(
                 t,
-                "desktop.applications@1" | "linux.apk_package@1" | "freebsd.pkg_package@1"
+                "desktop.applications@1"
+                    | "desktop.runtime@1"
+                    | "linux.apk_package@1"
+                    | "freebsd.pkg_package@1"
             )
         });
         elsewhere.extend(apps_of(&settings));

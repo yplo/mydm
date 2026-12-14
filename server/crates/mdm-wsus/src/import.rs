@@ -108,7 +108,13 @@ pub fn rows(pkg: &Package, details: &BTreeMap<u64, Details>) -> Vec<CatalogUpdat
                 classification_name: u.classification.as_deref().and_then(title_of),
                 severity: d.msrc_severity.clone(),
                 products: u.products.iter().map(|p| p.to_lowercase()).collect(),
-                product_names: u.products.iter().filter_map(|p| title_of(p)).collect(),
+                // Same length and order as `products`: the catalog has products without a title
+                // (seen in December 2026), which go by their ID.
+                product_names: u
+                    .products
+                    .iter()
+                    .map(|p| title_of(p).unwrap_or_else(|| p.to_lowercase()))
+                    .collect(),
                 is_bundle: u.is_bundle,
                 superseded_by: superseded_by
                     .get(&uid)
@@ -149,7 +155,7 @@ mod tests {
         let mut old = upd("aaaa", 10, Some(sec), &["win11"]);
         old.superseded_by = vec![30];
         old.is_bundle = true;
-        let mut new = upd("bbbb", 30, Some(sec), &["win11"]);
+        let mut new = upd("bbbb", 30, Some(sec), &["Unnamed", "win11"]);
         new.is_bundle = true;
         let mut child = upd("cccc", 31, None, &[]);
         child.bundled_by = vec![30];
@@ -194,7 +200,8 @@ mod tests {
         assert_eq!(new.supersedes, vec!["aaaa".to_string()]);
         assert_eq!(new.classification.as_deref(), Some(&*sec.to_lowercase()));
         assert_eq!(new.classification_name.as_deref(), Some("Security Updates"));
-        assert_eq!(new.product_names, vec!["Windows 11".to_string()]);
+        assert_eq!(new.products, ["unnamed", "win11"]);
+        assert_eq!(new.product_names, ["unnamed", "Windows 11"]);
         assert_eq!(
             (new.kb.as_deref(), new.severity.as_deref()),
             (Some("5000002"), Some("Critical"))

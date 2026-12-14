@@ -21,4 +21,8 @@ rootProject.name = "mydm-android"
 // against schema/test-vectors. app: the agent (device owner / profile owner), offline and gms flavours.
 include ":core"
 include ":app"
+// launcher3: the kiosk launcher, a fork of AOSP Launcher3 from Android 13 (docs/design/android-launcher3-spike.md);
+// launcher3-icons: its icon loader. Both Apache-2.0 upstream code under upstream/.
+include ":launcher3"
+include ":launcher3-icons"
 include ":testapp"  // lab-only app for install tests

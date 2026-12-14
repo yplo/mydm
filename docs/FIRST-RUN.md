@@ -22,7 +22,7 @@ What happens the first time a MyDM server starts, how to follow it, what you set
 - [The first-run wizard](#the-first-run-wizard)
 - [What a new installation sets up by itself](#what-a-new-installation-sets-up-by-itself)
 - [What you set up yourself](#what-you-set-up-yourself)
-  - [Signing keys and certificates](#signing-keys-and-certificates)
+  - [Key setup](#key-setup)
   - [The rest](#the-rest)
 - [Demo mode](#demo-mode)
   - [Stage 1: what any new server needs](#stage-1-what-any-new-server-needs)
@@ -63,14 +63,18 @@ Open `http://<host>:8080` (or your console address) once the status page says th
 
    ![Step 6, the first device groups](images/first-run-6-groups.png)
 
-7. **Review.** What will be saved. Nothing is written before you press **Set up this server**; then everything is saved at once and recorded in the audit log as `system:setup-wizard`.
+7. **Windows updates.** Where Windows PCs get updates: **Leave Windows Update as it is** (the default), **Use MyDM's WSUS function** (PCs get only updates you approve in MyDM; needs `MDM_PUBLIC_URL`) or **Use your own WSUS server**, with its address. Below that, whether MyDM downloads Microsoft's update catalog every week and whether it looks up driver updates; both are on, and both are greyed out with your own WSUS server, which handles them itself. The choice reaches devices once the signing keys below are active. Change it later under **Settings → Windows and driver updates** ([guide](WEB-ADMIN.md#where-pcs-get-windows-updates)).
 
-   ![Step 7, the review](images/first-run-7-review.png)
+   ![Step 7, Windows updates](images/first-run-7-windows-updates.png)
+
+8. **Review.** What will be saved. Nothing is written before you press **Set up this server**; then everything is saved at once and recorded in the audit log as `system:setup-wizard`.
+
+   ![Step 8, the review](images/first-run-8-review.png)
 
 
 The last page lists the groups it made: after signing in, the **Enrollment** page makes the install command and QR code for each. Then **Sign in** with the new account.
 
-![The wizard's last page](images/first-run-8-done.png)
+![The wizard's last page](images/first-run-9-done.png)
  With two-step sign-in on, the first sign-in asks you to set up an authenticator app or a security key and shows your recovery codes once: keep them somewhere safe. After that, set up the signing keys and certificates below, then enroll devices.
 
 If the page says the code is wrong after a restart, copy the newest code from the log. If someone set the server up another way meanwhile (for example with the bootstrap token), the wizard closes and the sign-in page appears. The wizard never appears again once it has finished, and never on a server that existed before it (see [UPGRADING.md](UPGRADING.md)).
@@ -83,21 +87,34 @@ Only on a **new** installation (no console account, device, group or policy yet)
 
 ## What you set up yourself
 
-### Signing keys and certificates
+### Key setup
 
-A real server never makes or holds its offline keys. Make them on an offline machine with `mydmctl keytool` ([ADMIN-CLI.md](ADMIN-CLI.md#offline-keys-mydmctl-keytool)):
+A real server never makes or holds its offline keys: the trust root, which signs the key manifest, and the root CA, which signs the certificate authorities. After the wizard, the first page an Owner sees is **Settings → Keys and secrets → Key setup**, which makes them **in your browser** ([design](design/key-setup-and-upgrade-wizards.md)):
+
+![Key setup on the Settings page, before the keys are made](images/console-key-setup.png)
+
+1. Choose the organization name for the root CA and the certificate authorities (device identity and server TLS always; edge, staging and network only if you need them), and whether you want a release key of your own.
+2. Type a **kit passphrase** twice (at least 16 characters; it never leaves the browser) and select **Make the keys and download the kit**. The browser makes the keys and downloads the **recovery kit**, `mydm-recovery-kit-<organization>-<date>.age`: an encrypted file holding the private keys.
+3. **Check the kit**: pick the downloaded file and type the passphrase again. Only when it opens to the same keys does the page register anything: the public trust root, the policy, command and vault keys the server makes, the key manifest signed in the browser, the root CA certificate, and each certificate authority's certificate, signed in the browser from the server's request.
+4. The page reloads itself so no private key stays in the tab, and shows the root CA hash devices pin. The device API and MQTT start their TLS listeners within 15 seconds; no restart is needed.
+
+Keep the kit offline (a USB stick, a password manager), away from the server. You need it to rotate the trust root, to sign a new certificate authority and to recover. `age -d` opens it on any machine, and `mydmctl keytool kit-open --in <kit> --out <folder>` turns it into the files the other `keytool` commands use (the passphrase comes from standard input or `MYDMCTL_KIT_PASSPHRASE`, never the command line).
+
+If the tab closes in the middle, open Key setup again: it asks for the kit and carries on with what is missing. A kit from another server is refused.
+
+The same keys can still be made on an offline machine with `mydmctl keytool` ([ADMIN-CLI.md](ADMIN-CLI.md#offline-keys-mydmctl-keytool)), and the page then shows Key setup as done:
 
 ![The Signing keys page](images/console-keys.png)
 
 1. The **trust root** (`keytool root-new`), then on the console's **Signing keys** page create the policy, command and vault keys, **Download draft manifest**, sign it offline (`keytool manifest-sign`) and **Upload signed manifest**, then activate the keys ([WEB-ADMIN.md, Keys](WEB-ADMIN.md#keys)).
-2. The **root CA** (`keytool ca-root-new`), uploaded with `POST /api/v1/pki/roots`; then the device identity, server TLS and edge intermediates: create each with `POST /api/v1/pki/intermediates` (it returns a certificate request), sign the request offline (`keytool ca-sign-intermediate`) and upload the certificate to `/api/v1/pki/intermediates/{id}/certificate` (`mydmctl api` sends these). The console has no page for this yet.
+2. The **root CA** (`keytool ca-root-new`), uploaded with `POST /api/v1/pki/roots`; then the intermediates: create each with `POST /api/v1/pki/intermediates` (it returns a certificate request), sign the request offline (`keytool ca-sign-intermediate`) and upload the certificate to `/api/v1/pki/intermediates/{id}/certificate` (`mydmctl api` sends these).
 3. A **release key** (`keytool release-key-new`), registered as an offline key, to sign agent releases ([UPDATES.md](UPDATES.md)).
 
 Until the policy key is active, policies stay unpublished and no command can be signed. `server/deploy/lab-setup.sh` runs all of this against a lab server in one go (it keeps the offline halves in `.lab/`, which is fine for a lab only).
 
 ### The rest
 
-- **Device address**: `MDM_PUBLIC_URL` and `MDM_CA_SHA256` (the root CA's hash) for the one-liners and QR codes; `MDM_TLS_NAMES` for the device API's certificate.
+- **Device address**: `MDM_PUBLIC_URL` for the one-liners and QR codes (they pin the registered root CA; `MDM_CA_SHA256` overrides it); `MDM_TLS_NAMES` for the device API's certificate.
 - **Agent packages**: the publisher's agent index under **Settings → Agent packages**, or the `-agents` image ([UPDATES.md](UPDATES.md)).
 - **Groups and enrollment tokens** on **Groups** and **Enrollment** ([WEB-ADMIN.md](WEB-ADMIN.md#enrollment)).
 - **More administrators**: the wizard made the first one or two; add others or single sign-on under **Settings → Console accounts** ([WEB-ADMIN.md](WEB-ADMIN.md#signing-in)). The bootstrap token (`MDM_ADMIN_TOKENS`) still works for automation and recovery.

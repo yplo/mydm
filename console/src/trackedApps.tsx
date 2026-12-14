@@ -13,6 +13,7 @@ import { PackageName } from "./feedPackage";
 import { allPlatforms, byPlatform, open, type PackageMatch } from "./appFamilies";
 import { pickKey } from "./packagePicks";
 import type { CatalogApp } from "./apps";
+import { AppGroupPicker } from "./appGroupPicker";
 
 function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
@@ -188,19 +189,10 @@ export function OtherPlatforms({ app, go, onChanged }: { app: CatalogApp; go: (r
         </p>
       ))}
       <div className="row">
-        <label className="field">
+        <div className="group-pick-field">
           <span className="label">{t("Show as one app with")}</span>
-          <select value="" onChange={(e) => e.target.value && void group({ with_app: e.target.value })}>
-            <option value="">{t("Choose an app…")}</option>
-            {apps
-              .filter((a) => a.id !== app.id && a.family?.key !== me.family!.key)
-              .map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} ({platformLabel(a.platform)})
-                </option>
-              ))}
-          </select>
-        </label>
+          <AppGroupPicker id="group-with" me={me} apps={apps} onPick={(id) => void group({ with_app: id })} />
+        </div>
         {others.length > 0 && <button onClick={() => void group({ separate: true })}>{t("Show separately")}</button>}
         {me.family.custom && <button onClick={() => void group({})}>{t("Group automatically")}</button>}
       </div>

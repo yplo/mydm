@@ -74,6 +74,7 @@ fn answers(code: &str) -> Value {
         "proxy_url": "http://proxy.example:3128",
         "no_proxy": ".corp.lan",
         "groups": ["windows", "linux"],
+        "windows_updates": {"source": "wsus", "wsus_url": "https://wsus.example:8531", "catalog": false, "drivers": false},
     })
 }
 
@@ -113,6 +114,7 @@ async fn new_installation_runs_the_wizard(opts: PgPoolOptions, connect: PgConnec
     assert!(!feeds.is_empty());
     assert_eq!(feeds.len() as i64, count(&pool, "app_feeds").await);
     let off = feeds[0]["id"].clone();
+    assert_eq!(info["windows_updates"]["mydm_available"], false);
     assert_eq!(info["platforms"].as_array().unwrap().len(), 3);
 
     // Wrong codes are refused (and count as failed sign-ins); the right one, in any case, works.
@@ -167,6 +169,13 @@ async fn new_installation_runs_the_wizard(opts: PgPoolOptions, connect: PgConnec
     bad["proxy_url"] = json!("ftp://proxy.example");
     let (s, _) = call(&app, Method::POST, "/api/v1/setup/wizard", Some(bad)).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+    // A server chosen without its address: an own WSUS server, or MyDM without MDM_PUBLIC_URL.
+    for w in [json!({"source": "wsus"}), json!({"source": "mydm"})] {
+        let mut bad = answers(&code);
+        bad["windows_updates"] = w;
+        let (s, _) = call(&app, Method::POST, "/api/v1/setup/wizard", Some(bad)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+    }
     let users: i64 = sqlx::query_scalar("SELECT count(*) FROM admin_users")
         .fetch_one(&pool)
         .await
@@ -225,6 +234,18 @@ async fn new_installation_runs_the_wizard(opts: PgPoolOptions, connect: PgConnec
         None,
         "left at its default (on)"
     );
+    for (key, v) in [
+        ("windows_update.source", Some(json!("wsus"))),
+        (
+            "windows_update.wsus_url",
+            Some(json!("https://wsus.example:8531")),
+        ),
+        // Not used with their own WSUS server: left at their defaults.
+        ("os_catalog.mode", None),
+        ("drivers.discovery", None),
+    ] {
+        assert_eq!(setting(&pool, key).await, v, "{key}");
+    }
     assert_eq!(step(&pool).await.as_deref(), Some("done: Owner alex, sam"));
     let audited: i64 =
         sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE actor = 'system:setup-wizard'")

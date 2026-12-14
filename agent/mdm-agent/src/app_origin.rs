@@ -268,8 +268,16 @@ impl Origins {
     pub fn load(dir: &Path, platform: Platform, merged: &MergedPolicy) -> Origins {
         let content = crate::content::dir(dir);
         let mut packages = vec![];
-        for m in &merged.settings {
-            let v = &m.setting.value;
+        let parts = merged
+            .settings
+            .iter()
+            .flat_map(|m| crate::plugins::applications::components::of(&m.setting.value).iter());
+        for v in merged
+            .settings
+            .iter()
+            .map(|m| &m.setting.value)
+            .chain(parts)
+        {
             let (Some(app), Some(format), Some(sha)) = (
                 catalog_app(v),
                 v["format"].as_str(),
@@ -622,8 +630,12 @@ pub fn update(dir: &Path, sys: &dyn Sys, applied: &BTreeMap<String, Value>) -> V
     let before = read(dir);
     let mut now: BTreeMap<Uuid, Installed> = BTreeMap::new();
     for rec in applied.values() {
-        if let Ok(o) = serde_json::from_value::<Installed>(rec["origin"].clone()) {
-            now.insert(o.app_id, o);
+        // The app, and what was installed for it.
+        let parts = rec["components"].as_object().into_iter().flatten();
+        for o in std::iter::once(&rec["origin"]).chain(parts.map(|(_, c)| &c["origin"])) {
+            if let Ok(o) = serde_json::from_value::<Installed>(o.clone()) {
+                now.insert(o.app_id, o);
+            }
         }
     }
     for a in now.values_mut() {

@@ -246,7 +246,13 @@ pub struct AptPackage {
     pub filename: String,
     pub size: u64,
     pub sha256: Option<String>,
+    /// `Pre-Depends` and `Depends`, as written.
     pub depends: Option<String>,
+    #[serde(default)]
+    pub provides: Option<String>,
+    /// Every installation has it: `Essential: yes` or priority `required`.
+    #[serde(default)]
+    pub essential: bool,
 }
 
 /// Parse a `Packages` index. Stanzas without a name, version or file name are skipped.
@@ -290,8 +296,11 @@ pub fn parse_packages<R: BufRead>(r: R) -> Result<Vec<AptPackage>> {
                     Some(prev) => format!("{prev}, {v}"),
                     None => v.to_string(),
                 };
-                cur.depends = short(&d, 2000);
+                cur.depends = short(&d, 8000);
             }
+            "Provides" => cur.provides = short(v, 8000),
+            "Essential" => cur.essential |= v == "yes",
+            "Priority" => cur.essential |= v == "required",
             _ => {}
         }
     }
@@ -672,6 +681,7 @@ pub fn resolve(base: &str, index: &Index, id: &str, version: &str) -> Result<Res
         icon_url: None,
         project_url: p.homepage.clone(),
         anti_features: vec![],
+        package_sets: vec![],
         license: None,
     })
 }

@@ -566,11 +566,13 @@ fn install_plan() {
             {"update_id": "0f0e0d0c-0000-4000-8000-000000000002", "version": "31.0.15.5222", "hardware_ids": ["PCI\\VEN_10DE"], "action": "install", "sha256": h('2'), "size": 5},
             {"update_id": "0f0e0d0c-0000-4000-8000-000000000003", "version": "1.0", "hardware_ids": ["X"], "action": "uninstall"}]}},
         {"type": "linux.apk_package@1", "id": "htop", "value": {"name": "htop", "package_name": "htop", "version": "3.3.0-r0", "mdm": {"sha256": h('3')}}},
+        {"type": "desktop.runtime@1", "id": "vcredist-x64", "value": {"name": "Visual C++ runtime (x64)", "runtime": "vcredist", "arch": "x64", "format": "exe", "version": "14.52.37029.0", "mdm": {"sha256": h('5'), "size": 6}}},
+        {"type": "linux.k3s@1", "id": "k3s", "value": {"version": "v1.37.3+k3s1", "mdm": {"sha256": h('6'), "size": 7}}},
         {"type": "mdm.install_plan@1", "value": {"mode": "require", "approval_hours": 6}}
     ]))
     .unwrap();
     let named = named_items(&settings);
-    assert_eq!(named.len(), 7, "{named:?}");
+    assert_eq!(named.len(), 9, "{named:?}");
     let device: uuid::Uuid = "0193a5b0-0000-7000-8000-000000000001".parse().unwrap();
     let mut items: Vec<PlanItem> = named[..3].to_vec();
     items.push(PlanItem {
@@ -683,4 +685,89 @@ fn backoff() {
         }
     }
     check("backoff.json", &json!({"delays": delays, "busy": busy}));
+}
+
+/// Storage budget and pruning plan (`mdm_core::storage`); the Android agent's `StorageTest`
+/// replays these.
+#[test]
+fn storage_plan() {
+    use mdm_core::storage::{plan, BudgetConfig, Category, Item, Usage, GIB};
+    const MIB: u64 = 1 << 20;
+    let configs = [
+        BudgetConfig::default(),
+        BudgetConfig {
+            fixed_bytes: 100 * MIB,
+            ..BudgetConfig::default()
+        },
+        BudgetConfig {
+            free_percent: 10,
+            min_free_bytes: 512 * MIB,
+            ..BudgetConfig::default()
+        },
+        BudgetConfig {
+            free_percent: 0,
+            start_percent: 0,
+            stop_percent: 200,
+            ..BudgetConfig::default()
+        },
+        BudgetConfig {
+            free_percent: 250,
+            start_percent: 50,
+            stop_percent: 60,
+            fixed_bytes: 0,
+            min_free_bytes: 0,
+        },
+    ];
+    let items = |n: u64| -> Vec<Item> {
+        let cats = [
+            Category::InfoLog,
+            Category::Cache,
+            Category::DebugLog,
+            Category::AuditSegment,
+        ];
+        (0..n)
+            .map(|i| Item {
+                category: cats[(i % 4) as usize],
+                id: format!("item-{i}"),
+                bytes: (i + 1) * 7 * MIB,
+                at: 1_000 + ((i * 37) % 11) as i64,
+                protected: i % 5 == 3,
+                archived: i % 2 == 1,
+            })
+            .collect()
+    };
+    let mut cases = vec![];
+    for cfg in &configs {
+        for (own, free) in [
+            (50 * MIB, 10 * GIB),
+            (95 * MIB, 0),
+            (300 * MIB, GIB),
+            (90 * MIB, 3 * GIB),
+            (0, 0),
+        ] {
+            for pruning in [false, true] {
+                for allow_audit in [false, true] {
+                    let list = items(12);
+                    let usage = Usage {
+                        own_bytes: own,
+                        free_bytes: free,
+                    };
+                    let b = cfg.budget(usage);
+                    let p = plan(cfg, usage, &list, pruning, allow_audit);
+                    cases.push(json!({
+                        "config": cfg, "own_bytes": own, "free_bytes": free,
+                        "pruning": pruning, "allow_audit": allow_audit,
+                        "items": list.iter().map(|i| json!({
+                            "category": i.category, "id": i.id, "bytes": i.bytes, "at": i.at,
+                            "protected": i.protected, "archived": i.archived,
+                        })).collect::<Vec<_>>(),
+                        "limit_bytes": b.limit_bytes, "start_bytes": b.start_bytes, "stop_bytes": b.stop_bytes,
+                        "delete": p.delete, "freed_bytes": p.freed_bytes,
+                        "still_over": p.still_over, "pause_collection": p.pause_collection,
+                    }));
+                }
+            }
+        }
+    }
+    check("storage-plan.json", &json!({ "cases": cases }));
 }

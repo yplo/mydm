@@ -3,7 +3,6 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 package net.yplo.mydm.agent.ui;
 
-import android.app.admin.DevicePolicyManager;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.InputFilter;
@@ -19,7 +18,6 @@ import com.google.android.material.textfield.MaterialAutoCompleteTextView;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
-import net.yplo.mydm.agent.AdminReceiver;
 import net.yplo.mydm.agent.AgentStore;
 import net.yplo.mydm.agent.R;
 import net.yplo.mydm.agent.backend.DpcBackend;
@@ -295,13 +293,8 @@ public final class UnlockActivity extends AgentActivity {
     }
 
     /** Remove every control and give up device owner, keeping data (PLAN.md: "release"). */
-    @SuppressWarnings("deprecation")
     private void release() {
-        DevicePolicyManager dpm = getSystemService(DevicePolicyManager.class);
-        net.yplo.mydm.agent.backend.WebAppShortcuts.removeAll(this);
-        store.clear();
-        if (dpm.isDeviceOwnerApp(getPackageName())) dpm.clearDeviceOwnerApp(getPackageName());
-        else if (dpm.isProfileOwnerApp(getPackageName())) dpm.clearProfileOwner(AdminReceiver.component(this));
+        new net.yplo.mydm.agent.backend.DpcBackend(this, null).release();
         runOnUiThread(this::finish);
     }
 }

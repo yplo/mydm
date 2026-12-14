@@ -307,6 +307,7 @@
     </plurals>
     <string name="usersync_copied">Copied. It is cleared from the clipboard in 60 seconds.</string>
     <string name="setting_mdm_download_rules">Downloads on roaming and metered networks</string>
+    <string name="setting_mdm_agent_storage">Agent storage budget</string>
     <string name="section_downloads">Downloads</string>
     <string name="key_downloads">App downloads</string>
     <string name="downloads_normal">Downloading as usual</string>
@@ -332,4 +333,6 @@
     <string name="work_apps_paused_body">Your work apps are paused because this device doesn\'t meet your organization\'s requirements. Open MyDM to see what to fix.</string>
     <string name="work_apps_resumed_title">Work apps resumed</string>
     <string name="work_apps_resumed_body">This device meets your organization\'s requirements again, and your work apps are back.</string>
+    <string name="wp_signin_title">Sign in to finish setting up work apps</string>
+    <string name="wp_signin_body">Your organization asks you to sign in before this phone\'s work apps are set up. Tap to sign in; the page shows the code %1$s.</string>
 </resources>

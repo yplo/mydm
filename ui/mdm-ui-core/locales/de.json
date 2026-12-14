@@ -520,5 +520,8 @@
   "Your request was approved. Confirm the Windows prompt with your own password.": "Ihre Anfrage wurde genehmigt. Bestätigen Sie die Windows-Abfrage mit Ihrem eigenen Kennwort.",
   "Your request was closed without an answer. You can ask again.": "Ihre Anfrage wurde ohne Antwort geschlossen. Sie können erneut fragen.",
   "Your security key's PIN is blocked. Type a code or ask IT.": "Die PIN Ihres Sicherheitsschlüssels ist gesperrt. Geben Sie einen Code ein oder wenden Sie sich an die IT.",
-  "Your temporary admin rights have ended. Programs you started as administrator keep running until you close them.": "Ihre befristeten Admin-Rechte sind beendet. Programme, die Sie als Administrator gestartet haben, laufen weiter, bis Sie sie schließen."
+  "Your temporary admin rights have ended. Programs you started as administrator keep running until you close them.": "Ihre befristeten Admin-Rechte sind beendet. Programme, die Sie als Administrator gestartet haben, laufen weiter, bis Sie sie schließen.",
+  "Runtimes": "Laufzeiten",
+  "Kubernetes (k3s)": "Kubernetes (k3s)",
+  "Apps on Kubernetes": "Apps auf Kubernetes"
 }

@@ -149,6 +149,20 @@ pub async fn roots(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Ca>> {
     .await
 }
 
+/// The root CA hash devices pin when `MDM_CA_SHA256` is unset (docs/design/key-setup-and-upgrade-wizards.md,
+/// "Server changes"): the SHA-256 of the tenant's oldest active root, the one enrolled devices
+/// already trust while a newer root is being rolled in. `None` until a root is registered.
+pub async fn root_pin(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT cert_sha256 FROM cert_authorities
+          WHERE tenant_id = $1 AND role = 'root' AND status = 'active' AND cert_sha256 IS NOT NULL
+          ORDER BY created_at LIMIT 1",
+    )
+    .bind(tenant_id)
+    .fetch_optional(pool)
+    .await
+}
+
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct IssuedCert {
     pub sha256: String,

@@ -432,3 +432,124 @@ async fn template_tracks_links_and_offers_apps(pool: PgPool) {
     assert_eq!(n, 3);
     let _ = std::fs::remove_dir_all(&content);
 }
+
+/// A runtime template (docs/design/runtime-templates.md): each line of a package is a tracked app
+/// of its own with its ceiling, and once approved it is installed (`desktop.runtime@1`), not
+/// offered in the App Store.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn runtime_template_installs_each_line(pool: PgPool) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let content = std::env::temp_dir().join(format!("mdm-staging-test-{}", uuid::Uuid::now_v7()));
+    let entry = |key: &str, more: Value| {
+        let mut r = json!({"key": key, "name": format!("Runtime {key}"), "source": "apt", "package": "hello",
+            "runtime": {"runtime": "dotnet", "arch": "x64", "pc_architectures": ["x86_64"],
+                        "os": [{"id": "ubuntu", "min_version": "24.04", "max_version": "24.04"}]}});
+        r.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        r
+    };
+    let template = serde_json::from_value(json!({
+        "app_template_format": 1, "id": "test-runtimes", "name": "Test runtimes",
+        "category": "runtimes", "licensing": "freeware", "description": "Runtimes for the test.",
+        "apps": [{"key": "rt", "name": "Runtime", "homepage": "https://example.org/",
+            "licence": "MIT", "licence_kind": "open_source", "group": "Runtimes",
+            "runtimes": [
+                entry("rt-new", json!({})),
+                entry("rt-line", json!({"variant": "line-1", "prefs": {"version_below": "2"}})),
+                entry("rt-old", json!({"variant": "line-0", "prefs": {"version_below": "0.5"}})),
+                entry("rt-elsewhere", json!({"feeds": ["ubuntu-24.04"]})),
+            ]}]
+    }))
+    .unwrap();
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(Kek::parse(&Kek::generate_spec("kek-1")).unwrap())
+        .with_content(mdm_content::ContentStore::new(&content))
+        .with_app_templates(vec![template]);
+    let app = mdm_api::router(state.clone());
+    signing_ready(&app).await;
+    let staging = mdm_staging::Staging {
+        pool: common::staging_role_pool(&pool).await,
+        tenant_id: DEFAULT_TENANT_ID,
+        store: mdm_content::ContentStore::new(&content),
+        feed_keys: vec![],
+        max_bytes: 10 << 20,
+        egress: Default::default(),
+    };
+    let (_, list) = admin(&app, Method::GET, "/api/v1/app-templates", None).await;
+    assert_eq!(
+        (&list[0]["installs"], &list[0]["linux"], &list[0]["windows"]),
+        (&json!(true), &json!(1), &json!(0))
+    );
+    let url = serve_repo().await;
+    let (s, feed) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/app-feeds",
+        Some(json!({"name": "test repo", "kind": "apt", "url": url,
+                    "options": {"suite": "stable", "components": ["main"], "architecture": "amd64",
+                                "signed_by": std::fs::read_to_string(format!("{FIXTURE}/key.asc")).unwrap()}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{feed}");
+    staging.refresh_indexes(Utc::now()).await.unwrap();
+    let (_, g) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Servers"})),
+    )
+    .await;
+    let body = json!({"group_id": g["id"], "quarantine_days": 0, "min_watch_hours": 0});
+    let uri = "/api/v1/app-templates/test-runtimes/apply";
+    let (s, v) = admin(&app, Method::POST, uri, Some(body.clone())).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let results: Vec<_> = v["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["result"].as_str().unwrap())
+        .collect();
+    assert_eq!(results, ["added", "added", "added", "no_feed"], "{v}");
+    assert!(
+        v["results"][3]["error"]
+            .as_str()
+            .unwrap()
+            .contains("Ubuntu 24.04"),
+        "the missing feed is named: {v}"
+    );
+    let (_, again) = admin(&app, Method::POST, uri, Some(body)).await;
+    assert_eq!(again["outcomes"]["already_tracked"], 3, "{again}");
+
+    let now = Utc::now();
+    staging.poll_due(now).await.unwrap();
+    mdm_api::app_updates::run_engine(&state, now + Duration::days(2))
+        .await
+        .unwrap();
+    let pid = v["policy_id"].as_str().unwrap();
+    let (_, pol) = admin(&app, Method::GET, &format!("/api/v1/policies/{pid}"), None).await;
+    let newest = pol["versions"].as_array().unwrap().len();
+    let (_, pv) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/policies/{pid}/versions/{newest}"),
+        None,
+    )
+    .await;
+    let p: PolicyVersion = serde_json::from_value(pv["policy"].clone()).unwrap();
+    let mut ids: Vec<_> = p.settings.iter().map(|s| s.id.as_str()).collect();
+    ids.sort();
+    assert_eq!(
+        ids,
+        ["tpl-rt-line", "tpl-rt-new"],
+        "the fixture's 1.0-1 is above the ceiling of rt-old"
+    );
+    for s in &p.settings {
+        assert_eq!(s.setting_type, "desktop.runtime@1");
+        assert_eq!(s.value["runtime"], "dotnet");
+        assert_eq!(s.value["os"][0]["id"], "ubuntu");
+        assert_eq!(s.value["package_name"], "hello");
+        assert!(s.value["mdm"]["sha256"].is_string() && s.value.get("action").is_none());
+    }
+    let _ = std::fs::remove_dir_all(&content);
+}

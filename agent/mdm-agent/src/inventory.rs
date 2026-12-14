@@ -72,6 +72,14 @@ pub fn collect(sys: &dyn Sys) -> BTreeMap<String, Value> {
             "windows_update_client_id": windows_update_client_id(sys),
         }),
     );
+    // Linux: the releases packages for this device are made for (`noble`, `el9`), so the server
+    // works out what a vendor's package needs there; absent elsewhere.
+    if sys.platform() == mdm_core::Platform::Linux {
+        let r = crate::plugins::applications::package_set::releases(sys);
+        if let (false, Some(os)) = (r.is_empty(), out.get_mut("os")) {
+            os["releases"] = json!(r);
+        }
+    }
     // FreeBSD: the installed kernel and userland (`freebsd-version -ku`); absent elsewhere.
     if let (Some(v), Some(os)) = (freebsd_version(sys), out.get_mut("os")) {
         os["freebsd_version"] = v;

@@ -503,7 +503,7 @@ pub async fn suggest(
            SELECT 0 AS src, 'tracked' AS kind, s.feed_id, s.package_id, a.name, NULL::text AS version, NULL::text AS publisher,
                   0::real AS sim
              FROM app_sources s JOIN apps a ON a.tenant_id = s.tenant_id AND a.id = s.app_id
-            WHERE s.tenant_id = $1 AND s.untracked_at IS NULL AND (lower(s.package_id) LIKE $3 OR lower(a.name) LIKE $3)
+            WHERE s.tenant_id = $1 AND s.untracked_at IS NULL AND s.variant = '' AND (lower(s.package_id) LIKE $3 OR lower(a.name) LIKE $3)
            UNION ALL
            SELECT 1, 'index', feed_id, package_id, coalesce(name, package_id), version, publisher,
                   word_similarity($5, lower(package_id || ' ' || coalesce(name, '') || ' ' || coalesce(keywords, '')))

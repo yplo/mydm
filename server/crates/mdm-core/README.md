@@ -65,8 +65,10 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `install.rs` | One-line enrollment for Windows and Linux (PLAN.md, "One-line enrollment scripts for Windows and Linux"). |
 | `install_plan.rs` | Install plans and short-lived approvals (`plan_approval@1`, docs/contracts/v1.md §38; docs/design/policy-drafts-and-install-plans.md, "B. |
 | `inventory.rs` | Inventory sections: validation, normalisation, hashing and diffing. |
+| `k3s.rs` | k3s on Linux devices (docs/design/container-hosts-and-build-runners.md): the settings `linux.k3s@1` (the cluster) and `linux.k3s_app@1` (a Helm chart on it), their checks and the files the agent writes for them. |
 | `keys.rs` | Signing-key roles, statuses and key ids (PLAN.md, "Key inventory and rotation"). |
 | `lib.rs` | Shared types for the MDM server and agents: platforms, device states, secrets, inventory normalisation and diffing, and the device API contract. |
+| `linux_pkg.rs` | Linux packages and the set an app brings along (`mdm.package_set`, docs/design/app-dependencies.md "Linux packages"): version order as dpkg and rpm have it, the distribution release a set is for, and which members a device lacks. |
 | `local.rs` | `agent_local@1`: what the desktop agent service tells the user's apps (tray, company portal, `mdm-agent status`) over its local socket (PLAN.md, "Optional settings view and app store", "How it works"; ARCHITECTURE.md, privilege split). |
 | `location.rs` | Location and lost mode (docs/contracts/v1.md §42): the wire types of `POST /device/v1/locations`, their checks, the parameters of `start_lost_mode`, and which management modes may report. |
 | `otp.rs` | One-time passwords: HOTP (RFC 4226) and TOTP (RFC 6238, SHA-1, 6 digits, 30 s steps), plus the base32 that authenticator apps use. |
@@ -81,6 +83,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `readiness.rs` | Declared requirements of setting types and the readiness of a device for them (docs/design/dependency-checks-and-automatic-setup.md, "Build spec, step 1"). |
 | `regpol.rs` | The `Registry.pol` file format (Microsoft, "Registry Policy File Format"): the signature `PReg`, version 1 (little-endian u32), then entries `[key;value;type;size;data]` where the brackets, semicolons, key and value name are UTF-16LE … |
 | `release.rs` | `agent_release@1`: a desktop agent release signed offline with the tenant's release key (`mdm-keytool release-sign`), never by the server (PLAN.md, "Key inventory and rotation": release keys; README phase 5, "signed self-update with … |
+| `runtimes.rs` | Shared runtimes (`desktop.runtime@1`, docs/design/runtime-templates.md): the Visual C++ redistributable, .NET, ASP.NET Core and .NET Framework. |
 | `scripts.rs` | Remote commands and scripts (docs/design/remote-commands-and-scripts.md): the wire types of the `run_script` command, the `mdm.script@1` setting and the run results, their limits and checks, trigger evaluation (schedules and missed slots), … |
 | `secrets.rs` | High-entropy bearer secrets (enrollment tokens, interim device credentials). |
 | `security_tools.rs` | Security tools inventory (PLAN.md, Device inventory and change history: "Security tools"): the anti-malware, EDR, SIEM/log agents, vulnerability scanners and NAC clients a device runs, whether each is running, and how fresh its signatures … |

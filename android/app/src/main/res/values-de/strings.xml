@@ -286,6 +286,7 @@
     </plurals>
     <string name="usersync_copied">Kopiert. Es wird in 60 Sekunden aus der Zwischenablage gelöscht.</string>
     <string name="setting_mdm_download_rules">Downloads bei Roaming und getakteten Netzwerken</string>
+    <string name="setting_mdm_agent_storage">Speicherbudget des Agenten</string>
     <string name="section_downloads">Downloads</string>
     <string name="key_downloads">App-Downloads</string>
     <string name="downloads_normal">Downloads wie gewohnt</string>
@@ -311,4 +312,6 @@
     <string name="work_apps_paused_body">Ihre Arbeits-Apps sind pausiert, weil dieses Gerät die Anforderungen Ihrer Organisation nicht erfüllt. Öffnen Sie MyDM, um zu sehen, was zu beheben ist.</string>
     <string name="work_apps_resumed_title">Arbeits-Apps fortgesetzt</string>
     <string name="work_apps_resumed_body">Dieses Gerät erfüllt die Anforderungen Ihrer Organisation wieder, und Ihre Arbeits-Apps sind zurück.</string>
+    <string name="wp_signin_title">Anmelden, um die Arbeits-Apps einzurichten</string>
+    <string name="wp_signin_body">Ihre Organisation möchte, dass Sie sich anmelden, bevor die Arbeits-Apps dieses Handys eingerichtet werden. Tippen Sie zum Anmelden; die Seite zeigt den Code %1$s.</string>
 </resources>

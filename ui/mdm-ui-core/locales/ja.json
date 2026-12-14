@@ -509,5 +509,8 @@
   "Your request was approved. Confirm the Windows prompt with your own password.": "要求が承認されました。Windows のプロンプトでご自身のパスワードを入力してください。",
   "Your request was closed without an answer. You can ask again.": "依頼は回答のないまま閉じられました。もう一度依頼できます。",
   "Your security key's PIN is blocked. Type a code or ask IT.": "セキュリティ キーの PIN がブロックされています。コードを入力するか、IT 部門にお問い合わせください。",
-  "Your temporary admin rights have ended. Programs you started as administrator keep running until you close them.": "一時的な管理者権限が終了しました。管理者として起動したプログラムは、閉じるまで実行され続けます。"
+  "Your temporary admin rights have ended. Programs you started as administrator keep running until you close them.": "一時的な管理者権限が終了しました。管理者として起動したプログラムは、閉じるまで実行され続けます。",
+  "Runtimes": "ランタイム",
+  "Kubernetes (k3s)": "Kubernetes (k3s)",
+  "Apps on Kubernetes": "Kubernetes 上のアプリ"
 }

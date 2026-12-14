@@ -24,9 +24,11 @@ pub struct EnrollmentToken {
     pub revoked_at: Option<DateTime<Utc>>,
     /// Android management mode the token was made for (contract §31); `None` = any.
     pub management_mode: Option<String>,
+    /// Enrolls only with a sign-in ticket (docs/design/android-work-profile-follow-ups.md, part 5).
+    pub require_signin: bool,
 }
 
-const COLS: &str = "id, description, platform, device_group_id, max_uses, use_count, expires_at, created_by, created_at, used_at, revoked_at, management_mode";
+const COLS: &str = "id, description, platform, device_group_id, max_uses, use_count, expires_at, created_by, created_at, used_at, revoked_at, management_mode, require_signin";
 
 pub struct NewToken<'a> {
     pub token_hash: &'a str,
@@ -38,6 +40,8 @@ pub struct NewToken<'a> {
     pub created_by: &'a str,
     /// Android management mode the token is limited to (contract §31); `None` = any.
     pub management_mode: Option<&'a str>,
+    /// Enroll only with a sign-in ticket (part 5).
+    pub require_signin: bool,
 }
 
 pub async fn create(
@@ -47,8 +51,8 @@ pub async fn create(
 ) -> sqlx::Result<EnrollmentToken> {
     sqlx::query_as(&format!(
         "INSERT INTO enrollment_tokens
-           (id, tenant_id, token_hash, description, platform, device_group_id, max_uses, expires_at, created_by, management_mode)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           (id, tenant_id, token_hash, description, platform, device_group_id, max_uses, expires_at, created_by, management_mode, require_signin)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          RETURNING {COLS}"
     ))
     .bind(Uuid::now_v7())
@@ -61,6 +65,7 @@ pub async fn create(
     .bind(t.expires_at)
     .bind(t.created_by)
     .bind(t.management_mode)
+    .bind(t.require_signin)
     .fetch_one(conn)
     .await
 }
@@ -104,6 +109,8 @@ pub struct ConsumedToken {
     pub replaces_device_id: Option<Uuid>,
     /// The Android management mode the enrolling device must report (contract §31).
     pub management_mode: Option<String>,
+    /// Enrolls only with a sign-in ticket (follow-ups part 5).
+    pub require_signin: bool,
 }
 
 /// The token's id and tenant when it could enroll a device of `platform` now (unknown, expired,
@@ -143,7 +150,7 @@ pub async fn consume_by_id(
             AND expires_at > now()
             AND use_count < max_uses
             AND (platform IS NULL OR platform = $2)
-          RETURNING id, tenant_id, device_group_id, boot_session_id, bound_serial, replaces_device_id, management_mode",
+          RETURNING id, tenant_id, device_group_id, boot_session_id, bound_serial, replaces_device_id, management_mode, require_signin",
     )
     .bind(id)
     .bind(platform)
@@ -167,7 +174,7 @@ pub async fn consume(
             AND expires_at > now()
             AND use_count < max_uses
             AND (platform IS NULL OR platform = $2)
-          RETURNING id, tenant_id, device_group_id, boot_session_id, bound_serial, replaces_device_id, management_mode",
+          RETURNING id, tenant_id, device_group_id, boot_session_id, bound_serial, replaces_device_id, management_mode, require_signin",
     )
     .bind(token_hashes)
     .bind(platform)

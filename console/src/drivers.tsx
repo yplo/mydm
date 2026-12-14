@@ -13,6 +13,8 @@ import { api } from "./api";
 import { AddDriver } from "./driverAdd";
 import { formatBytes, usePaged } from "./readable";
 import { Empty, Note, Section, Stat, Status } from "./ui";
+import { useLoad } from "./pages";
+import { can, type Me } from "./access";
 import { t, tn } from "./i18n";
 
 interface Driver {
@@ -51,6 +53,8 @@ interface List {
   drivers: Row[];
   devices: { windows: number; reporting: number };
   cache: { bytes: number; max_bytes: number; max_file_bytes: number };
+  /** PCs use the organization's own WSUS server: no lookups or approvals here. */
+  own_wsus?: boolean;
   lookups: { hardware_ids: number; checked: number; errors: number; last_checked?: string | null; discovery: boolean };
   catalog?: { changed: boolean; ok_at?: string | null; changed_at?: string | null; error?: string | null };
 }
@@ -80,6 +84,7 @@ export function DriverUpdates() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [me] = useLoad<Me>("/me");
   const load = () =>
     api
       .get<List>(`/drivers${needed ? "?needed=true" : ""}`)
@@ -116,6 +121,18 @@ export function DriverUpdates() {
     try {
       await api.post(`/drivers/${r.driver.update_id}/approve`, { group_id: target || null, action });
       setMsg({ ok: true, text: action === "install" ? t("Approved.") : action === "optional" ? t("Offered.") : t("Rollback approved.") });
+      load();
+    } catch (x) {
+      setMsg({ ok: false, text: (x as Error).message });
+    }
+    setBusy(false);
+  };
+  const enable = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api.patch("/settings", { values: { "drivers.discovery": true } });
+      setMsg({ ok: true, text: t("Driver lookups are on. Staging searches for your PCs' hardware in its next round.") });
       load();
     } catch (x) {
       setMsg({ ok: false, text: (x as Error).message });
@@ -159,7 +176,17 @@ export function DriverUpdates() {
           {data.catalog.error && <div className="hint">{data.catalog.error}</div>}
         </Note>
       )}
-      {!data.lookups.discovery && <Note>{t("Driver lookups are off (Settings, Driver updates). Drivers already approved are still delivered.")}</Note>}
+      {data.own_wsus && <Note>{t("PCs get drivers from your own WSUS server, so you approve drivers there, not in MyDM.")}</Note>}
+      {!data.lookups.discovery && !data.own_wsus && (
+        <Note>
+          {t("Driver lookups are off (Settings, Driver updates). Drivers already approved are still delivered.")}{" "}
+          {can(me, "setting.edit") && (
+            <button disabled={busy} onClick={() => void enable()}>
+              {t("Turn on driver lookups")}
+            </button>
+          )}
+        </Note>
+      )}
       {data.devices.reporting < data.devices.windows && (
         <Note>{tn(data.devices.windows - data.devices.reporting, "{n} Windows device doesn't report its hardware yet (older agent): it isn't counted.", "{n} Windows devices don't report their hardware yet (older agents): they aren't counted.")}</Note>
       )}
@@ -185,6 +212,7 @@ export function DriverUpdates() {
             </select>
             {!adding && (
               <button
+                disabled={data.own_wsus}
                 onClick={() => {
                   setMsg(null);
                   setAdding(true);
@@ -247,10 +275,10 @@ export function DriverUpdates() {
                         {d.signer && !d.signature_error && <div className="hint">{t("Signed by {signer}", { signer: d.signer })}</div>}
                       </td>
                       <td className="actions">
-                        <button disabled={busy} onClick={() => decide(r, "install")}>
+                        <button disabled={busy || data.own_wsus} onClick={() => decide(r, "install")}>
                           <Check size={16} aria-hidden="true" /> {t("Approve")}
                         </button>
-                        <button disabled={busy} onClick={() => decide(r, "optional")} title={t("Users choose it in the App store")}>
+                        <button disabled={busy || data.own_wsus} onClick={() => decide(r, "optional")} title={t("Users choose it in the App store")}>
                           <Store size={16} aria-hidden="true" /> {t("Offer")}
                         </button>
                         {r.approvals.some((a) => a.action === "install" || a.action === "optional") && (

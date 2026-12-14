@@ -14,6 +14,11 @@ MyDM keeps the drivers of your Windows PCs up to date without the PCs ever conta
 - [What the PC does](#what-the-pc-does)
 <!-- toc:end -->
 
+
+With **your own WSUS server** (Settings, Windows and driver updates, Windows Update server), that server
+handles drivers: MyDM looks nothing up and downloads nothing, and **Approve**, **Offer** and **Add by
+hand** are greyed out. Rolling back a driver approved earlier still works.
+
 ## How it works
 
 ```mermaid

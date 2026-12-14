@@ -1,0 +1,39 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+// Launcher3's icon loader (frameworks/libs/systemui/iconloaderlib at android-13.0.0_r1, Apache-2.0,
+// upstream/ and ../launcher3/NOTICE.txt): the one platform library the Launcher3 fork needs as a module.
+plugins {
+    id "com.android.library"
+}
+
+android {
+    namespace "com.android.launcher3.icons"
+    compileSdk 35
+
+    defaultConfig {
+        minSdk 26
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile "AndroidManifest.xml"
+            // src_full_lib (SimpleIconCache for SystemUI) is left out: Launcher3 has its own cache.
+            java.srcDirs = ["upstream/src"]
+            res.srcDirs = ["upstream/res"]
+        }
+    }
+
+    lint {
+        abortOnError false
+    }
+}
+
+dependencies {
+    implementation "androidx.core:core:1.13.1"
+}

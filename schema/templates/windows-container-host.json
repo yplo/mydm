@@ -1,0 +1,44 @@
+{
+  "template_format": 1,
+  "id": "windows-container-host",
+  "name": "Container host with k3s and Docker (Windows)",
+  "description": "First settings for Rancher Desktop on Windows 10 and 11: the Docker engine and k3s, both in WSL 2. People can change them later. Install WSL and Rancher Desktop with the application template Container host tools. The cluster has one node, runs Linux containers and works while somebody is signed in.",
+  "category": "Apps",
+  "platforms": [
+    "windows"
+  ],
+  "settings": [
+    {
+      "type": "windows.registry@1",
+      "id": "rancher-desktop",
+      "value": {
+        "values": [
+          {
+            "key": "HKLM\\SOFTWARE\\Policies\\Rancher Desktop\\Defaults",
+            "name": "version",
+            "type": "dword",
+            "data": 18
+          },
+          {
+            "key": "HKLM\\SOFTWARE\\Policies\\Rancher Desktop\\Defaults\\containerEngine",
+            "name": "name",
+            "type": "string",
+            "data": "moby"
+          },
+          {
+            "key": "HKLM\\SOFTWARE\\Policies\\Rancher Desktop\\Defaults\\kubernetes",
+            "name": "enabled",
+            "type": "dword",
+            "data": 1
+          },
+          {
+            "key": "HKLM\\SOFTWARE\\Policies\\Rancher Desktop\\Defaults\\application",
+            "name": "autoStart",
+            "type": "dword",
+            "data": 1
+          }
+        ]
+      }
+    }
+  ]
+}

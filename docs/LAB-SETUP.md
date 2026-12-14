@@ -94,7 +94,7 @@ When the Windows 7 and 8.1 follow-ups in `TODO.md` are done, delete the VMs `mdm
 
 ## Android emulator
 
-The Android SDK is at `%LOCALAPPDATA%\Android\Sdk`. Lab run against the shared server on 8080: `sh android/scripts/fresh-emulator-e2e.sh`. Feature tests are the `android/scripts/*-emulator-test.sh` scripts on the API 35 emulator. **Always pass the emulator serial to adb**: a real phone is sometimes attached. Shut the emulator down after a run (`adb -s emulator-5554 emu kill`).
+The Android SDK is at `%LOCALAPPDATA%\Android\Sdk`. Lab run against the shared server on 8080: `sh android/scripts/fresh-emulator-e2e.sh`. Feature tests are the `android/scripts/*-emulator-test.sh` scripts on the API 35 emulator. **Always pass the emulator serial to adb**: a real phone is sometimes attached. Shut the emulator down after a run (`adb -s emulator-5554 emu kill`). C: has no room for more system images: newer ones (Android 16 and 17, Google APIs x86_64) are unpacked in `E:\Development\mydm-lab\android-images\android-<level>\x86_64` from the zips on `dl.google.com` (SHA-1 checked against `sys-img2-4.xml`), and scripts that take `--image` (`android/scripts/dpm-spike-emulator-test.py`) make an AVD that points there.
 
 ## Container and load tests
 

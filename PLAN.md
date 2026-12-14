@@ -65,7 +65,7 @@ Set up the project and prove the riskiest assumptions before building on them. A
 
 **Done when:** contracts reviewed and frozen; every spike has a written pass/fail and, where it failed, the fallback chosen.
 
-Progress: 6 of 10 work items done; see [`TODO.md`](TODO.md#phase-0--foundations-and-risk-spikes-weeks-13).
+Progress: 7 of 10 work items done; see [`TODO.md`](TODO.md#phase-0--foundations-and-risk-spikes-weeks-13).
 
 ### Phase 1 — Core platform (weeks 4–8)
 
@@ -135,7 +135,7 @@ Added 8 Dec 2026 (owner): firmware updates on Linux through fwupd (`fwupdmgr`), 
 
 **Done when:** on the isolated network a Windows VM installs an approved cumulative update, a second Windows VM gets the same update and a catalog MSI through a lab WSUS server driven by the MDM, an Ubuntu VM patches from the mirror, a converted Chocolatey app installs with no trace of Chocolatey, a winget app and Microsoft 365 Apps install offline, and a user installs an app from the portal on GNOME, KDE and Windows.
 
-Progress: 4 of 15 work items done; see [`TODO.md`](TODO.md#phase-7--updates-app-feeds-mirrors-and-desktop-uis-weeks-3034).
+Progress: 6 of 16 work items done; see [`TODO.md`](TODO.md#phase-7--updates-app-feeds-mirrors-and-desktop-uis-weeks-3034).
 
 ### Phase 8 — Integrations, mesh, ACME and time service (weeks 35–37)
 
@@ -236,7 +236,7 @@ FreeBSD servers and appliances managed like Linux machines with the same Rust ag
 
 **Done when:** a FreeBSD 14 VM in VMware enrolls by the one-liner, applies every FreeBSD setting with drift put back and undo on drop, installs a package from the content store, escrows a rotated root password, reports its inventory and compliance, and unenrolls removing the agent; an older agent and server are unaffected.
 
-Progress: 7 of 9 work items done; see [`TODO.md`](TODO.md#phase-18--freebsd-agent-about-34-weeks-after-phase-5).
+Progress: 8 of 9 work items done; see [`TODO.md`](TODO.md#phase-18--freebsd-agent-about-34-weeks-after-phase-5).
 
 ## Working rules
 

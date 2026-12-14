@@ -62,6 +62,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `app_arch.rs` | Processor architectures of app packages, written into the settings at publish (`mdm_core::arch`; PLAN.md, "App catalog": packages for another CPU). |
 | `app_block.rs` | Block and unblock a catalog app from the Apps page (docs/design/app-lifecycle-and-internal-app-store.md, "Console flow"). |
 | `app_control.rs` | App control in the admin API (PLAN.md, "Application allow and block lists (app control)"). |
+| `app_dependencies.rs` | What an app needs (docs/design/app-dependencies.md): links each need of a Chocolatey or winget version to a tracked app, says what is missing, tracks it, and makes the components (`mdm.components`) devices install before the app. |
 | `app_details.rs` | App details owned by the app (docs/design/app-lifecycle-and-internal-app-store.md, "App details"): at publish, every app setting that names a catalog app in `mdm.app_id` takes the app's name, category, publisher and description, and its … |
 | `app_discovery.rs` | Apps found on devices, linked to Chocolatey, NuGet or winget packages so they become tracked apps (PLAN.md, "Installed apps linked to feed packages"). |
 | `app_family.rs` | One app, several platforms (docs/design/app-lifecycle-and-internal-app-store.md, "One app, several platforms"): which catalog apps and feed packages are the same app, so Firefox from winget, Debian and F-Droid is one entry. |
@@ -88,10 +89,12 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `handlers.rs` | Core admin handlers: device groups, enrollment tokens and one-liners, and the device list and detail (paging, filters, search, retired devices hidden on request). |
 | `impersonate.rs` | Signing in as another console account (docs/design/role-based-access-control-for-admins.md, "Build spec: signing in as another account"; security path): an Owner or Admin uses the console with another account's role and device groups for a … |
 | `ingest.rs` | Ingest queue in the console (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: ingest queue"): how many device reports wait to be applied, the ones that could not be applied, and Retry. |
+| `key_setup.rs` | What the server's signing keys and certificate authorities are missing (docs/design/key-setup-and-upgrade-wizards.md, "Server changes"): `GET /api/v1/key-setup` tells the console's key setup page which steps are left and the upgrade wizard … |
 | `lib.rs` | Admin REST API, `/api/v1` (PLAN.md, REST API and webhooks). |
 | `locations.rs` | Location and lost mode (docs/contracts/v1.md §42.4): a device's locations and the latest of each device (every read audited as `device.location_viewed`), location sites, and the signed `start_lost_mode`, `stop_lost_mode` and `locate` … |
 | `main.rs` | Binary entry point: reads the environment and starts the program. |
 | `oidc.rs` | OIDC sign-in for the console (PLAN.md, "Role-based access control for admins": roles bound to identity-provider groups). |
+| `os_catalog.rs` | `/api/v1/os-updates/catalog-sync`: the Windows update catalog downloaded by staging and imported here, on the schedule of the settings `os_catalog.*` or when an admin asks (docs/design/windows-updates-from-the-wsus-catalog.md, "Downloading … |
 | `os_updates.rs` | `/api/v1/os-updates`: the Windows update catalog (PLAN.md, "One place for apps and updates"; build plan phase 14). |
 | `otp.rs` | One-time passwords for console second factors: the shared code in `mdm_core::otp`. |
 | `pass_through.rs` | Pass-through downloads in the admin API (PLAN.md, "Pass-through downloads (proxy instead of storing)"): whether pass-through is in effect and why, how much lives upstream, the items whose upstream changed or failed, and Store (keep a copy … |
@@ -135,6 +138,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `training.rs` | The training group of an allow list (docs/design/app-provenance-tracing.md, "Training group"; security path: the server publishes and assigns a policy by itself). |
 | `update_approvals.rs` | `/api/v1/update-approvals`: which Windows updates and app versions go to which groups, required or optional, through WSUS or the agent (PLAN.md, "App and update management in the console"). |
 | `updates.rs` | Windows update deferral at publish (docs/contracts/v1.md §17): every approved update in a `windows.updates@1` install list gets `approved_at`, kept from the policy's previous version when the same update was approved there, so republishing … |
+| `upgrade.rs` | The upgrade wizard's API (docs/design/key-setup-and-upgrade-wizards.md, "Part 2: the upgrade wizard"): which version this server ran before, the upgrade checks it fails, and the sections of `docs/UPGRADING.md` between the two versions. |
 | `user_sync.rs` | `/api/v1/user-sync`: settings sync as admins see it (docs/design/user-settings-sync.md, "Policy, server, API and RBAC"; contract docs/contracts/v1.md §36). |
 | `user_sync_apps.rs` | `/api/v1/user-sync/apps`: settings sync app definitions (docs/design/user-settings-sync.md, "Adding apps: definitions uploaded by admins"; contract docs/contracts/v1.md §36). |
 | `vault.rs` | Admin side of the credential vault (PLAN.md, "Credential vault: rotating device admin accounts"): list managed accounts and their versions (no secrets), view one version with a fresh second factor and a stated reason, and ask for a … |
@@ -142,7 +146,9 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `web_app_icons.rs` | Icon sets of web apps (docs/contracts/v1.md §28.3): from one square PNG (at least 512 px) or SVG (at most 1 MB) the server makes every PNG size, the maskable sizes with a 20 % safe zone and a Windows `.ico`. |
 | `web_apps.rs` | Web app catalogue and the server-filled fields of `desktop.web_app@1` / `android.web_app@1` (docs/contracts/v1.md §28; PLAN.md "Web apps as installable apps"). |
 | `webauthn.rs` | WebAuthn / FIDO2 security keys and passkeys for console sign-in (PLAN.md, "Console sign-in": phishing-resistant factor; older U2F keys work through WebAuthn). |
+| `windows_update.rs` | Where Windows PCs get Windows updates (docs/design/windows-updates-from-the-wsus-catalog.md, "Choosing the update server"): the server settings `windows_update.*` choose between leaving Windows Update as it is, MyDM's built-in WSUS … |
 | `wizard.rs` | The first-run wizard's setup API (docs/design/first-run-setup-recovery-and-system-status-in-the-web-admin.md, "Choice 1: new server", build order step 2): on a new installation the console shows the wizard instead of the sign-in page, and … |
+| `work_profile_sweep.rs` | Personal phones whose work profile was removed without telling the server (docs/design/android-work-profile-follow-ups.md, part 3, "Not told"): once an hour, a BYOD phone silent longer than `devices.byod_removed_after_days` is marked … |
 <!-- modules:end -->
 
 ## Routes
@@ -331,6 +337,9 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/policies/{id}/versions/{version}` | GET | `policy` | `policy.view` (GET), `policy.edit` (others) |
 | `/api/v1/device-groups/{id}/policies` | GET/PUT | `policy` | `group.view` (GET), `group.assign` (others) |
 | `/api/v1/device-groups/{id}/effective-policy` | GET | `effective` | `group.view` |
+| `/api/v1/key-setup` | GET | `key_setup` | `key.view` |
+| `/api/v1/upgrade` | GET | `upgrade` | `setting.view` |
+| `/api/v1/upgrade/acknowledge` | POST | `upgrade` | `setting.edit` |
 | `/api/v1/keys` | GET/POST | `policy` | `key.view` (GET), `key.manage` (others) |
 | `/api/v1/keys/{kid}/activate` | POST | `policy` | `key.manage` |
 | `/api/v1/keys/{kid}/retire` | POST | `policy` | `key.manage` |
@@ -358,7 +367,10 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/app-updates/suggest` | GET | `app_discovery` | `app.view` |
 | `/api/v1/app-updates/sources` | GET/POST | `app_updates` | `app.view` (GET), `app.feed.manage` (others) |
 | `/api/v1/app-updates/sources/{id}` | GET/PATCH/DELETE | `app_updates` | `app.view` (GET), `app.feed.manage` (others) |
+| `/api/v1/app-updates/sources/{id}/dependencies` | GET | `app_dependencies` | `app.view` |
+| `/api/v1/app-updates/sources/{id}/dependencies/track` | POST | `app_dependencies` | `app.feed.manage` |
 | `/api/v1/app-updates/sources/{id}/versions/{version}/approve` | POST | `app_updates` | `app.update.approve` |
+| `/api/v1/app-updates/sources/{id}/versions/{version}/packages` | POST | `app_dependencies` | `app.update.approve` |
 | `/api/v1/app-updates/sources/{id}/versions/{version}/reject` | POST | `app_updates` | `app.update.approve` |
 | `/api/v1/app-updates/sources/{id}/rules/{group_id}` | PUT/DELETE | `app_updates` | `policy.publish` |
 | `/api/v1/app-updates/sources/{id}/rollout` | POST | `app_updates` | `policy.publish` |
@@ -391,6 +403,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/os-updates` | GET | `os_updates` | `app.view` |
 | `/api/v1/os-updates/import` | POST | `os_updates` | `app.update.approve` |
 | `/api/v1/os-updates/catalogs` | GET | `os_updates` | `app.view` |
+| `/api/v1/os-updates/catalog-sync` | GET/POST | `os_catalog` | `app.view` (GET), `app.update.approve` (others) |
 | `/api/v1/os-updates/products` | GET | `os_updates` | `app.view` |
 | `/api/v1/os-updates/files` | POST | `os_updates` | `app.update.approve` |
 | `/api/v1/os-updates/{update_id}` | GET | `os_updates` | `app.view` |

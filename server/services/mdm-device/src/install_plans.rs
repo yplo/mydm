@@ -38,7 +38,7 @@ use mdm_core::Platform;
 use mdm_db::devices::{self, DeviceIdentity};
 use mdm_db::{install_plans as db, policies};
 use mdm_http::{ApiError, ApiResult};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -146,6 +146,8 @@ struct Ctx<'a> {
     dev: &'a DeviceIdentity,
     group: Option<Uuid>,
     named: BTreeSet<PlanItem>,
+    /// What the app with this package hash installs before itself (`mdm.components`).
+    parts: HashMap<String, Vec<String>>,
     os_gate: Option<mdm_db::deployments::PhaseGate>,
     releases: Option<crate::sync::ReleaseOffer>,
 }
@@ -169,18 +171,21 @@ impl Ctx<'_> {
                 let Some(sha) = item.sha256.as_deref() else {
                     return Ok(Ok(()));
                 };
-                Ok(match db::app_version(&st.pool, tenant, sha).await? {
-                    // Uploaded by hand: no approval record beyond the signed policy.
-                    None => Ok(()),
-                    Some(v) => match v.status.as_str() {
-                        "approved" if v.halted => Err((HoldReason::RolloutHalted, None)),
-                        "approved" => Ok(()),
-                        "retired" | "rejected" | "withdrawn" => {
-                            Err((HoldReason::ApprovalRevoked, None))
-                        }
-                        _ => Err((HoldReason::NotApproved, None)),
-                    },
-                })
+                let parts = self.parts.get(sha).into_iter().flatten();
+                for sha in std::iter::once(sha).chain(parts.map(String::as_str)) {
+                    let why = match db::app_version(&st.pool, tenant, sha).await? {
+                        // Uploaded by hand: no approval record beyond the signed policy.
+                        None => continue,
+                        Some(v) => match v.status.as_str() {
+                            "approved" if v.halted => HoldReason::RolloutHalted,
+                            "approved" => continue,
+                            "retired" | "rejected" | "withdrawn" => HoldReason::ApprovalRevoked,
+                            _ => HoldReason::NotApproved,
+                        },
+                    };
+                    return Ok(Err((why, None)));
+                }
+                Ok(Ok(()))
             }
             Kind::OsUpdate | Kind::Driver => {
                 let kind = if item.kind == Kind::OsUpdate {
@@ -303,6 +308,15 @@ pub async fn plan(
         dev: &dev,
         group: device.device_group_id,
         named: named_items(&merged.settings).into_iter().collect(),
+        parts: merged
+            .settings
+            .iter()
+            .filter_map(|s| {
+                let hash = |v: &Value| Some(v["mdm"]["sha256"].as_str()?.to_ascii_lowercase());
+                let parts = s.value.pointer("/mdm/components")?.as_array()?;
+                Some((hash(&s.value)?, parts.iter().filter_map(hash).collect()))
+            })
+            .collect(),
         os_gate: None,
         releases: None,
     };

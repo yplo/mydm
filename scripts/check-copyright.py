@@ -48,6 +48,8 @@ NAMES = {"Containerfile": HASH, "Dockerfile": HASH}
 SKIP = (
     "server/crates/mdm-db/migrations/",  # sqlx checksums every applied migration
     "server/crates/mdm-feeds/tests/fixtures/msucatalog/",  # copies of Microsoft's pages
+    "android/launcher3/upstream/",  # AOSP Launcher3 (Apache-2.0), launcher3/NOTICE.txt
+    "android/launcher3-icons/upstream/",  # AOSP iconloaderlib (Apache-2.0)
 )
 
 HEAD_LINES = 15

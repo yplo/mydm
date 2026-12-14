@@ -157,6 +157,188 @@
           },
           "x-from-app": true
         },
+        "package_sets": {
+          "type": "array",
+          "maxItems": 8,
+          "x-from-app": true,
+          "title": "Linux packages it needs",
+          "description": "For each distribution release, the packages installed in one step with the app where the device lacks them, so it needs no repository. Worked out from the signed repositories of the tracked app's feeds; never set it yourself. Older agents ignore it and use the device's own repositories.",
+          "items": {
+            "type": "object",
+            "required": [
+              "release",
+              "packages"
+            ],
+            "properties": {
+              "release": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "description": "The distribution release the packages are for: noble, bookworm, el9, f45."
+              },
+              "packages": {
+                "type": "array",
+                "maxItems": 300,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "version",
+                    "sha256"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "needed_by": {
+                      "type": "object",
+                      "maxProperties": 301,
+                      "description": "The packages that need it: the app, or others of the set. Absent: needed wherever it is not installed.",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "at_least": {
+                            "type": "string",
+                            "maxLength": 128,
+                            "description": "The oldest installed version that will do; absent: any."
+                          },
+                          "or": {
+                            "type": "array",
+                            "maxItems": 8,
+                            "description": "What else would do: names of packages, or of what packages provide.",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "size": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "components": {
+          "type": "array",
+          "maxItems": 64,
+          "x-from-app": true,
+          "title": "What it needs",
+          "description": "Packages installed before the app where the device lacks them (runtimes such as Visual C++ or .NET), in this order. Filled in from the tracked app's approved versions; never set it yourself. Older agents ignore it.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "format",
+              "mdm"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "format": {
+                "type": "string",
+                "maxLength": 8
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "at_least": {
+                "type": "string",
+                "maxLength": 64,
+                "description": "The oldest installed version that will do; absent: any."
+              },
+              "product_code": {
+                "type": "string",
+                "maxLength": 38
+              },
+              "install_args": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              },
+              "msi_properties": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              },
+              "detect": {
+                "type": "object",
+                "description": "How the device recognises an installed copy.",
+                "properties": {
+                  "display_names": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  },
+                  "match": {
+                    "type": "string",
+                    "enum": [
+                      "prefix",
+                      "exact"
+                    ]
+                  }
+                }
+              },
+              "mdm": {
+                "type": "object",
+                "required": [
+                  "sha256"
+                ],
+                "properties": {
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "architectures": {
+                    "type": "array",
+                    "maxItems": 3,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "app_id": {
+                    "type": "string",
+                    "maxLength": 64
+                  }
+                }
+              }
+            }
+          }
+        },
         "app_id": {
           "type": "string",
           "maxLength": 64,

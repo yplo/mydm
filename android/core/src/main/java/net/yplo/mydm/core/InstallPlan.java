@@ -139,6 +139,8 @@ public final class InstallPlan {
             boolean removing = action.equals("remove") || action.equals("absent") || action.equals("uninstall");
             switch (type) {
                 case "desktop.applications@1":
+                case "desktop.runtime@1":
+                case "linux.k3s@1":
                 case "linux.apk_package@1":
                 case "freebsd.pkg_package@1":
                     if (!removing && hash(mdm) != null) add(out, new Item("app", sid, text(v, "version"), hash(mdm), size(mdm)));

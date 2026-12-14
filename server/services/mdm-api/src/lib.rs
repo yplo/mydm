@@ -22,6 +22,7 @@ pub mod app_approve;
 pub mod app_arch;
 pub mod app_block;
 pub mod app_control;
+pub mod app_dependencies;
 pub mod app_details;
 pub mod app_discovery;
 pub mod app_family;
@@ -48,8 +49,10 @@ pub mod evidence;
 mod handlers;
 pub mod impersonate;
 pub mod ingest;
+pub mod key_setup;
 pub mod locations;
 pub mod oidc;
+pub mod os_catalog;
 pub mod os_updates;
 pub mod otp;
 pub mod pass_through;
@@ -88,6 +91,7 @@ pub mod trace_learning;
 pub mod training;
 pub mod update_approvals;
 pub mod updates;
+pub mod upgrade;
 pub mod user_sync;
 pub mod user_sync_apps;
 pub mod vault;
@@ -95,7 +99,9 @@ pub mod web_app_detect;
 mod web_app_icons;
 pub mod web_apps;
 pub mod webauthn;
+pub mod windows_update;
 pub mod wizard;
+pub mod work_profile_sweep;
 
 use axum::{
     extract::{DefaultBodyLimit, MatchedPath, Request, State},
@@ -266,6 +272,17 @@ impl AppState {
     pub fn with_kek(mut self, kek: mdm_signer::Kek) -> Self {
         self.signer = Some(mdm_signer::Signer::new(self.pool.clone(), kek));
         self
+    }
+
+    /// The root CA hash devices pin (one-liners, QR codes, staging setup files): `MDM_CA_SHA256`
+    /// when set, else the tenant's active root from the database
+    /// (docs/design/key-setup-and-upgrade-wizards.md, "Server changes"). Read at each use: the
+    /// callers are rare and the root may have been registered a moment ago.
+    pub async fn ca_pin(&self) -> sqlx::Result<Option<String>> {
+        if let Some(p) = self.install.as_ref().and_then(|i| i.ca_sha256.clone()) {
+            return Ok(Some(p));
+        }
+        mdm_db::pki::root_pin(&self.pool, self.tenant_id).await
     }
 
     /// Enable `POST /api/v1/enrollment/one-liners`. Validated here, once.
@@ -793,6 +810,9 @@ fn v1(state: AppState) -> Router<AppState> {
             "/device-groups/{id}/effective-policy",
             get(effective::group_effective),
         )
+        .route("/key-setup", get(key_setup::get_state))
+        .route("/upgrade", get(upgrade::get_state))
+        .route("/upgrade/acknowledge", post(upgrade::acknowledge))
         .route("/keys", get(policy::list_keys).post(policy::create_key))
         .route("/keys/{kid}/activate", post(policy::activate_key))
         .route("/keys/{kid}/retire", post(policy::retire_key))
@@ -855,8 +875,20 @@ fn v1(state: AppState) -> Router<AppState> {
                 .delete(app_updates::untrack_source),
         )
         .route(
+            "/app-updates/sources/{id}/dependencies",
+            get(app_dependencies::get),
+        )
+        .route(
+            "/app-updates/sources/{id}/dependencies/track",
+            post(app_dependencies::track),
+        )
+        .route(
             "/app-updates/sources/{id}/versions/{version}/approve",
             post(app_updates::approve),
+        )
+        .route(
+            "/app-updates/sources/{id}/versions/{version}/packages",
+            post(app_dependencies::rework_packages),
         )
         .route(
             "/app-updates/sources/{id}/versions/{version}/reject",
@@ -917,6 +949,10 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/os-updates", get(os_updates::list))
         .route("/os-updates/import", post(os_updates::import))
         .route("/os-updates/catalogs", get(os_updates::catalogs))
+        .route(
+            "/os-updates/catalog-sync",
+            get(os_catalog::get).post(os_catalog::start),
+        )
         .route("/os-updates/products", get(os_updates::products))
         .route("/os-updates/files", post(os_updates::set_file))
         .route("/os-updates/{update_id}", get(os_updates::get))

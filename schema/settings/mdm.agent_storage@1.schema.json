@@ -7,12 +7,13 @@
   "x-platforms": [
     "windows",
     "linux",
-    "freebsd"
+    "freebsd",
+    "android"
   ],
-  "x-impact": "Changes how detailed the agent's log is and when the agent deletes its old logs and installers of apps that are already installed. Installers it deletes are downloaded again when an app has to be installed again, so a tight budget means more downloads.",
+  "x-impact": "Changes how detailed the agent's log is and when the agent deletes its old logs and installers of apps that are already installed. On Android only the budget applies (downloaded APKs and branding pictures). Installers it deletes are downloaded again when an app has to be installed again, so a tight budget means more downloads.",
   "x-amapi": {
     "field": null,
-    "amapi_mode": "not applicable (desktop agents only)"
+    "amapi_mode": "not applicable (the agent's own logs and downloads; in AMAPI mode the extension app downloads nothing)"
   },
   "type": "object",
   "properties": {

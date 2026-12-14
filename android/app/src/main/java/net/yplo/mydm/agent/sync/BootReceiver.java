@@ -27,6 +27,9 @@ public final class BootReceiver extends BroadcastReceiver {
                     done.finish();
                 }
             }, "mydm-boot-location").start();
+        } else if (AgentStore.get(context).noticeState().has("server_url")) {
+            // The personal side of a work-profile phone: look at the profile after boot.
+            NoticeJobService.schedule(context);
         }
     }
 }

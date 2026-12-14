@@ -2055,6 +2055,34 @@ ul.events {
   padding-top: 3px;
   color: var(--accent);
 }
+/* "Show as one app with" (appGroupPicker.tsx) */
+.group-pick-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 360px;
+  max-width: 560px;
+}
+.group-pick .searchbox {
+  margin-bottom: 0;
+}
+.group-pick .suggest-list {
+  margin-top: 2px;
+  max-height: 380px;
+}
+.group-pick-platform {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 8px;
+}
+.group-pick-likely {
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--ok-soft);
+  color: var(--ok);
+}
 .clamp-2 {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -3828,4 +3856,15 @@ td.feed-address {
 /* Long addresses in hints break instead of widening the page. */
 .wrap-anywhere {
   overflow-wrap: anywhere;
+}
+
+/* One thing an app needs: name and range, its state, the buttons; wraps on a phone. */
+.need-row {
+  align-items: center;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.need-row > .grow {
+  flex: 1 1 14rem;
+  min-width: 0;
 }

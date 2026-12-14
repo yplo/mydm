@@ -509,5 +509,8 @@
   "Your request was approved. Confirm the Windows prompt with your own password.": "Permintaan anda diluluskan. Sahkan gesaan Windows dengan kata laluan anda sendiri.",
   "Your request was closed without an answer. You can ask again.": "Permintaan anda ditutup tanpa jawapan. Anda boleh meminta semula.",
   "Your security key's PIN is blocked. Type a code or ask IT.": "PIN kunci keselamatan anda disekat. Taip kod atau hubungi IT.",
-  "Your temporary admin rights have ended. Programs you started as administrator keep running until you close them.": "Hak pentadbir sementara anda telah tamat. Program yang anda mulakan sebagai pentadbir terus berjalan sehingga anda menutupnya."
+  "Your temporary admin rights have ended. Programs you started as administrator keep running until you close them.": "Hak pentadbir sementara anda telah tamat. Program yang anda mulakan sebagai pentadbir terus berjalan sehingga anda menutupnya.",
+  "Runtimes": "Masa jalan",
+  "Kubernetes (k3s)": "Kubernetes (k3s)",
+  "Apps on Kubernetes": "Aplikasi pada Kubernetes"
 }

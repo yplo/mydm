@@ -65,6 +65,15 @@ public final class ManagementMode {
      * device in {@code mode}. Types not listed follow the scope alone.
      */
     public static Placement place(String mode, String scope, String type) {
+        return place(mode, scope, type, null);
+    }
+
+    /**
+     * As {@link #place(String, String, String)}, for settings whose value decides too: {@code
+     * android.wifi} reaches a personal phone only with {@code allowOnPersonalDevices}
+     * (docs/design/android-work-profile-follow-ups.md, part 4).
+     */
+    public static Placement place(String mode, String scope, String type, Object value) {
         String m = normalize(mode);
         boolean byod = BYOD.equals(m);
         boolean cope = COPE.equals(m);
@@ -88,7 +97,11 @@ public final class ManagementMode {
             case "android.branding":
                 return Placement.no("only on fully managed devices");
             case "android.wifi":
-                return Placement.no("Wi-Fi networks need a fully managed device in this agent version");
+                // A network added from the work profile is the whole phone's (Android has none for
+                // work apps only), so a personal phone gets it only when the setting says so.
+                if ("personal".equals(scope)) return Placement.no("Wi-Fi networks are added from the work profile: use scope device or work_profile");
+                if (byod && !allowsPersonal(value)) return Placement.no("a Wi-Fi network from the work profile is usable by every app on the phone: allowOnPersonalDevices is off");
+                return Placement.at(Target.PROFILE);
             case "android.system_update":
                 // Device-wide by nature: only an organization-owned work profile may set it.
                 if (byod) return Placement.no("system updates stay with the owner of a personal device");
@@ -108,6 +121,11 @@ public final class ManagementMode {
                 return Placement.no(byod ? "the personal side of a personal device is never managed"
                         : "not available for the personal side");
         }
+    }
+
+    private static boolean allowsPersonal(Object value) {
+        return value instanceof com.github.openjson.JSONObject
+                && ((com.github.openjson.JSONObject) value).optBoolean("allowOnPersonalDevices", false);
     }
 
     /**

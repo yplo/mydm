@@ -107,7 +107,7 @@ async fn setup_file(
         "staging_id": m.id,
         "tenant_id": st.tenant_id,
         "server_url": st.install.as_ref().map(|i| i.server_url.clone()),
-        "ca_sha256": st.install.as_ref().and_then(|i| i.ca_sha256.clone()),
+        "ca_sha256": st.ca_pin().await?,
         "join_token": token,
         "join_expires_at": expires,
         "trust_roots": roots,

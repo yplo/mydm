@@ -987,12 +987,41 @@ enum AppsCmd {
         #[arg(long)]
         status: Option<String>,
     },
+    /// What the app needs and whether devices get it: per version for Chocolatey and winget apps,
+    /// the packages per distribution release for apt and dnf apps.
+    Needs {
+        /// Tracked app (source ID).
+        source: String,
+        /// One version; the newest by default.
+        #[arg(long)]
+        version: Option<String>,
+    },
+    /// Track what the app needs and nobody tracks yet, with the app's approval and quarantine.
+    TrackNeeds {
+        source: String,
+        /// Only these package IDs.
+        #[arg(long = "package")]
+        packages: Vec<String>,
+    },
+    /// Add what the app needs to groups that have it without (Chocolatey, winget). The version
+    /// they have stays.
+    AddNeeds {
+        source: String,
+        /// Device groups (IDs).
+        #[arg(long = "group", required = true)]
+        groups: Vec<String>,
+    },
+    /// Work out again which packages an apt or dnf version brings along.
+    ReworkPackages { source: String, version: String },
     /// Approve an upstream version.
     Approve {
         source: String,
         version: String,
         #[arg(long)]
         reason: Option<String>,
+        /// Also approve what it needs.
+        #[arg(long)]
+        with_needs: bool,
     },
     /// Reject an upstream version.
     Reject {
@@ -1047,6 +1076,13 @@ enum UpdatesCmd {
     /// Import Microsoft's offline update catalog (wsusscn2.cab): uploads it, then the server reads
     /// it in the background (`updates catalogs` shows when it is done).
     Import { file: PathBuf },
+    /// The server's own download of that catalog: what it does now, how it ended last and when it
+    /// runs next. `--start` downloads and imports now; the schedule is in the settings
+    /// `os_catalog.mode` (automatic or manual) and `os_catalog.interval_days`.
+    Download {
+        #[arg(long)]
+        start: bool,
+    },
     /// Approvals of updates and apps per group.
     Approvals {
         /// Device group (name or ID).
@@ -5095,10 +5131,107 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
             let v = c.get("app-updates/versions", &q).await?;
             ctx.out.list(&v, None, &[]);
         }
+        AppsCmd::Needs { source, version } => {
+            let v = c
+                .get(
+                    &format!("app-updates/sources/{}/dependencies", seg(&source)),
+                    &[],
+                )
+                .await?;
+            let linux = v["packages"].as_array().is_some_and(|p| !p.is_empty());
+            let all = v[if linux { "packages" } else { "versions" }].clone();
+            let one = all
+                .as_array()
+                .and_then(|l| {
+                    l.iter()
+                        .find(|x| version.as_deref().is_none_or(|w| x["version"] == w))
+                })
+                .ok_or_else(|| anyhow!("no version with a record of what it needs"))?;
+            if one["recorded"] == json!(false) {
+                bail!(
+                    "MyDM did not record what version {} needs",
+                    one["version"].as_str().unwrap_or("?")
+                );
+            }
+            if linux {
+                let rows: Vec<Value> = one["sets"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|s| {
+                        let of = |p: &Value, state: &str| {
+                            json!({"release": s["release"], "name": p["name"],
+                                   "version": p["version"], "size": p["size"], "state": state})
+                        };
+                        let there = s["packages"].as_array().into_iter().flatten();
+                        let missing = s["missing"].as_array().into_iter().flatten();
+                        there
+                            .map(|p| of(p, "ready"))
+                            .chain(missing.map(|n| of(&json!({"name": n}), "missing")))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect();
+                ctx.out.list(
+                    &json!(rows),
+                    None,
+                    &["release", "name", "version", "size", "state"],
+                );
+            } else {
+                ctx.out.list(
+                    &one["needs"],
+                    None,
+                    &[
+                        "package_id",
+                        "range",
+                        "state",
+                        "change",
+                        "version",
+                        "pending_version",
+                    ],
+                );
+            }
+        }
+        AppsCmd::TrackNeeds { source, packages } => {
+            let body = if packages.is_empty() {
+                json!({})
+            } else {
+                json!({ "package_ids": packages })
+            };
+            let v = c
+                .post(
+                    &format!("app-updates/sources/{}/dependencies/track", seg(&source)),
+                    &body,
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
+        AppsCmd::AddNeeds { source, groups } => {
+            let v = c
+                .post(
+                    &format!("app-updates/sources/{}/rollout", seg(&source)),
+                    &json!({"group_ids": groups, "components_only": true}),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
+        AppsCmd::ReworkPackages { source, version } => {
+            let v = c
+                .post(
+                    &format!(
+                        "app-updates/sources/{}/versions/{}/packages",
+                        seg(&source),
+                        seg(&version)
+                    ),
+                    &json!({}),
+                )
+                .await?;
+            ctx.out.object(&v);
+        }
         AppsCmd::Approve {
             source,
             version,
             reason,
+            with_needs,
         } => {
             let v = c
                 .post(
@@ -5107,7 +5240,7 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
                         seg(&source),
                         seg(&version)
                     ),
-                    &json!({ "reason": reason }),
+                    &json!({ "reason": reason, "with_dependencies": with_needs }),
                 )
                 .await?;
             ctx.out.object(&v);
@@ -5237,6 +5370,15 @@ async fn updates(ctx: &Ctx, cmd: UpdatesCmd) -> Result<()> {
             let v = c
                 .post("os-updates/import", &json!({ "catalog_sha256": sha }))
                 .await?;
+            ctx.out.object(&v);
+        }
+        UpdatesCmd::Download { start } => {
+            let path = "os-updates/catalog-sync";
+            let v = if start {
+                c.post(path, &json!({})).await?
+            } else {
+                c.get(path, &[]).await?
+            };
             ctx.out.object(&v);
         }
         UpdatesCmd::Approvals {

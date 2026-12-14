@@ -41,9 +41,15 @@ final class NetworkSettings {
 
     private void ensureLocationPermission() {
         // getConfiguredNetworks needs fine location on Android 10+; a device owner grants it to itself.
+        // A work profile on a personal phone may not grant itself location: then the list below
+        // may come back empty, and the held record is trusted instead.
         if (Build.VERSION.SDK_INT >= 29) {
-            dpm.setPermissionGrantState(admin, ctx.getPackageName(), Manifest.permission.ACCESS_FINE_LOCATION,
-                    DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
+            try {
+                dpm.setPermissionGrantState(admin, ctx.getPackageName(), Manifest.permission.ACCESS_FINE_LOCATION,
+                        DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
+            } catch (RuntimeException e) {
+                // not allowed for this owner
+            }
         }
     }
 
@@ -67,7 +73,9 @@ final class NetworkSettings {
         String hash = B64.sha256Hex(Jcs.canonicalize(v));
         JSONObject held = state.optJSONObject(guid);
         List<WifiConfiguration> configured = wifi.getConfiguredNetworks();
-        if (held != null && hash.equals(held.optString("hash")) && present(configured, held.optInt("net_id", -1), ssid)) {
+        boolean unseen = configured == null || configured.isEmpty();
+        if (held != null && hash.equals(held.optString("hash"))
+                && (unseen || present(configured, held.optInt("net_id", -1), ssid))) {
             return PolicyBackend.Result.of("compliant");
         }
         if (held != null) wifi.removeNetwork(held.optInt("net_id", -1));

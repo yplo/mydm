@@ -1075,7 +1075,7 @@ pub async fn android_qr(
     if mode != "fully_managed" {
         extras["m"] = json!(mode);
     }
-    if let Some(pin) = &install.ca_sha256 {
+    if let Some(pin) = &st.ca_pin().await? {
         let raw = hex::decode(pin).map_err(|e| ApiError::Internal(e.into()))?;
         extras["p"] = json!(mdm_core::envelope::b64(&raw));
     }
@@ -1132,6 +1132,7 @@ pub async fn android_qr(
         max_uses: body.max_uses,
         ttl_hours: body.ttl_hours,
         management_mode: Some(mode.clone()),
+        require_signin: false,
     };
     let (token, row) = issue_token(
         &st,
@@ -1175,6 +1176,10 @@ pub struct AndroidByod {
     ttl_hours: Option<i64>,
     #[serde(default)]
     max_uses: Option<i32>,
+    /// The person signs in at the identity provider before the phone enrolls (part 5 of
+    /// docs/design/android-work-profile-follow-ups.md); the link alone then enrolls nothing.
+    #[serde(default)]
+    require_signin: bool,
 }
 
 /// Percent-encoding for a value in the link's fragment (everything but RFC 3986 unreserved).
@@ -1238,7 +1243,7 @@ pub async fn android_byod(
         .ok_or_else(|| {
             ApiError::Conflict("upload an Android agent release (offline) first".into())
         })?;
-    let pin = match &install.ca_sha256 {
+    let pin = match &st.ca_pin().await? {
         Some(p) => Some(mdm_core::envelope::b64(
             &hex::decode(p).map_err(|e| ApiError::Internal(e.into()))?,
         )),
@@ -1254,6 +1259,7 @@ pub async fn android_byod(
         max_uses: body.max_uses,
         ttl_hours: body.ttl_hours,
         management_mode: Some(mdm_core::android_privacy::BYOD.into()),
+        require_signin: body.require_signin,
     };
     let (token, row) = issue_token(
         &st,
@@ -1750,6 +1756,7 @@ pub async fn add_waiting(st: &AppState) -> ApiResult<usize> {
             &w.mode,
             None,
             None,
+            None,
             &w.requested_by,
         )
         .await;
@@ -1860,6 +1867,7 @@ pub async fn add_to_policy(
             src.id,
             b.policy_id,
             mode,
+            None,
             None,
             None,
             &actor,

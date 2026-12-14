@@ -47,12 +47,25 @@ fn item_key(i: &PlanItem) -> String {
     serde_json::to_string(&i.key()).unwrap_or_default()
 }
 
-fn settings_items(merged: &MergedPolicy) -> Vec<(String, PlanItem)> {
+/// What a setting's item counts as done under: other components than the last time are asked
+/// about again, with the app they come with.
+fn done_key(i: &PlanItem, value: &serde_json::Value) -> String {
+    let mut k = item_key(i);
+    for c in crate::plugins::applications::components::of(value) {
+        k.push('+');
+        k.push_str(c["mdm"]["sha256"].as_str().unwrap_or_default());
+    }
+    k
+}
+
+/// Each setting's items, with their [`done_key`].
+fn settings_items(merged: &MergedPolicy) -> Vec<(String, PlanItem, String)> {
     let mut out = vec![];
     for m in &merged.settings {
         let s = &m.setting;
         for i in named_items(std::iter::once(s)) {
-            out.push((format!("{}#{}", s.type_name(), s.id), i));
+            let done = done_key(&i, &s.value);
+            out.push((format!("{}#{}", s.type_name(), s.id), i, done));
         }
     }
     out
@@ -149,8 +162,11 @@ impl Gate {
             path: Some(path.clone()),
             ..Gate::default()
         };
-        for (k, i) in &items {
-            g.by_setting.entry(k.clone()).or_default().push(item_key(i));
+        for (k, _, done) in &items {
+            g.by_setting
+                .entry(k.clone())
+                .or_default()
+                .push(done.clone());
         }
         if !setting.asks() {
             return (g, setting, vec![]);
@@ -161,7 +177,8 @@ impl Gate {
             .unwrap_or_default();
         let fresh = items
             .into_iter()
-            .filter(|e| !done.contains(&item_key(&e.1)))
+            .filter(|e| !done.contains(&e.2))
+            .map(|(k, i, _)| (k, i))
             .collect();
         (g, setting, fresh)
     }

@@ -40,6 +40,8 @@ public final class SyncJobService extends JobService {
     static final int NOW_ID = 1002;
     /** One later run after the server said it was busy (contract §37). */
     static final int BUSY_ID = 1003;
+    /** The next look at a sign-in the enrollment waits for. */
+    static final int POLL_ID = 1004;
 
     public static void schedulePeriodic(Context ctx) {
         JobScheduler js = ctx.getSystemService(JobScheduler.class);
@@ -101,6 +103,15 @@ public final class SyncJobService extends JobService {
             if (t instanceof SyncEngine.Busy) return (SyncEngine.Busy) t;
         }
         return null;
+    }
+
+    /** One run in {@code secs} seconds (a sign-in being waited for, follow-ups part 5). */
+    public static void runIn(Context ctx, long secs) {
+        ctx.getSystemService(JobScheduler.class).schedule(
+                new JobInfo.Builder(POLL_ID, new ComponentName(ctx, SyncJobService.class))
+                        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                        .setMinimumLatency(Math.max(2, secs) * 1000L)
+                        .build());
     }
 
     /** Run once more after a busy answer, no sooner than {@code Backoff.afterBusy}. */
@@ -212,6 +223,8 @@ public final class SyncJobService extends JobService {
         store.dropEvents(queued.length());
         // App control: training data, blocks and users' requests.
         net.yplo.mydm.agent.backend.AppControlManager.sync(store, http);
+        // The personal side's notice key from the setup's extras, registered once (work profiles).
+        net.yplo.mydm.agent.provisioning.WorkProfileNotices.registerPending(ctx, http);
         if (cfg.optBoolean("offline_secret_used", false)) rotateOfflineSecret(store, http);
         try {
             net.yplo.mydm.agent.location.LocationReporter.send(store, http);

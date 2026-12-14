@@ -19,6 +19,10 @@
 //!   switched off (disabled, not deleted), and the outbound proxy set (`network.proxy_url`,
 //!   `network.no_proxy`; fixed by `MDM_PROXY` / `MDM_NO_PROXY`).
 //! - **First device groups:** one empty group per platform ticked (`setup::DEMO_GROUPS` names).
+//! - **Windows updates:** where PCs get them (`windows_update.source`: not managed, MyDM's built-in
+//!   WSUS function, or the organization's own WSUS server with its address), whether the Windows
+//!   update catalog is downloaded every week, and whether driver updates are looked up. Devices
+//!   get the choice once the signing keys exist (`windows_update.rs`).
 //! - **The routes are public and exist only while the wizard is open:** afterwards each answers a
 //!   bare `404`, like any unrecognised path.
 //!
@@ -220,6 +224,11 @@ pub async fn status(State(st): State<AppState>) -> Response {
         "proxy_locked": env_set("MDM_PROXY").is_some(),
         "platforms": crate::setup::DEMO_GROUPS.iter()
             .map(|(name, p)| json!({"platform": p, "group": name})).collect::<Vec<_>>(),
+        // MyDM's WSUS function needs the address devices reach it at (MDM_PUBLIC_URL).
+        "windows_updates": {
+            "sources": ["unmanaged", "mydm", "wsus"],
+            "mydm_available": crate::windows_update::mydm_address(&st).is_some(),
+        },
     }))
     .into_response()
 }
@@ -261,6 +270,27 @@ pub struct Organization {
     language: Option<String>,
 }
 
+/// Where Windows PCs get updates. Absent: everything stays at its default.
+#[derive(Deserialize)]
+pub struct WindowsUpdates {
+    /// `unmanaged`, `mydm` or `wsus`.
+    #[serde(default = "unmanaged")]
+    source: String,
+    /// The organization's own WSUS server (with `wsus`).
+    #[serde(default)]
+    wsus_url: String,
+    /// Download the Windows update catalog on a schedule.
+    #[serde(default = "yes")]
+    catalog: bool,
+    /// Look up driver updates for the devices' hardware.
+    #[serde(default = "yes")]
+    drivers: bool,
+}
+
+fn unmanaged() -> String {
+    "unmanaged".into()
+}
+
 #[derive(Deserialize)]
 pub struct Apply {
     code: String,
@@ -281,6 +311,8 @@ pub struct Apply {
     /// Platforms to make an empty device group for (`windows`, `linux`, `android`).
     #[serde(default)]
     groups: Vec<String>,
+    #[serde(default)]
+    windows_updates: Option<WindowsUpdates>,
 }
 
 fn yes() -> bool {
@@ -395,6 +427,18 @@ async fn apply_checked(st: &AppState, b: Apply) -> ApiResult<Value> {
         )));
     }
 
+    if let Some(w) = &b.windows_updates {
+        let get = |k: &str| match k {
+            "windows_update.source" => json!(w.source),
+            "windows_update.wsus_url" => json!(w.wsus_url),
+            _ => settings::find(k)
+                .map(|d| d.default_value())
+                .unwrap_or_default(),
+        };
+        crate::windows_update::desired(&get, crate::windows_update::mydm_address(st))
+            .map_err(|e| ApiError::BadRequest(e.into()))?;
+    }
+
     let mut tx = st.pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('setup_steps', 0))")
         .execute(&mut *tx)
@@ -471,6 +515,32 @@ async fn apply_checked(st: &AppState, b: Apply) -> ApiResult<Value> {
     if env_set("MDM_NO_PROXY").is_none() && !b.no_proxy.trim().is_empty() {
         set(&mut tx, st, "network.no_proxy", json!(b.no_proxy.trim())).await?;
     }
+    // Windows updates: only what differs from the defaults is stored.
+    let mut source = None;
+    if let Some(w) = &b.windows_updates {
+        if w.source != "unmanaged" {
+            set(&mut tx, st, "windows_update.source", json!(w.source)).await?;
+        }
+        if w.source == "wsus" {
+            set(
+                &mut tx,
+                st,
+                "windows_update.wsus_url",
+                json!(w.wsus_url.trim()),
+            )
+            .await?;
+        }
+        // With their own WSUS server MyDM takes in no catalog and looks up no drivers anyway
+        // (`settings::own_wsus`); their switches keep their defaults for a later change.
+        let own = w.source == "wsus";
+        if !w.catalog && !own {
+            set(&mut tx, st, "os_catalog.mode", json!("manual")).await?;
+        }
+        if !w.drivers && !own {
+            set(&mut tx, st, "drivers.discovery", json!(false)).await?;
+        }
+        source = Some(w.source.clone());
+    }
     // Feeds switched off: disabled, so they can be switched on again under Settings, App feeds.
     let mut off = 0;
     for id in &b.feeds_off {
@@ -541,7 +611,7 @@ async fn apply_checked(st: &AppState, b: Apply) -> ApiResult<Value> {
         "setup.wizard",
         "setup:first_run_wizard",
         json!({"accounts": made, "require_second_factor": b.require_second_factor,
-               "feeds_off": off, "groups": made_groups.len()}),
+               "feeds_off": off, "groups": made_groups.len(), "windows_updates": source}),
     )
     .await?;
     tx.commit().await?;

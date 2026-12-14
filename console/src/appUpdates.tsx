@@ -11,6 +11,7 @@ import { AppIcon } from "./appIcon";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { Empty, Note, Section, Stat, Status } from "./ui";
 import { t, tj, tn } from "./i18n";
+import { approvable, AppsMissingNeeds, MissingLine, NeedsSection, useDependencies, type VersionNeeds } from "./appDependencies";
 import { Pager } from "./pager";
 import { JsonToggle, Paged, usePageSize } from "./readable";
 import { pickRows, SelectionBar, type Picked } from "./selection";
@@ -125,6 +126,8 @@ export interface Source {
   keep_previous_approved?: number | null;
   /** Malware scan mode for this app; null = the setting scan.mode. */
   scan_mode?: "off" | "warn" | "block" | null;
+  /** How many things its current version needs that aren't tracked and approved. */
+  dependencies_missing?: number;
 }
 
 interface Upstream {
@@ -709,6 +712,7 @@ export function AppUpdatesTab() {
         </button>
       </div>
       <Msg msg={msg} />
+      <AppsMissingNeeds sources={sources} />
       <VersionList sources={sources} feeds={feeds} onChanged={reload} />
       <ApprovalRules />
       <Blocklist feeds={feeds} />
@@ -720,7 +724,7 @@ export function AppUpdatesTab() {
 /** Track a package by its ID, for feeds that can only be searched (NuGet v3, winget REST) or a
  * package the lists don't show. */
 export function TrackById({ feeds, go }: { feeds: Feed[] | null; go: (r: string) => void }) {
-  const [form, setForm] = useState({ feed_id: "", package_id: "", name: "", approval: "manual", quarantine_days: 7 });
+  const [form, setForm] = useState({ feed_id: "", package_id: "", name: "", approval: "manual", quarantine_days: 7, track_dependencies: true });
   const [msg, setMsg] = useState<Flash>(null);
   const enabled = feeds?.filter((f) => f.enabled) ?? [];
   if (!enabled.length) return null;
@@ -773,6 +777,9 @@ export function TrackById({ feeds, go }: { feeds: Feed[] | null; go: (r: string)
           <DurationInput base="days" min={0} max={90} value={form.quarantine_days} aria-label={t("Quarantine after release")} onChange={(v) => setForm({ ...form, quarantine_days: v ?? 0 })} />
         </label>
       </div>
+      <label className="check">
+        <input type="checkbox" checked={form.track_dependencies} onChange={(e) => setForm({ ...form, track_dependencies: e.target.checked })} /> <span>{t("Also track what it needs")}</span>
+      </label>
       <button className="primary" onClick={track} disabled={!form.package_id.trim()}>
         <Plus size={16} aria-hidden="true" /> {t("Add to tracked apps")}
       </button>
@@ -781,15 +788,25 @@ export function TrackById({ feeds, go }: { feeds: Feed[] | null; go: (r: string)
   );
 }
 
-function VersionRow({ sid, v, onDone, kind }: { sid: string; v: Upstream; onDone: (m: Flash) => void; kind: string }) {
+function VersionRow({ sid, v, needs, onDone, kind }: { sid: string; v: Upstream; needs?: VersionNeeds; onDone: (m: Flash) => void; kind: string }) {
   const [script, setScript] = useState(false);
-  const decide = async (what: "approve" | "reject") => {
-    const early = what === "approve" && v.status !== "ready";
+  const together = approvable(needs);
+  const decide = async (what: "approve" | "reject", withNeeds = false) => {
+    const early = what === "approve" && (v.status !== "ready" || (withNeeds && together.some((n) => n.pending_status !== "ready")));
     const reason = early || what === "reject" ? window.prompt(early ? t("Approve before the quarantine ends or despite review notes: why?") : t("Reason for rejecting (optional)")) : "";
     if (reason === null) return;
     try {
-      await api.post(`/app-updates/sources/${sid}/versions/${encodeURIComponent(v.version)}/${what}`, { reason: reason || undefined });
-      onDone(`${v.version} ${what === "approve" ? "approved" : "rejected"}.`);
+      const r = await api.post<{ dependencies_approved?: unknown[]; dependencies_missing?: string[] }>(`/app-updates/sources/${sid}/versions/${encodeURIComponent(v.version)}/${what}`, { reason: reason || undefined, with_dependencies: withNeeds || undefined });
+      const also = r.dependencies_approved?.length ?? 0;
+      onDone(
+        [
+          what === "approve" ? t("{version} approved.", { version: v.version }) : t("{version} rejected.", { version: v.version }),
+          also > 0 && tn(also, "{n} app it needs was approved with it.", "{n} apps it needs were approved with it."),
+          r.dependencies_missing?.length && t("Still missing: {packages}", { packages: r.dependencies_missing.join(", ") }),
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
     } catch (e) {
       onDone(fail(e));
     }
@@ -853,6 +870,7 @@ function VersionRow({ sid, v, onDone, kind }: { sid: string; v: Upstream; onDone
               {r}
             </div>
           ))}
+          {open && <MissingLine v={needs} />}
           {v.convert_error && <div className="small-text bad-text">{t("Retrying:")} {v.convert_error}</div>}
           {(v.scans ?? []).map((r) => (
             <div key={r.scanner} className={`small-text ${r.verdict === "clean" ? "muted" : "bad-text"}`} title={r.detail ?? undefined}>
@@ -887,8 +905,13 @@ function VersionRow({ sid, v, onDone, kind }: { sid: string; v: Upstream; onDone
               <FileCode2 size={16} aria-hidden="true" />
             </button>
           )}
+          {open && together.length > 0 && (
+            <button className="primary" title={t("Also approves {apps}", { apps: together.map((n) => `${n.name} ${n.pending_version}`).join(", ") })} onClick={() => decide("approve", true)}>
+              <ShieldCheck size={16} aria-hidden="true" /> {t("Approve with what it needs")}
+            </button>
+          )}
           {open && (
-            <button className="primary" onClick={() => decide("approve")}>
+            <button className={together.length > 0 ? undefined : "primary"} onClick={() => decide("approve")}>
               <ShieldCheck size={16} aria-hidden="true" /> {t("Approve")}
             </button>
           )}
@@ -1031,11 +1054,13 @@ function GroupRow({ sid, g, approved, onDone }: { sid: string; g: GroupState; ap
 
 export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: boolean; go?: (r: string) => void }) {
   const [d, err, reload] = useLoad<{ source: Source; versions: Upstream[]; groups: GroupState[]; rollouts: Rollout[]; installed?: { version: string; devices: number }[] }>(`/app-updates/sources/${id}`);
+  const [deps, reloadDeps] = useDependencies(id);
   const [msg, setMsg] = useState<Flash>(null);
   const [edit, setEdit] = useState<Partial<Source> & { display_name?: string; version_source?: string; abis?: string[] } | null>(null);
   const done = (m: Flash) => {
     setMsg(m);
     reload();
+    reloadDeps();
   };
   if (err) return <Note tone="bad">{err}</Note>;
   if (!d) return null;
@@ -1133,6 +1158,7 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
       )}
       <Msg msg={msg} />
       <AddToPolicy sourceId={s.id} name={s.name} onDone={done} installOnly={installOnlyKind(s.feed_kind)} go={go} />
+      {deps && <NeedsSection id={id} name={s.name} d={deps} onDone={done} />}
       <Section title={t("Rules")} icon={ShieldCheck}>
         <div className="row">
           <label className="field">
@@ -1245,7 +1271,7 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
             </thead>
             <tbody>
               {page.map((v) => (
-                <VersionRow key={v.version} sid={id} v={v} onDone={done} kind={s.feed_kind} />
+                <VersionRow key={v.version} sid={id} v={v} needs={deps?.versions.find((x) => x.version === v.version)} onDone={done} kind={s.feed_kind} />
               ))}
             </tbody>
           </table>
@@ -1661,6 +1687,8 @@ const splitList = (v: string) =>
 /** Standing approval rules for Windows updates (PLAN.md, "App and update management in the console"). */
 function ApprovalRules() {
   const [rules, err, reload] = useLoad<ApprovalRule[]>("/approval-rules");
+  const [sync] = useLoad<{ own_wsus?: boolean }>("/os-updates/catalog-sync");
+  const own = !!sync?.own_wsus;
   const [groups] = useLoad<{ id: string; name: string }[]>("/device-groups");
   const blank = {
     name: "",
@@ -1732,6 +1760,7 @@ function ApprovalRules() {
       <p className="muted">
         {t("After each import of Microsoft's update catalog, the first matching rule (lowest priority number first) approves each new update for its group. Rules never change or repeat an approval a person made or revoked, and every approval names its rule in the audit log.")}
       </p>
+      {own && <Note>{t("PCs get Windows updates from your own WSUS server, so you download the catalog and approve updates there, not in MyDM.")}</Note>}
       {err && <Note tone="bad">{err}</Note>}
       {rules && rules.length === 0 && <Empty icon={Gavel}>{t("No rules yet: every Windows update waits for a person.")}</Empty>}
       {rules && rules.length > 0 && (
@@ -1776,7 +1805,7 @@ function ApprovalRules() {
         </table>
       )}
       <h3>{t("Add a rule")}</h3>
-      <div className="form">
+      <fieldset className="form" disabled={own}>
         <label className="field">
           <span className="label">{t("Name")}</span>
           <input value={f.name} placeholder={t("Security updates after 3 days")} onChange={(e) => setF({ ...f, name: e.target.value })} />
@@ -1853,7 +1882,7 @@ function ApprovalRules() {
           <span className="label">{t("Priority (lower runs first)")}</span>
           <input type="number" className="narrow" min={-1000} max={1000} value={f.priority} onChange={(e) => setF({ ...f, priority: Number(e.target.value) })} />
         </label>
-      </div>
+      </fieldset>
       <button className="primary" disabled={!f.name.trim()} onClick={add}>
         <Plus size={16} aria-hidden="true" /> {t("Add rule")}
       </button>

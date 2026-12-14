@@ -25,8 +25,11 @@ and what users see on each platform while an app installs.
   - [Pasting a list](#pasting-a-list)
 - [Tracking, approving and offering](#tracking-approving-and-offering)
   - [One app on several platforms](#one-app-on-several-platforms)
+  - [What an app needs](#what-an-app-needs)
   - [Untracking an app](#untracking-an-app)
   - [Application templates](#application-templates)
+  - [Container host and build tools templates](#container-host-and-build-tools-templates)
+  - [Runtime templates (Visual C++ and .NET)](#runtime-templates-visual-c-and-net)
   - [Each version waits on its own](#each-version-waits-on-its-own)
   - [Urgent release](#urgent-release)
   - [Malware scan of new versions](#malware-scan-of-new-versions)
@@ -345,6 +348,47 @@ grouped by themselves.
 
 If the grouping is wrong, open the app and use **On other platforms**: **Show as one app with** joins it
 to another app, **Show separately** takes it out, and **Group automatically** returns to MyDM's choice.
+**Show as one app with** lists each group once (7zip tracked from five Debian and Ubuntu feeds is one
+entry, with its packages and feeds under the name), puts apps with the same or a similar name first,
+and finds apps by name, package, feed or platform as you type.
+
+### What an app needs
+
+Many apps need others: the Visual C++ or .NET runtimes on Windows, libraries on Linux. MyDM reads this from the feed for every version and brings it along, so there is nothing to add to a policy or to put in order. The app's page (**Apps**, then the app) shows it under **What it needs**.
+
+**Windows (Chocolatey and winget).** Leave **Also track what it needs** ticked when you track an app. What it needs is then tracked too, with the same approval rule and quarantine. Once both are approved, devices install what they lack first, then the app. A runtime that is already there in a new enough version is left alone.
+
+| You see | It means | Do |
+| --- | --- | --- |
+| Ready | An approved version fits | Nothing |
+| In quarantine, waits for your approval, needs review | It is tracked, but no fitting version is approved yet | Wait, or approve it. **Approve with what it needs** does both in one go |
+| Not tracked | MyDM only knows its name | **Track what's missing** |
+| Not needed | You said devices have it another way | **Needed after all** takes it back |
+
+**A new version needs something else.** The new need is marked **New in** that version. Automatic approval waits until it is approved, and devices keep the version they have. A version that no longer needs something stops bringing it; devices keep what they have, because other programs may use it.
+
+**Several apps need the same thing.** It is tracked, approved and installed once. Every app states the oldest version that will do; devices get the newest approved one that fits, and what is there in a new enough version is left alone. Nothing is ever downgraded. When two apps can't share one version, for example because one needs it below 6 and the other 6 or later, the page of each app and the **Add to policy** dialog say so: avoid putting both on the same devices. Apps added to policies at different times are compared too: **Readiness** in the policy editor checks the policy's apps against those its groups already get from other policies, and a device's **Effective policy** tab against everything it gets. Each app keeps its own copy of what it needs, and every rollout gives it the newest approved version, so apps added months apart still end up with one version on the device. The warning never holds back a publish.
+
+**Versions from before.** A version MyDM read before it kept this says that nothing was recorded. It works as it always did. Groups that have an app without what it needs are listed, with **Add it now**; otherwise they get it with the next version.
+
+**Linux (apt and dnf).** MyDM works out the full set of packages from the signed repositories you added as feeds, and devices install the app with the packages they lack in one step, without reaching any repository. Approving the version approves its packages. For this, add the distribution's own repositories as feeds (for example Ubuntu 24.04 with its updates), not only the vendor's: the libraries come from there. The page lists what no feed has; devices need their own repositories for those.
+
+- **Work out again** takes today's packages, for example after a security fix in a library.
+- **Add its packages** does the same for a version from before.
+
+MyDM is not a mirror: it keeps only the packages your apps need and doesn't change a device's repositories or update its system.
+
+```mermaid
+flowchart TD
+  N[New version read from the feed] --> Q{Needs something new<br/>that isn't approved?}
+  Q -- no --> A[Approved by the app's rule]
+  Q -- yes --> T{Also track what it needs?}
+  T -- yes --> W[Tracked by itself, own quarantine]
+  T -- no --> M[You track or approve it]
+  W --> A
+  M --> A
+  A --> D[Devices install what they lack, then the app]
+```
 
 ### Untracking an app
 
@@ -390,6 +434,45 @@ learning and so on).
 Applying again is safe: apps already tracked are kept, and apps your feeds gained since are
 added. From the command line: `mydmctl app-templates list`, `show <id>`,
 `apply <id> --group <group> [--app <key>] [--with-preview] [--dry-run]`, and `status <group>`.
+
+### Container host and build tools templates
+
+**Container host tools** and **Build tools**, in the category **Containers and build hosts**, also
+install their packages instead of offering them: see
+[Container hosts and GitLab runners](CONTAINER-HOSTS.md#docker-podman-and-build-tools-on-the-machine).
+
+### Runtime templates (Visual C++ and .NET)
+
+Three templates in the category **Runtimes** keep shared runtimes installed and current. They are
+applied like any other template, but their runtimes are **installed** on the group's devices
+instead of being offered in the App Store.
+
+| Template | What devices get |
+| --- | --- |
+| **Visual C++ runtime (latest)** | The newest Visual C++ redistributable, for 64-bit and 32-bit programs. Windows 7 SP1, 8, 8.1 and their servers get 14.44, the last one for them |
+| **.NET runtimes (latest)** | .NET 10 and 11, with Windows Forms and WPF on Windows; .NET Framework 4.8.1 or 4.8 where Windows doesn't have it; .NET 6 on Windows 7 SP1 and 8.1 |
+| **ASP.NET Core runtimes (latest)** | ASP.NET Core 10 and 11, and 6 on Windows 7 SP1 and 8.1. Only needed where web programs run |
+
+On Linux, .NET 10 comes to Ubuntu 24.04 and 26.04, and .NET 10 and 11 to Rocky, AlmaLinux and RHEL
+8 and 9 (x64). Debian, Fedora and version 10 of the RHEL family aren't covered yet.
+
+1. Add the feeds: **winget community** for Windows, **Chocolatey community** as well for .NET
+   Framework 4.8, and for Linux the **Ubuntu 24.04 updates**, **Ubuntu 26.04 updates**,
+   **Rocky Linux 8 AppStream** and **Rocky Linux 9 AppStream** presets you need. The preview names
+   a feed that is missing.
+2. Choose the template and the device group, untick what you don't need, then **Preview** and
+   **Apply**.
+
+Good to know:
+
+- One group can hold every release: each device takes only what is for it and reports the others as
+  **unsupported**, which counts as compliant.
+- A newer copy, from another program or from Windows, is left alone. Nothing is removed when the
+  policy goes, because other programs may use the runtime.
+- .NET Framework may need a restart. Until then the device shows **Pending**.
+- .NET 6 on Windows 7 and 8.1 also needs the Visual C++ template and the Windows update KB3063858.
+  Microsoft ended support for .NET 6 in November 2024; untick it if you have no such PCs.
+- Agents from before this release report the setting as unsupported and install nothing.
 
 ### Each version waits on its own
 

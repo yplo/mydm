@@ -57,6 +57,7 @@ pub mod protection;
 pub mod provenance;
 pub mod push;
 pub mod ransomware;
+pub mod runtimes;
 pub mod schedule;
 pub mod script_exec;
 pub mod scripts;

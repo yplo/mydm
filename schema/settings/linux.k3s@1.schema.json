@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/linux.k3s@1",
+  "title": "Kubernetes (k3s)",
+  "description": "Runs a single-node Kubernetes cluster (k3s) on the device. Upload the k3s program from a k3s release (github.com/k3s-io/k3s/releases) and name its version; devices take it from the MDM. Put apps on it with the setting Apps on Kubernetes.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "linux"
+  ],
+  "x-impact": "Installs k3s as a service that starts with the device, and starts it again when it was stopped. A k3s that somebody installed by hand is left as it is. Dropping the setting stops the cluster with everything on it. CIS hardening templates turn packet forwarding off, which Kubernetes needs: take those values out of policies for these devices.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "properties": {
+    "mdm": {
+      "type": "object",
+      "title": "k3s program",
+      "description": "The file `k3s` (x64) or `k3s-arm64` of the release. Until it is here the setting waits.",
+      "x-editor": "file",
+      "x-file": {
+        "max_bytes": 268435456
+      },
+      "required": [
+        "sha256"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "SHA-256 of the file in the content store"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 268435456,
+          "title": "Size in bytes"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "File name"
+        }
+      }
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+\\+k3s[0-9]+$",
+      "maxLength": 40,
+      "title": "Version",
+      "description": "The version of that program, e.g. v1.37.3+k3s1. To update, upload the new program and change this; Kubernetes goes up one minor version at a time and never back."
+    },
+    "images_archive": {
+      "type": "object",
+      "title": "k3s images (devices without internet)",
+      "description": "Optional: k3s-airgap-images-amd64.tar.zst (or -arm64) of the same release, so k3s starts without downloading anything. The images of your own apps still come from a registry.",
+      "x-editor": "file",
+      "x-file": {
+        "accept": ".zst,.gz",
+        "max_bytes": 2147483648
+      },
+      "required": [
+        "sha256"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "SHA-256 of the file in the content store"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483648,
+          "title": "Size in bytes"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "File name"
+        }
+      }
+    },
+    "disable": {
+      "type": "array",
+      "maxItems": 10,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "traefik",
+          "servicelb",
+          "metrics-server",
+          "local-storage",
+          "coredns"
+        ],
+        "x-enum-descriptions": {
+          "traefik": "Traefik (web traffic from outside)",
+          "servicelb": "Service load balancer (ports on this device)",
+          "metrics-server": "Metrics server (kubectl top, autoscaling)",
+          "local-storage": "Local storage for volumes",
+          "coredns": "CoreDNS (names inside the cluster)"
+        }
+      },
+      "title": "Leave out",
+      "description": "Parts of k3s this device doesn't need. A host that only runs build jobs needs neither Traefik nor the load balancer."
+    },
+    "tls_san": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9.:-]{1,253}$"
+      },
+      "title": "Other names of this device",
+      "description": "Names or addresses used to reach the Kubernetes API from other machines."
+    },
+    "max_pods": {
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 500,
+      "title": "Most pods at once",
+      "description": "Empty: Kubernetes' own limit, 110."
+    },
+    "remove_data": {
+      "type": "boolean",
+      "default": false,
+      "title": "Delete the cluster when this setting goes",
+      "description": "Off: the program is removed, the cluster's data (volumes, images, secrets) stays on the disk and is used again if k3s comes back."
+    }
+  },
+  "x-merge": []
+}

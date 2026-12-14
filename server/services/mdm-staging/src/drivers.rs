@@ -138,6 +138,10 @@ impl Staging {
     ) -> anyhow::Result<DriverSummary> {
         let mut sum = DriverSummary::default();
         let values = mdm_db::settings::load(&self.pool, self.tenant_id).await?;
+        // Drivers come from the organization's own WSUS server, which holds their approvals.
+        if mdm_db::settings::own_wsus(&values) {
+            return Ok(sum);
+        }
         if values.int("drivers.cache_max_gb") == 0 && !values.bool("drivers.discovery") {
             return Ok(sum);
         }

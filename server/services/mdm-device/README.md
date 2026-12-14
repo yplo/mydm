@@ -76,6 +76,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `user_signin.rs` | Device users signing in on enrolled devices: `POST /device/v1/user-signin` and `POST /device/v1/user-password` (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"; docs/contracts/v1.md §22, proposed; types in … |
 | `user_sync.rs` | User settings sync, the device side: `/device/v1/user-sync/*` (docs/contracts/v1.md §36.3, §36.4; docs/design/user-settings-sync.md, "Policy, server, API and RBAC"; types in `mdm_core::user_sync::wire`). |
 | `vault.rs` | Device side of the credential vault: `/device/v1/credentials/{escrow,applied,status}` (PLAN.md, "Credential vault: rotating device admin accounts"; docs/contracts/v1.md §13). |
+| `work_profile.rs` | Work profile notices (docs/design/android-work-profile-follow-ups.md, parts 1 and 3). |
 | `wsus.rs` | Built-in WSUS endpoint: Windows Update on enrolled PCs uses the MDM as its update server (PLAN.md, "Distribution through the WSUS channel"; build plan phase 14; protocol details in `mdm_wsus::wusp`). |
 <!-- modules:end -->
 
@@ -135,6 +136,8 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/device/v1/factors/usage` | POST | `factors` |
 | `/device/v1/factors/{id}` | DELETE | `factors` |
 | `/device/v1/factors/{id}/confirm` | POST | `factors` |
+| `/device/v1/work-profile/notice-key` | POST | `work_profile` |
+| `/device/v1/work-profile/notice` | POST | `work_profile` |
 | `/device/v1/checkin` | POST | `lib` |
 | `/device/v1/credential/rotate` | POST | `lib` |
 | `/device/v1/inventory` | POST | `lib` |

@@ -1,0 +1,457 @@
+{
+  "app_template_format": 1,
+  "id": "aspnetcore",
+  "name": "ASP.NET Core runtimes (latest)",
+  "category": "runtimes",
+  "licensing": "freeware",
+  "description": "Keeps the supported ASP.NET Core runtimes installed and current, for devices that run web programs made with .NET. Most desktops don't need it.",
+  "apps": [
+    {
+      "key": "aspnetcore-10",
+      "name": "ASP.NET Core 10",
+      "homepage": "https://dotnet.microsoft.com/download/dotnet/10.0",
+      "licence": "LicenseRef-Microsoft-DotNet-Library",
+      "licence_kind": "freeware",
+      "group": "ASP.NET Core",
+      "runtimes": [
+        {
+          "key": "aspnetcore-10-x64",
+          "name": "ASP.NET Core runtime 10 (x64)",
+          "source": "winget",
+          "package": "Microsoft.DotNet.AspNetCore.10",
+          "variant": "x64",
+          "prefs": {
+            "architectures": [
+              "x64"
+            ]
+          },
+          "runtime": {
+            "runtime": "aspnetcore",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "14393"
+              },
+              {
+                "id": "windows",
+                "min_version": "9200",
+                "max_version": "9600",
+                "role": "server"
+              }
+            ]
+          }
+        },
+        {
+          "key": "aspnetcore-10-x86",
+          "name": "ASP.NET Core runtime 10 (x86)",
+          "source": "winget",
+          "package": "Microsoft.DotNet.AspNetCore.10",
+          "variant": "x86",
+          "prefs": {
+            "architectures": [
+              "x86"
+            ]
+          },
+          "runtime": {
+            "runtime": "aspnetcore",
+            "arch": "x86",
+            "pc_architectures": [
+              "i686"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "14393"
+              },
+              {
+                "id": "windows",
+                "min_version": "9200",
+                "max_version": "9600",
+                "role": "server"
+              }
+            ]
+          }
+        },
+        {
+          "key": "aspnetcore-10-arm64",
+          "name": "ASP.NET Core runtime 10 (arm64)",
+          "source": "winget",
+          "package": "Microsoft.DotNet.AspNetCore.10",
+          "variant": "arm64",
+          "prefs": {
+            "architectures": [
+              "arm64"
+            ]
+          },
+          "runtime": {
+            "runtime": "aspnetcore",
+            "arch": "arm64",
+            "pc_architectures": [
+              "aarch64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "14393"
+              },
+              {
+                "id": "windows",
+                "min_version": "9200",
+                "max_version": "9600",
+                "role": "server"
+              }
+            ]
+          }
+        },
+        {
+          "key": "aspnetcore-10-ubuntu-24.04",
+          "name": "ASP.NET Core runtime 10 (Ubuntu 24.04)",
+          "source": "apt",
+          "package": "aspnetcore-runtime-10.0",
+          "feeds": [
+            "ubuntu-24.04-updates",
+            "ubuntu-24.04"
+          ],
+          "runtime": {
+            "runtime": "aspnetcore",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "24.04",
+                "max_version": "24.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "aspnetcore-10-ubuntu-26.04",
+          "name": "ASP.NET Core runtime 10 (Ubuntu 26.04)",
+          "source": "apt",
+          "package": "aspnetcore-runtime-10.0",
+          "feeds": [
+            "ubuntu-26.04-updates",
+            "ubuntu-26.04"
+          ],
+          "runtime": {
+            "runtime": "aspnetcore",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "26.04",
+                "max_version": "26.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "aspnetcore-10-el8",
+          "name": "ASP.NET Core runtime 10 (Rocky, Alma, RHEL 8)",
+          "source": "dnf",
+          "package": "aspnetcore-runtime-10.0",
+          "feeds": [
+            "rocky-8-appstream"
+          ],
+          "runtime": {
+            "runtime": "aspnetcore",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "8",
+                "max_version": "8.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "8",
+                "max_version": "8.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "8",
+                "max_version": "8.99"
+              }
+            ]
+          }
+        },
+        {
+          "key": "aspnetcore-10-el9",
+          "name": "ASP.NET Core runtime 10 (Rocky, Alma, RHEL 9)",
+          "source": "dnf",
+          "package": "aspnetcore-runtime-10.0",
+          "feeds": [
+            "rocky-9-appstream"
+          ],
+          "runtime": {
+            "runtime": "aspnetcore",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "9",
+                "max_version": "9.99"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "Long-term support until November 2028. Linux: Ubuntu 24.04 and 26.04, and Rocky, Alma and RHEL 8 and 9 (x64)."
+    },
+    {
+      "key": "aspnetcore-11",
+      "name": "ASP.NET Core 11",
+      "homepage": "https://dotnet.microsoft.com/download/dotnet/11.0",
+      "licence": "LicenseRef-Microsoft-DotNet-Library",
+      "licence_kind": "freeware",
+      "group": "ASP.NET Core",
+      "runtimes": [
+        {
+          "key": "aspnetcore-11-x64",
+          "name": "ASP.NET Core runtime 11 (x64)",
+          "source": "winget",
+          "package": "Microsoft.DotNet.AspNetCore.11",
+          "variant": "x64",
+          "prefs": {
+            "architectures": [
+              "x64"
+            ]
+          },
+          "runtime": {
+            "runtime": "aspnetcore",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "14393"
+              }
+            ]
+          }
+        },
+        {
+          "key": "aspnetcore-11-x86",
+          "name": "ASP.NET Core runtime 11 (x86)",
+          "source": "winget",
+          "package": "Microsoft.DotNet.AspNetCore.11",
+          "variant": "x86",
+          "prefs": {
+            "architectures": [
+              "x86"
+            ]
+          },
+          "runtime": {
+            "runtime": "aspnetcore",
+            "arch": "x86",
+            "pc_architectures": [
+              "i686"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "14393"
+              }
+            ]
+          }
+        },
+        {
+          "key": "aspnetcore-11-arm64",
+          "name": "ASP.NET Core runtime 11 (arm64)",
+          "source": "winget",
+          "package": "Microsoft.DotNet.AspNetCore.11",
+          "variant": "arm64",
+          "prefs": {
+            "architectures": [
+              "arm64"
+            ]
+          },
+          "runtime": {
+            "runtime": "aspnetcore",
+            "arch": "arm64",
+            "pc_architectures": [
+              "aarch64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "14393"
+              }
+            ]
+          }
+        },
+        {
+          "key": "aspnetcore-11-el8",
+          "name": "ASP.NET Core runtime 11 (Rocky, Alma, RHEL 8)",
+          "source": "dnf",
+          "package": "aspnetcore-runtime-11.0",
+          "feeds": [
+            "rocky-8-appstream"
+          ],
+          "runtime": {
+            "runtime": "aspnetcore",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "8",
+                "max_version": "8.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "8",
+                "max_version": "8.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "8",
+                "max_version": "8.99"
+              }
+            ]
+          }
+        },
+        {
+          "key": "aspnetcore-11-el9",
+          "name": "ASP.NET Core runtime 11 (Rocky, Alma, RHEL 9)",
+          "source": "dnf",
+          "package": "aspnetcore-runtime-11.0",
+          "feeds": [
+            "rocky-9-appstream"
+          ],
+          "runtime": {
+            "runtime": "aspnetcore",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "9",
+                "max_version": "9.99"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "Supported until November 2028. Linux: Rocky, Alma and RHEL 8 and 9 (x64); Ubuntu doesn't carry it."
+    },
+    {
+      "key": "aspnetcore-6",
+      "name": "ASP.NET Core 6 for Windows 7 and 8.1",
+      "homepage": "https://dotnet.microsoft.com/download/dotnet/6.0",
+      "licence": "LicenseRef-Microsoft-DotNet-Library",
+      "licence_kind": "freeware",
+      "group": "Older Windows",
+      "runtimes": [
+        {
+          "key": "aspnetcore-6-x64",
+          "name": "ASP.NET Core runtime 6 (x64)",
+          "source": "winget",
+          "package": "Microsoft.DotNet.AspNetCore.6",
+          "variant": "x64",
+          "prefs": {
+            "architectures": [
+              "x64"
+            ]
+          },
+          "runtime": {
+            "runtime": "aspnetcore",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "7601",
+                "max_version": "7601",
+                "role": "client"
+              },
+              {
+                "id": "windows",
+                "min_version": "9600",
+                "max_version": "9600",
+                "role": "client"
+              }
+            ]
+          }
+        },
+        {
+          "key": "aspnetcore-6-x86",
+          "name": "ASP.NET Core runtime 6 (x86)",
+          "source": "winget",
+          "package": "Microsoft.DotNet.AspNetCore.6",
+          "variant": "x86",
+          "prefs": {
+            "architectures": [
+              "x86"
+            ]
+          },
+          "runtime": {
+            "runtime": "aspnetcore",
+            "arch": "x86",
+            "pc_architectures": [
+              "i686"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "7601",
+                "max_version": "7601",
+                "role": "client"
+              },
+              {
+                "id": "windows",
+                "min_version": "9600",
+                "max_version": "9600",
+                "role": "client"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "The last ASP.NET Core for Windows 7 SP1 and 8.1. Microsoft ended its support in November 2024; leave it out if you have no such PCs."
+    }
+  ]
+}

@@ -418,6 +418,8 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
         // Driver offers and downloads depend on this PC's hardware: read it once per process.
         crate::drivers::ensure_read(sys, &m);
         let marked = crate::appstore::mark(&store.dir, &mut m);
+        plugins::applications::components::mark(sys, &mut m, &st.applied);
+        plugins::applications::package_set::mark(sys, &mut m);
         // Installers deleted for space come back once their setting needs them (crate::storage).
         crate::storage::settle(&store.dir, &m, &st.last_settings);
         let fetched = crate::content::fetch(&client, &store.dir, &m).await;
@@ -1226,6 +1228,8 @@ pub fn enforce_offline(
     let held: Vec<mdm_core::policy::PolicyVersion> = st.policies.values().cloned().collect();
     let mut merged = mdm_core::policy::merge(&refs, &held, sys.platform());
     let marked = crate::appstore::mark(&store.dir, &mut merged);
+    plugins::applications::components::mark(sys, &mut merged, &st.applied);
+    plugins::applications::package_set::mark(sys, &mut merged);
     crate::content::attach(&store.dir, &mut merged);
     crate::compliance_profile::prepare(&mut merged, &st.device_id.to_string(), &st.applied);
     plugins::services::set_context(plugins::services::Context {

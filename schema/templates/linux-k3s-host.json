@@ -1,0 +1,35 @@
+{
+  "template_format": 1,
+  "id": "linux-k3s-host",
+  "name": "Container host with k3s (Linux)",
+  "description": "Runs a single-node Kubernetes (k3s) on Linux hosts, with the kernel limits container hosts need. After making the policy, upload the k3s program in its Kubernetes setting and name its version. Leave the CIS templates' forwarding values off these hosts. Add the GitLab Runner template to run build jobs on it.",
+  "category": "Apps",
+  "platforms": [
+    "linux"
+  ],
+  "settings": [
+    {
+      "type": "linux.k3s@1",
+      "id": "k3s",
+      "value": {
+        "disable": [
+          "traefik",
+          "servicelb"
+        ],
+        "remove_data": false
+      }
+    },
+    {
+      "type": "linux.sysctl@1",
+      "id": "container-host",
+      "value": {
+        "values": {
+          "net.ipv4.ip_forward": 1,
+          "fs.inotify.max_user_instances": 8192,
+          "fs.inotify.max_user_watches": 524288,
+          "vm.max_map_count": 262144
+        }
+      }
+    }
+  ]
+}

@@ -44,6 +44,7 @@ pub mod inventory;
 pub mod keys;
 pub mod locations;
 pub mod oidc;
+pub mod os_catalog;
 pub mod os_updates;
 pub mod pass_through;
 pub mod password_resets;
@@ -59,6 +60,7 @@ pub mod saml;
 pub mod scans;
 pub mod scripts;
 pub mod security_tools;
+pub mod server_versions;
 pub mod services;
 pub mod settings;
 pub mod setup;
@@ -77,6 +79,7 @@ pub mod user_sync;
 pub mod users;
 pub mod vault;
 pub mod web_apps;
+pub mod work_profile;
 pub mod wsus;
 
 use sqlx::{migrate::Migrator, postgres::PgPoolOptions, PgPool};
@@ -104,6 +107,11 @@ pub fn report_host_update(waiting: bool) {
 }
 
 /// Run the pending migrations, reporting how many there are and when they are done.
+///
+/// Migrations a newer release applied are left alone (`ignore_missing`): migrations only add
+/// (expand, then contract a release later), so an older release runs on a newer database, which
+/// is what rolling back to the previous image needs (docs/UPGRADING.md). Without it the older
+/// release would refuse to start.
 pub async fn migrate(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
     let applied: Vec<i64> =
         sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success")
@@ -117,7 +125,9 @@ pub async fn migrate(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
     if pending > 0 {
         report_progress("Updating the database", 0, pending);
     }
-    MIGRATOR.run(pool).await?;
+    let mut migrator = sqlx::migrate!();
+    migrator.set_ignore_missing(true);
+    migrator.run(pool).await?;
     if pending > 0 {
         report_progress("Updating the database", pending, pending);
     }

@@ -58,6 +58,7 @@ SCHEMA = {
 # Files outside the workspace that packages embed (include_str!), and the packages that do.
 EMBEDDED = {
     "NOTICE": ["mdm-agent", "mdmctl"],
+    "docs/UPGRADING.md": ["mdm-api"],
 }
 
 NO_BASE = {"", "0" * 40}

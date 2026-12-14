@@ -50,6 +50,7 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
   - [Web apps](#web-apps)
   - [Upstream app updates](#upstream-app-updates)
   - [Application templates](#application-templates)
+  - [Container hosts and GitLab runners](#container-hosts-and-gitlab-runners)
   - [Package browser](#package-browser)
   - [F-Droid and Google Play apps](#f-droid-and-google-play-apps)
   - [Windows updates from the offline catalog](#windows-updates-from-the-offline-catalog)
@@ -571,7 +572,7 @@ Required applications on Windows and Linux (MSI, silent EXE, .deb, .rpm) from th
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ✓ | — |
 
-**Guide:** [App store management](docs/APP-STORE.md) · **Setting types:** `desktop.applications@1`, `linux.apk_package@1`, `freebsd.pkg_package@1`
+**Guide:** [App store management](docs/APP-STORE.md) · **Setting types:** `desktop.applications@1`, `desktop.runtime@1`, `linux.apk_package@1`, `freebsd.pkg_package@1`
 
 ![Desktop applications](docs/images/console-apps.png)
 <!-- os:desktop-applications:end -->
@@ -594,6 +595,8 @@ Web sites installed on devices as apps, with their own name, icon and window, a 
 
 Upstream app updates from Chocolatey, NuGet, winget, apt and yum/dnf repositories and F-Droid with a quarantine delay, manual or automatic approval (also from past approvals) and staged rollout per group, which can be paused, resumed or rolled back; apps found installed on PCs are linked to feed packages; an "Apps & updates" page lists every version with filters; feeds can go through a proxy. One Apps page follows the admin's order (feeds, add apps, catalog, add to policy, assign to groups); the catalog lists only the apps, with filters, the policies that use each one, **Add to policy** and **Block** (app control's block list, published to the policies that use it); each policy shows its apps with pause, resume, urgent push and remove, and its device groups. An app's name, category, publisher and description are edited once on its page and reach every policy that uses it, with the package's size and version filled from the file. The same app from several feeds and platforms is one entry in the catalog, tracked on every platform or only the ones you pick, and **Untrack** stops following it without touching devices or policies ([guide](docs/APP-STORE.md#one-app-on-several-platforms)).
 
+Apps bring what they need: MyDM reads from the feed what every version depends on (Visual C++ and .NET runtimes on Windows, libraries on Linux) and devices install what they lack together with the app, Linux devices in one step without any repository. A dependency that is new in a version holds automatic approval until it is approved, one that is gone stops being brought, and versions from before work as they did; the app's page shows it all under **What it needs** ([guide](docs/APP-STORE.md#what-an-app-needs)).
+
 Optional malware scan of every converted package before approval, with ClamAV (a clamd you run, e.g. the `scan` compose profile) and/or VirusTotal (private feeds only ever send a file's hash): **Warn** turns a detection into a review note, **Block** rejects the version; failed or missing scans never count as clean, and only an Owner can approve a detected version ([guide](docs/APP-STORE.md#malware-scan-of-new-versions)).
 
 <!-- os:upstream-app-updates:begin -->
@@ -606,13 +609,25 @@ Runs on the server: works the same for devices of every operating system.
 
 ### Application templates
 
-Ready-made sets of free apps applied to a device group in one step: development (VS Code or VSCodium, IntelliJ IDEA, Eclipse, LLVM, build tools, WinMerge, hex editors, Notepad++ and their Linux equivalents), office (LibreOffice and the ArtCraft apps), graphics and design, audio and video, entertainment, games (Steam, Epic, Ubisoft, EA, GOG, Heroic), engineering and CAD, IT and administration, science, and local AI (Ollama, llama.cpp, Jan, GPT4All, ComfyUI, Unsloth, LM Studio), each as an open-source and, where it differs, a free-of-charge set. Every app is linked to its official page. Applying tracks each app from your own feeds with automatic approval, links copies already installed and offers the apps in the group's App Store once their first version has passed the quarantine; an urgent patch can be released at once. [Guide](docs/APP-STORE.md#application-templates)
+Ready-made sets of free apps applied to a device group in one step: development (VS Code or VSCodium, IntelliJ IDEA, Eclipse, LLVM, build tools, WinMerge, hex editors, Notepad++ and their Linux equivalents), office (LibreOffice and the ArtCraft apps), graphics and design, audio and video, entertainment, games (Steam, Epic, Ubisoft, EA, GOG, Heroic), engineering and CAD, IT and administration, science, and local AI (Ollama, llama.cpp, Jan, GPT4All, ComfyUI, Unsloth, LM Studio), each as an open-source and, where it differs, a free-of-charge set. Every app is linked to its official page. Applying tracks each app from your own feeds with automatic approval, links copies already installed and offers the apps in the group's App Store once their first version has passed the quarantine; an urgent patch can be released at once. Runtime templates (Visual C++, .NET with .NET Framework, ASP.NET Core) install the latest runtime on every device of the group instead, each release the version made for it, down to Windows 7. [Guide](docs/APP-STORE.md#application-templates)
 
 <!-- os:application-templates:begin -->
 Runs on the server: works the same for devices of every operating system.
 
 **Guide:** [App store management](docs/APP-STORE.md)
 <!-- os:application-templates:end -->
+
+### Container hosts and GitLab runners
+
+Templates that turn a Linux or Windows machine into a container host. Linux: a single-node Kubernetes (k3s) from the MDM's content store, updated one minor version at a time, plus Docker or Podman from the distribution. Windows 10 and 11: WSL and Rancher Desktop with the Docker engine and k3s. An add-on puts a GitLab Runner on k3s that starts a pod per job up to a limit, with an image that holds the build tools; another installs build tools on the machine itself. The runner's token never enters MyDM: it is put on the cluster once, and MyDM waits for it.
+
+<!-- os:container-hosts-and-gitlab-runners:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | ✓ | ✓ | ✓ | ◐ | — | — | — | — |
+
+**Guide:** [Container hosts and GitLab runners](docs/CONTAINER-HOSTS.md) · **Setting types:** `linux.k3s@1`, `linux.k3s_app@1`, `desktop.runtime@1`
+<!-- os:container-hosts-and-gitlab-runners:end -->
 
 ### Package browser
 
@@ -642,7 +657,7 @@ F-Droid repositories (f-droid.org or your own) as feeds, read from their signed 
 
 ### Windows updates from the offline catalog
 
-Windows updates from the offline wsusscn2.cab catalog, installed through Windows Update with the files served by MyDM; works with the PC cut off from the internet.
+Windows updates from the offline wsusscn2.cab catalog, installed through Windows Update with the files served by MyDM; works with the PC cut off from the internet. The server downloads the catalog from Microsoft every week, on a schedule of your choice or at the press of a button, and checks Microsoft's signature before it imports it. Guide: [The Windows update catalog](docs/WEB-ADMIN.md#the-windows-update-catalog).
 
 <!-- os:windows-updates-from-the-offline-catalog:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
@@ -654,7 +669,7 @@ Windows updates from the offline wsusscn2.cab catalog, installed through Windows
 
 ### Built-in WSUS endpoint
 
-Windows Update itself uses MyDM as its update server and installs only the approved updates, with no WSUS or Windows server. Approvals are shared with the agent path.
+Windows Update itself uses MyDM as its update server and installs only the approved updates, with no WSUS or Windows server. Approvals are shared with the agent path. Where you already run WSUS, MyDM can point PCs at your server instead: choose either in the first-run setup or under Settings, Windows and driver updates.
 
 <!-- os:built-in-wsus-endpoint:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |

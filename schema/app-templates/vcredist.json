@@ -1,0 +1,121 @@
+{
+  "app_template_format": 1,
+  "id": "vcredist",
+  "name": "Visual C++ runtime (latest)",
+  "category": "runtimes",
+  "licensing": "freeware",
+  "description": "Keeps Microsoft's Visual C++ redistributable installed and current on every Windows device of the group: the newest version on Windows 10 1607 and Server 2016 or later, and 14.44 on Windows 7 SP1, 8, 8.1 and their servers.",
+  "apps": [
+    {
+      "key": "vcredist-x64",
+      "name": "Visual C++ runtime for 64-bit programs",
+      "homepage": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
+      "licence": "LicenseRef-Microsoft-Visual-Studio",
+      "licence_kind": "freeware",
+      "group": "Visual C++",
+      "runtimes": [
+        {
+          "key": "vcredist-x64",
+          "name": "Visual C++ runtime (x64)",
+          "source": "winget",
+          "package": "Microsoft.VCRedist.2015+.x64",
+          "prefs": {
+            "display_name": "Microsoft Visual C++ v14 Redistributable (x64)"
+          },
+          "runtime": {
+            "runtime": "vcredist",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64",
+              "aarch64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "14393"
+              }
+            ]
+          }
+        },
+        {
+          "key": "vcredist-x64-14.44",
+          "name": "Visual C++ runtime 14.44 (x64, older Windows)",
+          "source": "winget",
+          "package": "Microsoft.VCRedist.2015+.x64",
+          "variant": "14.44",
+          "prefs": {
+            "display_name": "Microsoft Visual C++ 2015-2022 Redistributable (x64)",
+            "version_below": "14.50"
+          },
+          "runtime": {
+            "runtime": "vcredist",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "7601",
+                "max_version": "14392"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "On Arm64 PCs this package also installs the Arm64 runtime."
+    },
+    {
+      "key": "vcredist-x86",
+      "name": "Visual C++ runtime for 32-bit programs",
+      "homepage": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
+      "licence": "LicenseRef-Microsoft-Visual-Studio",
+      "licence_kind": "freeware",
+      "group": "Visual C++",
+      "runtimes": [
+        {
+          "key": "vcredist-x86",
+          "name": "Visual C++ runtime (x86)",
+          "source": "winget",
+          "package": "Microsoft.VCRedist.2015+.x86",
+          "prefs": {
+            "display_name": "Microsoft Visual C++ v14 Redistributable (x86)"
+          },
+          "runtime": {
+            "runtime": "vcredist",
+            "arch": "x86",
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "14393"
+              }
+            ]
+          }
+        },
+        {
+          "key": "vcredist-x86-14.44",
+          "name": "Visual C++ runtime 14.44 (x86, older Windows)",
+          "source": "winget",
+          "package": "Microsoft.VCRedist.2015+.x86",
+          "variant": "14.44",
+          "prefs": {
+            "display_name": "Microsoft Visual C++ 2015-2022 Redistributable (x86)",
+            "version_below": "14.50"
+          },
+          "runtime": {
+            "runtime": "vcredist",
+            "arch": "x86",
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "7601",
+                "max_version": "14392"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "64-bit Windows needs it too, for 32-bit programs."
+    }
+  ]
+}

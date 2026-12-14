@@ -11,6 +11,7 @@
 //! setting references any more are removed.
 
 use crate::net::Client;
+use crate::plugins::applications::{components, package_set};
 use anyhow::{bail, Context, Result};
 use mdm_core::policy::MergedPolicy;
 use serde_json::Value;
@@ -58,7 +59,7 @@ fn setting_file(type_name: &str, value: &Value) -> Option<(String, String)> {
 /// Keys whose value is one `{sha256, name}` image (`desktop.branding@1`: `wallpaper.image`,
 /// `about.logo`, …), cached like a listed file.
 /// Also the admin's own icon package (`mdm.agent_ui@1` `store_icon_pack`, a `.mdmicons` file).
-const IMAGE_KEYS: &[&str] = &["image", "logo", "store_icon_pack"];
+const IMAGE_KEYS: &[&str] = &["image", "images_archive", "logo", "store_icon_pack"];
 
 /// Keys whose value is a list of `{sha256, name}` (or `{sha256, format}`) files: `files` (e.g.
 /// `windows.updates@1`), and `icons` (the server-made icon set of `desktop.web_app@1`).
@@ -141,7 +142,10 @@ pub(crate) fn wanted_by_setting(merged: &MergedPolicy) -> Vec<(String, String, S
         let skip = (crate::appstore::is_offer(m.setting.type_name())
             && m.setting.value.pointer("/mdm/requested") != Some(&Value::Bool(true)))
             // Packages for another processor are never installed here, so never downloaded.
-            || !crate::cpu::fits_here(&m.setting.value);
+            || !crate::cpu::fits_here(&m.setting.value)
+            // Nor are runtimes for another release of the OS (`desktop.runtime@1`).
+            || (m.setting.type_name() == mdm_core::runtimes::TYPE_NAME
+                && !crate::runtimes::fits_here(&m.setting.value));
         if !skip {
             // Drivers: only those that fit this PC's hardware (most approved drivers don't).
             if m.setting.type_name() == DRIVERS {
@@ -152,6 +156,15 @@ pub(crate) fn wanted_by_setting(merged: &MergedPolicy) -> Vec<(String, String, S
                 if let Some(f) = setting_file(m.setting.type_name(), &m.setting.value) {
                     out.push(f);
                 }
+                // What the app needs and this device lacks (docs/design/app-dependencies.md).
+                let parts = components::of(&m.setting.value);
+                out.extend(
+                    parts
+                        .iter()
+                        .filter(|c| components::wanted(c))
+                        .chain(package_set::lacking(&m.setting.value))
+                        .filter_map(file_name),
+                );
                 // Kiosk apps carry their package inside the setting (`apps[].package`).
                 for pkg in m.setting.value["apps"].as_array().into_iter().flatten() {
                     if let Some(f) = file_name(&pkg["package"]) {
@@ -433,6 +446,20 @@ pub fn attach(state_dir: &Path, merged: &mut MergedPolicy) {
                     file.exists(),
                     pkg.get_mut("mdm").and_then(Value::as_object_mut),
                 ) {
+                    o.insert(
+                        "local_path".into(),
+                        Value::String(file.to_string_lossy().into_owned()),
+                    );
+                }
+            }
+        }
+        for list in ["/mdm/components", "/mdm/lacking"] {
+            let parts = m.setting.value.pointer_mut(list);
+            for c in parts.and_then(Value::as_array_mut).into_iter().flatten() {
+                let Some(file) = file_name(c).map(|(_, n)| dir(state_dir).join(n)) else {
+                    continue;
+                };
+                if let (true, Some(Value::Object(o))) = (file.exists(), c.get_mut("mdm")) {
                     o.insert(
                         "local_path".into(),
                         Value::String(file.to_string_lossy().into_owned()),

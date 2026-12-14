@@ -20,11 +20,42 @@ use mdm_db::{apps, audit, os_updates as db};
 use mdm_http::{check_len, ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// One import at a time per process: reading the catalog takes about a minute and a lot of
 /// memory.
 static IMPORTING: AtomicBool = AtomicBool::new(false);
+/// Updates stored by the running import, and how many there are (0 while the file is read).
+static STORED: AtomicUsize = AtomicUsize::new(0);
+static TO_STORE: AtomicUsize = AtomicUsize::new(0);
+
+/// The right to run the one import of this process; given back when dropped.
+pub(crate) struct ImportSlot(());
+
+impl ImportSlot {
+    /// `None` while another import runs.
+    pub(crate) fn take() -> Option<ImportSlot> {
+        (!IMPORTING.swap(true, Ordering::SeqCst)).then(|| {
+            STORED.store(0, Ordering::SeqCst);
+            TO_STORE.store(0, Ordering::SeqCst);
+            ImportSlot(())
+        })
+    }
+
+    /// (updates stored, updates in the catalog).
+    pub(crate) fn progress(&self) -> (usize, usize) {
+        (
+            STORED.load(Ordering::SeqCst),
+            TO_STORE.load(Ordering::SeqCst),
+        )
+    }
+}
+
+impl Drop for ImportSlot {
+    fn drop(&mut self) {
+        IMPORTING.store(false, Ordering::SeqCst);
+    }
+}
 
 #[derive(Deserialize)]
 pub struct ImportRequest {
@@ -43,6 +74,7 @@ pub async fn import(
     State(st): State<AppState>,
     Json(req): Json<ImportRequest>,
 ) -> ApiResult<(StatusCode, Json<ImportStarted>)> {
+    crate::windows_update::refuse_with_own_wsus(&st, "the update catalog").await?;
     let sha = req.catalog_sha256.to_lowercase();
     if !mdm_content::is_sha256(&sha) {
         return Err(ApiError::BadRequest(
@@ -62,13 +94,13 @@ pub async fn import(
         .ok_or_else(|| {
             ApiError::BadRequest("the catalog file is not in the content store".into())
         })?;
-    if IMPORTING.swap(true, Ordering::SeqCst) {
-        return Err(ApiError::Conflict("an import is already running".into()));
-    }
+    let slot = ImportSlot::take()
+        .ok_or_else(|| ApiError::Conflict("an import is already running".into()))?;
     let actor = crate::rbac::actor();
     let st2 = st.clone();
     let sha2 = sha.clone();
     tokio::spawn(async move {
+        let _slot = slot;
         let started = std::time::Instant::now();
         match run_import(&st2, &path, &sha2, &actor).await {
             Ok((n, approved)) => tracing::info!(
@@ -79,7 +111,6 @@ pub async fn import(
             ),
             Err(e) => tracing::error!(error = %e, "update catalog import failed"),
         }
-        IMPORTING.store(false, Ordering::SeqCst);
     });
     Ok((
         StatusCode::ACCEPTED,
@@ -90,8 +121,9 @@ pub async fn import(
     ))
 }
 
-/// Read the catalog, store its updates, then run the automatic approval rules over them.
-async fn run_import(
+/// Read the catalog, store its updates, then run the automatic approval rules over them. The
+/// caller holds the [`ImportSlot`].
+pub(crate) async fn run_import(
     st: &AppState,
     path: &std::path::Path,
     sha: &str,
@@ -139,8 +171,18 @@ async fn run_import(
             files: &r.files,
         })
         .collect();
+    TO_STORE.store(new.len(), Ordering::SeqCst);
     let mut tx = st.pool.begin().await?;
-    let n = db::import(&mut tx, st.tenant_id, sha, created.as_deref(), actor, &new).await?;
+    let n = db::import_with(
+        &mut tx,
+        st.tenant_id,
+        sha,
+        created.as_deref(),
+        actor,
+        &new,
+        &|n| STORED.store(n, Ordering::SeqCst),
+    )
+    .await?;
     audit::append(
         &mut tx,
         st.tenant_id,

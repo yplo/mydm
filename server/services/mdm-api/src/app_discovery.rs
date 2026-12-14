@@ -323,6 +323,8 @@ pub struct AppAdded {
     pub setting_type: String,
     pub setting_id: String,
     pub package_version: String,
+    /// Dependencies the app needs that no tracked app provides (docs/design/app-dependencies.md).
+    pub missing_dependencies: Vec<String>,
 }
 
 /// `GET /api/v1/app-feeds/{id}/packages?q=&category=&skip=&limit=`: the package list staging read
@@ -679,7 +681,11 @@ pub async fn create_link(
             let existing = app_updates::sources(&st.pool, st.tenant_id)
                 .await?
                 .into_iter()
-                .find(|s| s.feed_id == feed && s.package_id.eq_ignore_ascii_case(pkg.trim()));
+                .find(|s| {
+                    s.feed_id == feed
+                        && s.variant.is_empty()
+                        && s.package_id.eq_ignore_ascii_case(pkg.trim())
+                });
             match existing {
                 Some(s) => (s, false),
                 None => {
@@ -1134,6 +1140,7 @@ pub async fn add_to_policy(
         &b.mode,
         b.setting_id.clone(),
         None,
+        None,
         &crate::rbac::actor(),
     )
     .await?;
@@ -1142,7 +1149,9 @@ pub async fn add_to_policy(
 
 /// The work of [`add_to_policy`], also used by application templates, which offer a template's
 /// apps from the engine (`actor` `system`) and file them in the store under the template's
-/// category (`category`, used in `store` mode when the package doesn't name one).
+/// category (`category`, used in `store` mode when the package doesn't name one). A shared runtime
+/// of a runtime template comes with mode `runtime` and what it is (`runtime`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn add_app_setting(
     st: &AppState,
     id: Uuid,
@@ -1150,6 +1159,7 @@ pub(crate) async fn add_app_setting(
     mode: &str,
     setting_id: Option<String>,
     category: Option<&str>,
+    runtime: Option<&mdm_core::runtimes::Runtime>,
     actor: &str,
 ) -> ApiResult<AppAdded> {
     let src = app_updates::source(&st.pool, st.tenant_id, id)
@@ -1165,6 +1175,7 @@ pub(crate) async fn add_app_setting(
         "install" => own.unwrap_or("desktop.applications@1"),
         "upgrade" => "desktop.app_upgrade@1",
         "store" => "desktop.store_app@1",
+        "runtime" if runtime.is_some() => mdm_core::runtimes::SETTING_TYPE,
         _ => {
             return Err(ApiError::BadRequest(
                 "mode is install, upgrade or store".into(),
@@ -1188,6 +1199,12 @@ pub(crate) async fn add_app_setting(
     match mode {
         "install" => {
             o.insert("action".into(), json!("install"));
+        }
+        "runtime" => {
+            o.remove("action");
+            if let Ok(Value::Object(r)) = serde_json::to_value(runtime) {
+                o.extend(r);
+            }
         }
         "store" => {
             o.remove("action");
@@ -1236,6 +1253,16 @@ pub(crate) async fn add_app_setting(
         format!("app-{slug}")
     });
     check_len("setting_id", Some(&setting_id), 100)?;
+    // What the app needs goes along (docs/design/app-dependencies.md).
+    let parts =
+        crate::app_dependencies::Index::load(st)
+            .await?
+            .components(&src, &newest, &[], &|_, _| true);
+    let missing = parts
+        .as_ref()
+        .map(|c| c.missing.clone())
+        .unwrap_or_default();
+    crate::app_dependencies::put(&mut value, parts);
     let mut tx = st.pool.begin().await?;
     mdm_db::policies::get(&st.pool, st.tenant_id, policy_id)
         .await?
@@ -1274,7 +1301,8 @@ pub(crate) async fn add_app_setting(
         "app_source.add_to_policy",
         &format!("app_source:{id}"),
         json!({"policy_id": policy_id, "version": published.version, "type": setting_type,
-               "setting_id": setting_id, "package_version": newest.version}),
+               "setting_id": setting_id, "package_version": newest.version,
+               "missing_dependencies": missing}),
     )
     .await?;
     tx.commit().await?;
@@ -1284,6 +1312,7 @@ pub(crate) async fn add_app_setting(
         setting_type: setting_type.to_string(),
         setting_id,
         package_version: newest.version.clone(),
+        missing_dependencies: missing,
     })
 }
 

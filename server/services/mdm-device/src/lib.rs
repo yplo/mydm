@@ -45,6 +45,7 @@ pub mod tls;
 pub mod user_signin;
 pub mod user_sync;
 mod vault;
+pub mod work_profile;
 pub mod wsus;
 
 use axum::{
@@ -256,6 +257,24 @@ async fn device_gate(
     if path == "/enroll" || path.starts_with("/enroll/") {
         return next.run(req).await;
     }
+    // A work profile's personal side, with its profile notice key only (work_profile.rs): no key
+    // is the bare 404, a wrong one 401, both counted.
+    if path == "/work-profile/notice" {
+        return match bearer(req.headers()) {
+            Some(k) if k.starts_with(work_profile::KEY_PREFIX) => {
+                let resp = next.run(req).await;
+                if resp.status() == axum::http::StatusCode::UNAUTHORIZED {
+                    mdm_http::guard::as_probe(resp)
+                } else {
+                    resp
+                }
+            }
+            _ if mdm_http::guard::diagnostics(&req) => {
+                mdm_http::guard::as_probe(ApiError::Unauthorized.into_response())
+            }
+            _ => mdm_http::guard::unrecognised(),
+        };
+    }
     let cert = req.extensions().get::<certs::PeerCertSha256>().cloned();
     if path.starts_with("/recover/") {
         return match cert {
@@ -409,6 +428,12 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/factors/usage", post(factors::usage))
         .route("/factors/{id}", axum::routing::delete(factors::remove))
         .route("/factors/{id}/confirm", post(factors::confirm))
+        // Work profile notices (docs/design/android-work-profile-follow-ups.md, parts 1 and 3).
+        .route("/work-profile/notice-key", post(work_profile::notice_key))
+        .route(
+            "/work-profile/notice",
+            post(work_profile::notice).layer(enroll_limit()),
+        )
         .route("/checkin", post(checkin))
         .route("/credential/rotate", post(rotate_credential))
         .route("/inventory", post(report_inventory))
@@ -514,6 +539,7 @@ pub async fn retire(
 ) -> ApiResult<()> {
     if devices::retire(conn, tenant_id, id).await? {
         let revoked = mdm_db::pki::revoke_device(conn, id, "cessation_of_operation").await?;
+        mdm_db::work_profile::revoke_keys(conn, id).await?;
         let mut detail = why;
         detail["certificates_revoked"] = json!(revoked);
         audit::append(
@@ -597,6 +623,25 @@ async fn link_replacement(
     Ok(())
 }
 
+/// A retired device came back whose work profile a notice called removed: the notice was wrong or
+/// its key stolen, so the admin sees it once (docs/design/android-work-profile-follow-ups.md, part 3).
+async fn removal_disputed(st: &AppState, id: Uuid) -> ApiResult<()> {
+    if let Some(tenant) = mdm_db::work_profile::dispute_removal(&st.pool, id).await? {
+        let mut tx = st.pool.begin().await?;
+        audit::append(
+            &mut tx,
+            tenant,
+            &format!("device:{id}"),
+            "work_profile.removal_disputed",
+            &format!("device:{id}"),
+            json!({ "reason": "the work side synced after a removed notice" }),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
 /// An authenticated, non-retired device.
 pub struct AuthedDevice(pub devices::DeviceIdentity);
 
@@ -612,6 +657,7 @@ impl FromRequestParts<AppState> for AuthedDevice {
         // Resolved once by the gate in front of /device/v1.
         if let Some(GatedDevice(d)) = parts.extensions.get::<GatedDevice>() {
             if d.status == DeviceStatus::Retired.as_str() {
+                removal_disputed(state, d.id).await?;
                 return Err(ApiError::Forbidden {
                     code: "device_retired",
                     message: "this device has been retired",
@@ -633,6 +679,7 @@ impl FromRequestParts<AppState> for AuthedDevice {
             }
         };
         if device.status == DeviceStatus::Retired.as_str() {
+            removal_disputed(state, device.id).await?;
             return Err(ApiError::Forbidden {
                 code: "device_retired",
                 message: "this device has been retired",
@@ -640,6 +687,33 @@ impl FromRequestParts<AppState> for AuthedDevice {
         }
         Ok(AuthedDevice(device))
     }
+}
+
+/// The group an Android device joins when its token names none: the group set for its management
+/// mode in `enrollment.android_group.<mode>` (docs/design/android-work-profile-follow-ups.md, part 2).
+/// A setting that is empty, not a group ID or names a deleted group means no group, as before.
+async fn mode_group(
+    st: &AppState,
+    tx: &mut PgConnection,
+    tenant: Uuid,
+    req: &EnrollRequest,
+) -> ApiResult<Option<Uuid>> {
+    if req.platform.as_str() != "android" {
+        return Ok(None);
+    }
+    let mode = req
+        .management_mode
+        .as_deref()
+        .unwrap_or(mdm_core::android_privacy::FULLY_MANAGED);
+    if !mdm_core::android_privacy::MODES.contains(&mode) {
+        return Ok(None);
+    }
+    let key = format!("enrollment.android_group.{mode}");
+    let values = st.settings.get(&st.pool, tenant).await?;
+    let Ok(id) = Uuid::parse_str(values.str(&key).trim()) else {
+        return Ok(None);
+    };
+    Ok(mdm_db::groups::exists(tx, tenant, id).await?.then_some(id))
 }
 
 async fn enroll(
@@ -716,6 +790,14 @@ async fn enroll(
         code: "enrollment_denied",
         message: "the enrollment token is not valid for this device",
     })?;
+    // A link that needs a sign-in enrolls only with a ticket (follow-ups part 5): a forwarded link
+    // alone enrolls nothing. The transaction is dropped, so the token use is not spent.
+    if token.require_signin && signed_in.is_none() {
+        return Err(ApiError::Forbidden {
+            code: "signin_required",
+            message: "this enrollment link needs a sign-in first: update the MyDM app to a version that signs in",
+        });
+    }
     // A token made for one Android management mode enrolls only that mode (contract §31).
     if !mdm_core::android_privacy::token_allows(
         token.management_mode.as_deref(),
@@ -737,6 +819,10 @@ async fn enroll(
         }
     }
 
+    let group = match token.device_group_id {
+        Some(g) => Some(g),
+        None => mode_group(&st, &mut tx, token.tenant_id, &req).await?,
+    };
     let credential = secrets::generate_secret("mdmdev");
     let device = devices::insert(
         &mut tx,
@@ -747,7 +833,7 @@ async fn enroll(
             serial: req.serial.as_deref(),
             os_version: req.os_version.as_deref(),
             agent_version: req.agent_version.as_deref(),
-            device_group_id: token.device_group_id,
+            device_group_id: group,
             enrollment_token_id: token.id,
             credential_hash: &secrets::hash_secret(&credential),
             enrollment_detected: detected.clone(),

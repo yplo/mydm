@@ -4,7 +4,10 @@
 import { t } from "./i18n";
 // Thin client for the public admin API (/api/v1). The console uses nothing else (AGENTS.md §3).
 // Auth: an OIDC session (mdmses_), an API token or the bootstrap token, kept in sessionStorage for
-// this tab only.
+// this tab. A new tab of the console (a link opened in a new tab or window) has an empty
+// sessionStorage, so it asks the console's other open tabs for the person's session over a
+// same-origin BroadcastChannel before it shows the sign-in page (shareSession). The token never goes
+// to localStorage or a cookie: closing the last console tab still signs the browser out.
 
 import { isServerDown, notifyServerDown } from "./systemStatus";
 
@@ -38,6 +41,74 @@ export function backToOwn(): boolean {
   sessionStorage.setItem(TOKEN_KEY, own);
   sessionStorage.removeItem(OWN_KEY);
   return true;
+}
+
+// Sharing the session with the console's other tabs. Only the person's own session is handed over:
+// a session as another account stays in the tab that started it, and a new tab opens as the person.
+type SessionMessage =
+  | { type: "ask"; id: string }
+  | { type: "give"; id: string; token: string }
+  | { type: "signout"; token: string };
+
+const CHANNEL = "mydm.session";
+let channel: BroadcastChannel | null = null;
+
+function ownToken(): string | null {
+  return sessionStorage.getItem(OWN_KEY) ?? getToken();
+}
+
+function openChannel(): BroadcastChannel | null {
+  if (channel || typeof BroadcastChannel === "undefined") return channel;
+  channel = new BroadcastChannel(CHANNEL);
+  channel.addEventListener("message", (e: MessageEvent<SessionMessage>) => {
+    const m = e.data;
+    if (m?.type === "ask" && typeof m.id === "string") {
+      const token = ownToken();
+      if (token) channel?.postMessage({ type: "give", id: m.id, token } satisfies SessionMessage);
+    } else if (m?.type === "signout" && typeof m.token === "string") {
+      // Signed out in another tab: this tab's session (or the own one behind a session as another
+      // account) has ended on the server too.
+      if (m.token === getToken() || m.token === sessionStorage.getItem(OWN_KEY)) {
+        setToken(null);
+        window.location.reload();
+      }
+    }
+  });
+  return channel;
+}
+
+/** Start answering the console's other tabs, and, when this tab has no session yet, ask them for
+ * theirs: true once this tab has one. Waits at most `waitMs` for an answer (none when no other
+ * console tab is signed in). */
+export function shareSession(waitMs = 300): Promise<boolean> {
+  const ch = openChannel();
+  if (getToken()) return Promise.resolve(true);
+  if (!ch) return Promise.resolve(false);
+  const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  return new Promise((resolve) => {
+    const done = (ok: boolean) => {
+      clearTimeout(timer);
+      ch.removeEventListener("message", on);
+      resolve(ok);
+    };
+    const on = (e: MessageEvent<SessionMessage>) => {
+      const m = e.data;
+      if (m?.type !== "give" || m.id !== id || typeof m.token !== "string" || !m.token) return;
+      // Signed in here meanwhile (the OIDC callback or the sign-in form): keep that one.
+      if (!getToken()) setToken(m.token);
+      done(true);
+    };
+    const timer = setTimeout(() => done(!!getToken()), waitMs);
+    ch.addEventListener("message", on);
+    ch.postMessage({ type: "ask", id } satisfies SessionMessage);
+  });
+}
+
+/** Sign out: forget this tab's sessions and tell the console's other tabs that use the same one. */
+export function signOut() {
+  const token = ownToken();
+  setToken(null);
+  if (token) openChannel()?.postMessage({ type: "signout", token } satisfies SessionMessage);
 }
 
 /** The server refused `token`. A session as another account falls back to the person's own; the

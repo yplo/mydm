@@ -761,6 +761,18 @@ async fn shared_approvals_offer_required_and_optional_updates(
     assert!(p["updates"].as_i64().unwrap() >= 1);
     assert!(!p["name"].as_str().unwrap().is_empty());
     assert!(p["classifications"].as_array().is_some());
+    // A product without a name in the catalog (an older import left it out) goes by its ID.
+    sqlx::query("UPDATE os_updates SET product_names = '{}'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (s, unnamed) = json_call(&l.admin, Method::GET, "/api/v1/os-updates/products", None).await;
+    assert_eq!(s, StatusCode::OK, "{unnamed}");
+    assert!(unnamed
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["product"] == product.as_str() && p["name"] == product.as_str()));
     let (_, list) = json_call(
         &l.admin,
         Method::GET,

@@ -48,6 +48,8 @@ pub const ROLLOUT_TYPES: &[&str] = &[
     "desktop.applications@1",
     "desktop.store_app@1",
     "desktop.app_upgrade@1",
+    // Shared runtimes of the runtime templates (docs/design/runtime-templates.md).
+    "desktop.runtime@1",
     // Android apps from F-Droid feeds (PLAN.md, "App catalog import from Google Play and
     // F-Droid"): the APK fields under `mdm` move; agents of every release already read them.
     "android.applications@1",
@@ -458,6 +460,10 @@ pub struct NewSource {
     history_min_approvals: Option<i32>,
     feed_id: Uuid,
     package_id: String,
+    /// A second line of a package already tracked, with `prefs` of its own (another processor,
+    /// `version_below`): lower-case letters, digits, `.` and `-`, 1 to 40. Absent: the package.
+    #[serde(default)]
+    variant: Option<String>,
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
@@ -470,6 +476,34 @@ pub struct NewSource {
     include_prerelease: Option<bool>,
     #[serde(default)]
     prefs: Option<Value>,
+    /// Also track what the app needs, now and when a later version needs something new
+    /// (docs/design/app-dependencies.md). Default true.
+    #[serde(default)]
+    track_dependencies: Option<bool>,
+}
+
+impl NewSource {
+    /// A package `of` needs, tracked with its approval mode and quarantine.
+    pub(crate) fn dependency(feed_id: Uuid, package_id: &str, of: &db::Source) -> NewSource {
+        NewSource {
+            history_min_approvals: Some(of.history_min_approvals),
+            feed_id,
+            package_id: package_id.to_string(),
+            // The package's own line: a line held at an older release is never what is needed.
+            variant: None,
+            name: None,
+            approval: Some(of.approval.clone()),
+            quarantine_days: Some(of.quarantine_days),
+            min_watch_hours: Some(of.min_watch_hours),
+            include_prerelease: None,
+            // Processor choice and user scope are the app's; names and version sources aren't.
+            prefs: Some(json!(["architectures", "allow_user_scope"]
+                .iter()
+                .filter_map(|k| Some((*k, of.prefs.get(k)?.clone())))
+                .collect::<BTreeMap<_, _>>())),
+            track_dependencies: Some(of.track_dependencies),
+        }
+    }
 }
 
 fn check_approval(a: &str) -> ApiResult<()> {
@@ -512,6 +546,20 @@ fn check_prefs(p: &Value) -> ApiResult<()> {
     if p.get("abis").is_some() {
         mdm_feeds::fdroid::abis(p).map_err(ApiError::BadRequest)?;
     }
+    // Only versions below this one are ever offered (the last line for an older Windows).
+    if let Some(v) = p.get("version_below") {
+        let ok = v.as_str().is_some_and(|s| {
+            s.starts_with(|c: char| c.is_ascii_digit())
+                && s.len() <= 64
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ".+~:_-".contains(c))
+        });
+        if !ok {
+            return Err(ApiError::BadRequest(
+                "prefs.version_below is a version, such as 14.50".into(),
+            ));
+        }
+    }
     if let Some(n) = p.get("display_name") {
         if n.as_str().is_none_or(|s| s.len() > 200) {
             return Err(ApiError::BadRequest(
@@ -522,8 +570,27 @@ fn check_prefs(p: &Value) -> ApiResult<()> {
     Ok(())
 }
 
-pub async fn list_sources(State(st): State<AppState>) -> ApiResult<Json<Vec<db::Source>>> {
-    Ok(Json(db::sources(&st.pool, st.tenant_id).await?))
+/// A tracked app in the list.
+#[derive(Serialize)]
+pub struct SourceRow {
+    #[serde(flatten)]
+    source: db::Source,
+    /// How many things its current version needs that aren't tracked and approved.
+    dependencies_missing: usize,
+}
+
+pub async fn list_sources(State(st): State<AppState>) -> ApiResult<Json<Vec<SourceRow>>> {
+    let ix = crate::app_dependencies::Index::load(&st).await?;
+    Ok(Json(
+        db::sources(&st.pool, st.tenant_id)
+            .await?
+            .into_iter()
+            .map(|source| SourceRow {
+                dependencies_missing: ix.unmet(&source),
+                source,
+            })
+            .collect(),
+    ))
 }
 
 /// `POST /api/v1/app-updates/sources`: track a package. Creates the catalog app that policies
@@ -535,6 +602,16 @@ pub async fn create_source(
     let src = track_source(&st, b).await?;
     crate::app_approve::after_add(&st).await;
     Ok((StatusCode::CREATED, Json(src)))
+}
+
+/// A tracked package's identifier in the catalog; a variant follows a space, which no package id
+/// holds.
+fn catalog_key(feed: Uuid, package: &str, variant: &str) -> String {
+    let package = package.to_ascii_lowercase();
+    match variant {
+        "" => format!("feed:{feed}:{package}"),
+        v => format!("feed:{feed}:{package} {v}"),
+    }
 }
 
 /// Tracks a package without approving it in app control: the caller runs
@@ -556,6 +633,16 @@ pub(crate) async fn track_source(st: &AppState, mut b: NewSource) -> ApiResult<d
     {
         return Err(ApiError::BadRequest(
             "package_id: letters, digits, . _ + - only".into(),
+        ));
+    }
+    let variant = b.variant.clone().unwrap_or_default();
+    if variant.len() > 40
+        || !variant
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-')
+    {
+        return Err(ApiError::BadRequest(
+            "variant: lower-case letters, digits, . and -, up to 40".into(),
         ));
     }
     let approval = b.approval.clone().unwrap_or_default();
@@ -586,7 +673,7 @@ pub(crate) async fn track_source(st: &AppState, mut b: NewSource) -> ApiResult<d
         &mut tx,
         st.tenant_id,
         FeedKind::parse(&feed.kind).platform(),
-        &format!("feed:{}:{}", feed.id, pkg.to_ascii_lowercase()),
+        &catalog_key(feed.id, pkg, &variant),
         &name,
         &audit_actor(),
     )
@@ -594,6 +681,7 @@ pub(crate) async fn track_source(st: &AppState, mut b: NewSource) -> ApiResult<d
     let new = db::NewSource {
         feed_id: feed.id,
         package_id: pkg,
+        variant: &variant,
         app_id: app.id,
         approval: &approval,
         quarantine_days: b.quarantine_days.unwrap_or(7),
@@ -617,15 +705,17 @@ pub(crate) async fn track_source(st: &AppState, mut b: NewSource) -> ApiResult<d
     if let Some(n) = b.history_min_approvals {
         db::set_history_min(&mut tx, st.tenant_id, id, n).await?;
     }
+    let follow = b.track_dependencies.unwrap_or(true);
+    db::set_dependencies(&mut tx, st.tenant_id, id, Some(follow), None).await?;
     audit::append(
         &mut tx,
         st.tenant_id,
         &audit_actor(),
         "app_source.create",
         &format!("app_source:{id}"),
-        json!({"feed": feed.name, "package_id": pkg, "app_id": app.id, "approval": approval,
+        json!({"feed": feed.name, "package_id": pkg, "variant": variant, "app_id": app.id, "approval": approval,
                "quarantine_days": b.quarantine_days.unwrap_or(7), "history_min_approvals": b.history_min_approvals,
-               "tracked_again": again.is_some()}),
+               "tracked_again": again.is_some(), "track_dependencies": follow}),
     )
     .await?;
     tx.commit().await?;
@@ -729,6 +819,12 @@ pub struct SourcePatch {
     /// Malware scan mode for this app: `off`, `warn`, `block`, or `default` (the setting).
     #[serde(default)]
     scan_mode: Option<String>,
+    /// Track what the app needs without asking.
+    #[serde(default)]
+    track_dependencies: Option<bool>,
+    /// Package IDs devices have another way ("Not needed"): the whole list.
+    #[serde(default)]
+    ignored_dependencies: Option<Vec<String>>,
 }
 
 pub async fn update_source(
@@ -759,6 +855,16 @@ pub async fn update_source(
             "keep_previous_approved is 0 to 50, or -1 for the server setting".into(),
         ));
     }
+    if let Some(l) = &b.ignored_dependencies {
+        if l.len() > 200 {
+            return Err(ApiError::BadRequest(
+                "ignored_dependencies: at most 200 packages".into(),
+            ));
+        }
+        for id in l {
+            check_len("ignored_dependencies", id, 1, 200)?;
+        }
+    }
     let mut tx = st.pool.begin().await?;
     if !db::update_source(
         &mut tx,
@@ -787,6 +893,16 @@ pub async fn update_source(
     if let Some(m) = b.scan_mode.as_deref() {
         db::set_scan_mode(&mut tx, st.tenant_id, id, (m != "default").then_some(m)).await?;
     }
+    if b.track_dependencies.is_some() || b.ignored_dependencies.is_some() {
+        db::set_dependencies(
+            &mut tx,
+            st.tenant_id,
+            id,
+            b.track_dependencies,
+            b.ignored_dependencies.as_deref(),
+        )
+        .await?;
+    }
     audit::append(
         &mut tx,
         st.tenant_id,
@@ -796,7 +912,8 @@ pub async fn update_source(
         json!({"approval": b.approval, "quarantine_days": b.quarantine_days, "min_watch_hours": b.min_watch_hours,
                "include_prerelease": b.include_prerelease, "prefs": b.prefs, "resume": b.resume,
                "history_min_approvals": b.history_min_approvals, "sync_details": b.sync_details,
-               "keep_previous_approved": b.keep_previous_approved, "scan_mode": b.scan_mode}),
+               "keep_previous_approved": b.keep_previous_approved, "scan_mode": b.scan_mode,
+               "track_dependencies": b.track_dependencies, "ignored_dependencies": b.ignored_dependencies}),
     )
     .await?;
     tx.commit().await?;
@@ -951,6 +1068,11 @@ fn hold_of(src: &db::Source) -> Hold {
 pub struct Decision {
     #[serde(default)]
     reason: Option<String>,
+    /// Approving: also approve the newest fitting version of everything the version needs that
+    /// only waits for a decision or its quarantine (docs/design/app-dependencies.md). A version
+    /// still in quarantine needs the same reason and permission as one approved by itself.
+    #[serde(default)]
+    with_dependencies: bool,
 }
 
 fn clean_reason(r: Option<String>) -> ApiResult<Option<String>> {
@@ -1121,6 +1243,12 @@ async fn reject_in(
 #[derive(Serialize)]
 pub struct StatusOut {
     status: &'static str,
+    /// Dependencies approved with it (`with_dependencies`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    dependencies_approved: Vec<VersionRef>,
+    /// Needs that stay unmet: not tracked, in review, or no fitting version yet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    dependencies_missing: Vec<String>,
 }
 
 /// `POST …/versions/{version}/approve`.
@@ -1129,15 +1257,39 @@ pub async fn approve(
     Path((id, ver)): Path<(Uuid, String)>,
     body: Option<Json<Decision>>,
 ) -> ApiResult<Json<StatusOut>> {
-    let reason = clean_reason(body.and_then(|b| b.0.reason))?;
+    let b = body.map(|b| b.0).unwrap_or_default();
+    let reason = clean_reason(b.reason)?;
+    let (mut take, mut left) = (vec![], vec![]);
+    if b.with_dependencies {
+        let src = db::source(&st.pool, st.tenant_id, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        let this = db::upstream_versions(&st.pool, st.tenant_id, id)
+            .await?
+            .into_iter()
+            .find(|v| v.version == ver)
+            .ok_or(ApiError::NotFound)?;
+        let ix = crate::app_dependencies::Index::load(&st).await?;
+        (take, left) = crate::app_dependencies::to_approve(&ix, &src, &this);
+    }
     let mut tx = st.pool.begin().await?;
+    for (dep, v) in &take {
+        approve_in(&st, &mut tx, *dep, v, reason.as_deref()).await?;
+    }
     approve_in(&st, &mut tx, id, &ver, reason.as_deref()).await?;
     tx.commit().await?;
     // An app waiting for its first approval goes into its policies now, not at the next pass.
     if let Err(e) = crate::apps::add_waiting(&st).await {
         tracing::warn!(error = %format!("{e:#}"), "waiting apps not added to policies");
     }
-    Ok(Json(StatusOut { status: "approved" }))
+    Ok(Json(StatusOut {
+        status: "approved",
+        dependencies_approved: take
+            .into_iter()
+            .map(|(source_id, version)| VersionRef { source_id, version })
+            .collect(),
+        dependencies_missing: left,
+    }))
 }
 
 /// `POST …/versions/{version}/reject`.
@@ -1150,10 +1302,14 @@ pub async fn reject(
     let mut tx = st.pool.begin().await?;
     reject_in(&st, &mut tx, id, &ver, reason.as_deref()).await?;
     tx.commit().await?;
-    Ok(Json(StatusOut { status: "rejected" }))
+    Ok(Json(StatusOut {
+        status: "rejected",
+        dependencies_approved: vec![],
+        dependencies_missing: vec![],
+    }))
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub struct VersionRef {
     source_id: Uuid,
     version: String,
@@ -1505,18 +1661,31 @@ pub struct EngineSummary {
     pub template_apps_offered: usize,
     /// Apps added to the policies they waited for (Add to policy before any approval).
     pub policy_adds: usize,
+    /// Apps tracked because another tracked app needs them (app_dependencies.rs).
+    pub dependencies_tracked: usize,
+    /// Versions whose automatic approval waits for something new they need.
+    pub waiting_for_dependencies: usize,
 }
 
 /// One engine pass: state changes, automatic approvals, automatic rollouts.
 pub async fn run_engine(st: &AppState, now: DateTime<Utc>) -> ApiResult<EngineSummary> {
     let mut sum = EngineSummary::default();
+    // What tracked apps need is tracked first, so staging reads it as early as it can.
+    match crate::app_dependencies::follow(st).await {
+        Ok(n) => sum.dependencies_tracked = n,
+        Err(e) => tracing::warn!(error = %format!("{e:#}"), "dependencies not tracked"),
+    }
     let mut tx = st.pool.begin().await?;
     // One engine at a time (several mdm-api processes in a cluster).
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext('mdm.app_updates'))")
         .execute(&mut *tx)
         .await?;
-    let sources = db::sources(&st.pool, st.tenant_id).await?;
     let all = db::open_and_approved(&st.pool, st.tenant_id).await?;
+    let mut needs = crate::app_dependencies::Index::new(
+        db::sources(&st.pool, st.tenant_id).await?,
+        all.clone(),
+    );
+    let sources = needs.by_need();
     for src in &sources {
         let hold = hold_of(src);
         let mut halted = src.halted_reason.is_some();
@@ -1646,7 +1815,19 @@ pub async fn run_engine(st: &AppState, now: DateTime<Utc>) -> ApiResult<EngineSu
             } else {
                 None
             };
+            // Something new it needs isn't approved yet: it waits here, and goes on by itself
+            // once that is there (docs/design/app-dependencies.md).
+            let waits = || {
+                let before = needs.newest_approved(src.id);
+                !needs.holds(src, v, before, &|_, _| true).is_empty()
+            };
             if status == Status::Ready
+                && (src.approval == "automatic" || by_history.is_some())
+                && !halted
+                && waits()
+            {
+                sum.waiting_for_dependencies += 1;
+            } else if status == Status::Ready
                 && (src.approval == "automatic" || by_history.is_some())
                 && !halted
             {
@@ -1678,6 +1859,7 @@ pub async fn run_engine(st: &AppState, now: DateTime<Utc>) -> ApiResult<EngineSu
                 )
                 .await?;
                 sum.approved += 1;
+                needs.now_approved(v);
             }
         }
     }
@@ -1716,9 +1898,15 @@ pub struct RolloutRequest {
     /// An approved version; default the group's target (newest approved, or its pin).
     #[serde(default)]
     pub version: Option<String>,
+    /// Keep the version the groups have and only put in the components it needs now
+    /// (docs/design/app-dependencies.md, "Add to policies now").
+    #[serde(default)]
+    pub components_only: bool,
 }
 
 struct Plan {
+    /// (source id, group) where the app could have components its policy doesn't.
+    without_components: BTreeSet<(Uuid, Uuid)>,
     /// (source id, state) for every group that has a tracked app in an assigned policy.
     states: Vec<(Uuid, GroupState)>,
     /// group → policy → (base version, base settings, [(setting index, source, new value, version)]).
@@ -1791,7 +1979,14 @@ pub fn merge_value(current: &Value, new: &Value, prev: Option<&Value>) -> Value 
     out["mdm"]["app_id"] = new["mdm"]["app_id"].clone();
     // Android (`android.applications@1`): the version code and signer belong to the APK.
     // …and so do the processor architectures (desktop) and native code ABIs (Android).
-    for k in ["versionCode", "signingCertSha256", "architectures", "abis"] {
+    // …and the packages a Linux app needs.
+    for k in [
+        "versionCode",
+        "signingCertSha256",
+        "architectures",
+        "abis",
+        "package_sets",
+    ] {
         match new["mdm"].get(k) {
             Some(v) => out["mdm"][k] = v.clone(),
             None => {
@@ -1816,6 +2011,8 @@ async fn plan_rollout(
         .map(|s| (s.app_id, s))
         .collect();
     let versions = db::open_and_approved(&st.pool, st.tenant_id).await?;
+    let needs =
+        crate::app_dependencies::Index::new(sources.values().cloned().collect(), versions.clone());
     let rules: HashMap<(Uuid, Uuid), db::Rule> = db::rules(&st.pool, st.tenant_id)
         .await?
         .into_iter()
@@ -1833,6 +2030,7 @@ async fn plan_rollout(
         .await
         .map_err(ApiError::Internal)?;
     let mut plan = Plan {
+        without_components: BTreeSet::new(),
         states: vec![],
         changes: BTreeMap::new(),
         assignments: HashMap::new(),
@@ -1946,7 +2144,30 @@ async fn plan_rollout(
                     update_available,
                 },
             ));
+            // Components follow the group's deployment phases, like the app itself.
+            let may = |s: &db::Source, v: &str| {
+                explicit.is_some()
+                    || gate.allows(
+                        &crate::deployments::app_item(s.id, v),
+                        a.group_id,
+                        Some(a.group_id),
+                        now,
+                    )
+            };
+            let has = crate::app_dependencies::held(&s.value);
+            let parts_for = |v: &db::Upstream| {
+                needs.components(src, v, has.map(Vec::as_slice).unwrap_or(&[]), &may)
+            };
+            let lacks = has.is_none()
+                && current
+                    .and_then(|c| parts_for(c))
+                    .is_some_and(|c| !c.list.is_empty());
+            if lacks {
+                plan.without_components.insert((src.id, a.group_id));
+            }
+            let only_parts = explicit.is_some_and(|(sid, r)| sid == src.id && r.components_only);
             let chosen = match explicit {
+                Some((_, req)) if req.components_only => None,
                 Some((sid, req)) if sid == src.id && req.group_ids.contains(&a.group_id) => {
                     match &req.version {
                         Some(v) => {
@@ -1964,6 +2185,44 @@ async fn plan_rollout(
                 None if auto_move && update_available => target.clone(),
                 None => None,
             };
+            // The same version with other components: asked for, or a newer approved version of
+            // one the policy already has.
+            let refresh = chosen.is_none()
+                && match explicit {
+                    Some((_, r)) => only_parts && r.group_ids.contains(&a.group_id),
+                    None => auto_move,
+                };
+            if let (true, Some(c)) = (refresh, current) {
+                let mut value = s.value.clone();
+                // A version nobody recorded needs for says nothing about what is there, and only
+                // an admin adds components to a setting that has none.
+                if let Some(parts) = parts_for(c).filter(|_| only_parts || has.is_some()) {
+                    crate::app_dependencies::put(&mut value, Some(parts));
+                }
+                // A Linux version's packages change only when an admin asked for it.
+                if let Some(sets) = c
+                    .setting
+                    .as_ref()
+                    .and_then(|s| s["mdm"].get("package_sets"))
+                {
+                    value["mdm"]["package_sets"] = sets.clone();
+                }
+                if value != s.value {
+                    let ch = plan
+                        .changes
+                        .entry(a.group_id)
+                        .or_default()
+                        .entry(a.policy_id)
+                        .or_insert_with(|| Change {
+                            base_version: a.version,
+                            settings: payload.settings.clone(),
+                            edits: vec![],
+                        });
+                    ch.settings[idx].value = value;
+                    ch.edits.push((idx, src.id, c.version.clone()));
+                }
+                continue;
+            }
             let Some(t) = chosen else { continue };
             let Some(row) = mine
                 .iter()
@@ -1972,7 +2231,12 @@ async fn plan_rollout(
                 continue;
             };
             let Some(new) = &row.setting else { continue };
-            let merged = merge_value(&s.value, new, current.and_then(|c| c.setting.as_ref()));
+            // On its own, a group never moves to a version whose new dependency it can't get yet.
+            if explicit.is_none() && !needs.holds(src, row, current.copied(), &may).is_empty() {
+                continue;
+            }
+            let mut merged = merge_value(&s.value, new, current.and_then(|c| c.setting.as_ref()));
+            crate::app_dependencies::put(&mut merged, parts_for(row));
             let ch = plan
                 .changes
                 .entry(a.group_id)
@@ -1988,6 +2252,27 @@ async fn plan_rollout(
         }
     }
     Ok(plan)
+}
+
+/// Groups that have a tracked app without components it could have.
+pub(crate) async fn groups_without_components(
+    st: &AppState,
+    id: Uuid,
+) -> ApiResult<Vec<(Uuid, String)>> {
+    let mut conn = st.pool.acquire().await?;
+    let plan = plan_rollout(st, &mut conn, Utc::now(), None).await?;
+    let names: HashMap<Uuid, String> = groups::list(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .map(|g| (g.id, g.name))
+        .collect();
+    let scope = crate::rbac::scope();
+    Ok(plan
+        .without_components
+        .into_iter()
+        .filter(|(s, g)| *s == id && scope.as_ref().is_none_or(|x| x.contains(g)))
+        .map(|(_, g)| (g, names.get(&g).cloned().unwrap_or_default()))
+        .collect())
 }
 
 /// What a rollout did: (group, source, version, policy, new policy version).
@@ -2200,6 +2485,7 @@ pub async fn urgent(
         let req = RolloutRequest {
             group_ids: groups,
             version: Some(ver.clone()),
+            components_only: false,
         };
         rollout(&st, Utc::now(), Some((id, &req)), &audit_actor()).await?
     };
@@ -2393,6 +2679,7 @@ pub async fn rollback(
         let req = RolloutRequest {
             group_ids: on_it.clone(),
             version: Some(prev.clone()),
+            components_only: false,
         };
         moved = rollout(&st, Utc::now(), Some((id, &req)), &actor).await?;
     }

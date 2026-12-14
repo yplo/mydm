@@ -23,6 +23,7 @@ import { PackageBrowser } from "./packageBrowser";
 import { WebAppsPage } from "./webApps";
 import { AppControlPage } from "./appControl";
 import { AppApprovalSection, type AppApproval, type Install } from "./appApproval";
+import { ConflictsOf } from "./appDependencies";
 import { AppFileTree } from "./appFileTree";
 import { AppProvenanceSection } from "./appProvenance";
 import { PackageName, packageText } from "./feedPackage";
@@ -580,6 +581,7 @@ export function AddToPolicyDialog({ app, go, onClose, onDone }: { app: CatalogAp
           </button>
         </header>
         {waits && <Note>{t("No version of this app is approved yet. It goes into the policy once one is approved: after the quarantine, or when you approve one on the app's page.")}</Note>}
+        {src && <ConflictsOf id={src.id} name={app.name} />}
         <label className="field">
           <span className="label">{t("Policy")}</span>
           <select value={policy} onChange={(e) => setPolicy(e.target.value)} autoFocus>

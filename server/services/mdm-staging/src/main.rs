@@ -421,6 +421,34 @@ async fn serve(staging: std::sync::Arc<Staging>) -> anyhow::Result<()> {
             }
         });
     }
+    // Windows update catalog: its own task, since 700 MB take minutes. Woken by the console's
+    // button; every minute for the schedule.
+    {
+        let staging = staging.clone();
+        let mut listener = sqlx::postgres::PgListener::connect_with(&staging.pool).await?;
+        listener.listen(mdm_db::os_catalog::CHANNEL).await?;
+        tokio::spawn(async move {
+            match mdm_db::os_catalog::requeue_interrupted(&staging.pool, staging.tenant_id).await {
+                Ok(true) => tracing::info!("Windows update catalog download resumed"),
+                Ok(false) => {}
+                Err(e) => tracing::warn!(error = %e, "Windows update catalog download not resumed"),
+            }
+            let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    _ = every.tick() => {}
+                    n = listener.recv() => if let Err(e) = n {
+                        tracing::warn!(error = %e, "Windows update catalog listener");
+                        every.tick().await;
+                    }
+                }
+                if let Err(e) = staging.os_catalog_round(chrono::Utc::now()).await {
+                    tracing::warn!(error = %format!("{e:#}"), "Windows update catalog round failed");
+                }
+            }
+        });
+    }
     // Agent packages someone needs, and index checks an admin asked for (PLAN.md, "Agent and
     // server updates from the console"): their own task, woken at once and every minute, so an
     // install script waiting for a package never waits behind a feed round (the first refresh of
@@ -486,6 +514,9 @@ async fn serve(staging: std::sync::Arc<Staging>) -> anyhow::Result<()> {
                     tracing::warn!(error = %format!("{e:#}"), "feed round failed");
                 }
                 // Rescans an admin asked for (malware scan).
+                if let Err(e) = staging.rework_package_sets().await {
+                    tracing::warn!(error = %format!("{e:#}"), "packages not worked out again");
+                }
                 if let Err(e) = staging.rescan_round(20).await {
                     tracing::warn!(error = %format!("{e:#}"), "rescan round failed");
                 }
@@ -501,6 +532,9 @@ async fn serve(staging: std::sync::Arc<Staging>) -> anyhow::Result<()> {
                     Ok(s) if s.sources > 0 => tracing::info!(?s, "feed round done"),
                     Ok(_) => {}
                     Err(e) => tracing::warn!(error = %format!("{e:#}"), "feed round failed"),
+                }
+                if let Err(e) = staging.rework_package_sets().await {
+                    tracing::warn!(error = %format!("{e:#}"), "packages not worked out again");
                 }
                 if let Err(e) = staging.rescan_round(20).await {
                     tracing::warn!(error = %format!("{e:#}"), "rescan round failed");

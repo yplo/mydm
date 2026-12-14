@@ -17,6 +17,9 @@
 //! repositories, falling back to `dpkg -i` / `rpm -U`). The record notes whether the
 //! agent installed it, so `uninstall_on_removal` only ever removes what the agent put there.
 
+pub(crate) mod components;
+pub(crate) mod package_set;
+
 use super::{Applied, Plugin};
 use crate::app_origin::{carried, Installed};
 use crate::sys::{Output, Sys};
@@ -56,14 +59,14 @@ const UNINSTALL: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninsta
 const UNINSTALL32: &str = r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
 
 #[derive(Debug, Clone)]
-struct App {
-    name: String,
+pub(super) struct App {
+    pub(super) name: String,
     install: bool,
     /// Offered in the app store (`action: available`); installed only when `requested`.
     offer: bool,
     requested: bool,
-    format: String,
-    version: Option<String>,
+    pub(super) format: String,
+    pub(super) version: Option<String>,
     product_code: Option<String>,
     msi_properties: Vec<String>,
     install_args: Vec<String>,
@@ -75,13 +78,15 @@ struct App {
     /// Windows: delete the Public desktop shortcuts an install adds.
     remove_shortcuts: bool,
     package_name: Option<String>,
-    local_path: Option<String>,
+    pub(super) local_path: Option<String>,
     /// The package's SHA-256, for the install progress the user's apps show.
-    sha256: Option<String>,
+    pub(super) sha256: Option<String>,
+    /// Linux: packages installed in the same transaction ([`package_set`]).
+    with: Vec<package_set::With>,
 }
 
 /// What [`detect`] needs to find an installed app, for records of earlier rounds.
-fn probe(
+pub(super) fn probe(
     format: &str,
     product_code: Option<String>,
     package_name: Option<String>,
@@ -105,6 +110,7 @@ fn probe(
         package_name,
         local_path: None,
         sha256: None,
+        with: vec![],
     }
 }
 
@@ -130,7 +136,7 @@ pub(crate) fn installed_version(sys: &dyn Sys, o: &Installed) -> Option<String> 
 
 /// What to remember when this agent's installer ran for a catalog app (crate::app_origin);
 /// `None` for a setting that names no catalog app.
-fn origin(value: &Value, a: &App) -> Option<Installed> {
+pub(super) fn origin(value: &Value, a: &App) -> Option<Installed> {
     Some(Installed {
         app_id: crate::app_origin::catalog_app(value)?,
         format: a.format.clone(),
@@ -147,7 +153,7 @@ fn origin(value: &Value, a: &App) -> Option<Installed> {
     })
 }
 
-fn origin_now(o: Option<Installed>, version: Option<&String>) -> Value {
+pub(super) fn origin_now(o: Option<Installed>, version: Option<&String>) -> Value {
     json!(o.map(|o| Installed {
         version: version.cloned(),
         ..o
@@ -166,7 +172,8 @@ fn opt(v: &Value) -> Option<String> {
     v.as_str().filter(|s| !s.is_empty()).map(String::from)
 }
 
-fn parse(v: &Value) -> Result<App, String> {
+pub(super) fn parse(v: &Value) -> Result<App, String> {
+    let with = package_set::with(v);
     let a = App {
         name: opt(&v["name"]).ok_or("`name` is required")?,
         install: match v["action"].as_str() {
@@ -186,8 +193,13 @@ fn parse(v: &Value) -> Result<App, String> {
         machine: v["install_scope"].as_str() == Some("machine"),
         remove_shortcuts: v["remove_desktop_shortcuts"].as_bool() == Some(true),
         package_name: opt(&v["package_name"]),
-        local_path: v.pointer("/mdm/local_path").and_then(opt),
+        // The app waits for the packages that go with it.
+        local_path: v
+            .pointer("/mdm/local_path")
+            .and_then(opt)
+            .filter(|_| with.is_some()),
         sha256: v.pointer("/mdm/sha256").and_then(opt),
+        with: with.unwrap_or_default(),
     };
     // The schema checks these; checked again because they reach command lines.
     let guid = |c: &str| {
@@ -284,7 +296,7 @@ fn msi_updating_from(sys: &dyn Sys, a: &App, prev: Option<&Value>) -> Option<(St
         .find_map(|c| msi_version(sys, c).map(|v| (v, c.to_string())))
 }
 
-fn detect(sys: &dyn Sys, a: &App) -> Option<String> {
+pub(super) fn detect(sys: &dyn Sys, a: &App) -> Option<String> {
     match a.format.as_str() {
         "msi" => msi_version(sys, a.product_code.as_deref()?),
         "exe" => {
@@ -362,7 +374,7 @@ fn has(sys: &dyn Sys, prog: &str) -> bool {
 
 /// The update schedule's answer for updating an installed app (crate::schedule): `Some` report
 /// (pending, with the reason) while it is held.
-fn held(id: &str, from: &str, to: Option<&str>, rec: Value) -> Option<Applied> {
+pub(super) fn held(id: &str, from: &str, to: Option<&str>, rec: Value) -> Option<Applied> {
     let item = format!("{id}:{}", to.unwrap_or(from));
     let d = crate::schedule::check(mdm_core::update_schedule::Kind::App, &item, false);
     if d.goes() {
@@ -379,7 +391,40 @@ fn held(id: &str, from: &str, to: Option<&str>, rec: Value) -> Option<Applied> {
     })
 }
 
-fn install(sys: &dyn Sys, a: &App) -> Result<Option<String>, String> {
+/// The components' records of the round before, kept until [`with_components`] looks again.
+fn keep_components(rec: &mut Value, prev: Option<&Value>) {
+    if let Some(c) = prev.and_then(|p| p.get("components")) {
+        rec["components"] = c.clone();
+    }
+}
+
+/// Installs what the app needs and isn't there: whether anything changed and a note about a
+/// restart, or what the setting reports while the app waits for it.
+fn with_components(
+    sys: &dyn Sys,
+    id: &str,
+    value: &Value,
+    prev: Option<&Value>,
+    rec: &mut Value,
+) -> Result<(bool, Option<String>), Applied> {
+    let e = components::ensure(sys, id, value, prev);
+    match (e.record.is_empty(), rec.as_object_mut()) {
+        (true, Some(o)) => {
+            o.remove("components");
+        }
+        _ => rec["components"] = Value::Object(e.record),
+    }
+    match e.stop {
+        Some((state, detail)) => Err(Applied {
+            state,
+            detail: Some(detail),
+            record: Some(rec.clone()),
+        }),
+        None => Ok((e.changed, e.note)),
+    }
+}
+
+pub(super) fn install(sys: &dyn Sys, a: &App) -> Result<Option<String>, String> {
     let file = a
         .local_path
         .as_deref()
@@ -413,6 +458,18 @@ fn traced(sys: &dyn Sys, a: &App, program: &str, args: &[&str]) -> std::io::Resu
 }
 
 fn run_installer(sys: &dyn Sys, a: &App, file: &str) -> Result<Option<String>, String> {
+    if a.with.is_empty() {
+        return run_alone(sys, a, file);
+    }
+    match package_set::install(sys, a, file) {
+        Ok(()) => Ok(None),
+        // As before: the app alone, the rest from the device's own repositories.
+        Err(offline) => run_alone(sys, a, file)
+            .map_err(|e| format!("{e} (with the packages from MyDM: {offline})")),
+    }
+}
+
+fn run_alone(sys: &dyn Sys, a: &App, file: &str) -> Result<Option<String>, String> {
     let (ok, code, text) = match a.format.as_str() {
         "msi" => {
             let mut args = vec!["/i", file, "/qn", "/norestart"];
@@ -571,7 +628,7 @@ fn uninstall(sys: &dyn Sys, a: &App) -> Result<(), String> {
     }
 }
 
-fn fits(sys: &dyn Sys, format: &str) -> Result<(), String> {
+pub(super) fn fits(sys: &dyn Sys, format: &str) -> Result<(), String> {
     match (sys.platform(), format) {
         (Platform::Windows, "msi" | "exe") => Ok(()),
         (Platform::Linux, "deb") if has(sys, "dpkg") => Ok(()),
@@ -630,6 +687,7 @@ impl Plugin for Applications {
         let found = detect(sys, &a);
         rec["installed_version"] = json!(found);
         rec["origin"] = carried(prev, found.as_deref(), origin(value, &a));
+        keep_components(&mut rec, prev);
         if !a.install {
             if found.is_none() {
                 return Applied::ok(false, Some(rec));
@@ -653,7 +711,14 @@ impl Plugin for Applications {
             (None, _) => false,
         };
         if current {
-            return Applied::ok(false, Some(rec));
+            return match with_components(sys, id, value, prev, &mut rec) {
+                Err(waits) => waits,
+                Ok((changed, note)) => {
+                    let mut r = Applied::ok(changed, Some(rec));
+                    r.detail = note;
+                    r
+                }
+            };
         }
         // An app that may update itself did: its older version isn't put back. What the agent
         // installed itself follows the policy, also back to an older version.
@@ -699,6 +764,11 @@ impl Plugin for Applications {
                 return r;
             }
         }
+        // What the app needs comes first (docs/design/app-dependencies.md).
+        let parts_note = match with_components(sys, id, value, prev, &mut rec) {
+            Err(waits) => return waits,
+            Ok((_, note)) => note,
+        };
         let desktop = (a.remove_shortcuts && sys.platform() == Platform::Windows)
             .then(|| public_desktop(sys));
         let before = desktop.as_deref().map(|d| shortcuts(sys, d));
@@ -716,6 +786,8 @@ impl Plugin for Applications {
                         note = Some(format!("removed desktop shortcut {}", added.join(", ")));
                     }
                 }
+                let restart = note.is_some();
+                note = note.or(parts_note);
                 rec["installed_by_agent"] =
                     json!(found.is_none() || rec["installed_by_agent"] == json!(true));
                 let after = detect(sys, &a);
@@ -724,7 +796,7 @@ impl Plugin for Applications {
                     Some(v) if a.version.as_deref().is_some_and(|w| !same_version(v, w)) => {
                         Value::Null
                     }
-                    None if note.is_none() => Value::Null,
+                    None if !restart => Value::Null,
                     // Without a version (a restart finishes the install) the next round adds it.
                     v => origin_now(origin(value, &a), v.as_ref()),
                 };
@@ -741,7 +813,7 @@ impl Plugin for Applications {
                         ),
                         Some(rec),
                     ),
-                    None if note.is_some() => {
+                    None if restart => {
                         let mut r = Applied::ok(true, Some(rec));
                         r.detail = note;
                         r
@@ -955,6 +1027,7 @@ impl Plugin for AppUpgrade {
         };
         // Only what an upgrade by this agent put there; the app itself was here before.
         rec["origin"] = carried(prev, found.as_deref(), None);
+        keep_components(&mut rec, prev);
         let installed = match found {
             None => {
                 let mut r = Applied::ok(false, Some(rec));
@@ -976,6 +1049,9 @@ impl Plugin for AppUpgrade {
         }
         if let Some(r) = held(id, &installed, Some(&target), rec.clone()) {
             return r;
+        }
+        if let Err(waits) = with_components(sys, id, value, prev, &mut rec) {
+            return waits;
         }
         match install(sys, &a) {
             Ok(note) => {

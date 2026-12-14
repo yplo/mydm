@@ -209,7 +209,7 @@ ANDROID = ROOT / "android" / "app" / "src" / "main" / "java"
 API_SRC = SERVICES / "mdm-api" / "src"
 
 
-TYPE_RE = r"(?:android|desktop|windows|linux|freebsd|mdm)\.[a-z_]+(?:@\d+)?"
+TYPE_RE = r"(?:android|desktop|windows|linux|freebsd|mdm)\.[a-z0-9_]+(?:@\d+)?"
 _TYPE_CONSTS = None
 
 

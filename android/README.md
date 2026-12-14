@@ -7,6 +7,7 @@ Device-owner / profile-owner agent for offline mode, with `offline` and `gms` bu
 | --- | --- |
 | `core` | Pure Java, no Android APIs: `Envelope` + `TrustStore` (envelope@1, key_manifest@1, BouncyCastle Ed25519), `Jcs` (RFC 8785), `PolicyMerge`, `Unlock` (unlock@1), `Backoff`, `SyncEngine` (one sync round: verify, refuse downgrades and replays, merge). Unit-tested on the JVM against `../schema/test-vectors` |
 | `app` | The agent: `AdminReceiver`, QR provisioning activities, `Enrollment`, `AgentStore` (state files + Keystore-sealed secrets), `HttpClient` (CA pinning), `SyncJobService`, `backend/PolicyBackend` with `DpcBackend`, the Material 3 screens in `ui/` |
+| `launcher3`, `launcher3-icons` | The kiosk launcher: a fork of AOSP Launcher3 from Android 13 and its icon loader (Apache-2.0), built into the agent; see [launcher3/README.md](launcher3/README.md) |
 
 <!-- toc:begin -->
 **Contents**
@@ -147,7 +148,7 @@ its entry in `locales_config.xml` and in `Lang.SUPPORTED`.
 
 ## Not done yet
 
-WPA-Enterprise and client certificates, the Launcher3 fork, an online "reset passcode" command,
+WPA-Enterprise and client certificates, the kiosk mode on the Launcher3 fork (the fork builds into the agent; enabling it as the kiosk's home screen is next), an online "reset passcode" command,
 lost mode, pausing compliance while the work profile is off, recovery path,
 AMAPI backend (`gms`, phase 13).
 

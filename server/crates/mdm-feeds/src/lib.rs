@@ -24,6 +24,8 @@ pub mod boot_images;
 pub mod cache;
 pub mod catalog;
 pub mod choco;
+pub mod closure;
+pub mod deps;
 pub mod fdroid;
 pub mod fetch;
 pub mod freebsd;
@@ -36,6 +38,7 @@ pub mod nuget_v2;
 pub mod nuget_v3;
 pub mod presets;
 pub mod progress;
+pub mod resume;
 pub mod rpm;
 pub mod scan;
 pub mod site_icons;
@@ -344,6 +347,22 @@ pub struct Resolved {
     /// The app's licence, where the feed names one (F-Droid).
     #[serde(default)]
     pub license: Option<String>,
+    /// apt and dnf: how working out what the package needs went, per distribution release. The
+    /// packages themselves are in the setting (`mdm.package_sets`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub package_sets: Vec<PackageSetNote>,
+}
+
+/// What is to say about the set of packages an app needs on one distribution release.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PackageSetNote {
+    pub release: String,
+    /// Needs none of the feeds for this release has.
+    #[serde(default)]
+    pub missing: Vec<String>,
+    /// Feeds that couldn't be read, packages that couldn't be kept, a set that is too large.
+    #[serde(default)]
+    pub problems: Vec<String>,
 }
 
 /// One configured feed, any kind.

@@ -157,7 +157,14 @@ public final class WorkProfileSetupActivity extends AgentActivity {
                     return;
                 }
                 try {
-                    startActivityForResult(WorkProfileSetup.request(this, url, token, pin), SETUP);
+                    // The profile notice key for this copy's notices (work apps off, profile removed).
+                    String noticeKey = null;
+                    try {
+                        noticeKey = net.yplo.mydm.agent.provisioning.WorkProfileNotices.prepare(this, url, pin);
+                    } catch (Exception e) {
+                        android.util.Log.w("mdm.workprofile", "no notice key; setup goes on without notices", e);
+                    }
+                    startActivityForResult(WorkProfileSetup.request(this, url, token, pin, noticeKey), SETUP);
                 } catch (android.content.ActivityNotFoundException e) {
                     showError(getString(R.string.wp_setup_not_possible));
                 }

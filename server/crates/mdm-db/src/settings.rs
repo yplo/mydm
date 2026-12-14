@@ -179,6 +179,7 @@ pub const CATEGORIES: &[Category] = &[
     Category { id: "admin_access", title: "Temporary admin rights", description: "How device users' requests for temporary admin rights are decided and limited.", icon: "shield-check" },
     Category { id: "signing", title: "Signing and certificates", description: "Default lifetimes for new online signing keys and device certificates. Existing keys and certificates keep theirs.", icon: "key-round" },
     Category { id: "enrollment", title: "Enrollment and devices", description: "Defaults for new enrollment tokens and commands, how often devices check in, and upload limits.", icon: "smartphone" },
+    Category { id: "android_groups", title: "Android groups by mode", description: "The device group an Android phone joins by its management mode when its QR code or link names no group.", icon: "smartphone" },
     Category { id: "branding", title: "Branding", description: "Name, colour and sign-in message of the console.", icon: "palette" },
     Category { id: "helpdesk", title: "Helpdesk", description: "Who users contact for help. Shown on the console sign-in page, and offered to the tray and Android status screens.", icon: "life-buoy" },
     Category { id: "language", title: "Language", description: "Default language for the console and device screens.", icon: "languages" },
@@ -186,6 +187,8 @@ pub const CATEGORIES: &[Category] = &[
     Category { id: "agent_timing", title: "Devices: agent timing", description: "How often agents check in, retry and put changed settings back, and the offline unlock limits. Set here for every device; a device group can have its own values below. Delivered to devices in a signed policy (Settings: <group>).", icon: "timer" },
     Category { id: "approvals", title: "Changes and approvals", description: "How changes to these settings are made.", icon: "shield-check" },
     Category { id: "updates", title: "App updates", description: "Defaults for new app sources that follow Chocolatey, NuGet or winget feeds.", icon: "refresh-cw" },
+    Category { id: "windows_update", title: "Windows Update server", description: "Where Windows PCs get Windows updates: MyDM's built-in WSUS function, your own WSUS server, or as each PC is set up. The choice reaches every device group in its Settings policy; a policy with its own Windows Update from the MDM setting wins for its groups.", icon: "server" },
+    Category { id: "os_catalog", title: "Windows update catalog", description: "Microsoft's offline catalog of Windows updates (wsusscn2.cab, about 700 MB): how often staging downloads it and MyDM imports it. It needs the staging service; without it, upload the file instead, below.", icon: "database" },
     Category { id: "drivers", title: "Driver updates", description: "Driver updates for Windows devices: staging looks up the hardware devices report in the Microsoft Update Catalog, and keeps a copy of approved drivers for devices to install. Devices never contact Microsoft for drivers.", icon: "cpu" },
     Category { id: "agent_source", title: "Agent packages", description: "Where the server gets Windows and Linux agent packages it doesn't have yet. Packages are downloaded only when first needed (a device, an install script or a signed release asks for one), and only when their hash matches the publisher's signed index.", icon: "package" },
     Category { id: "agent_updates", title: "Agent updates", description: "How devices take new signed agent releases. Each device group can have its own mode, delay and pinned version on the Updates page.", icon: "download" },
@@ -272,6 +275,34 @@ const APPROVAL: &[(&str, &str)] = &[
     ),
 ];
 
+/// PCs get Windows updates and drivers from the organization's own WSUS server
+/// (`windows_update.source` = `wsus`; owner, 13 Dec 2026): approvals are made there, so MyDM
+/// neither downloads the update catalog nor looks up, downloads or approves updates and drivers.
+pub fn own_wsus(values: &Values) -> bool {
+    values.str("windows_update.source") == "wsus"
+}
+
+const WINDOWS_UPDATE_SOURCES: &[(&str, &str)] = &[
+    (
+        "unmanaged",
+        "Not managed: PCs keep their own Windows Update settings",
+    ),
+    ("mydm", "MyDM's built-in WSUS function"),
+    ("wsus", "Your own WSUS server"),
+];
+const WINDOWS_UPDATE_INSTALL: &[(&str, &str)] = &[
+    (
+        "automatic",
+        "Download and install automatically at the scheduled hour",
+    ),
+    (
+        "download_notify",
+        "Download automatically, let the user install",
+    ),
+    ("notify", "Tell the user, let them download and install"),
+];
+const OS_CATALOG_MODES: &[(&str, &str)] =
+    &[("automatic", "On a schedule"), ("manual", "Only by hand")];
 const STORAGE_MODES: &[(&str, &str)] = &[
     ("report", "Report only"),
     ("prune", "Delete unused files, oldest first"),
@@ -425,8 +456,13 @@ pub const REGISTRY: &[Def] = &[
     def("install_plans.max_per_device_hour", "enrollment", "Install plan checks per device per hour", "How many install plans one device may ask the server to approve within an hour. Devices whose policy has the Install plan check setting ask before installing new versions (docs/contracts/v1.md §38); above this they get no answer and act as when the server is unreachable.", int(1, 120, "requests"), Default::Int(12), Edit::Admin),
     def("enrollment.token_hours", "enrollment", "Enrollment token lifetime", "Default lifetime of a new enrollment token or QR code. One-line commands show the token, so they last an hour unless the admin picks longer.", int(1, 720, "hours"), Default::Int(24), Edit::Admin),
     def("enrollment.token_max_uses", "enrollment", "Enrollment token uses", "Default number of devices one token may enroll.", int(1, 10000, "devices"), Default::Int(1), Edit::Admin),
+    def("enrollment.android_group.fully_managed", "android_groups", "Group for company Android phones", "Device group (ID) a fully managed Android phone joins when its QR code names no group. Empty: no group. Settings → Enrollment → Create a group per mode fills it.", Kind::Text { max: 36 }, Default::Str(""), Edit::Admin),
+    def("enrollment.android_group.byod_work_profile", "android_groups", "Group for personal Android phones", "Device group (ID) a personal phone with a work profile joins when its link names no group. Empty: no group.", Kind::Text { max: 36 }, Default::Str(""), Edit::Admin),
+    def("enrollment.android_group.cope_work_profile", "android_groups", "Group for company phones with personal use", "Device group (ID) a company-owned phone with a work profile joins when its QR code names no group. Empty: no group.", Kind::Text { max: 36 }, Default::Str(""), Edit::Admin),
     def("commands.expiry_days", "enrollment", "Command expiry", "Default time a command (lock, reboot, sync, message) waits for an offline device. Wipe and unenroll wait 90 days.", int(1, 90, "days"), Default::Int(7), Edit::Admin),
     def("devices.poll_secs", "enrollment", "Check-in interval", "How often devices check in when push (MQTT) is not available.", int(60, 3600, "seconds"), Default::Int(300), Edit::Admin),
+    def("devices.byod_removed_after_days", "enrollment", "Personal phone likely removed after", "A personal phone with a work profile that hasn't been heard from this long (time with work apps turned off not counted) shows as Work profile likely removed. 0: never.", int(0, 365, "days"), Default::Int(30), Edit::Admin),
+    def("devices.byod_unenroll_after_days", "enrollment", "Unenroll a likely removed personal phone after", "A personal phone marked Work profile likely removed is unenrolled this long after it was marked. 0: never (an admin confirms instead).", int(0, 3650, "days"), Default::Int(90), Edit::Admin),
     def("devices.max_concurrent", "enrollment", "Device requests at once", "How many check-ins, syncs, reports and acknowledgements one device API process handles at the same time. Beyond this, devices are told to come back later (503 with Retry-After) and keep working on their held policy, so a burst after an outage flattens out instead of piling up. 0 = no limit.", int(0, 100_000, "requests"), Default::Int(400), Edit::Admin),
     def("devices.busy_retry_secs", "enrollment", "Come back after", "How long a device told the server is busy waits before it asks again. Each device adds up to 20 % at random, and the server stretches the check-in interval to this while it is more than three quarters busy.", int(10, 3600, "seconds"), Default::Int(120), Edit::Admin),
     def("ingest.max_waiting", "enrollment", "Reports kept waiting", "While the device API is more than three quarters busy, inventory, reports and compliance results are written to a queue and applied as soon as there is room. This is how many may wait; beyond it devices are told to come back later. 0 = never queue.", int(0, 1_000_000, "reports"), Default::Int(50_000), Edit::Admin),
@@ -464,6 +500,17 @@ pub const REGISTRY: &[Def] = &[
     def("updates.quarantine_days", "updates", "Quarantine", "Days a new upstream version waits before it can be approved automatically.", int(0, 90, "days"), Default::Int(7), Edit::Admin),
     def("updates.min_watch_hours", "updates", "Watch at least", "Hours a version must stay published upstream (not withdrawn) before it is used.", int(0, 720, "hours"), Default::Int(24), Edit::Admin),
     def("updates.keep_previous_approved", "updates", "Approved versions kept besides the current one", "For each app, how many earlier approved versions stay approved (so groups can roll back to them); older ones are retired by the nightly cleanup. 0 keeps only the current version. Each app can override it. Versions pinned for a group are always kept.", int(0, 50, "versions"), Default::Int(1), Edit::Admin),
+    // Windows Update server (docs/design/windows-updates-from-the-wsus-catalog.md)
+    def("windows_update.source", "windows_update", "Windows updates come from", "MyDM's built-in WSUS function offers PCs only the updates you approve in MyDM: import the Windows update catalog and approve updates first, or PCs get none. With your own WSUS server you approve updates there, and MyDM only points PCs at it. Not managed puts each PC's previous Windows Update settings back.", Kind::Choice(WINDOWS_UPDATE_SOURCES), Default::Str("unmanaged"), Edit::Admin),
+    def("windows_update.wsus_url", "windows_update", "Your WSUS server", "Address with its port, e.g. https://wsus.example:8531 (http://wsus.example:8530 works too, but https keeps others on the network from tampering with the answers). Used when updates come from your own WSUS server.", Kind::Url, Default::Str(""), Edit::Admin),
+    def("windows_update.mydm_url", "windows_update", "MyDM's address for Windows Update", "Address of this server's device API as PCs reach it, e.g. https://mdm.example:8443. Empty: the address devices enroll with (MDM_PUBLIC_URL). With https, Windows itself must trust the certificate: with MyDM's own CA, add its root to a Trusted certificates setting.", Kind::Url, Default::Str(""), Edit::Admin),
+    def("windows_update.install", "windows_update", "Install updates", "How Windows Update installs what the update server offers.", Kind::Choice(WINDOWS_UPDATE_INSTALL), Default::Str("automatic"), Edit::Admin),
+    def("windows_update.install_hour", "windows_update", "Scheduled install hour", "Hour of the day, in each PC's own time, when updates install automatically.", int(0, 23, "hour"), Default::Int(3), Edit::Admin),
+    def("windows_update.block_microsoft", "windows_update", "Block Microsoft's update servers", "Windows Update never asks Microsoft, even when the update server can't be reached. Microsoft Store updates and Defender definitions that come through Windows Update may stop too.", Kind::Boolean, Default::Bool(false), Edit::Admin),
+    // Windows update catalog (docs/design/windows-updates-from-the-wsus-catalog.md)
+    def("os_catalog.mode", "os_catalog", "Download the catalog", "On a schedule: staging asks Microsoft for a newer catalog at the interval below, and MyDM imports it; the automatic approval rules then run over its updates. It starts once a Windows device is enrolled or a catalog was imported. By hand: only when an admin presses Download and import now.", Kind::Choice(OS_CATALOG_MODES), Default::Str("automatic"), Edit::Admin),
+    def("os_catalog.interval_days", "os_catalog", "Download every", "Days between two downloads on a schedule, counted from the last import. Microsoft usually publishes a new catalog on the second Tuesday of the month, and sometimes in between. A catalog that hasn't changed isn't downloaded again.", int(1, 90, "days"), Default::Int(7), Edit::Admin),
+    def("os_catalog.keep_files", "os_catalog", "Catalog files kept", "How many of the newest catalog files stay in the content store (about 700 MB each). After an import, older ones MyDM downloaded itself are deleted, unless a policy still uses them.", int(1, 20, "files"), Default::Int(2), Edit::Admin),
     // Driver updates (PLAN.md, "Driver updates from Windows Update")
     def("drivers.discovery", "drivers", "Look up driver updates", "Staging searches the Microsoft Update Catalog for the hardware IDs Windows devices report (only the IDs are sent, never device names or users). Off: no lookups; approved drivers already kept are still delivered.", Kind::Boolean, Default::Bool(true), Edit::Admin),
     def("drivers.recheck_days", "drivers", "Look again after", "Days before a hardware ID is searched again. New hardware is searched at the next staging round.", int(1, 90, "days"), Default::Int(7), Edit::Admin),
@@ -843,7 +890,7 @@ impl Values {
         }
     }
 
-    fn get(&self, key: &str) -> Value {
+    pub fn get(&self, key: &str) -> Value {
         match find(key) {
             Some(d) => self.effective(d).0,
             None => Value::Null,

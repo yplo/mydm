@@ -29,6 +29,8 @@ interface TemplateSummary {
   windows: number;
   linux: number;
   preview: number;
+  /** Its apps are installed on the devices (runtimes, host packages), not offered in the App Store. */
+  installs?: boolean;
 }
 
 interface TemplateApp {
@@ -41,13 +43,14 @@ interface TemplateApp {
   group: string;
   windows?: { winget: string };
   linux?: { apt?: string[]; dnf?: string[] };
+  runtimes?: { key: string; name: string; source: string }[];
   maturity?: string;
   note?: string;
 }
 
 interface Template extends Omit<
   TemplateSummary,
-  "apps" | "windows" | "linux" | "preview"
+  "apps" | "windows" | "linux" | "preview" | "installs"
 > {
   apps: TemplateApp[];
 }
@@ -70,6 +73,12 @@ interface ApplyResult {
   linked: number;
   offered: number;
   results: Outcome[];
+}
+
+/** Whether an app of a template has a package for a platform. */
+function runsOn(a: TemplateApp, platform: "windows" | "linux"): boolean {
+  const linux = (source: string) => source === "apt" || source === "dnf";
+  return !!a[platform] || (a.runtimes ?? []).some((r) => linux(r.source) === (platform === "linux"));
 }
 
 /** Plain words for each outcome of applying (`results[].result`). */
@@ -141,9 +150,13 @@ export function AppTemplates({ onApplied }: { onApplied: () => void }) {
       setResult(r);
       if (!dry) {
         setMsg(
-          t(
-            "Applied. The apps appear in the group's App Store once their first version has passed the quarantine.",
-          ),
+          installs
+            ? t(
+                "Applied. The packages are installed on the group's devices once their first version has passed the quarantine.",
+              )
+            : t(
+                "Applied. The apps appear in the group's App Store once their first version has passed the quarantine.",
+              ),
         );
         onApplied();
       }
@@ -153,6 +166,8 @@ export function AppTemplates({ onApplied }: { onApplied: () => void }) {
       setBusy(false);
     }
   };
+
+  const installs = !!list?.find((x) => x.id === sel)?.installs;
 
   const toggle = (k: string) => {
     const n = new Set(picked);
@@ -236,6 +251,13 @@ export function AppTemplates({ onApplied }: { onApplied: () => void }) {
       {tpl && (
         <>
           <p>{tpl.description}</p>
+          {installs && (
+            <p className="hint">
+              {t(
+                "These are installed on the group's devices by themselves, each only on the releases it is for. A newer copy is left alone, and other devices report the setting as unsupported, which counts as compliant.",
+              )}
+            </p>
+          )}
           <table>
             <thead>
               <tr>
@@ -305,8 +327,8 @@ export function AppTemplates({ onApplied }: { onApplied: () => void }) {
                       )}
                     </td>
                     <td className="nowrap">
-                      {a.windows && <PlatformIcon platform="windows" />}{" "}
-                      {a.linux && <PlatformIcon platform="linux" />}
+                      {runsOn(a, "windows") && <PlatformIcon platform="windows" />}{" "}
+                      {runsOn(a, "linux") && <PlatformIcon platform="linux" />}
                     </td>
                     <td className="small-text muted">{a.note}</td>
                   </tr>

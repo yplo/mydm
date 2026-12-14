@@ -8,6 +8,7 @@
 import { Fragment, useState } from "react";
 import { ClipboardList, PackageCheck, RefreshCw } from "lucide-react";
 import { api, type Setting } from "./api";
+import { rangeWords } from "./appDependencies";
 import { t, tn } from "./i18n";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { Note, Section, Status } from "./ui";
@@ -80,6 +81,35 @@ export interface Readiness {
   evaluated: number;
   too_many_devices: boolean;
   settings: SettingReadiness[];
+  /** Apps that need the same thing in versions that don't go together (docs/design/app-dependencies.md). */
+  app_conflicts?: AppConflict[];
+}
+
+export interface AppConflict {
+  app_id: string;
+  name: string;
+  other_app_id: string;
+  other_name: string;
+  package_id: string;
+  range?: string | null;
+  other_range?: string | null;
+}
+
+/** Apps of the policy or device that need another version of the same thing; nothing when none. */
+export function AppConflicts({ list }: { list?: AppConflict[] }) {
+  if (!list?.length) return null;
+  return (
+    <Note>
+      {t("These apps need another version of the same thing. Devices keep the newer one, so one of the two apps may not work. Avoid putting both on the same devices.")}
+      <ul className="small-text">
+        {list.map((c) => (
+          <li key={`${c.app_id} ${c.other_app_id} ${c.package_id}`}>
+            <strong>{c.package_id}</strong>: <a href={`#/app/${c.app_id}`}>{c.name}</a> ({rangeWords(c.range)}), <a href={`#/app/${c.other_app_id}`}>{c.other_name}</a> ({rangeWords(c.other_range)})
+          </li>
+        ))}
+      </ul>
+    </Note>
+  );
 }
 
 /** The status pill tone for a readiness state. */
@@ -160,6 +190,7 @@ export function PolicyReadiness({ policyId, settings }: { policyId: string; sett
       {r && (
         <>
           <ServerGaps r={r} />
+          <AppConflicts list={r.app_conflicts} />
           {r.too_many_devices && <Note>{t("Too many devices to check one by one: assign the policy to a group and check again.")}</Note>}
           <p className="muted small-text">{tn(r.evaluated, "One device checked.", "{n} devices checked.")}</p>
           {interesting.length === 0 ? (
@@ -243,7 +274,7 @@ export function DeviceReadinessSection({ deviceId, canSetup = false }: { deviceI
   if (!r) return null;
   const notReady = r.settings.filter((s) => s.state && s.state !== "ready");
   const serverGaps = r.server.some((o) => o.state === "blocked");
-  if (notReady.length === 0 && !serverGaps) return null;
+  if (notReady.length === 0 && !serverGaps && !r.app_conflicts?.length) return null;
   const waiting = toApprove(r);
   const approve = async () => {
     setSent(true);
@@ -272,6 +303,8 @@ export function DeviceReadinessSection({ deviceId, canSetup = false }: { deviceI
     >
       <Msg msg={msg} />
       <ServerGaps r={r} />
+      <AppConflicts list={r.app_conflicts} />
+      {notReady.length > 0 && (
       <table className="data-table">
         <thead>
           <tr>
@@ -303,6 +336,7 @@ export function DeviceReadinessSection({ deviceId, canSetup = false }: { deviceI
           })}
         </tbody>
       </table>
+      )}
     </Section>
   );
 }

@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { BreakGlassWarning } from "./breakGlass";
+import { UpgradeBanner } from "./upgradeWizard";
 import { RansomwarePage, RansomwareWarning } from "./ransomware";
 import { ImpersonationBanner } from "./impersonate";
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { api, getToken, setToken } from "./api";
+import { api, getToken, setToken, shareSession, signOut } from "./api";
 import { AboutPage } from "./about";
 import { ApiDocsPage } from "./apiDocsView";
 import { Audit, can, MyFactors, type Me } from "./access";
@@ -302,7 +303,7 @@ function App() {
             className="signout"
             onClick={() => {
               api.post("/auth/logout").catch(() => undefined);
-              setToken(null);
+              signOut();
               setSigned(false);
             }}
           >
@@ -314,6 +315,7 @@ function App() {
       <main key={pageKey(route)} ref={content}>
         {me?.impersonating && <ImpersonationBanner as={me.impersonating} role={me.role_name ?? me.role.replace(/_/g, " ")} />}
         {can(me, "user.break_glass") && <BreakGlassWarning route={route} />}
+        {can(me, "setting.edit") && <UpgradeBanner route={route} />}
         {can(me, "ransomware.view") && <RansomwareWarning route={route} />}
         {header && info && <PageHeader icon={info.icon} title={info.title} subtitle={info.subtitle} trail={info.trail} />}
         {header && <PartStrip path={path} />}
@@ -323,9 +325,13 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <App />
-    <ServerStatusOverlay />
-  </StrictMode>,
+// A link opened in a new tab starts with no session: take the one of another open console tab
+// before deciding whether to show the sign-in page.
+void shareSession().then(() =>
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      <App />
+      <ServerStatusOverlay />
+    </StrictMode>,
+  ),
 );

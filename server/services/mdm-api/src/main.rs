@@ -151,6 +151,11 @@ async fn main() -> anyhow::Result<()> {
         shield = shield.with_internal_key(key.trim());
     }
     state = state.with_shield(shield);
+    // The upgrade wizard compares this version with the one that ran before (before
+    // first_start, so a new installation, demo or not, counts as new).
+    if let Err(e) = mdm_api::upgrade::record_start(&state).await {
+        tracing::warn!(error = %e, "could not record the server version for the upgrade wizard");
+    }
     // First start of a new installation: the public feed presets as feeds (MDM_DEFAULT_FEEDS,
     // default `all`) and, with MDM_DEMO=1, demo data (a `demo` Owner, device users, a group per
     // platform). Each step runs once per tenant (mdm_api::setup).
@@ -202,6 +207,12 @@ async fn main() -> anyhow::Result<()> {
     mdm_db::boot_downloads::fail_interrupted_copies(&state.pool, state.tenant_id).await?;
     // Icons staging found on web apps' sites.
     mdm_api::web_app_detect::spawn(state.clone());
+    // Imports the Windows update catalog staging downloaded.
+    mdm_api::os_catalog::spawn(state.clone());
+    // Points groups at the Windows Update server chosen before the signing keys existed.
+    if state.signer.is_some() {
+        mdm_api::windows_update::spawn(state.clone());
+    }
     // Nightly cleanup (replaced update approvals, old app versions, unused files).
     mdm_api::cleanup::spawn(state.clone());
     mdm_api::sso::spawn(state.clone());
@@ -230,6 +241,7 @@ async fn main() -> anyhow::Result<()> {
     mdm_api::app_control::spawn(state.clone());
     // Compliance actions: notify, quarantine and lock after each group's grace periods.
     mdm_api::compliance_actions::spawn(state.clone());
+    mdm_api::work_profile_sweep::spawn(state.clone());
     // Replace device: wipes when due, expiry, closing (docs/contracts/v1.md §43).
     mdm_api::replace::spawn(state.clone());
     // Branch sites: each site's `Edges:` policy follows its edges (also after mdm-device revoked one).

@@ -66,6 +66,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `lib.rs` | PostgreSQL access for the MDM server: migrations and one module per area. |
 | `locations.rs` | Device locations and location sites (docs/contracts/v1.md §42): reports are insert-only and idempotent per (device, at, trigger); each is matched to a site by BSSID, then SSID, then the device's reported subnets, offline, and the site's … |
 | `oidc.rs` | Identity provider settings (`identity_providers`, one per tenant), OIDC login state and admin sessions (PLAN.md, "Role-based access control for admins": "OIDC and LDAP groups map to admin roles"; … |
+| `os_catalog.rs` | Downloading the Windows update catalog (table `os_catalog_sync`, one row per tenant; docs/design/windows-updates-from-the-wsus-catalog.md, "Downloading the catalog"). |
 | `os_updates.rs` | Windows update catalog (PLAN.md, "One place for apps and updates"): the updates of the imported wsusscn2.cab, their payload files and which content-store blob holds each file. |
 | `pass_through.rs` | Pass-through downloads (PLAN.md, "Pass-through downloads (proxy instead of storing)"): blobs that live upstream instead of in the content store (`content_blobs.location = 'upstream'`), whether pass-through is on (the setting, or switched … |
 | `password_resets.rs` | Remote password resets (docs/contracts/v1.md §40): who asked, who approved, and what the device made of it. |
@@ -81,6 +82,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `scans.rs` | Malware scan results of staged packages (PLAN.md "Malware scan of staged packages before approval"): insert-only, one row per scanner and scan, written by staging. |
 | `scripts.rs` | Script library, versions, runs and run output (docs/design/remote-commands-and-scripts.md). |
 | `security_tools.rs` | Fleet views of the security tools inventory (PLAN.md, Device inventory and change history: security tools). |
+| `server_versions.rs` | The server versions a tenant has run (docs/design/key-setup-and-upgrade-wizards.md, "Part 2: the upgrade wizard"): recorded at each start of `mdm-api`, read by the upgrade wizard. |
 | `services.rs` | Windows services across the fleet (contract §26.4; PLAN.md, Windows service hardening): read from the `services` inventory section each Windows agent reports (`device_inventory`), so no table of its own. |
 | `settings.rs` | Global server settings: the registry, validation, storage and a short per-process cache (PLAN.md, Configurable settings -> Global server settings page). |
 | `setup.rs` | One-time setup steps at the first start (default feeds, demo data; `mdm-api` `setup.rs`): `setup_steps` records each step once per tenant with what it did, so a step never runs twice and an admin deleting what it made doesn't see it come … |
@@ -99,5 +101,6 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `users.rs` | Local console accounts, their second factors and pending sign-ins (PLAN.md, "Console sign-in: local accounts and second factors"). |
 | `vault.rs` | Credential vault storage (PLAN.md, "Credential vault: rotating device admin accounts"). |
 | `web_apps.rs` | Web app catalogue (docs/contracts/v1.md §28.1; PLAN.md "Web apps as installable apps"). |
+| `work_profile.rs` | Work profile notices (docs/design/android-work-profile-follow-ups.md, parts 1 and 3): the notice keys a work profile hands to its personal side, work apps turned off, and profiles the person removed. |
 | `wsus.rs` | Built-in WSUS endpoint: Windows Update clients and their reports (PLAN.md, "Distribution through the WSUS channel"; build plan phase 14). |
 <!-- modules:end -->

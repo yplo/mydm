@@ -778,6 +778,11 @@ async fn issue_token(
     )
     .await?;
     tx.commit().await?;
+    // MDM_CA_SHA256, else the tenant's active root (docs/design/key-setup-and-upgrade-wizards.md).
+    let pin = match &c.ca_sha256 {
+        Some(p) => Some(p.clone()),
+        None => mdm_db::pki::root_pin(&st.pool, c.tenant_id).await?,
+    };
     let scripts = {
         let p = mdm_db::apps::current_desktop_packages(&st.pool, c.tenant_id).await?;
         mdm_core::install::render(&p)
@@ -786,7 +791,7 @@ async fn issue_token(
         &c.bootstrap_url,
         &c.server_url,
         &token,
-        c.ca_sha256.as_deref(),
+        pin.as_deref(),
         &scripts,
     )
     .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))

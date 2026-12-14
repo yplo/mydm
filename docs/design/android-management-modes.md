@@ -231,6 +231,8 @@ work challenge, as intended.
 
 ### Not in this release
 
+The proposal for what is left is [Android work profiles: what is left](android-work-profile-follow-ups.md) (waiting for the owner's approval, 13 Dec 2026).
+
 Pausing work apps of a non-compliant BYOD phone and suspending personal apps after a grace period
 (compliance actions); per-mode device groups created automatically (the enrollment link picks the
 group instead); "work profile likely removed" detection; Wi-Fi for work apps; OIDC sign-in in the

@@ -25,5 +25,22 @@
   "Valid for 7 days. The link holds an enrollment token: share it only with your staff.": "Valid for 7 days. The link holds an enrolment token: share it only with your staff.",
   "Versions learned from install traces": "Versions learnt from install traces",
   "Waiting for the new hardware to enroll with any valid token.": "Waiting for the new hardware to enrol with any valid token.",
-  "Your other feeds have this app too. Track it on every platform or only where you need it; the catalog shows it as one app, and each feed keeps its own versions and approvals.": "Your other feeds have this app too. Track it on every platform or only where you need it; the catalogue shows it as one app, and each feed keeps its own versions and approvals."
+  "Your other feeds have this app too. Track it on every platform or only where you need it; the catalog shows it as one app, and each feed keeps its own versions and approvals.": "Your other feeds have this app too. Track it on every platform or only where you need it; the catalogue shows it as one app, and each feed keeps its own versions and approvals.",
+  "{n} catalog entry": [
+    "{n} catalogue entry",
+    "{n} catalogue entries"
+  ],
+  "Asking Microsoft for the catalog…": "Asking Microsoft for the catalogue…",
+  "Catalog in use": "Catalogue in use",
+  "Download Microsoft's Windows update catalog every week (about 700 MB)": "Download Microsoft's Windows update catalogue every week (about 700 MB)",
+  "Downloads and imports the Windows update catalog every week (wsusscn2.cab, about 700 MB) and serves approved updates through the built-in WSUS endpoint.": "Downloads and imports the Windows update catalogue every week (wsusscn2.cab, about 700 MB) and serves approved updates through the built-in WSUS endpoint.",
+  "Microsoft's offline catalog of Windows updates (wsusscn2.cab, about 700 MB). MyDM downloads it from Microsoft, checks Microsoft's signature and imports it. An unchanged catalog isn't downloaded again.": "Microsoft's offline catalogue of Windows updates (wsusscn2.cab, about 700 MB). MyDM downloads it from Microsoft, checks Microsoft's signature and imports it. An unchanged catalogue isn't downloaded again.",
+  "Once a Windows device is enrolled or a catalog is imported.": "Once a Windows device is enrolled or a catalogue is imported.",
+  "Reading the catalog…": "Reading the catalogue…",
+  "Settings > Windows update catalog (schedule or by hand); approve updates per group": "Settings > Windows update catalogue (schedule or by hand); approve updates per group",
+  "{when}: Microsoft had no newer catalog.": "{when}: Microsoft had no newer catalogue.",
+  "{when}: new catalog imported, {n} updates.": "{when}: new catalogue imported, {n} updates.",
+  "Organization name for the root CA": "Organisation name for the root CA",
+  "Devices can enroll now: see {link}.": "Devices can enrol now: see {link}.",
+  "Next, after you sign in: Key setup makes the signing keys and certificates in your browser (the private keys never reach the server), then you can enroll your first devices.": "Next, after you sign in: Key setup makes the signing keys and certificates in your browser (the private keys never reach the server), then you can enrol your first devices."
 }

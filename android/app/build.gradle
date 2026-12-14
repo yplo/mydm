@@ -107,6 +107,8 @@ tasks.named("preBuild") { dependsOn copyIconPacks }
 
 dependencies {
     implementation project(":core")
+    // The kiosk launcher (fork of AOSP Launcher3 from Android 13, Apache-2.0; launcher3/README.md).
+    implementation project(":launcher3")
     // Material Design 3 (Java API; Apache-2.0, no Google Play services, allowed in the offline flavour).
     implementation "com.google.android.material:material:$materialVersion"
     // PKCS#10 requests signed by the Keystore key (device identity certificate).
@@ -119,12 +121,14 @@ dependencies {
 tasks.register("checkOfflineHasNoGoogle") {
     doLast {
         def cfg = configurations.getByName("offlineReleaseRuntimeClasspath")
-        def bad = cfg.resolvedConfiguration.resolvedArtifacts.findAll {
-            def g = it.moduleVersion.id.group
+        // The resolution result lists every module in the graph without choosing artifacts, which
+        // also works with the project libraries (:launcher3) that publish several AAR variants.
+        def bad = cfg.incoming.resolutionResult.allComponents.collect { it.moduleVersion }.findAll {
+            def g = it?.group ?: ""
             g.startsWith("com.google.android.gms") || g.startsWith("com.google.firebase") ||
                 g.startsWith("com.google.android.libraries.enterprise")
         }
-        if (!bad.isEmpty()) throw new GradleException("offline flavour depends on Google libraries: " + bad*.moduleVersion*.id)
+        if (!bad.isEmpty()) throw new GradleException("offline flavour depends on Google libraries: " + bad)
     }
 }
 

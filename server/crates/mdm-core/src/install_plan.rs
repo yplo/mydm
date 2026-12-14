@@ -50,7 +50,7 @@ pub const MAX_FIELD: usize = 512;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
-    /// `desktop.applications@1`, `linux.apk_package@1`, `freebsd.pkg_package@1`.
+    /// `desktop.applications@1`, `desktop.runtime@1`, `linux.apk_package@1`, `freebsd.pkg_package@1`.
     App,
     /// `desktop.store_app@1`.
     StoreApp,
@@ -321,7 +321,11 @@ pub fn named_items<'a>(settings: impl IntoIterator<Item = &'a Setting>) -> Vec<P
             size: size(&mdm),
         };
         match s.setting_type.as_str() {
-            "desktop.applications@1" | "linux.apk_package@1" | "freebsd.pkg_package@1"
+            "desktop.applications@1"
+            | "desktop.runtime@1"
+            | "linux.k3s@1"
+            | "linux.apk_package@1"
+            | "freebsd.pkg_package@1"
                 if !removing && hash(&mdm).is_some() =>
             {
                 out.insert(app(Kind::App, text(v, "version")));

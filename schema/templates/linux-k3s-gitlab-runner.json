@@ -1,0 +1,36 @@
+{
+  "template_format": 1,
+  "id": "linux-k3s-gitlab-runner",
+  "name": "GitLab Runner on k3s (Linux)",
+  "description": "Add-on for hosts that run k3s: a GitLab Runner that starts a pod for every job, up to the number of jobs you set, with an image that brings the usual build tools. After making the policy, put your GitLab's address in the values. The runner's token never goes in the policy: put it on each host once as the Kubernetes secret gitlab-runner-token (guide: Container hosts).",
+  "category": "Apps",
+  "platforms": [
+    "linux"
+  ],
+  "settings": [
+    {
+      "type": "linux.k3s_app@1",
+      "id": "gitlab-runner",
+      "value": {
+        "name": "gitlab-runner",
+        "namespace": "gitlab-runner",
+        "repo": "https://charts.gitlab.io",
+        "chart": "gitlab-runner",
+        "version": "0.95.2",
+        "values": "# GitLab Runner with the Kubernetes executor: every job gets a pod of its own.\n# Change this to the address of your GitLab.\ngitlabUrl: https://gitlab.example.com/\n\n# The most jobs at once. Pods are made when jobs wait and removed when they end.\nconcurrent: 4\ncheckInterval: 5\n\nrbac:\n  create: true\nserviceAccount:\n  create: true\n\nresources:\n  requests:\n    cpu: 100m\n    memory: 128Mi\n\nrunners:\n  # The Kubernetes secret with the runner's token (see \"Secrets it waits for\").\n  secret: gitlab-runner-token\n  config: |\n    [[runners]]\n      [runners.kubernetes]\n        # Build tools for jobs that name no image: GCC, make, Git, Python and common libraries.\n        image = \"docker.io/library/buildpack-deps:trixie\"\n        privileged = false\n        allow_privilege_escalation = false\n        poll_timeout = 600\n        cpu_request = \"500m\"\n        memory_request = \"512Mi\"\n        memory_limit = \"4Gi\"\n        helper_cpu_request = \"100m\"\n        helper_memory_request = \"128Mi\"\n        service_cpu_request = \"100m\"\n        service_memory_request = \"128Mi\"\n",
+        "limits": {
+          "pods": 12
+        },
+        "needs": [
+          {
+            "name": "gitlab-runner-token",
+            "entries": [
+              "runner-registration-token",
+              "runner-token"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

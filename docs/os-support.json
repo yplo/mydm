@@ -926,6 +926,54 @@
           "notes": "A web site as an app: Start menu shortcut and Installed apps entry on Windows, `.desktop` file and icons on Linux; needs Edge, Chrome or Chromium (Firefox opens a normal window). Required apps only so far; available ones aren't in the store yet"
         },
         {
+          "type": "desktop.runtime@1",
+          "title": "Shared runtimes",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "◐",
+            "rhel": "◐",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Visual C++, .NET, ASP.NET Core and .NET Framework. Linux: .NET on Ubuntu 24.04 and 26.04 and on Rocky, Alma and RHEL 8 and 9 (x64)"
+        },
+        {
+          "type": "linux.k3s@1",
+          "title": "Kubernetes (k3s), one node",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "◐",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Needs systemd, on x64 or arm64; RHEL family with SELinux enforcing: the package `k3s-selinux` first. Not tried on SUSE. Windows: Rancher Desktop through the template, not this setting"
+        },
+        {
+          "type": "linux.k3s_app@1",
+          "title": "Helm charts on k3s",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "◐",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "Also on a k3s installed without MyDM"
+        },
+        {
           "type": "linux.apk_package@1",
           "title": "Alpine package",
           "support": {
@@ -1267,9 +1315,9 @@
             "alpine": "✓",
             "yocto": "✓",
             "freebsd": "✓",
-            "android": "—"
+            "android": "◐"
           },
-          "notes": "Log level with a temporary debug period, log size and retention, and a disk budget within which the agent deletes installers of installed apps and old logs. The log file size applies to the Windows `agent.log`; on Linux and FreeBSD the service logs to the journal or syslog. Android still to come"
+          "notes": "Log level with a temporary debug period, log size and retention, and a disk budget within which the agent deletes installers of installed apps and old logs. The log file size applies to the Windows `agent.log`; on Linux and FreeBSD the service logs to the journal or syslog. Android: the budget only (downloaded APKs and branding pictures); the log fields don't apply, since Android's log buffer has its own limit"
         },
         {
           "type": "mdm.device_setup@1",
@@ -1748,6 +1796,7 @@
       "section": "Desktop applications",
       "types": [
         "desktop.applications@1",
+        "desktop.runtime@1",
         "linux.apk_package@1",
         "freebsd.pkg_package@1"
       ],
@@ -1784,6 +1833,17 @@
       "section": "Application templates",
       "guides": [
         "docs/APP-STORE.md"
+      ]
+    },
+    {
+      "section": "Container hosts and GitLab runners",
+      "types": [
+        "linux.k3s@1",
+        "linux.k3s_app@1",
+        "desktop.runtime@1"
+      ],
+      "guides": [
+        "docs/CONTAINER-HOSTS.md"
       ]
     },
     {

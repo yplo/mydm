@@ -33,10 +33,17 @@ pub struct Device {
     pub primary_user_id: Option<Uuid>,
     /// That user's display name, or username when it has none.
     pub primary_user_name: Option<String>,
+    /// Work apps turned off since then, as the phone's personal side said
+    /// (docs/design/android-work-profile-follow-ups.md, part 1); absent while on or not told.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_off_since: Option<DateTime<Utc>>,
+    /// A personal phone silent long enough to show "Work profile likely removed" (part 3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_profile_likely_removed_at: Option<DateTime<Utc>>,
 }
 
 const COLS: &str =
-    "id, platform, status, hostname, serial, os_version, agent_version, device_group_id, enrollment_token_id, enrollment_detected, enrolled_at, last_seen, management_mode, merged_policy_sha256, compliance, last_report_at, asset_tag, asset_tag_source, imeis, primary_user_id,
+    "id, platform, status, hostname, serial, os_version, agent_version, device_group_id, enrollment_token_id, enrollment_detected, enrolled_at, last_seen, management_mode, merged_policy_sha256, compliance, last_report_at, asset_tag, asset_tag_source, imeis, primary_user_id, work_off_since, work_profile_likely_removed_at,
      (SELECT COALESCE(NULLIF(u.display_name, ''), u.username) FROM end_users u WHERE u.id = devices.primary_user_id) AS primary_user_name";
 
 pub struct NewDevice<'a> {

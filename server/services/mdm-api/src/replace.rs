@@ -270,6 +270,7 @@ pub async fn create(
                 max_uses: Some(1),
                 ttl_hours: Some(hours),
                 management_mode: mode,
+                require_signin: false,
             };
             let short = platform == "android";
             let (token, row) = issue_token(
@@ -291,7 +292,7 @@ pub async fn create(
                         &cfg.bootstrap_url,
                         &cfg.server_url,
                         &token,
-                        cfg.ca_sha256.as_deref(),
+                        st.ca_pin().await?.as_deref(),
                         &mdm_core::install::render(&packages),
                     ) {
                         answer["commands"] = json!(c);

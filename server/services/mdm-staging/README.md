@@ -48,6 +48,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `drivers.rs` | Driver updates on staging (PLAN.md, "Driver updates from Windows Update"): the only place that talks to the Microsoft Update Catalog. |
 | `lib.rs` | Staging: the only process that talks to app feeds (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"; ARCHITECTURE.md §5.2). |
 | `main.rs` | Binary entry point: reads the environment and starts the program. |
+| `os_catalog.rs` | The Windows update catalog (`wsusscn2.cab`, about 700 MB) from Microsoft (docs/design/windows-updates-from-the-wsus-catalog.md, "Downloading the catalog"): when an admin asks or the schedule is due, staging downloads it unless Microsoft … |
+| `package_sets.rs` | What an apt or dnf package needs, kept with each version of a tracked app, so devices install it without a repository (docs/design/app-dependencies.md "Linux packages"): the packages are worked out from the signed indexes … |
 | `pass_through.rs` | Pass-through downloads on staging (PLAN.md, "Pass-through downloads (proxy instead of storing)"): whether pass-through is in effect (the setting `content.pass_through`, or low free space on the content volume, with hysteresis; each … |
 | `remote.rs` | A staging machine of its own, away from the server's database (docs/design/network-edge-and- staging-sites.md, "Remote staging: design (phase 2)"): its state (keys, trust, how far each side has heard the other), `setup` from the server's … |
 | `remote_https.rs` | How a remote staging machine talks to the server by itself (`/staging/v1`; docs/design/ network-edge-and-staging-sites.md, "Paired over HTTPS"): pairing with the setup file's token, its certificate, fetching work, and sending results in … |

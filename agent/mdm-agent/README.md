@@ -79,6 +79,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `pe.rs` | `mdm-agent pe-install`: the Windows half of a network install, run inside Windows PE (PLAN.md, Network boot installs and recovery (PXE): Answer files per OS). |
 | `plugins/admin_templates.rs` | `windows.admin_templates@1`: Administrative Template policies by name (docs/contracts/v1.md §16; PLAN.md, "Windows group policy without a domain"). |
 | `plugins/agent_config.rs` | `mdm.agent_config@1`: the agent's own numbers (poll interval, backoff). |
+| `plugins/applications/components.rs` | What an app needs, installed before it (`mdm.components` of the app setting types, docs/design/app-dependencies.md): the Visual C++ runtime, .NET and other packages the server put into the app's own signed setting, in the order to install … |
+| `plugins/applications/package_set.rs` | Linux apps that bring what they need (`mdm.package_sets`, docs/design/app-dependencies.md "Linux packages"): the server sends, per distribution release, every package the app may need. |
 | `plugins/applications.rs` | `desktop.applications@1`: install, update or remove one application from a package in the content store (PLAN.md, Plugins: apps; README phase 5 exit test "install a catalog app"). |
 | `plugins/branding.rs` | `desktop.branding@1`: the organisation's images on Windows and Linux (PLAN.md, "Branding images"): desktop wallpaper, lock screen, a Windows screensaver, a Linux boot splash and the Windows "About" logo and support details. |
 | `plugins/ca_certificates.rs` | `desktop.ca_certificates@1`: CA certificates in the machine trust store (PLAN.md, Plugins: certificates with Windows system and user scopes; this is the machine scope). |
@@ -89,6 +91,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/firewall.rs` | `desktop.firewall@1`: the host firewall on, a default for incoming connections, and allow and block rules (PLAN.md, Plugins: firewall). |
 | `plugins/freebsd.rs` | FreeBSD settings (docs/design/freebsd-agent.md): `freebsd.sysctl@1`, `freebsd.rc_conf@1`, `freebsd.pf@1` and `freebsd.updates@1`, and the FreeBSD side of the reused `desktop.` types (`desktop.password@1` through `login.conf`, … |
 | `plugins/group_policy.rs` | `windows.group_policy@1`: local group policy without a domain (PLAN.md, "Windows group policy without a domain"): the agent writes the local `Registry.pol` (machine, or the one for all users) natively, bumps `gpt.ini` so Windows sees a new … |
+| `plugins/k3s.rs` | `linux.k3s@1` and `linux.k3s_app@1`: a single-node Kubernetes (k3s) on a Linux device and Helm charts on it (docs/design/container-hosts-and-build-runners.md). |
 | `plugins/kiosk.rs` | `windows.kiosk@1` and `linux.kiosk@1` (PLAN.md, "User sign-in on enrolled devices and kiosk hardening": kiosk hardening and templates). |
 | `plugins/mod.rs` | Setting plugins (PLAN.md, "Everything is a plugin"). |
 | `plugins/network.rs` | `desktop.network@1`: Wi-Fi and wired 802.1X networks in the ONC shape (PLAN.md, Plugins: Wi-Fi and wired 802.1X). |
@@ -97,6 +100,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/registry.rs` | `windows.registry@1`: machine-wide registry values. |
 | `plugins/regpol.rs` | The `Registry.pol` file format: moved to `mdm_core::regpol`, shared with the server's import of Microsoft's GPO backups. |
 | `plugins/remove_apps.rs` | `windows.remove_apps@1`: removes preinstalled or unwanted apps (PLAN.md, "Apps"; policy templates "Remove preinstalled apps" and "Remove OneDrive, Office and Copilot"). |
+| `plugins/runtimes.rs` | `desktop.runtime@1`: keep one shared runtime (Visual C++, .NET, ASP.NET Core, .NET Framework) installed and current (docs/design/runtime-templates.md). |
 | `plugins/screen_lock.rs` | `desktop.screen_lock@1`: lock after the session is idle. |
 | `plugins/security_policy.rs` | `windows.security_policy@1`: the Security Settings part of local group policy (docs/contracts/v1.md §16; PLAN.md, "Windows group policy without a domain"): account policies and local account options (`secedit`, `[System Access]`), user … |
 | `plugins/services.rs` | `windows.service@1`: one Windows service per setting (contract §26.1; PLAN.md, Windows service hardening). |
@@ -116,6 +120,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `ransomware/linux.rs` | The Linux watcher of ransomware protection (docs/design/ransomware-protection.md). |
 | `ransomware/mod.rs` | Ransomware protection on Windows and Linux (docs/design/ransomware-protection.md; contract §47; security path: the agent ends and blocks programs by itself). |
 | `ransomware/windows.rs` | The Windows watcher of ransomware protection (docs/design/ransomware-protection.md). |
+| `runtimes.rs` | Shared runtimes on this device (docs/design/runtime-templates.md): which version of the Visual C++ redistributable, .NET or .NET Framework is installed, from the registry keys Microsoft's installers keep for exactly this question, and what … |
 | `schedule.rs` | Business hours and activity holds on the desktop agent (`mdm.update_schedule@1`; docs/design/business-hours-and-activity-aware-updates.md). |
 | `script_exec.rs` | Starting one script run and collecting its result (docs/design/remote-commands-and-scripts.md, "Running a script on the device"): the interpreter from a fixed list, no shell in between, a clean environment, SYSTEM/root or a signed-in user, … |
 | `scripts.rs` | Remote commands and scripts on Windows, Linux and FreeBSD (docs/design/remote-commands-and-scripts.md): the `run_script` command and the `mdm.script@1` setting become runs in a book kept beside the state (`scripts/book.json`); a watcher … |

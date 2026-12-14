@@ -64,6 +64,7 @@ const WORDS: &[(&str, &[&str])] = &[
             "editor",
             "compiler",
             "devops",
+            "runtime",
             "git",
         ],
     ),

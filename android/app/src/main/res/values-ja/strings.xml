@@ -271,6 +271,7 @@
     </plurals>
     <string name="usersync_copied">コピーしました。60 秒後にクリップボードから消去されます。</string>
     <string name="setting_mdm_download_rules">ローミング中と従量制ネットワークでのダウンロード</string>
+    <string name="setting_mdm_agent_storage">エージェントのストレージ予算</string>
     <string name="section_downloads">ダウンロード</string>
     <string name="key_downloads">アプリのダウンロード</string>
     <string name="downloads_normal">通常どおりダウンロードします</string>
@@ -296,4 +297,6 @@
     <string name="work_apps_paused_body">このデバイスが組織の要件を満たしていないため、仕事用アプリは一時停止しています。MyDM を開いて修正が必要な項目を確認してください。</string>
     <string name="work_apps_resumed_title">仕事用アプリを再開しました</string>
     <string name="work_apps_resumed_body">このデバイスは再び組織の要件を満たし、仕事用アプリが使えるようになりました。</string>
+    <string name="wp_signin_title">サインインして仕事用アプリの設定を完了</string>
+    <string name="wp_signin_body">組織の設定により、このスマートフォンの仕事用アプリを設定する前にサインインが必要です。タップしてサインインしてください。ページにはコード %1$s が表示されます。</string>
 </resources>

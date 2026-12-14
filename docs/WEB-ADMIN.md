@@ -68,8 +68,10 @@ console's address (`MDM_CONSOLE_URL`); open the console at that address (in the 
 Once single sign-on is set up, click **Sign in with single sign-on**: you sign in at your identity
 provider (any OIDC or SAML 2.0 provider: Keycloak, Authentik, Entra ID, AD FS, Okta…) and come back with a 12-hour
 session. Your role comes from your groups there. You can always sign in with a **token** instead (the
-bootstrap token from `MDM_ADMIN_TOKENS`, or an API token). The session lives only in that browser tab;
-**Sign out** ends it on the server too.
+bootstrap token from `MDM_ADMIN_TOKENS`, or an API token). A link you open in a new tab or window uses the
+session of the console tab that's already open, so you don't sign in again. The session is never saved to disk:
+once every console tab is closed, the browser is signed out. **Sign out** ends the session on the server and in every
+console tab that uses it. A tab where you are signed in as another account keeps that to itself: new tabs open as you.
 
 **Without a second step:** where two-step sign-in is optional (setting **Require two-step sign-in** off), the console
 offers to set one up after the password and you can skip it. Tick **Don't ask me again** before skipping and your
@@ -1336,11 +1338,9 @@ catalog links to its page and keeps **Add to policy**.
   setting (format `rpm`), installed with `dnf`, `yum` or `zypper`. Details:
   [App store management](APP-STORE.md#searching-a-yum-or-dnf-repository).
 - **Windows Update products**: the products and their classifications with update counts from the
-  imported Windows update catalog; tick products to list their updates. **Import the catalog**
-  uploads Microsoft's offline catalog (`wsusscn2.cab`, about 700 MB) and reads it in the background
-  (a minute or two); the page shows the progress and then the products. MyDM doesn't download the
-  file itself: get it from Microsoft (`go.microsoft.com/fwlink/?LinkId=76054`) on a PC with internet
-  access, and import it again each month (**Import a newer catalog**).
+  imported Windows update catalog; tick products to list their updates. **Windows
+  update catalog** below them keeps Microsoft's offline catalog (`wsusscn2.cab`, about 700 MB) up to
+  date: [see below](#the-windows-update-catalog).
 - **Import a list of packages**: paste one package ID per line for one feed (`choco list`,
   `winget export` and `apt list` output work as they are).
 
@@ -1348,6 +1348,58 @@ Worked examples of searching each kind of feed, Google Play and the type-ahead s
 (`zip` finds NanaZip and 7-Zip) are in [App store management](APP-STORE.md#finding-apps).
 
 ![Package browser](images/console-package-browser.png)
+
+#### The Windows update catalog
+
+**Settings → Windows and driver updates → Windows update catalog**, or **Apps → Feeds** with the feed
+**Windows Update products**. MyDM downloads the catalog from Microsoft,
+checks Microsoft's signature and imports it; new updates then go through your approval rules.
+
+![Windows update catalog](images/console-windows-update-catalog.png)
+
+- **Download and import now** starts it at once. The bar shows the download and then the import,
+  which takes a few minutes. You can leave the page.
+- **Schedule**: every week by default. Choose every day, every two weeks, every 30 days, or **Only
+  when I start it**. Any other interval is under **Settings → Windows and driver updates → Windows
+  update catalog**. The schedule starts once a Windows device is enrolled or a catalog was imported.
+- **Last download** says what came of it. When Microsoft has no newer catalog, nothing is
+  downloaded. After a failure MyDM tries again after an hour, then less often, up to once a day.
+- **No internet on the server?** Open **Upload the file instead**: get the file from Microsoft
+  (`go.microsoft.com/fwlink/?LinkId=76054`) on another PC and choose it there.
+
+MyDM keeps the newest two downloaded catalogs and any a policy names, and deletes older ones
+(**Catalog files kept** in the same settings). A policy with **Windows updates** keeps the catalog it
+was published with; publish it again with the newer one to scan devices against it.
+
+#### Where PCs get Windows updates
+
+**Settings → Windows and driver updates → Windows Update server**, also asked by the first-run setup.
+**Windows updates come from** has three choices:
+
+| Choice | What PCs do | Where you approve |
+| --- | --- | --- |
+| **Not managed** (the default) | Keep the Windows Update settings they have. Coming back to it puts their previous settings back | Wherever you do now |
+| **MyDM's built-in WSUS function** | Windows Update asks MyDM and is offered only approved updates. Until you approve some, PCs get none, so [import the catalog](#the-windows-update-catalog) and approve updates first | In MyDM |
+| **Your own WSUS server** | Windows Update asks the server whose address you give, e.g. `https://wsus.example:8531` | On your WSUS server, for updates and drivers. MyDM only points PCs at it |
+
+The same section sets how updates install (automatically at an hour, or when the user agrees) and whether
+PCs may still ask Microsoft. The choice reaches every device group in its `Settings: <group>` policy at
+the next sync; only Windows devices use it. To give one group another server, or to try it on a few PCs
+first, leave the server choice as it is and add **Windows Update from the MDM (WSUS channel)** to a policy
+of that group: a policy's own setting wins over this choice.
+
+With MyDM's function, PCs use the address they enroll with (`MDM_PUBLIC_URL`) unless you give another.
+Over https, Windows itself must trust the certificate. If it comes from MyDM's own CA, add its root to a
+**Trusted certificates** setting first.
+
+**Driver updates** are a separate switch (**Look up driver updates**, on by default), see
+[Driver updates](DRIVER-UPDATES.md).
+
+With **your own WSUS server**, that server holds the approvals of Windows updates and drivers, so MyDM
+does none of it: it doesn't download the catalog, and it doesn't look up, download or approve updates
+or drivers. Those buttons are greyed out with a note, and the server refuses them too. On the Settings page, every setting the chosen server doesn't use is greyed out with the reason (the catalog and driver settings with your own WSUS server; your WSUS server's address with MyDM's function; MyDM's address and **Block Microsoft's update servers** with your own WSUS server), and keeps its value. Revoking an
+approval made earlier and rolling an update or driver back still work. Choosing MyDM's function again
+turns everything back on with the settings it had.
 
 #### From a feed to the app store, step by step
 

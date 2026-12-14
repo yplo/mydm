@@ -460,6 +460,9 @@ pub struct Report {
 pub struct PolicyReadiness {
     #[serde(flatten)]
     pub report: Report,
+    /// Apps that need the same package in versions that exclude each other
+    /// (docs/design/app-dependencies.md, "When dependencies change").
+    pub app_conflicts: Vec<crate::app_dependencies::AppConflict>,
     /// The groups evaluated; `null` = every device in scope.
     pub group_ids: Option<Vec<Uuid>>,
 }
@@ -469,6 +472,9 @@ pub struct PolicyReadiness {
 pub struct DeviceReadiness {
     #[serde(flatten)]
     pub report: Report,
+    /// Apps that need the same package in versions that exclude each other
+    /// (docs/design/app-dependencies.md, "When dependencies change").
+    pub app_conflicts: Vec<crate::app_dependencies::AppConflict>,
     pub device_id: Uuid,
 }
 
@@ -645,11 +651,41 @@ pub async fn readiness(
     let (devices, mut fleet) = load_fleet(&st, groups.as_deref(), None).await?;
     add_setup(&st, &settings, &mut fleet).await?;
     let report = report(&settings, &server, devices, &fleet);
+    let app_conflicts =
+        app_conflicts(&st, &settings, Some(groups.as_deref().unwrap_or(&[]))).await?;
     Ok(Json(PolicyReadiness {
         report,
+        app_conflicts,
         group_ids: groups,
     }))
 }
+
+/// Apps of `settings` that need the same package as another app in a version the two can't share
+/// (docs/design/app-dependencies.md, "When dependencies change"): with `groups`, also against the
+/// Windows apps those groups already get, keeping only pairs with an app of `settings`.
+async fn app_conflicts(
+    st: &AppState,
+    settings: &[Setting],
+    groups: Option<&[Uuid]>,
+) -> ApiResult<Vec<crate::app_dependencies::AppConflict>> {
+    let mine = crate::app_dependencies::apps_of(settings);
+    if mine.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut all = mine.clone();
+    if let Some(groups) = groups {
+        for g in groups.iter().take(MAX_CONFLICT_GROUPS) {
+            let theirs = effective::group_settings(st, Some(*g), Platform::Windows).await?;
+            all.extend(crate::app_dependencies::apps_of(&theirs));
+        }
+    }
+    let ix = crate::app_dependencies::Index::load(st).await?;
+    let touching = groups.map(|_| &mine);
+    Ok(ix.conflicts_among(&all, touching))
+}
+
+/// Groups a policy's apps are compared against at most.
+const MAX_CONFLICT_GROUPS: usize = 50;
 
 fn parse_settings(list: Vec<Value>) -> ApiResult<Vec<Setting>> {
     list.into_iter()
@@ -695,7 +731,12 @@ pub async fn device_readiness(
             item.outcomes = Some(outs);
         }
     }
-    Ok(Json(DeviceReadiness { report, device_id }))
+    let app_conflicts = app_conflicts(&st, &settings, None).await?;
+    Ok(Json(DeviceReadiness {
+        report,
+        app_conflicts,
+        device_id,
+    }))
 }
 
 #[cfg(test)]

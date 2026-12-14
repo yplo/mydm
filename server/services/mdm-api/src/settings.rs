@@ -336,6 +336,7 @@ pub async fn change(
     let actor = rbac::actor();
     let mut tx = st.pool.begin().await?;
     let current = reg::load_for_update(&mut tx, st.tenant_id).await?;
+    crate::windows_update::check_change(st, &current, &plan)?;
     let needs_second =
         current.bool("settings.two_admin") && plan.iter().any(|(d, _)| d.edit == reg::Edit::Owner);
     if needs_second {
@@ -384,6 +385,9 @@ pub async fn change(
         return Ok(Outcome::Requested(Box::new(req)));
     }
     let device = plan.iter().any(|(d, _)| d.device.is_some());
+    let windows_update = plan
+        .iter()
+        .any(|(d, _)| crate::windows_update::is_key(d.key));
     if let Err(key) = write(st, &mut tx, &current, plan, versions, &actor, &json!({})).await? {
         return Err(stale(key));
     }
@@ -391,6 +395,8 @@ pub async fn change(
     st.settings.invalidate(st.tenant_id);
     if device {
         crate::agent_settings::sync_all(st, &actor).await?;
+    } else if windows_update {
+        crate::windows_update::changed(st, &actor).await;
     }
     Ok(Outcome::Applied)
 }
@@ -448,6 +454,10 @@ pub async fn approve(
     }
     let versions: BTreeMap<String, i32> =
         serde_json::from_value(r.versions.clone()).unwrap_or_default();
+    crate::windows_update::check_change(&st, &current, &plan)?;
+    let windows_update = plan
+        .iter()
+        .any(|(d, _)| crate::windows_update::is_key(d.key));
     let extra = json!({"request_id": id, "requested_by": r.requested_by});
     let result = match gone {
         Some(k) => Err(k),
@@ -492,6 +502,8 @@ pub async fn approve(
     st.settings.invalidate(st.tenant_id);
     if device {
         crate::agent_settings::sync_all(&st, &actor).await?;
+    } else if windows_update {
+        crate::windows_update::changed(&st, &actor).await;
     }
     list(State(st)).await
 }

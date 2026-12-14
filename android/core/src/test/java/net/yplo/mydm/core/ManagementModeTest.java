@@ -48,7 +48,12 @@ public class ManagementModeTest {
             assertEquals(ManagementMode.BYOD.equals(m) ? Target.NOT_ALLOWED : Target.PROFILE, t(m, "device", "mdm.location"));
             assertEquals(Target.NOT_ALLOWED, t(m, "device", "android.kiosk"));
             assertEquals(Target.NOT_ALLOWED, t(m, "device", "android.branding"));
-            assertEquals(Target.NOT_ALLOWED, t(m, "device", "android.wifi"));
+            // Wi-Fi from the work profile: company-owned always, personal phones only when allowed.
+            assertEquals(ManagementMode.BYOD.equals(m) ? Target.NOT_ALLOWED : Target.PROFILE, t(m, "device", "android.wifi"));
+            assertEquals(Target.PROFILE, ManagementMode.place(m, "work_profile", "android.wifi",
+                    new JSONObject().put("allowOnPersonalDevices", true)).target);
+            assertEquals(Target.NOT_ALLOWED, ManagementMode.place(m, "personal", "android.wifi",
+                    new JSONObject().put("allowOnPersonalDevices", true)).target);
             assertEquals(Target.PARENT, t(m, "personal", "android.password"));
             assertEquals(Target.PARENT, t(m, "personal", "android.screen_lock"));
             assertEquals(Target.NOT_ALLOWED, t(m, "personal", "android.applications"));
@@ -107,5 +112,12 @@ public class ManagementModeTest {
         assertTrue(cope.getJSONObject("hardware").has("serial"));
         assertTrue(cope.has("network"));
         assertNull(ManagementMode.place(ManagementMode.COPE, "device", "android.password").reason);
+    }
+
+    @Test
+    public void wifiOnFullyManagedPhonesIgnoresTheOptIn() {
+        assertEquals(Target.DEVICE, t(ManagementMode.FULLY_MANAGED, "device", "android.wifi"));
+        assertEquals(Target.NOT_ALLOWED, ManagementMode.place(ManagementMode.BYOD, "device", "android.wifi",
+                new JSONObject().put("allowOnPersonalDevices", false)).target);
     }
 }

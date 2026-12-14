@@ -19,6 +19,7 @@ import { pickKey, togglePick, type Pick } from "./packagePicks";
 import { open, type PackageMatch } from "./appFamilies";
 import { TrackDialog } from "./trackedApps";
 import { AddToPolicyDialog, type CatalogApp } from "./apps";
+import { WindowsCatalog } from "./osCatalog";
 
 /** How many packages can be tracked in one go. */
 const MAX_PICKS = 200;
@@ -790,70 +791,6 @@ function PlayApps() {
   );
 }
 
-/** Import Microsoft's offline update catalog (wsusscn2.cab): upload it into the content store, then
- * the server reads it in the background (about a minute and a half for a full catalog). */
-function WsusImport({ onDone }: { onDone: () => void }) {
-  const [phase, setPhase] = useState<"idle" | "upload" | "import">("idle");
-  const [msg, setMsg] = useState<Flash>(null);
-  const [catalogs, , reloadCatalogs] = useLoad<{ items: { sha256: string; imported_at: string; updates: number }[]; importing: boolean }>("/os-updates/catalogs");
-  useEffect(() => {
-    if (catalogs?.importing && phase === "idle") setPhase("import");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [catalogs?.importing]);
-  useEffect(() => {
-    if (phase !== "import") return;
-    const timer = setInterval(async () => {
-      try {
-        const r = await api.get<{ importing: boolean }>("/os-updates/catalogs");
-        if (!r.importing) {
-          setPhase("idle");
-          setMsg(t("Catalog imported."));
-          reloadCatalogs();
-          onDone();
-        }
-      } catch (e) {
-        setPhase("idle");
-        setMsg(fail(e));
-      }
-    }, 3000);
-    return () => clearInterval(timer);
-  }, [phase, onDone, reloadCatalogs]);
-  const upload = async (file?: File) => {
-    if (!file) return;
-    setMsg(null);
-    setPhase("upload");
-    try {
-      const b = await api.upload<{ sha256: string }>("/content", file);
-      await api.post("/os-updates/import", { catalog_sha256: b.sha256 });
-      setPhase("import");
-    } catch (e) {
-      setPhase("idle");
-      setMsg(fail(e));
-    }
-  };
-  const last = catalogs?.items[0];
-  return (
-    <div className="wsus-import">
-      <h3>{t("Windows update catalog")}</h3>
-      <p className="hint">
-        {t("Microsoft's offline catalog of Windows updates (wsusscn2.cab, about 700 MB). MyDM doesn't download it itself: get it on a PC with internet access from Microsoft (go.microsoft.com/fwlink/?LinkId=76054), then upload it here. Import it again every month for the new updates.")}
-      </p>
-      {last && <p className="muted small-text">{t("Last import: {when}, {n} updates.", { when: when(last.imported_at), n: last.updates })}</p>}
-      <label className="field">
-        <span className="label">{last ? t("Import a newer catalog") : t("Import the catalog")}</span>
-        <input type="file" accept=".cab" disabled={phase !== "idle"} onChange={(e) => upload(e.target.files?.[0])} />
-      </label>
-      {phase !== "idle" && (
-        <div className="refresh-progress">
-          <progress aria-label={t("Import progress")} />
-          <span className="muted">{phase === "upload" ? t("Uploading the catalog…") : t("Reading the catalog in the background…")}</span>
-        </div>
-      )}
-      <Msg msg={msg} />
-    </div>
-  );
-}
-
 /** Feeds grouped by type for the feed picker, groups in a fixed order, feeds by name. */
 export function feedGroups<F extends { kind: string; name: string }>(feeds: F[]): [string, F[]][] {
   const order: [string, string[]][] = [
@@ -1017,12 +954,12 @@ export function PackageBrowser({ go }: { go: (r: string) => void }) {
           (products.length ? (
             <>
               <WsusProducts products={products} />
-              <WsusImport onDone={() => api.get<Product[]>("/os-updates/products").then(setProducts).catch(() => undefined)} />
+              <WindowsCatalog onDone={() => api.get<Product[]>("/os-updates/products").then(setProducts).catch(() => undefined)} />
             </>
           ) : (
             <>
               <Empty icon={MonitorDown}>{t("No Windows update catalog imported yet.")}</Empty>
-              <WsusImport onDone={() => api.get<Product[]>("/os-updates/products").then(setProducts).catch(() => undefined)} />
+              <WindowsCatalog onDone={() => api.get<Product[]>("/os-updates/products").then(setProducts).catch(() => undefined)} />
             </>
           ))}
       </Section>

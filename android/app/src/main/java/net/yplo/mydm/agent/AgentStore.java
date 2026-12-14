@@ -82,10 +82,33 @@ public final class AgentStore {
         writeAtomic(name + ".bin", seal(value));
     }
 
+    public synchronized void deleteSecret(String name) {
+        new File(dir, name + ".bin").delete();
+    }
+
     public synchronized byte[] getSecret(String name) throws Exception {
         File f = new File(dir, name + ".bin");
         if (!f.exists()) return null;
         return open(Files.readAllBytes(f.toPath()));
+    }
+
+    /**
+     * The personal side's work profile notices (docs/design/android-work-profile-follow-ups.md,
+     * parts 1 and 3): server, pin, whether the profile was seen, the last notice sent. The key
+     * itself is the sealed secret {@code notice_key}. Never makes this copy count as enrolled.
+     */
+    public synchronized JSONObject noticeState() {
+        JSONObject s = readJson("notices.json");
+        return s == null ? new JSONObject() : s;
+    }
+
+    public synchronized void saveNoticeState(JSONObject s) {
+        writeAtomic("notices.json", s.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    public synchronized void clearNoticeState() {
+        new File(dir, "notices.json").delete();
+        deleteSecret("notice_key");
     }
 
     /** Location reports waiting to be sent and when the last one was made (contract §42). */

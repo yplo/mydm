@@ -30,6 +30,7 @@ use tower::ServiceExt;
 const ADMIN: &str = "test-admin-token-0123456789abcdef0123456789";
 
 struct Lab {
+    state: mdm_api::AppState,
     admin: Router,
     device: Router,
     root: SigningKey,
@@ -109,14 +110,14 @@ async fn new_online_key(l: &Lab, role: &str) -> String {
 
 async fn setup(pool: &PgPool) -> Lab {
     let kek = Kek::parse(&Kek::generate_spec("kek-1")).unwrap();
-    let admin_app = mdm_api::router(
-        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
-            .with_kek(kek.clone()),
-    );
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(kek.clone());
+    let admin_app = mdm_api::router(state.clone());
     let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
     let root = SigningKey::from_bytes(&[9; 32]);
     let mut l = Lab {
         admin: admin_app,
+        state,
         device,
         root,
         root_kid: String::new(),
@@ -1334,4 +1335,172 @@ async fn windows_services_are_checked_at_publish_and_seen_across_the_fleet(
     let (s, c) = admin(&l, Method::GET, "/api/v1/service-catalog", None).await;
     assert_eq!(s, StatusCode::OK);
     assert!(c["services"].as_array().unwrap().len() > 50);
+}
+
+/// Windows Update server chosen on the Settings page (`windows_update.*`): every group's managed
+/// policy points Windows PCs at it, one shot per change, and choosing nothing takes it away.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn windows_update_server_reaches_groups(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let l = setup(&pool).await;
+    let (s, g) = admin(
+        &l,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "PCs"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{g}");
+    let pcs = g["id"].as_str().unwrap().to_string();
+    let set = |v: Value| {
+        let l = &l;
+        async move {
+            admin(
+                l,
+                Method::PATCH,
+                "/api/v1/settings",
+                Some(json!({ "values": v })),
+            )
+            .await
+        }
+    };
+    // The group's update source and the version that carries it.
+    let source = |group: String| {
+        let l = &l;
+        async move {
+            let (_, a) = admin(
+                l,
+                Method::GET,
+                &format!("/api/v1/device-groups/{group}/policies"),
+                None,
+            )
+            .await;
+            let Some(a) = a["assignments"].as_array().and_then(|a| a.first()).cloned() else {
+                return (0, Value::Null);
+            };
+            let (pid, v) = (a["policy_id"].as_str().unwrap(), a["version"].clone());
+            let (_, p) = admin(
+                l,
+                Method::GET,
+                &format!("/api/v1/policies/{pid}/versions/{v}"),
+                None,
+            )
+            .await;
+            let settings = p["policy"]["settings"].as_array().unwrap();
+            assert!(settings.iter().any(|s| s["type"] == "mdm.agent_config@1"));
+            let found = settings
+                .iter()
+                .find(|s| s["type"] == "windows.update_source@1")
+                .cloned()
+                .unwrap_or(Value::Null);
+            (v.as_i64().unwrap(), found)
+        }
+    };
+    assert_eq!(source(pcs.clone()).await, (0, Value::Null));
+
+    // A server without an address is refused, and nothing is stored.
+    for choice in ["mydm", "wsus"] {
+        let (s, v) = set(json!({"windows_update.source": choice})).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    }
+    let (s, _) = set(json!({"windows_update.source": "sccm"})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(source(pcs.clone()).await.0, 0);
+
+    // The organization's own WSUS server.
+    let (s, v) = set(json!({
+        "windows_update.source": "wsus",
+        "windows_update.wsus_url": "http://wsus.corp.lan:8530/",
+    }))
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (v1, u) = source(pcs.clone()).await;
+    assert_eq!(u["value"]["server_url"], "http://wsus.corp.lan:8530");
+    assert_eq!(u["value"]["block_internet"], false);
+    assert_eq!(u["platforms"], json!(["windows"]));
+    let (s, _) = set(json!({"windows_update.wsus_url": null})).await;
+    assert_eq!(
+        s,
+        StatusCode::BAD_REQUEST,
+        "the address is needed while chosen"
+    );
+
+    // MyDM now takes in no update catalog and approves no Windows updates or drivers.
+    let (s, sync) = admin(&l, Method::GET, "/api/v1/os-updates/catalog-sync", None).await;
+    assert_eq!((s, &sync["own_wsus"]), (StatusCode::OK, &json!(true)));
+    assert_eq!(sync["next_run"], Value::Null);
+    for (uri, body) in [
+        ("/api/v1/os-updates/catalog-sync", json!({})),
+        (
+            "/api/v1/os-updates/import",
+            json!({"catalog_sha256": "a".repeat(64)}),
+        ),
+        (
+            "/api/v1/update-approvals",
+            json!({"item_kind": "os_update", "item_id": "00000000-0000-0000-0000-000000000001", "action": "install"}),
+        ),
+        (
+            "/api/v1/drivers/00000000-0000-0000-0000-000000000001/approve",
+            json!({"action": "install"}),
+        ),
+    ] {
+        let (s, v) = admin(&l, Method::POST, uri, Some(body)).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{uri}: {v}");
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("own WSUS server"),
+            "{v}"
+        );
+    }
+    let (s, d) = admin(&l, Method::GET, "/api/v1/drivers", None).await;
+    assert_eq!(
+        (s, &d["own_wsus"], &d["lookups"]["discovery"]),
+        (StatusCode::OK, &json!(true), &json!(false))
+    );
+
+    // Agent timing keeps it, and an unrelated change publishes nothing.
+    let (s, _) = set(json!({"agent.poll_interval_secs": 120})).await;
+    assert_eq!(s, StatusCode::OK);
+    let (v2, u) = source(pcs.clone()).await;
+    assert!(v2 > v1);
+    assert_eq!(u["value"]["server_url"], "http://wsus.corp.lan:8530");
+    set(json!({"branding.organization": "Example"})).await;
+    assert_eq!(source(pcs.clone()).await.0, v2);
+
+    // MyDM's own function, at an address given for it; a new group gets it too.
+    let (s, v) = set(json!({
+        "windows_update.source": "mydm",
+        "windows_update.mydm_url": "https://mdm.example:8443",
+        "windows_update.install": "notify",
+    }))
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, u) = source(pcs.clone()).await;
+    assert_eq!(u["value"]["server_url"], "https://mdm.example:8443");
+    assert_eq!(u["value"]["install"], "notify");
+
+    // Groups made outside the API (first-run wizard) are caught up by the round, once.
+    let mut tx = pool.begin().await.unwrap();
+    let late = mdm_db::groups::create(&mut tx, DEFAULT_TENANT_ID, "Late")
+        .await
+        .unwrap()
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(mdm_api::windows_update::round(&l.state).await.unwrap(), 1);
+    assert_eq!(mdm_api::windows_update::round(&l.state).await.unwrap(), 0);
+    let (_, u) = source(late.id.to_string()).await;
+    assert_eq!(u["value"]["server_url"], "https://mdm.example:8443");
+
+    // Not managed: taken out, so agents put the PCs' previous settings back.
+    let (s, _) = set(json!({"windows_update.source": "unmanaged"})).await;
+    assert_eq!(s, StatusCode::OK);
+    let (v, u) = source(pcs.clone()).await;
+    assert!(v > v2);
+    assert_eq!(u, Value::Null);
+    assert_eq!(mdm_api::windows_update::round(&l.state).await.unwrap(), 0);
 }

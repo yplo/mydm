@@ -1907,6 +1907,7 @@ export function Enrollment() {
   const [qr, setQr] = useState<{ qr_svg: string; token: string } | null>(null);
   const [byod, setByod] = useState<{ qr_svg: string; token: string; link: string; apk_url: string } | null>(null);
   const [byodUses, setByodUses] = useState(50);
+  const [byodSignin, setByodSignin] = useState(false);
   const [lines, setLines] = useState<{ token: string; commands: Record<string, string> } | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
   const [show, setShow] = useState(false);
@@ -1935,6 +1936,7 @@ export function Enrollment() {
           device_group_id: group || undefined,
           max_uses: byodUses,
           ttl_hours: 24 * 7,
+          require_signin: byodSignin || undefined,
         }),
       );
       setMsg(null);
@@ -2004,6 +2006,13 @@ export function Enrollment() {
         <label className="field">
           <span className="label">{t("Phones the link can enroll")}</span>
           <input type="number" min={1} max={10000} value={byodUses} onChange={(e) => setByodUses(Number(e.target.value) || 1)} />
+        </label>
+        <label className="field">
+          <span className="label">
+            {t("Require sign-in")}
+            <small className="hint">{t("After Android's setup screens the person signs in with their work account and becomes the phone's user. A forwarded link alone then enrolls nothing. Needs single sign-on, and a MyDM app from this release or later.")}</small>
+          </span>
+          <input type="checkbox" checked={byodSignin} onChange={(e) => setByodSignin(e.target.checked)} />
         </label>
         <div className="row">
           <button className="primary" onClick={makeByod}>

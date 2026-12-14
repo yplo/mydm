@@ -348,7 +348,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/app-feeds` | 5 | `app_updates`, `app_discovery` |
 | `mdm-api` | `/api/v1/app-lists` | 15 | `app_control`, `allowed_files`, `trace_learning` |
 | `mdm-api` | `/api/v1/app-templates` | 3 | `app_templates` |
-| `mdm-api` | `/api/v1/app-updates` | 21 | `app_discovery`, `app_updates`, `app_family` |
+| `mdm-api` | `/api/v1/app-updates` | 24 | `app_discovery`, `app_updates`, `app_dependencies`, `app_family` |
 | `mdm-api` | `/api/v1/approval-rules` | 2 | `update_approvals` |
 | `mdm-api` | `/api/v1/apps` | 12 | `apps`, `play`, `provenance`, `allowed_files`, `app_family`, `app_block`, `app_approve` |
 | `mdm-api` | `/api/v1/audit` | 1 | `tokens` |
@@ -375,6 +375,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/installed-apps` | 6 | `apps`, `app_discovery` |
 | `mdm-api` | `/api/v1/inventory` | 1 | `handlers` |
 | `mdm-api` | `/api/v1/key-manifests` | 4 | `policy`, `releases` |
+| `mdm-api` | `/api/v1/key-setup` | 1 | `key_setup` |
 | `mdm-api` | `/api/v1/keys` | 4 | `policy` |
 | `mdm-api` | `/api/v1/location-sites` | 2 | `locations` |
 | `mdm-api` | `/api/v1/locations` | 1 | `locations` |
@@ -382,7 +383,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/nac` | 2 | `compliance_actions` |
 | `mdm-api` | `/api/v1/oidc` | 1 | `oidc` |
 | `mdm-api` | `/api/v1/openapi.json` | 1 | `lib` |
-| `mdm-api` | `/api/v1/os-updates` | 6 | `os_updates` |
+| `mdm-api` | `/api/v1/os-updates` | 7 | `os_updates`, `os_catalog` |
 | `mdm-api` | `/api/v1/permissions` | 1 | `roles` |
 | `mdm-api` | `/api/v1/pki` | 4 | `pki` |
 | `mdm-api` | `/api/v1/policies` | 7 | `policy`, `policy_drafts`, `effective` |
@@ -409,6 +410,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/store-icons` | 3 | `branding` |
 | `mdm-api` | `/api/v1/store-requests` | 3 | `store_requests` |
 | `mdm-api` | `/api/v1/update-approvals` | 2 | `update_approvals` |
+| `mdm-api` | `/api/v1/upgrade` | 2 | `upgrade` |
 | `mdm-api` | `/api/v1/user-sync` | 3 | `user_sync`, `user_sync_apps` |
 | `mdm-api` | `/api/v1/users` | 5 | `accounts`, `impersonate` |
 | `mdm-api` | `/api/v1/web-apps` | 5 | `web_apps`, `web_app_detect` |
@@ -452,6 +454,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-device` | `/device/v1/user-password` | 1 | `user_signin` |
 | `mdm-device` | `/device/v1/user-signin` | 2 | `user_signin` |
 | `mdm-device` | `/device/v1/user-sync` | 3 | `user_sync` |
+| `mdm-device` | `/device/v1/work-profile` | 2 | `work_profile` |
 | `mdm-device` | `/healthz` | 1 | `lib` |
 | `mdm-device` | `/join` | 2 | `edge`, `staging` |
 | `mdm-device` | `/keys` | 1 | `staging` |
@@ -714,6 +717,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `desktop.network@1` | Windows, Linux | Rust agent `plugins/network.rs` (`Network`) | schema validation only |
 | `desktop.password@1` | Windows, Linux, Freebsd | Rust agent `plugins/password.rs` (`Password`) | `setup` |
 | `desktop.ransomware_protection@1` | Windows, Linux | Rust agent `ransomware/mod.rs` (`RansomwareProtection`) | schema validation only |
+| `desktop.runtime@1` | Windows, Linux | Rust agent `plugins/runtimes.rs` (`Runtimes`) | `app_arch`, `app_details`, `app_discovery`, `app_updates`, `training` |
 | `desktop.screen_lock@1` | Windows, Linux | Rust agent `plugins/screen_lock.rs` (`ScreenLock`) | `setup` |
 | `desktop.signin_factor@1` | Windows, Linux, Freebsd | Rust agent `plugins/signin_factor.rs` (`SigninFactor`) | schema validation only |
 | `desktop.store_app@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`StoreApps`) | `app_arch`, `app_details`, `app_discovery`, `app_updates`, `store_requests` |
@@ -729,11 +733,13 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `freebsd.updates@1` | Freebsd | Rust agent `plugins/freebsd.rs` (`Updates`) | schema validation only |
 | `linux.apk_package@1` | Linux | Rust agent `plugins/applications.rs` (`ApkPackages`) | `app_arch`, `app_details`, `app_discovery`, `app_updates`, `training` |
 | `linux.directory_signin@1` | Linux | Rust agent `plugins/directory_signin.rs` (`DirectorySignin`) | schema validation only |
+| `linux.k3s@1` | Linux | Rust agent `plugins/k3s.rs` (`K3s`) | `policy` |
+| `linux.k3s_app@1` | Linux | Rust agent `plugins/k3s.rs` (`K3sApp`) | schema validation only |
 | `linux.kiosk@1` | Linux | Rust agent `plugins/kiosk.rs` (`LinuxKiosk`) | schema validation only |
 | `linux.sysctl@1` | Linux | Rust agent `plugins/sysctl.rs` (`Sysctl`) | schema validation only |
 | `mdm.agent_config@1` | Windows, Linux, Android, Freebsd | Rust agent `plugins/agent_config.rs` (`AgentConfig`); Android `DpcBackend`, `Labels` | `agent_settings` |
 | `mdm.agent_protection@1` | Windows | Rust agent `protection.rs` (`AgentProtectionPlugin`) | `policy` |
-| `mdm.agent_storage@1` | Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`AgentStorage`) | schema validation only |
+| `mdm.agent_storage@1` | Windows, Linux, Freebsd, Android | Rust agent `plugins/agent_config.rs` (`AgentStorage`); Android `DpcBackend`, `StorageJob`, `Labels` | schema validation only |
 | `mdm.agent_ui@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`AgentUi`); Android `DpcBackend`, `Labels`, `StatusActivity` | `policy` |
 | `mdm.content_sources@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`ContentSources`); Android `DpcBackend`, `Labels` | `sites` |
 | `mdm.device_setup@1` | Linux | Rust agent `device_setup.rs` (`DeviceSetupPlugin`) | `readiness` |
@@ -757,7 +763,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `windows.remove_apps@1` | Windows | Rust agent `plugins/remove_apps.rs` (`RemoveApps`) | schema validation only |
 | `windows.security_policy@1` | Windows | Rust agent `plugins/security_policy.rs` (`SecurityPolicy`) | schema validation only |
 | `windows.service@1` | Windows | Rust agent `plugins/services.rs` (`Services`) | `policy` |
-| `windows.update_source@1` | Windows | Rust agent `plugins/update_source.rs` (`UpdateSource`) | schema validation only |
+| `windows.update_source@1` | Windows | Rust agent `plugins/update_source.rs` (`UpdateSource`) | `agent_settings`, `windows_update` |
 | `windows.updates@1` | Windows | Rust agent `plugins/windows_updates.rs` (`WindowsUpdates`) | `updates` |
 <!-- plugins:end -->
 

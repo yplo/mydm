@@ -654,8 +654,14 @@ fn parse_script(
         if IGNORED.contains(&cmd.as_str()) {
             continue;
         }
-        if cmd == "install-chocolateypackage" || cmd == "install-chocolateyinstallpackage" {
-            let download = cmd == "install-chocolateypackage";
+        // `Install-DotNetFramework` (chocolatey-dotnetfx.extension) downloads Microsoft's own
+        // installer by `Url` and `Checksum` and runs it with fixed switches.
+        let framework = cmd == "install-dotnetframework";
+        if cmd == "install-chocolateypackage"
+            || cmd == "install-chocolateyinstallpackage"
+            || framework
+        {
+            let download = framework || cmd == "install-chocolateypackage";
             let pos = if download {
                 INSTALL_PKG_POS
             } else {
@@ -690,6 +696,10 @@ fn parse_script(
                     p += 1;
                     i += 1;
                 }
+            }
+            if framework {
+                args.insert("filetype".into(), Some("exe".into()));
+                args.insert("silentargs".into(), Some("/q /norestart".into()));
             }
             call = Some(Call { download, args });
             continue;
@@ -815,6 +825,13 @@ fn split_args(
     (args, props)
 }
 
+fn is_kb(id: &str) -> bool {
+    let digits = id.get(2..).unwrap_or_default();
+    id.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("kb"))
+        && !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// Convert a package: metadata from the `.nuspec`, the installer from the script. `arch64`
 /// prefers the 64-bit URL or file when there is one.
 pub fn convert<R>(pkg: &Package<R>, arch64: bool) -> Resolved {
@@ -842,14 +859,11 @@ pub fn convert<R>(pkg: &Package<R>, arch64: bool) -> Resolved {
         icon_url: n.icon_url.clone(),
         project_url: n.project_url.clone(),
         anti_features: vec![],
+        package_sets: vec![],
         license: None,
     };
-    for (id, _) in &n.dependencies {
-        let l = id.to_ascii_lowercase();
-        if !l.ends_with(".extension") {
-            review.push(format!("depends on {id}: track it as its own app first"));
-        }
-    }
+    // What the package needs is not a review note: it is in `dependencies`, and mdm-api works out
+    // whether it is tracked and approved (docs/design/app-dependencies.md).
     let Some(script) = &pkg.script else {
         if !n.dependencies.is_empty() {
             review.push("meta package without an install script: track the package it depends on (often <id>.install)".into());
@@ -868,6 +882,12 @@ pub fn convert<R>(pkg: &Package<R>, arch64: bool) -> Resolved {
         arch64,
         &mut review,
         &mut dropped,
+    );
+    dropped.extend(
+        n.dependencies
+            .iter()
+            .filter(|(id, _)| is_kb(id))
+            .map(|(id, _)| format!("needs the Windows update {id} on older Windows")),
     );
     r.dropped = dropped;
     let Some(call) = call else {
@@ -1029,6 +1049,40 @@ mod tests {
             z.finish().unwrap();
         }
         buf.into_inner()
+    }
+
+    #[test]
+    fn dotnet_framework_package_converts() {
+        let script = r#"
+$version = '4.8'
+$arguments = @{
+    PackageName = "netfx-$version"
+    Release = 528040
+    Version = $version
+    ProductNameWithVersion = "Microsoft .NET Framework $version"
+    Url = 'https://download.visualstudio.microsoft.com/download/pr/x/ndp48-x86-x64-allos-enu.exe'
+    Checksum = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    ChecksumType = 'sha256'
+}
+
+Install-DotNetFramework @arguments
+"#;
+        let pkg = Package::open(nupkg(
+            "netfx-4.8",
+            "4.8.0.20220524",
+            Some(script),
+            &[],
+            r#"<dependency id="chocolatey-dotnetfx.extension" version="1.0.1" /><dependency id="KB2919355" version="1.0.20160915" />"#,
+        ))
+        .unwrap();
+        let r = convert(&pkg, true);
+        assert!(r.review.is_empty(), "{:?}", r.review);
+        assert!(r.dropped.iter().any(|d| d.contains("KB2919355")));
+        let p = r.installer.unwrap();
+        assert_eq!(p.format, Format::Exe);
+        assert_eq!(p.install_args, ["/q", "/norestart"]);
+        assert!(p.url.unwrap().ends_with("ndp48-x86-x64-allos-enu.exe"));
+        assert!(p.checksum.unwrap().is_strong());
     }
 
     #[test]
@@ -1279,6 +1333,8 @@ if ($pp.Language) {
             true,
         );
         assert!(r.review.iter().any(|x| x.contains("meta package")));
+        assert_eq!(r.dependencies, vec!["a.install@[1]"]);
+        assert_eq!(r.review.len(), 1, "{:?}", r.review);
 
         let script = "Install-ChocolateyPackage 'a' 'exe' '/S' 'http://x/a.exe' -checksum64 x";
         let r = convert(

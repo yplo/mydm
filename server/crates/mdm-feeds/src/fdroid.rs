@@ -663,6 +663,7 @@ pub fn resolve(
         icon_url: app.icon.as_deref().map(|p| join(base, p)),
         project_url: app.website.clone(),
         anti_features: anti,
+        package_sets: vec![],
         license: app.license.clone(),
     })
 }

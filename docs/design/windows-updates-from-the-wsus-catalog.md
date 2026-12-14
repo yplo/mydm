@@ -5,13 +5,15 @@ Design of one part of MyDM (moved from `PLAN.md` on 4 Dec 2026). The order in wh
 <!-- toc:begin -->
 **Contents**
 
+- [Downloading the catalog](#downloading-the-catalog)
+- [Choosing the update server](#choosing-the-update-server)
 - [Distribution through the WSUS channel](#distribution-through-the-wsus-channel)
 - [Driver updates from Windows Update (planned 1 Dec 2026; built on branch `feature/driver-updates`, 2 Dec 2026, Windows 11 lab VM 10/10)](#driver-updates-from-windows-update-planned-1-dec-2026-built-on-branch-featuredriver-updates-2-dec-2026-windows-11-lab-vm-1010)
 <!-- toc:end -->
 
 The MDM reads Microsoft's update catalog on the staging side, and the Rust agent scans and installs approved updates on each device. No WSUS server and no .NET services are needed. Where possible, the same approved updates and Windows apps are also offered through the WSUS channel (below).
 
-1. **Catalog (staging, online):** `mdm-s`taging downloads Microsoft's signed `wsusscn2.cab` offline scan file each month, checks its signature and parses it: update ID, KB number, title, products, classification, severity, supersedence and download links. Results go to `os_updates`.
+1. **Catalog (staging, online):** `mdm-staging` downloads Microsoft's signed `wsusscn2.cab` offline scan file every week and checks its signature ([Downloading the catalog](#downloading-the-catalog)); `mdm-api` parses it: update ID, KB number, title, products, classification, severity, supersedence and download links. Results go to `os_updates`.
 2. **Approve:** admins approve updates per ring in the console; superseded updates are hidden by default.
 3. **Download and bundle:** staging downloads only approved .msu and .cab files from Microsoft's download servers, hashes them into the content store and adds them to the signed bundle.
 4. **Scan and install (device):** the agent runs a Windows Update Agent offline scan against the same cab to find which approved updates the device needs, sends that list to the server for verification (see Scalability), and once approved installs them from the local cache with `wusa` or DISM during the maintenance window.
@@ -20,6 +22,49 @@ The MDM reads Microsoft's update catalog on the staging side, and the Rust agent
 **Limit:** the offline scan file covers security updates, including the monthly cumulative updates, but not optional, feature or driver updates. Those come through the full update metadata synced for the WSUS channel (MS-WSUSSS on staging, see below), and devices can then install them through the agent or the WSUS channel.
 
 **Risk:** the phase 7 spike checks that the cab covers your Windows 10, 11 and Server builds before relying on it.
+
+## Downloading the catalog
+
+Built 12 Dec 2026 (owner's request: a button that downloads and loads the catalog, and a schedule, weekly by default, configurable or by hand only).
+
+**Who does what.** `mdm-staging` is the only part that reaches Microsoft: it watches the schedule, downloads the file, checks it and puts it in the content store. `mdm-api` checks Microsoft's signature again (staging talks to the internet, so its word isn't enough) and imports the file as an upload by hand would be, with the automatic approval rules. They share one row per tenant in `os_catalog_sync` (migration `20261212000500`, `mdm_db::os_catalog`), which also carries the progress, the last result and what staging needs to skip an unchanged file.
+
+```mermaid
+stateDiagram-v2
+    [*] --> idle
+    idle --> queued: admin's button or the schedule (queue)
+    queued --> downloading: staging takes it (claim)
+    downloading --> idle: not changed at Microsoft (unchanged)
+    downloading --> verifying: file complete
+    downloading --> idle: download failed (failed)
+    verifying --> downloaded: signature valid, stored
+    verifying --> idle: refused (failed)
+    downloading --> queued: staging restarted (requeue_interrupted)
+    verifying --> queued: staging restarted (requeue_interrupted)
+    downloaded --> importing: mdm-api takes it (claim_import)
+    importing --> idle: imported or failed
+```
+
+- **Address:** `https://catalog.s.download.windowsupdate.com/microsoftupdate/v6/wsusscan/wsusscn2.cab`, the file Microsoft's published link (`go.microsoft.com/fwlink/?LinkId=76054`) leads to over plain HTTP, served over HTTPS. `MDM_WSUS_CATALOG_URL` on staging names another address, such as a mirror. The proxy settings apply.
+- **Unchanged file:** staging sends the `ETag` (or date) of the imported file; on `304` nothing is downloaded and the run ends as `unchanged`. After an import by hand of another file it downloads again.
+- **Broken downloads** go on where they stopped (`Range` with `If-Range`, `mdm_feeds::resume`), also after a restart of staging: the part stays beside the content store with a note of which file it belongs to. A file that changed in between starts over.
+- **Size:** refused above `MDM_CONTENT_MAX_MB`, and when it would leave less than `storage.min_free_gb` free.
+- **Signature:** Authenticode up to the pinned Microsoft roots (`mdm_feeds::authenticode`, the same check as for drivers). A file that fails it is deleted and never reaches the content store.
+- **Schedule** (`mdm_db::os_catalog::next_run`): settings `os_catalog.mode` (`automatic` by default, or `manual`) and `os_catalog.interval_days` (7). Counted from the last success or import by hand. It starts once a Windows device is enrolled or a catalog was imported, so servers without Windows devices download nothing. After a failure it tries again after an hour, doubling up to a day.
+- **Old files:** each catalog is about 700 MB. After an import `mdm-api` deletes the files staging downloaded except the newest `os_catalog.keep_files` (2) and those a policy names. Catalogs uploaded by hand are left to the nightly cleanup and the storage budget, which count only the kept ones as in use.
+- **Not done:** a policy with `windows.updates@1` names its catalog file by hash and keeps the one it was published with; moving it to a newer catalog is the admin's step. Approved update files are not downloaded by this job.
+
+API: `GET` and `POST /api/v1/os-updates/catalog-sync` (`app.view`, `app.update.approve`); `mydmctl updates download [--start]`; audited as `os_updates.catalog_download` (by whom), `content.upload` and `os_updates.import`. Tests: `mdm-staging/tests/os_catalog.rs` (both sides), `mdm-feeds/tests/resume.rs`, and `mdm-feeds/tests/wsus_catalog.rs` with the real file.
+
+## Choosing the update server
+
+Owner, 12 Dec 2026: the first-run wizard and the Settings page let an admin select "either actual wsus server, or mdm wsus function". `mdm-api/src/windows_update.rs`, settings `windows_update.*`:
+
+- **`windows_update.source`**: `unmanaged` (default, so an upgrade changes nothing), `mydm` (the built-in endpoint, at `windows_update.mydm_url` or else `MDM_PUBLIC_URL`) or `wsus` (the organization's server, `windows_update.wsus_url`). A choice without an address is refused. `install`, `install_hour` and `block_microsoft` fill the other fields; `block_microsoft` is off by default, because on it can also stop Store and Defender updates.
+- **Delivery:** each group's managed policy `Settings: <group>` (priority 0) carries a `windows.update_source@1` beside `mdm.agent_config@1`. No new setting type, contract or migration: agents write whatever server address the setting names, so agents that know the type work with both kinds of server, and others report it `unsupported`. An admin's own policy wins for its groups.
+- **Before the signing keys exist** (the wizard runs first) and for groups made without the API, a round every minute publishes to groups that lack it. If an address goes missing later (for example `MDM_PUBLIC_URL`), groups keep what they have.
+- **An own WSUS server** holds its own approvals, of updates and drivers (owner, 13 Dec 2026: with it "the options to download catalog and approve should be disabled", "same goes for driver updates"). `mdm_db::settings::own_wsus` decides: the catalog schedule answers `NextRun::OwnWsus` (`own_wsus` in `GET /os-updates/catalog-sync`), staging's driver round does nothing, and `windows_update::refuse_with_own_wsus` answers `409` to a catalog download or upload, a new update or driver approval, an enabled approval rule and a driver added by hand. Revoking and rolling back stay allowed; settings keep their values for a later change. Updates listed in a policy's `windows.updates@1` are still installed by the agent.
+- **Driver updates** stay separate (`drivers.discovery`); the wizard asks for both.
 
 ## Distribution through the WSUS channel
 

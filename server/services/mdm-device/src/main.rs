@@ -4,6 +4,9 @@
 use anyhow::Context;
 use mdm_device::{router, AppState};
 
+/// How often the TLS listener looks for the server TLS CA while it has none.
+const TLS_WAIT_SECS: u64 = 15;
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     mdm_http::init_tracing();
@@ -132,25 +135,55 @@ async fn main() -> anyhow::Result<()> {
     }
     // HTTPS with optional device client certificates (interim until mdm-gateway; see tls.rs).
     if let Some(tls_listen) = env("MDM_DEVICE_TLS_LISTEN") {
-        let (chain, key) = match (env("MDM_TLS_CERT"), env("MDM_TLS_KEY")) {
-            (Some(c), Some(k)) => mdm_device::tls::from_files(&c, &k)?,
-            _ => {
-                let names: Vec<String> = env("MDM_TLS_NAMES")
-                    .context("set MDM_TLS_CERT and MDM_TLS_KEY, or MDM_TLS_NAMES to issue from the server TLS CA")?
-                    .split(',')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                mdm_device::tls::issue_from_ca(&state, &names).await?
-            }
+        let files = match (env("MDM_TLS_CERT"), env("MDM_TLS_KEY")) {
+            (Some(c), Some(k)) => Some(mdm_device::tls::from_files(&c, &k)?),
+            _ => None,
         };
-        let cfg = mdm_device::tls::server_config(chain, key)?;
+        let names: Vec<String> = match &files {
+            Some(_) => vec![],
+            None => env("MDM_TLS_NAMES")
+                .context("set MDM_TLS_CERT and MDM_TLS_KEY, or MDM_TLS_NAMES to issue from the server TLS CA")?
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect(),
+        };
         let tls_listener = tokio::net::TcpListener::bind(&tls_listen)
             .await
             .with_context(|| format!("binding {tls_listen}"))?;
-        tracing::info!(listen = %tls_listen, "mdm-device listening (TLS, client certificates optional)");
         let app = router(state.clone());
+        let st = state.clone();
         tokio::spawn(async move {
+            // Without certificate files the listener waits for the server TLS CA, which the
+            // console's key setup makes after the first start (docs/design/key-setup-and-upgrade-
+            // wizards.md, "Server changes"): no restart needed once it exists.
+            let (chain, key) = match files {
+                Some(v) => v,
+                None => {
+                    let mut warned = false;
+                    loop {
+                        match mdm_device::tls::issue_from_ca(&st, &names).await {
+                            Ok(v) => break v,
+                            Err(e) => {
+                                if !warned {
+                                    tracing::warn!(error = %e, "no server certificate yet; the HTTPS device API waits for the server TLS CA");
+                                    warned = true;
+                                }
+                                tokio::time::sleep(std::time::Duration::from_secs(TLS_WAIT_SECS))
+                                    .await;
+                            }
+                        }
+                    }
+                }
+            };
+            let cfg = match mdm_device::tls::server_config(chain, key) {
+                Ok(c) => c,
+                Err(e) => {
+                    tracing::error!(error = %e, "TLS listener not started");
+                    return;
+                }
+            };
+            tracing::info!(listen = %tls_listen, "mdm-device listening (TLS, client certificates optional)");
             if let Err(e) = mdm_device::tls::serve(tls_listener, cfg, app).await {
                 tracing::error!(error = %e, "TLS listener stopped");
             }

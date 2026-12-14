@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/linux.k3s_app@1",
+  "title": "App on Kubernetes (Helm chart)",
+  "description": "Installs a Helm chart on the device's k3s and keeps it as this setting says. One setting id per app. Never put a password or token in the values: name the Kubernetes secret under Secrets it waits for and put it on the device once.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "linux"
+  ],
+  "x-impact": "The app runs on the device's Kubernetes with the rights its chart asks for. The device downloads the chart (unless it is uploaded here) and the app's images. Dropping the setting uninstalls the app, and deletes its namespace with the secrets in it if MyDM made it.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "required": [
+    "name",
+    "namespace",
+    "chart"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,51}[a-z0-9])?$",
+      "title": "Name",
+      "description": "Name of the installation, e.g. gitlab-runner."
+    },
+    "namespace": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,51}[a-z0-9])?$",
+      "title": "Namespace",
+      "description": "Where the app runs. Give each app one of its own."
+    },
+    "repo": {
+      "type": "string",
+      "pattern": "^https://[^ @\"\\r\\n]{1,290}$",
+      "title": "Chart repository",
+      "description": "Address of the Helm repository, e.g. https://charts.gitlab.io. Not needed when the chart is uploaded."
+    },
+    "chart": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,51}[a-z0-9])?$",
+      "title": "Chart",
+      "description": "The chart's name in that repository."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9A-Za-z.+-]{1,64}$",
+      "title": "Chart version",
+      "description": "Name a version, so the app only changes when you change this. Empty: the newest when it is installed."
+    },
+    "mdm": {
+      "type": "object",
+      "title": "Chart file (devices without internet)",
+      "description": "Optional: the chart as a .tgz file, used instead of the repository.",
+      "x-editor": "file",
+      "x-file": {
+        "accept": ".tgz,.gz",
+        "max_bytes": 716800
+      },
+      "required": [
+        "sha256"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "SHA-256 of the file in the content store"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 716800,
+          "title": "Size in bytes"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 200,
+          "title": "File name"
+        }
+      }
+    },
+    "values": {
+      "type": "string",
+      "maxLength": 65536,
+      "title": "Values (YAML)",
+      "description": "The chart's options. Everyone who may view policies can read them."
+    },
+    "limits": {
+      "type": "object",
+      "title": "Limits for the whole namespace",
+      "properties": {
+        "pods": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "title": "Most pods at once",
+          "description": "More wait until others end."
+        },
+        "cpu": {
+          "type": "string",
+          "pattern": "^[0-9]{1,5}m?$",
+          "title": "CPU requested, all pods together",
+          "description": "Cores (8) or thousandths (500m). Kubernetes then refuses pods that don't say what they request."
+        },
+        "memory": {
+          "type": "string",
+          "pattern": "^[0-9]{1,6}(Mi|Gi)$",
+          "title": "Memory requested, all pods together",
+          "description": "E.g. 16Gi. Kubernetes then refuses pods that don't say what they request."
+        }
+      }
+    },
+    "needs": {
+      "type": "array",
+      "maxItems": 10,
+      "title": "Secrets it waits for",
+      "description": "The app is installed once these Kubernetes secrets are in its namespace. MyDM never sees their values.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$",
+            "title": "Name"
+          },
+          "entries": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,252}$"
+            },
+            "title": "Entries that must be there"
+          }
+        }
+      }
+    }
+  },
+  "x-merge": []
+}

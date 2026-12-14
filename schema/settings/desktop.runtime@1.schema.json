@@ -1,0 +1,262 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.runtime@1",
+  "title": "Shared runtime or host package",
+  "description": "Keeps one shared runtime (the Visual C++ redistributable, .NET, ASP.NET Core or .NET Framework) or one package every device of a group needs (Docker, a compiler) installed and current. The agent asks the system which version is there, installs the package from the MDM's content store when it is missing or older, and leaves an equal or newer copy alone. One setting id per package and processor. The runtime, container host and build tools templates (Apps) make these settings.",
+  "x-category": "Apps",
+  "x-platforms": [
+    "windows",
+    "linux"
+  ],
+  "x-impact": "The runtime is installed silently for everyone on the device. A newer copy is never replaced and nothing is ever removed, because other programs use it. Devices with a release or processor the setting doesn't name, and agents too old for this setting, report \"unsupported\" and stay compliant. .NET Framework may need a restart to finish.",
+  "type": "object",
+  "required": [
+    "name",
+    "runtime",
+    "arch",
+    "format",
+    "version"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "title": "Name",
+      "description": "Shown in reports and the console, e.g. \"7-Zip\".",
+      "x-from-app": true
+    },
+    "runtime": {
+      "type": "string",
+      "enum": [
+        "vcredist",
+        "dotnet",
+        "dotnet_desktop",
+        "aspnetcore",
+        "dotnet_framework",
+        "package"
+      ],
+      "title": "Runtime",
+      "x-enum-descriptions": {
+        "vcredist": "Visual C++ 2015 and later",
+        "dotnet": ".NET",
+        "dotnet_desktop": ".NET for desktop programs (Windows Forms, WPF)",
+        "aspnetcore": "ASP.NET Core",
+        "dotnet_framework": ".NET Framework 4",
+        "package": "Another package (found by its package or product name)"
+      }
+    },
+    "arch": {
+      "type": "string",
+      "enum": [
+        "x64",
+        "x86",
+        "arm64"
+      ],
+      "title": "Runtime for",
+      "description": "The programs this runtime is for: 32-bit programs need the x86 one, on 64-bit Windows too.",
+      "x-enum-descriptions": {
+        "x64": "64-bit programs (x64)",
+        "x86": "32-bit programs (x86)",
+        "arm64": "Arm64 programs"
+      }
+    },
+    "release": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295,
+      "title": ".NET Framework release number",
+      "description": ".NET Framework only: the smallest Release number that counts as installed, e.g. 528040 for 4.8 or 533320 for 4.8.1."
+    },
+    "pc_architectures": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "x86_64",
+          "aarch64",
+          "i686"
+        ]
+      },
+      "maxItems": 3,
+      "uniqueItems": true,
+      "title": "Device processors",
+      "description": "Only devices with one of these processors get the runtime. Empty: every device that can run it.",
+      "x-enum-descriptions": {
+        "x86_64": "x64 (64-bit Intel and AMD)",
+        "aarch64": "Arm64",
+        "i686": "x86 (32-bit)"
+      }
+    },
+    "os": {
+      "type": "array",
+      "maxItems": 20,
+      "title": "Operating system releases",
+      "description": "Only devices with one of these releases get the runtime. Empty: every release.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9._-]{1,40}$",
+            "title": "System",
+            "description": "windows, or the distribution's ID in /etc/os-release, e.g. ubuntu or rocky."
+          },
+          "min_version": {
+            "type": "string",
+            "pattern": "^[0-9][0-9.]{0,19}$",
+            "title": "From",
+            "description": "Windows build number (e.g. 14393) or the distribution's version (e.g. 24.04), this one included."
+          },
+          "max_version": {
+            "type": "string",
+            "pattern": "^[0-9][0-9.]{0,19}$",
+            "title": "Up to",
+            "description": "This one included. Empty: every later release too."
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "client",
+              "server"
+            ],
+            "title": "Windows kind",
+            "description": "Empty: both.",
+            "x-enum-descriptions": {
+              "client": "Windows for PCs",
+              "server": "Windows Server"
+            }
+          }
+        }
+      }
+    },
+    "format": {
+      "type": "string",
+      "enum": [
+        "msi",
+        "exe",
+        "deb",
+        "rpm"
+      ],
+      "title": "Package format",
+      "x-enum-descriptions": {
+        "msi": "Windows Installer package (.msi)",
+        "exe": "Windows installer program with silent switches (.exe)",
+        "deb": "Debian or Ubuntu package (.deb)",
+        "rpm": "RHEL, Rocky, Fedora or SUSE package (.rpm)"
+      }
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9.+~:_-]{1,64}$",
+      "title": "Version",
+      "description": "The version this package installs. Devices with an older one are updated; a newer one is fine."
+    },
+    "product_code": {
+      "type": "string",
+      "pattern": "^\\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\}$",
+      "title": "MSI product code",
+      "description": "MSI only: the product code, e.g. {23170F69-40C1-2702-2301-000001000000}. It tells whether this version is installed and how to remove it."
+    },
+    "msi_properties": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9_.]{0,63}=[^\"\\r\\n]{0,256}$"
+      },
+      "title": "MSI properties",
+      "description": "MSI only: public properties for the installation, e.g. INSTALLDIR=C:\\Tools\\App or ALLUSERS=1."
+    },
+    "install_args": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "string",
+        "pattern": "^[^\"\\r\\n]{0,256}$"
+      },
+      "title": "Silent install switches",
+      "description": "EXE only: the installer's silent switches, e.g. /S or /quiet /norestart."
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "title": "Installed name",
+      "description": "EXE only: the name under Apps and features (the DisplayName in the registry's Uninstall list) that shows the application is installed; its DisplayVersion is compared with Version."
+    },
+    "display_name_match": {
+      "type": "string",
+      "enum": [
+        "exact",
+        "prefix"
+      ],
+      "default": "exact",
+      "title": "Match the installed name",
+      "description": "EXE only. Many installers add the version or architecture to the name (\"Notepad++ (64-bit x64)\", \"WinMerge 2.16.60.2 x64\"); \"prefix\" finds them by the start of the name, so the same name works for every version.",
+      "x-enum-descriptions": {
+        "exact": "The installed name is exactly this",
+        "prefix": "The installed name starts with this (followed by a space, bracket or the end)"
+      }
+    },
+    "package_name": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9+._-]{0,127}$",
+      "title": "Package name",
+      "description": ".deb and .rpm only: the package's name, e.g. htop, to check and remove it."
+    },
+    "mdm": {
+      "type": "object",
+      "title": "Package",
+      "description": "The package in the MDM's content store.",
+      "required": [
+        "sha256"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Package SHA-256",
+          "description": "Filled in when you upload the package under Apps.",
+          "x-from-app": true
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "Size (bytes)",
+          "x-from-app": true
+        },
+        "architectures": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "x86_64",
+              "aarch64",
+              "i686"
+            ]
+          },
+          "title": "Processor architectures",
+          "description": "What the package is built for. Devices with another processor skip it and report it as not for this device (not a failure); Windows on Arm also runs x64 and x86 packages, and 64-bit Windows runs x86 ones. Empty: every processor. Filled in from the package when the policy is published (MSI, .deb, .rpm); for an EXE, set it yourself or let the feed fill it.",
+          "x-enum-descriptions": {
+            "x86_64": "x64 (64-bit Intel and AMD)",
+            "aarch64": "Arm64",
+            "i686": "x86 (32-bit)"
+          },
+          "x-from-app": true
+        },
+        "app_id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Tracked app",
+          "description": "The catalog app this setting follows. When the app is tracked on a feed (App updates), approved new versions replace the package here automatically or when you roll them out. Agents ignore it."
+        }
+      }
+    }
+  }
+}

@@ -23,10 +23,11 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-pub const DESKTOP_TYPES: [&str; 5] = [
+pub const DESKTOP_TYPES: [&str; 6] = [
     "desktop.applications@1",
     "desktop.store_app@1",
     "desktop.app_upgrade@1",
+    "desktop.runtime@1",
     // Alpine packages: the server doesn't read .apk files here, so the list staging wrote from
     // the signed index stays (cut to known names).
     "linux.apk_package@1",

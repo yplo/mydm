@@ -15,6 +15,8 @@ server/crates/mdm-feeds/tests/fixtures/winget/** -text
 # Signed test cabinets and pinned root certificates: their bytes are what the signatures cover.
 server/crates/mdm-feeds/tests/fixtures/authenticode/*.cab -text
 server/crates/mdm-feeds/tests/fixtures/authenticode/*.cer -text
+server/crates/mdm-feeds/tests/fixtures/wsus-catalog/*.cab -text
+server/crates/mdm-feeds/tests/fixtures/wsus-catalog/*.cer -text
 schema/drivers/roots/*.cer -text
 # signed Alpine repository fixtures (apk v2 and v3): signatures cover the exact bytes
 server/crates/mdm-feeds/tests/fixtures/alpine/** -text

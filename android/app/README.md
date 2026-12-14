@@ -51,6 +51,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `backend/PlayApps.java` | `android.play_app@1` in offline mode (PLAN.md, "App catalog import from Google Play and F-Droid"): an app the device gets from the Google Play Store, never from the MDM. |
 | `backend/PolicyBackend.java` | Where settings and commands are carried out (PLAN.md, "One app, two backends"). |
 | `backend/SigninManager.java` | `android.user_signin@1` in offline mode (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"). |
+| `backend/StorageJob.java` | The agent's storage job on Android, `mdm.agent_storage@1` (docs/design/storage-limits-and-logging-controls.md, "Agent storage job", "Android"). <p>Runs at the end of a round, at most once an hour. |
 | `backend/StoreIconOverrides.java` | The admin's own icon pictures and icon package (owner, 5 Dec 2026; `mdm.agent_ui@1 store_icon_overrides` and `store_icon_pack`): each is downloaded by its SHA-256 from the content store during the sync (checked by `HttpClient#download`) … |
 | `backend/UpdateGate.java` | Business hours and activity holds on Android (`mdm.update_schedule@1`; docs/design/business-hours-and-activity-aware-updates.md). |
 | `backend/WebAppShortcuts.java` | `android.web_app@1` in offline mode (contract §28.4): a home screen shortcut with the web app's own icon that opens `WebAppActivity`. |
@@ -63,8 +64,10 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `net/HttpClient.java` | HTTPS to the MDM server. |
 | `provisioning/AdbEnrollActivity.java` | Lab enrollment after `adb shell dpm set-device-owner`: <pre>adb shell am start -n net.yplo.mydm.agent/.provisioning.AdbEnrollActivity \ --es server_url http://10.0.2.2:8081 --es enroll_token mdmenr_… [--es ca_sha256 …]</pre> The manifest … |
 | `provisioning/Enrollment.java` | Token enrollment (ARCHITECTURE.md §7): POST /device/v1/enroll with the token from the QR admin extras (or adb in the lab), check the returned key manifest against the returned trust roots before keeping anything, store the credential and … |
+| `provisioning/EnrollSignin.java` | Signing in before a personal phone enrolls (docs/design/android-work-profile-follow-ups.md, part 5; contract §34). |
 | `provisioning/GetProvisioningModeActivity.java` | Android 10+ provisioning asks the DPC which mode to set up. |
 | `provisioning/PolicyComplianceActivity.java` | Last provisioning step on Android 10+: switch a new work profile on, start enrollment with the admin extras, then let setup finish. |
+| `provisioning/WorkProfileNotices.java` | Work profile notices (docs/design/android-work-profile-follow-ups.md, parts 1 and 3). <p>Personal side: at BYOD setup this copy makes the profile notice key and puts it in the admin extras (`#prepare`); afterwards `#check` (a job every few … |
 | `provisioning/WorkProfileSetup.java` | Work profiles on personal phones (docs/design/android-management-modes.md, "Build spec: work profiles"): whether this copy of the app may start Android's work profile setup, the request that starts it, and the steps the copy inside the new … |
 | `push/MqttLite.java` | The few MQTT 3.1.1 packets the agent needs (PLAN.md, "Messaging and push (MQTT)"): CONNECT, SUBSCRIBE, PUBLISH in (QoS 0/1, acknowledged), PUBLISH out (acks), PINGREQ. |
 | `push/PushService.java` | Keeps the MQTT connection in a foreground service (PLAN.md: "the agent keeps the MQTT connection in a foreground service with a 5–15 minute keep-alive"). |
@@ -72,6 +75,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `sync/BreakglassVault.java` | Break-glass codes in the credential vault (docs/contracts/v1.md §27.3), one per action the held `mdm.offline_codes@1` lists, as accounts `breakglass:<action>`. |
 | `sync/ClockGuard.java` | Wrong clocks on Android (docs/contracts/v1.md §33; rules in `SignedTime`): before each round the clock is checked against the build date and the last-known-good time (the last verified signed time, moved on by the time since boot); while … |
 | `sync/Inventory.java` | Inventory for Android (PLAN.md, "Device inventory and change history"): hardware, OS, apps, security posture, network and MDM facts. |
+| `sync/NoticeJobService.java` | The personal side's periodic look at its work profile (docs/design/android-work-profile-follow-ups.md, part 1): Android sends profile broadcasts only to apps that run, so this job checks quiet mode and the profile's presence every few … |
 | `sync/ResetTokenVault.java` | The Android passcode reset token in the credential vault (PLAN.md, "Credential vault": "the passcode reset token follows the same versioning"; docs/contracts/v1.md §13). |
 | `sync/SyncJobService.java` | HTTPS polling as a scheduled job (PLAN.md, "HTTPS fallback polling"). |
 | `sync/SyncNowReceiver.java` | "Sync now" from the shell, for lab scripts: `adb shell am broadcast -n net.yplo.mydm.agent/.sync.SyncNowReceiver`. |

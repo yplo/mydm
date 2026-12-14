@@ -552,6 +552,16 @@
        "type": "string"
       },
       "description": "Platforms to make an empty device group for (`windows`, `linux`, `android`)."
+     },
+     "windows_updates": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.wizard.WindowsUpdates"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "required": [
@@ -587,6 +597,28 @@
        "string",
        "null"
       ]
+     }
+    }
+   },
+   "api.wizard.WindowsUpdates": {
+    "description": "Where Windows PCs get updates.",
+    "type": "object",
+    "properties": {
+     "source": {
+      "type": "string",
+      "description": "`unmanaged`, `mydm` or `wsus`."
+     },
+     "wsus_url": {
+      "type": "string",
+      "description": "The organization's own WSUS server (with `wsus`)."
+     },
+     "catalog": {
+      "type": "boolean",
+      "description": "Download the Windows update catalog on a schedule."
+     },
+     "drivers": {
+      "type": "boolean",
+      "description": "Look up driver updates for the devices' hardware."
      }
     }
    }

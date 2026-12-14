@@ -21,6 +21,11 @@ Ready-made sets of free applications an admin applies to a device group: the app
 | `entertainment-free.json` | Entertainment (free of charge) |
 | `ai-oss.json` | Local AI and machine learning (open source) |
 | `ai-free.json` | Local AI and machine learning (free of charge) |
+| `vcredist.json` | Visual C++ runtime (latest) |
+| `dotnet.json` | .NET runtimes (latest) |
+| `aspnetcore.json` | ASP.NET Core runtimes (latest) |
+| `container-host.json` | Container host tools (open source) |
+| `build-tools.json` | Build tools (open source) |
 
 <!-- toc:begin -->
 **Contents**
@@ -62,6 +67,7 @@ Ready-made sets of free applications an admin applies to a device group: the app
 - `homepage` is the app's official page; `homepage_linux` is set when Linux gets a different app (Geany for Notepad++, Meld for WinMerge). Every app has a link.
 - `licence` is an SPDX expression, or `LicenseRef-…` for freeware under the publisher's own terms.
 - `windows.winget` is a winget package ID; `linux.apt` and `linux.dnf` list package names, all of which are installed for the app (`clang`, `lld`, `llvm`). An app may be Windows only or Linux only.
+- `runtimes` makes the app a shared runtime or host package (`runtime` = `package`): packages that are installed (`desktop.runtime@1`), each on the releases it names, instead of offered. Every entry has a `key` unique over all templates, `name`, `source` (`winget`, `chocolatey`, `apt`, `dnf`), `package`, for Linux the feed presets (`feeds`), optionally `variant` and `prefs` of the tracked app, and `runtime` (the fields of the setting). Design: `docs/design/runtime-templates.md`.
 - `maturity` (`alpha`, `beta`) marks apps that applying leaves unticked by default; `note` is shown to the admin.
 
 ## Apps
@@ -178,6 +184,29 @@ Every app once, with its link, licence, packages and the templates it is in (gen
 | [WinSCP (Linux: FileZilla)](https://winscp.net/) ([Linux app](https://filezilla-project.org/)) | `GPL-3.0-or-later` | `WinSCP.WinSCP` | `filezilla` / `filezilla` | it-admin-free, it-admin-oss |
 | [Wireshark](https://www.wireshark.org/) | `GPL-2.0-or-later` | `WiresharkFoundation.Wireshark` | `wireshark` / `wireshark` | development-free, development-oss, it-admin-free, it-admin-oss |
 | [WordCraft (ArtCraft)](https://getartcraft.com/apps/wordcraft) *alpha* | `MIT OR Apache-2.0` | `ArtCraft.WordCraft` | — | office-free, office-oss |
+| [Visual C++ runtime for 64-bit programs](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) | `LicenseRef-Microsoft-Visual-Studio` | `Microsoft.VCRedist.2015+.x64` | — / — | vcredist |
+| [Visual C++ runtime for 32-bit programs](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) | `LicenseRef-Microsoft-Visual-Studio` | `Microsoft.VCRedist.2015+.x86` | — / — | vcredist |
+| [.NET 10](https://dotnet.microsoft.com/download/dotnet/10.0) | `LicenseRef-Microsoft-DotNet-Library` | `Microsoft.DotNet.DesktopRuntime.10` | `dotnet-runtime-10.0` / `dotnet-runtime-10.0` | dotnet |
+| [.NET 11](https://dotnet.microsoft.com/download/dotnet/11.0) | `LicenseRef-Microsoft-DotNet-Library` | `Microsoft.DotNet.DesktopRuntime.11` | — / `dotnet-runtime-11.0` | dotnet |
+| [.NET 6 for Windows 7 and 8.1](https://dotnet.microsoft.com/download/dotnet/6.0) | `LicenseRef-Microsoft-DotNet-Library` | `Microsoft.DotNet.DesktopRuntime.6` | — / — | dotnet |
+| [.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework) | `LicenseRef-Microsoft-DotNet-Library` | `Microsoft.DotNet.Framework.Runtime` (Chocolatey `netfx-4.8`) | — / — | dotnet |
+| [ASP.NET Core 10](https://dotnet.microsoft.com/download/dotnet/10.0) | `LicenseRef-Microsoft-DotNet-Library` | `Microsoft.DotNet.AspNetCore.10` | `aspnetcore-runtime-10.0` / `aspnetcore-runtime-10.0` | aspnetcore |
+| [ASP.NET Core 11](https://dotnet.microsoft.com/download/dotnet/11.0) | `LicenseRef-Microsoft-DotNet-Library` | `Microsoft.DotNet.AspNetCore.11` | — / `aspnetcore-runtime-11.0` | aspnetcore |
+| [ASP.NET Core 6 for Windows 7 and 8.1](https://dotnet.microsoft.com/download/dotnet/6.0) | `LicenseRef-Microsoft-DotNet-Library` | `Microsoft.DotNet.AspNetCore.6` | — / — | aspnetcore |
+| [Windows Subsystem for Linux](https://learn.microsoft.com/windows/wsl/) | `MIT` | `Microsoft.WSL` | — / — | container-host |
+| [Rancher Desktop](https://rancherdesktop.io/) | `Apache-2.0` | `SUSE.RancherDesktop` | — / — | container-host |
+| [Docker (Rocky, Alma, RHEL: Podman)](https://www.docker.com/) ([Linux app](https://mobyproject.org/)) | `Apache-2.0` | — | `docker.io` / `podman` | container-host |
+| [Docker command line](https://github.com/docker/cli) | `Apache-2.0` | — | `docker-cli` / `podman-docker` | container-host |
+| [Docker Buildx](https://github.com/docker/buildx) | `Apache-2.0` | — | `docker-buildx` / `buildah` | container-host |
+| [Docker Compose](https://github.com/docker/compose) | `Apache-2.0` | — | `docker-compose-v2` `docker-compose` / — | container-host |
+| [Git](https://git-scm.com/) | `GPL-2.0-only` | `Git.Git` | `git` / `git` | build-tools |
+| [CMake](https://cmake.org/) | `BSD-3-Clause` | `Kitware.CMake` | `cmake` / `cmake` | build-tools |
+| [GCC and make](https://gcc.gnu.org/) | `GPL-3.0-or-later WITH GCC-exception-3.1` | — | `build-essential` / `gcc` | build-tools |
+| [G++ (Rocky, Alma, RHEL)](https://gcc.gnu.org/) | `GPL-3.0-or-later WITH GCC-exception-3.1` | — | — / `gcc-c++` | build-tools |
+| [make (Rocky, Alma, RHEL)](https://www.gnu.org/software/make/) | `GPL-3.0-or-later` | — | — / `make` | build-tools |
+| [Ninja](https://ninja-build.org/) | `Apache-2.0` | — | `ninja-build` / — | build-tools |
+| [LLVM and Clang](https://llvm.org/) | `Apache-2.0 WITH LLVM-exception` | `LLVM.LLVM` | `clang` / `clang` | build-tools |
+| [Python 3](https://www.python.org/) | `PSF-2.0` | `Python.Python.3.13` | `python3` / `python3` | build-tools |
 <!-- app-catalogue:end -->
 
 ## Checking

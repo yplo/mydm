@@ -62,7 +62,7 @@ const js = async (expression) => (await cdp("Runtime.evaluate", { expression, re
 
 /** Types into the n-th text field of the wizard's form (inputs that aren't checkboxes). */
 const fill = (n, text) =>
-  js(`(() => { const i = [...document.querySelectorAll(".wizard form input:not([type=checkbox])")][${n}]; if (!i) return false;
+  js(`(() => { const i = [...document.querySelectorAll(".wizard form input:not([type=checkbox], [type=radio])")][${n}]; if (!i) return false;
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(i, ${JSON.stringify(text)});
     i.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
 /** Picks a value in the n-th select of the form. */
@@ -70,10 +70,21 @@ const pick = (n, value) =>
   js(`(() => { const s = [...document.querySelectorAll(".wizard form select")][${n}]; if (!s) return false;
     const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set; set.call(s, ${JSON.stringify(value)});
     s.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
-/** Clicks the first button whose text contains this. */
+/** Waits until the expression is true (a busy PC loads the console slowly). */
+const until = async (expression, what) => {
+  for (let i = 0; i < 300; i++) {
+    if (await js(expression)) return;
+    await sleep(200);
+  }
+  throw new Error(`timed out: ${what}`);
+};
+const step = `document.querySelector(".signin h2")?.textContent ?? ""`;
+/** Clicks the first button whose text contains this, and waits for the next step. */
 const click = async (text) => {
+  const before = await js(step);
   await js(`(() => { [...document.querySelectorAll("button")].find((b) => b.textContent.includes(${JSON.stringify(text)}))?.click(); return true; })()`);
-  await sleep(1500);
+  await until(`(${step}) !== ${JSON.stringify(before)}`, `the step after "${before}"`);
+  await sleep(500);
 };
 const tick = (label) =>
   js(`(() => { [...document.querySelectorAll(".wizard label.check")].find((l) => l.textContent.includes(${JSON.stringify(label)}))?.querySelector("input")?.click(); return true; })()`);
@@ -95,7 +106,9 @@ await cdp("Page.navigate", { url: base + "/" });
 await sleep(1000);
 await js(`localStorage.setItem("mydm.theme", ${JSON.stringify(process.env.THEME ?? "light")}); true`);
 await cdp("Page.reload", { ignoreCache: true });
-await sleep(2500);
+await sleep(1000);
+await until(`!!document.querySelector(".wizard form input")`, "the setup page");
+await sleep(500);
 
 await fill(0, code);
 await shot("first-run-1-code");
@@ -123,10 +136,14 @@ await shot("first-run-5-feeds");
 await click("Next");
 await shot("first-run-6-groups");
 await click("Next");
-await shot("first-run-7-review");
+await tick("your own WSUS server");
+await sleep(300);
+await fill(0, "https://wsus.example:8531");
+await shot("first-run-7-windows-updates");
+await click("Next");
+await shot("first-run-8-review");
 await click("Set up this server");
-await sleep(1500);
-await shot("first-run-8-done");
+await shot("first-run-9-done");
 ws.close();
 proc.kill();
 process.exit(0);

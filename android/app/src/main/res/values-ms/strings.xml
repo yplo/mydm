@@ -271,6 +271,7 @@
     </plurals>
     <string name="usersync_copied">Disalin. Ia dikosongkan daripada papan keratan dalam 60 saat.</string>
     <string name="setting_mdm_download_rules">Muat turun semasa perayauan dan pada rangkaian bermeter</string>
+    <string name="setting_mdm_agent_storage">Belanjawan storan ejen</string>
     <string name="section_downloads">Muat turun</string>
     <string name="key_downloads">Muat turun aplikasi</string>
     <string name="downloads_normal">Memuat turun seperti biasa</string>
@@ -296,4 +297,6 @@
     <string name="work_apps_paused_body">Apl kerja anda dijeda kerana peranti ini tidak memenuhi keperluan organisasi anda. Buka MyDM untuk melihat apa yang perlu dibetulkan.</string>
     <string name="work_apps_resumed_title">Apl kerja disambung semula</string>
     <string name="work_apps_resumed_body">Peranti ini memenuhi keperluan organisasi anda semula, dan apl kerja anda telah kembali.</string>
+    <string name="wp_signin_title">Log masuk untuk selesai menyediakan apl kerja</string>
+    <string name="wp_signin_body">Organisasi anda meminta anda log masuk sebelum apl kerja telefon ini disediakan. Ketik untuk log masuk; halaman itu menunjukkan kod %1$s.</string>
 </resources>

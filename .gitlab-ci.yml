@@ -39,6 +39,7 @@ variables:
   - agent/pam-mydm/**/*
   - ui/**/*
   - schema/**/*
+  - docs/UPGRADING.md
 
 # Desktop agent packages: the agent, the tray, the crates they link and the packaging scripts.
 .changes-agent: &changes-agent

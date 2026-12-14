@@ -509,5 +509,8 @@
   "Your request was approved. Confirm the Windows prompt with your own password.": "요청이 승인되었습니다. Windows 프롬프트에서 본인 암호로 확인하세요.",
   "Your request was closed without an answer. You can ask again.": "요청이 답변 없이 종료되었습니다. 다시 요청할 수 있습니다.",
   "Your security key's PIN is blocked. Type a code or ask IT.": "보안 키 PIN이 차단되었습니다. 코드를 입력하거나 IT 부서에 문의하세요.",
-  "Your temporary admin rights have ended. Programs you started as administrator keep running until you close them.": "임시 관리자 권한이 종료되었습니다. 관리자 권한으로 시작한 프로그램은 닫을 때까지 계속 실행됩니다."
+  "Your temporary admin rights have ended. Programs you started as administrator keep running until you close them.": "임시 관리자 권한이 종료되었습니다. 관리자 권한으로 시작한 프로그램은 닫을 때까지 계속 실행됩니다.",
+  "Runtimes": "런타임",
+  "Kubernetes (k3s)": "Kubernetes(k3s)",
+  "Apps on Kubernetes": "Kubernetes의 앱"
 }

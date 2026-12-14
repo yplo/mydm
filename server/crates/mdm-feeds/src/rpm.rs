@@ -194,6 +194,64 @@ pub struct RpmPackage {
     pub size: u64,
     pub sha256: Option<String>,
     pub requires: Vec<String>,
+    /// Every requirement, one per line (`name`, `name >= 1:2.0-1`, a rich one in parentheses),
+    /// for [`crate::closure`].
+    pub needs: String,
+    /// What it provides and the files the metadata lists, one per line.
+    pub provides: String,
+}
+
+/// `flags` of a `requires` or `provides` entry with its version.
+fn entry_line(e: &quick_xml::events::BytesStart<'_>, name: &str) -> String {
+    let op = match attr(e, b"flags").as_deref() {
+        Some("EQ") => "=",
+        Some("GE") => ">=",
+        Some("LE") => "<=",
+        Some("GT") => ">",
+        Some("LT") => "<",
+        _ => return name.to_string(),
+    };
+    let Some(ver) = attr(e, b"ver") else {
+        return name.to_string();
+    };
+    let epoch = attr(e, b"epoch").filter(|e| e != "0");
+    let epoch = epoch.map(|e| format!("{e}:")).unwrap_or_default();
+    let rel = attr(e, b"rel").map(|r| format!("-{r}")).unwrap_or_default();
+    format!("{name} {op} {epoch}{ver}{rel}")
+}
+
+/// Entries that never decide which package to take: symbol versions of a library the same list
+/// names without one (`libc.so.6(GLIBC_2.34)(64bit)`), rpm's own features, and labels such as
+/// bundled code or desktop files. They are most of the metadata, and the index is kept in memory.
+fn says_nothing(name: &str) -> bool {
+    const LABELS: &[&str] = &[
+        "rpmlib(",
+        "rtld(",
+        "config(",
+        "bundled(",
+        "application(",
+        "mimehandler(",
+        "metainfo(",
+        "debuginfo(",
+    ];
+    let versioned = |lib: &str| {
+        lib.split_once('(')
+            .is_some_and(|(soname, rest)| soname.contains(".so") && !rest.starts_with(')'))
+    };
+    LABELS.iter().any(|l| name.starts_with(l)) || versioned(name)
+}
+
+/// Longest list of requirements or provided names kept per package.
+const MAX_LIST: usize = 256 * 1024;
+
+fn add_line(list: &mut String, line: &str) {
+    if line.is_empty() || line.contains('\n') || list.len() + line.len() > MAX_LIST {
+        return;
+    }
+    if !list.is_empty() {
+        list.push('\n');
+    }
+    list.push_str(line);
 }
 
 fn short(s: &str, n: usize) -> Option<String> {
@@ -209,6 +267,7 @@ pub fn parse_primary(xml: &[u8], arch: &str) -> Result<Vec<RpmPackage>> {
     let mut cur: Option<RpmPackage> = None;
     let mut sum_type = String::new();
     let mut in_requires = false;
+    let mut in_provides = false;
     let mut text = String::new();
     loop {
         match r
@@ -252,9 +311,23 @@ pub fn parse_primary(xml: &[u8], arch: &str) -> Result<Vec<RpmPackage>> {
                                 .unwrap_or(0);
                         }
                     }
-                    b"requires" => in_requires = true,
+                    b"requires" => (in_requires, in_provides) = (true, false),
+                    b"provides" => (in_requires, in_provides) = (false, true),
+                    // The other lists of entries.
+                    b"conflicts" | b"obsoletes" | b"recommends" | b"suggests" | b"supplements"
+                    | b"enhances" => (in_requires, in_provides) = (false, false),
+                    b"entry" if in_provides => {
+                        if let (Some(p), Some(name)) = (cur.as_mut(), attr(&e, b"name")) {
+                            if !says_nothing(&name) {
+                                add_line(&mut p.provides, &entry_line(&e, &name));
+                            }
+                        }
+                    }
                     b"entry" if in_requires => {
                         if let (Some(p), Some(name)) = (cur.as_mut(), attr(&e, b"name")) {
+                            if !says_nothing(&name) {
+                                add_line(&mut p.needs, &entry_line(&e, &name));
+                            }
                             // Library and file requirements say little to an admin.
                             if p.requires.len() < 50
                                 && !name.starts_with('/')
@@ -288,6 +361,8 @@ pub fn parse_primary(xml: &[u8], arch: &str) -> Result<Vec<RpmPackage>> {
                             p.sha256 = short(&text.to_ascii_lowercase(), 64)
                         }
                         b"requires" => in_requires = false,
+                        b"provides" => in_provides = false,
+                        b"file" => add_line(&mut p.provides, text.trim()),
                         _ => {}
                     }
                 }
@@ -620,6 +695,7 @@ pub fn resolve(base: &str, index: &Index, id: &str, version: &str) -> Result<Res
         icon_url: None,
         project_url: p.url.clone(),
         anti_features: vec![],
+        package_sets: vec![],
         license: p.license.clone(),
     })
 }
@@ -928,6 +1004,21 @@ mod tests {
         let unsigned = Index { signed: false, ..i };
         let r = resolve("https://x/", &unsigned, "htop", "3.3.0-1.el9").unwrap();
         assert_eq!(r.review, [UNSIGNED]);
+    }
+
+    #[test]
+    fn needs_and_provides_for_the_closure() {
+        let xml = r#"<metadata xmlns="http://linux.duke.edu/metadata/common" xmlns:rpm="http://linux.duke.edu/metadata/rpm"><package type="rpm">
+<name>app</name><arch>x86_64</arch><version epoch="0" ver="1.0" rel="1.el9"/><location href="a.rpm"/>
+<format><rpm:provides><rpm:entry name="app" flags="EQ" epoch="0" ver="1.0" rel="1.el9"/><rpm:entry name="config(app)"/><rpm:entry name="libapp.so.1()(64bit)"/></rpm:provides>
+<rpm:requires><rpm:entry name="libc.so.6(GLIBC_2.34)(64bit)"/><rpm:entry name="libc.so.6()(64bit)"/><rpm:entry name="lib" flags="GE" epoch="2" ver="3"/><rpm:entry name="rpmlib(FileDigests)"/><rpm:entry name="(a or b)"/></rpm:requires>
+<rpm:obsoletes><rpm:entry name="old"/></rpm:obsoletes><file>/usr/bin/app</file></format></package></metadata>"#;
+        let p = &parse_primary(xml.as_bytes(), "x86_64").unwrap()[0];
+        assert_eq!(p.needs, "libc.so.6()(64bit)\nlib >= 2:3\n(a or b)");
+        assert_eq!(
+            p.provides,
+            "app = 1.0-1.el9\nlibapp.so.1()(64bit)\n/usr/bin/app"
+        );
     }
 
     #[test]

@@ -35,7 +35,9 @@
 #
 # MYDM_WSL: the WSL distribution with Podman and mdm-db (default podman-machine-default). MYDM_DB_PORT: its
 # PostgreSQL port (5432). MDM_BUILD_JOBS: rustc processes at once (4). IMAGE: run this ready
-# mdm image instead of the worktree's own build (WHERE=vm: default localhost/mydm/mdm:lab).
+# mdm image instead of the worktree's own build (WHERE=vm: default localhost/mydm/mdm:lab). KEYS=none:
+# make no signing keys or CAs, so the server starts like a new installation (console Key setup), with
+# the HTTPS listener waiting for its CA.
 set -eu
 cd "$(dirname "$0")/../.."
 MYDM_WSL=${MYDM_WSL:-podman-machine-default}
@@ -165,7 +167,9 @@ start() {
     # Staging signs in as the owner role here: the restricted role mdm_staging is one per database
     # server, so labs sharing mdm-db would keep changing each other's password.
     [ -z "$STAGING" ] || printf 'MDM_STAGING=connected\nMDM_STAGING_MIGRATE=1\nMDM_STAGING_TICK_SECS=20\n'
-    if [ -s "$LAB/ca_sha256.txt" ]; then
+    if [ "${KEYS:-lab}" = none ]; then
+      [ -z "$TLS_PORT" ] || printf 'MDM_DEVICE_TLS_LISTEN=%s:%s\nMDM_TLS_NAMES=%s\n' "$LISTEN" "$TLS_PORT" "$TLS_NAMES"
+    elif [ -s "$LAB/ca_sha256.txt" ]; then
       echo "MDM_CA_SHA256=$(cat "$LAB/ca_sha256.txt")"
       [ -z "$TLS_PORT" ] || printf 'MDM_DEVICE_TLS_LISTEN=%s:%s\nMDM_TLS_NAMES=%s\n' "$LISTEN" "$TLS_PORT" "$TLS_NAMES"
     fi
@@ -224,6 +228,11 @@ up)
   done
   [ "$(psql_c "SELECT 1 FROM pg_database WHERE datname = '$DB'")" = 1 ] || psql_c "CREATE DATABASE $DB OWNER mdm" >/dev/null
   start
+  if [ "${KEYS:-lab}" = none ]; then
+    note "server started without keys"
+    echo "up: $NAME without keys, API http://$ADDR:$API_PORT, device http://$ADDR:$DEVICE_PORT, token in $LAB/admin.txt"
+    exit 0
+  fi
   # Signing keys and PKI, made inside the container (idempotent). The token stays off the command line.
   keytool=/target/debug/mdm-keytool
   [ -z "${IMAGE:-}" ] || keytool=/usr/local/bin/mdm-keytool

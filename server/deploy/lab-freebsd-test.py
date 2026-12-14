@@ -171,6 +171,9 @@ vm("sudo sh -c 'kldload -n geom_eli; mdconfig -a -t swap -s 64m -u 77 && dd if=/
    "geli init -P -K /tmp/mydm-geli.key /dev/md77 && geli attach -p -k /tmp/mydm-geli.key /dev/md77 && newfs -U /dev/md77.eli && "
    "mkdir -p /mnt/mydm-geli && mount /dev/md77.eli /mnt/mydm-geli' >/dev/null 2>&1; true")
 
+# Each `mydm-agent sync` is a new process, and a new process compares the clock once: allow
+# more asks than the default 6 per device and hour (as lab-linux-time-test.py does).
+api("/settings", {"values": {"time.max_per_device_hour": 60}}, "PATCH")
 group = next((g for g in api("/device-groups") if g["name"] == "FreeBSD lab"), None) or api("/device-groups", {"name": "FreeBSD lab"})
 pol = next((p for p in api("/policies") if p["name"] == "FreeBSD lab"), None) or api("/policies", {"name": "FreeBSD lab"})
 assign(group["id"], pol["id"], [])

@@ -111,7 +111,7 @@ device users take a username or ID.
 | Sites and edges | `sites list`, `create <name> --group …`, `groups <site> --group …` (replaces the list; a group moves from another site), `rename`, `delete --yes` (revokes its edges), `edges`, `add-edge <site> <name> --url http://edge1.branch.lan:8081` (prints the one-time join token), `join-token <edge>`, `revoke-edge <edge> --yes` |
 | Enrollment | `enroll tokens`, `create-token`, `revoke-token`, `one-liner` (Linux and Windows install commands), `android-qr [--svg qr.svg] [--wifi-ssid …] [--mode cope_work_profile]`, `android-byod [--svg qr.svg]` (link and QR code for personal phones with a work profile) |
 | Apps | `apps list`, `get`, `origins <app>` (how the app got onto each device), `upload-android <apk>`, `upload-desktop <msi/exe/deb/rpm>`, `upload <file>` (content store), `content`, `installed [--not-in-catalog]`, `add-from-device <platform> <app key>` (an app devices report, into the catalog without a feed), `releases`, `feeds` (with each list's app count and refresh state), `refresh-feed <feed>`, `packages [--feed <feed>] [-q …]` (every feed's packages), `add-to-policy <app> <policy> [--mode install\|upgrade\|store] [--when-approved]`, `block <app> [--list <id>]` and `unblock <app>`, `allow <app> [--list <id>]` and `unallow <app> [--list <id>]` (the app's approval on allow lists), `edit <app> [--name …] [--category …] [--publisher …] [--description …]` (the app's details; policies take them at their next publish), `sources`, `matches <feed> <package>` (the same app in your other feeds), `untrack <source>` (stop tracking; devices and policies keep what they have), `group <app> [--with <app>] [--separate]` (which apps the catalog shows as one), `versions`, `approve`/`reject <source> <version>` |
-| Windows updates | `updates list`, `get`, `catalogs`, `import <wsusscn2.cab>`, `approvals`, `approve <update> --group … [--action optional] [--deadline …]`, `revoke` |
+| Windows updates | `updates list`, `get`, `catalogs`, `import <wsusscn2.cab>`, `download [--start]` (the server downloads the catalog itself), `approvals`, `approve <update> --group … [--action optional] [--deadline …]`, `revoke` |
 | Driver updates | `drivers list [--group …] [--needed]`, `add <file.cab> [--title …] [--version …] [--hardware-id …] [--dry-run]` (name, version and hardware IDs are read from the package), `approve <update ID> --group … [--action optional]`, `remove` |
 | Network boot | `boot images`, `folder` (ISOs in the server's boot image folder), `add-from-folder <path> [--name …] [--os-family …]`, `add-image`, `retire-image`, `profiles`, `add-profile -f`, `update-profile`, `retire-profile`, `hosts`, `add-host`, `assign-profile --profile <p> --host <id> --device <id>` (`--clear` takes it away), `delete-host`, `pairings`, `approve <id> --number …`, `reject`, `codes`, `add-code`, `revoke-code`, `sessions`, `session`, `cancel-session`; arm a reinstall with `devices reinstall <id>` |
 | Device users | `users list`, `get`, `create --username …`, `update`, `delete`, `import users.csv` |
@@ -205,6 +205,10 @@ mydmctl apps add-to-policy <app id> Workstations --mode store
 mydmctl apps block <app id>                     # stop it running on its devices; `unblock` undoes it
 mydmctl apps edit <app id> --category Utilities --publisher "Igor Pavlov"
 mydmctl apps matches "Debian 12" firefox-esr     # the same app for other platforms
+mydmctl apps needs <source id>                  # what it needs, and whether devices get it
+mydmctl apps track-needs <source id>            # track what is missing
+mydmctl apps approve <source id> 1.2.0 --with-needs   # the version and what it needs
+mydmctl apps rework-packages <source id> 1.0-1   # apt and dnf: work out its packages again
 mydmctl apps untrack <source id>                # no new versions; nothing is uninstalled
 mydmctl apps scans <source id> 1.2.0
 mydmctl apps rescan <source id> 1.1.0 1.2.0   # again, with the current signatures

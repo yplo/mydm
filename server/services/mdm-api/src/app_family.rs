@@ -88,11 +88,18 @@ struct Known {
     /// plain name -> key
     by_name: HashMap<String, String>,
     names: BTreeMap<String, String>,
+    /// The first winget ID of each app, in winget's spelling (its paths are case-sensitive).
+    winget: BTreeMap<String, String>,
 }
 
 impl Known {
     fn add(&mut self, key: &str, name: &str, ids: Vec<(Place, String)>) {
         for (p, id) in ids {
+            if p == Place::Winget {
+                self.winget
+                    .entry(key.to_string())
+                    .or_insert_with(|| id.clone());
+            }
             self.by_id
                 .entry((p, id.to_ascii_lowercase()))
                 .or_insert_with(|| key.to_string());
@@ -160,6 +167,29 @@ fn known() -> &'static Known {
         }
         k
     })
+}
+
+/// The known app a package ID of a feed is, whatever its name (app_dependencies.rs).
+pub fn known_key(kind: FeedKind, id: &str) -> Option<String> {
+    known()
+        .by_id
+        .get(&(Place::of(kind)?, id.to_ascii_lowercase()))
+        .cloned()
+}
+
+/// What a known app is called.
+pub fn known_name(kind: FeedKind, id: &str) -> Option<String> {
+    known().names.get(&known_key(kind, id)?).cloned()
+}
+
+/// A known app's package ID on winget, as winget spells it.
+pub fn winget_id(key: &str) -> Option<String> {
+    known().winget.get(key).cloned()
+}
+
+/// Whether two feeds use the same package IDs.
+pub fn same_place(a: FeedKind, b: FeedKind) -> bool {
+    Place::of(a).is_some() && Place::of(a) == Place::of(b)
 }
 
 /// Words that don't tell one app from another.

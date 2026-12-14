@@ -13,6 +13,11 @@
 # where their scope says (password in the work profile, screen lock on the parent, kiosk not allowed,
 # android.work_profile@1 blocks copy and paste into the personal side); `wipe` removes only the work
 # profile and the personal side keeps the app.
+# With NOTICES=1 (docs/design/android-work-profile-follow-ups.md, parts 1, 3 and 4) part 1 instead
+# checks: the personal side's notice key reaches the server at enrollment, Wi-Fi networks reach the
+# work profile only with allowOnPersonalDevices, work apps turned off are told by the personal side
+# and a sync of the work side turns them back on, and a work profile the person removes retires
+# the device. Quiet mode is switched with scripts/wp/QuietMode.java through app_process as the shell user (it holds MODIFY_QUIET_MODE; as root the package check fails).
 # Part 2, company-owned work profile (COPE, scripted: a profile owner marked organisation-owned by
 # dpm): enrolls as cope_work_profile, restrictions with scope personal reach the personal side, and
 # `remove_work_profile` removes the profile.
@@ -34,6 +39,11 @@ HOST_DEVICE_URL=${HOST_DEVICE_URL:-http://127.0.0.1:8081}
 APK=${APK:-android/app/build/outputs/apk/offline/debug/mydm-agent-offline-debug.apk}
 : "${ADMIN:?set ADMIN to the admin token of the test server}"
 SHOTS=${SHOTS:-}
+NOTICES=${NOTICES:-}
+JDK=${JDK:-/c/Program Files/Android/Android Studio/jbr}
+BUILD_TOOLS=${BUILD_TOOLS:-$(ls -d "$SDK"/build-tools/* | tail -n1)}
+WORK=${TMPDIR:-/tmp}/mydm-wp-next
+win() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
 PKG=net.yplo.mydm.agent
 . "$(dirname "$0")/ui.sh"
 pass=0 fail=0
@@ -78,10 +88,12 @@ scripted_profile() {
     sleep 2
   done
   sleep 3
-  adb_ shell am start --user "$WP" -n "$PKG/.provisioning.AdbEnrollActivity" --es server_url "$DEVICE_URL"     --es enroll_token "$2" --es management_mode "$( [ "$1" = cope ] && echo cope_work_profile || echo byod_work_profile)" | tr -d '' | sed 's/^/   /'
+  adb_ shell am start --user "$WP" -n "$PKG/.provisioning.AdbEnrollActivity" --es server_url "$DEVICE_URL"     --es enroll_token "$2" --es management_mode "$( [ "$1" = cope ] && echo cope_work_profile || echo byod_work_profile)" | tr -d '
+' | sed 's/^/   /'
 }
 # What the agent logged, for a failed run.
-agent_log() { adb_ logcat -d -b main,system,crash 2>/dev/null | tr -d '' | grep -E ' mdm\.[a-z]+ *:|ManagedProvisioning|AndroidRuntime: (FATAL|java|Caused)|DevicePolicyManager' | tail -n 60 | sed 's/^/   log: /'; }
+agent_log() { adb_ logcat -d -b main,system,crash 2>/dev/null | tr -d '
+' | grep -E ' mdm\.[a-z]+ *:|ManagedProvisioning|AndroidRuntime: (FATAL|java|Caused)|DevicePolicyManager' | tail -n 60 | sed 's/^/   log: /'; }
 
 wait_device() { # $1 = group id; sets dev
   dev=""
@@ -116,7 +128,8 @@ gone_profile() { # waits up to a minute for the work profile to go
     [ -z "$(profile_user)" ] && return 0
     sleep 3
   done
-  adb_ shell pm list users | tr -d '' | sed 's/^/   /'
+  adb_ shell pm list users | tr -d '
+' | sed 's/^/   /'
   return 1
 }
 publish() { # $1 = policy id, $2 = settings JSON, $3 = group id
@@ -132,6 +145,9 @@ SETTINGS='[{"type":"android.password@1","id":"default","value":{"passwordMinimum
  {"type":"android.screen_lock@1","id":"default","scope":"personal","value":{"maximumTimeToLock":"120000"}},
  {"type":"android.kiosk@1","id":"default","value":{"mode":"single_app","apps":["com.android.settings"]}},
  {"type":"android.work_profile@1","id":"default","value":{"crossProfileCopyPaste":"COPY_FROM_WORK_TO_PERSONAL_DISALLOWED","profileName":"Lab work"}}]'
+WIFI=',{"type":"android.wifi@1","id":"allowed","value":{"GUID":"lab-allowed","Type":"WiFi","allowOnPersonalDevices":true,"WiFi":{"SSID":"MyDM-Lab-Allowed","Security":"WPA-PSK","Passphrase":"labpassword1","AutoConnect":false}}},
+ {"type":"android.wifi@1","id":"kept","value":{"GUID":"lab-kept","Type":"WiFi","WiFi":{"SSID":"MyDM-Lab-Kept","Security":"WPA-PSK","Passphrase":"labpassword1","AutoConnect":false}}}]'
+[ -n "$NOTICES" ] && SETTINGS="${SETTINGS%]}$WIFI"
 
 echo "== public page"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$HOST_DEVICE_URL/mdm/byod")
@@ -192,7 +208,8 @@ if [ -n "$WP" ]; then
 else
   echo "   Android's setup did not finish; screen:"; ui_dump; grep -o 'text="[^"]*"' "${TMPDIR:-/tmp}/mdm-ui.xml" | grep -v 'text=""' | head -n 15 | sed 's/^/     /'
   shot android-work-profile-setup-stuck.png
-  adb_ logcat -d -b main,system,crash 2>/dev/null | tr -d '' | grep -iE 'ManagedProvisioning|Provision|DevicePolicyManager|mdm\.' | grep -v SyncNowReceiver | tail -n 50 | sed 's/^/   log: /'
+  adb_ logcat -d -b main,system,crash 2>/dev/null | tr -d '
+' | grep -iE 'ManagedProvisioning|Provision|DevicePolicyManager|mdm\.' | grep -v SyncNowReceiver | tail -n 50 | sed 's/^/   log: /'
   echo "   NOTE: Android's setup did not finish on the emulator; using a scripted work profile"
   adb_ shell input keyevent KEYCODE_HOME
   scripted_profile byod "$tok" || bad "scripted profile"
@@ -212,11 +229,40 @@ restriction_on "$WP" no_cross_profile_copy_paste && ok "copy and paste to person
 restriction_on 0 no_cross_profile_copy_paste && bad "restriction leaked to the personal side" || ok "personal side has no work restrictions"
 shot android-work-profile-status.png
 
+if [ -n "$NOTICES" ]; then
+  echo "== notices from the personal side"
+  if api "$API/audit?limit=200" | grep -q '"made_by":"device"'; then ok "the personal side's notice key reached the server"; else bad "no notice key registered"; fi
+  state | grep -qE 'android.wifi@1(/device)?=(compliant|applied)' && ok "Wi-Fi with allowOnPersonalDevices added from the work profile" || bad "allowed Wi-Fi: $(state)"
+  state | grep -qE 'android.wifi@1(/device)?=not_allowed' && ok "Wi-Fi without the opt-in not allowed" || bad "kept Wi-Fi: $(state)"
+  adb_ shell cmd wifi list-networks 2>/dev/null | tr -d '\r' | grep -q 'MyDM-Lab-Allowed' && ok "the phone has the allowed network" || echo "   (cmd wifi list-networks does not show it: $(adb_ shell cmd wifi list-networks 2>/dev/null | tr -d '\r' | head -n 5))"
+  mkdir -p "$WORK/cls"
+  "$JDK/bin/javac" --release 11 -cp "$(win "$(ls -d "$SDK"/platforms/android-3[5-9]* | head -n1)/android.jar")" \
+    -d "$(win "$WORK/cls")" "$(dirname "$0")/wp/QuietMode.java" &&
+    cmd //c "$(win "$BUILD_TOOLS/d8.bat") --min-api 30 --output $(win "$WORK") $(win "$WORK/cls/net/yplo/mydm/wp/QuietMode.class")" &&
+    adb_ push "$(win "$WORK/classes.dex")" /data/local/tmp/wp.dex >/dev/null && ok "quiet mode tool built" || bad "quiet mode tool"
+  notice_check() { adb_ shell cmd jobscheduler run -f -u 0 "$PKG" 1101 >/dev/null 2>&1; sleep 8; }
+  field() { api "$API/devices/$dev" | py "print(d.get('$1') or '')"; }
+  adb_ shell "CLASSPATH=/data/local/tmp/wp.dex app_process /system/bin net.yplo.mydm.wp.QuietMode $WP on" | tr -d '\r' | sed 's/^/   /'
+  notice_check
+  [ -n "$(field work_off_since)" ] && ok "work apps off: told by the personal side" || { bad "work_off not recorded"; agent_log; }
+  shot android-work-profile-work-off.png
+  adb_ shell "CLASSPATH=/data/local/tmp/wp.dex app_process /system/bin net.yplo.mydm.wp.QuietMode $WP off" | tr -d '\r' | sed 's/^/   /'
+  sleep 5; sync_now; sleep 15; notice_check
+  [ -z "$(field work_off_since)" ] && ok "work apps on again: cleared" || bad "work_off_since still set"
+  echo "== the person removes the work profile"
+  adb_ shell pm remove-user "$WP" | tr -d '\r' | sed 's/^/   /'
+  gone_profile && ok "work profile removed" || bad "profile still there"
+  notice_check
+  [ "$(field status)" = retired ] && ok "device retired after the removed notice" || { bad "status: $(field status)"; agent_log; }
+  api "$API/audit?limit=200" | grep -q person_removed_work_profile && ok "audited as person_removed_work_profile" || bad "no audit entry"
+  adb_ shell pm list packages --user 0 | grep -q "$PKG" && ok "personal side untouched (app still installed)" || bad "personal app gone"
+else
 echo "== wipe on a personal phone"
 command_done wipe || bad "wipe not acknowledged"
 gone_profile && ok "wipe removed only the work profile" || { bad "work profile still there"; agent_log; }
 adb_ shell pm list packages --user 0 | grep -q "$PKG" && ok "personal side untouched (app still installed)" || bad "personal app gone"
 [ "$(adb_ shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && ok "phone was not reset" || bad "phone rebooted"
+fi
 
 echo "== part 2: company-owned work profile"
 boot

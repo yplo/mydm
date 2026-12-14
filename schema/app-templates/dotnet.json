@@ -1,0 +1,526 @@
+{
+  "app_template_format": 1,
+  "id": "dotnet",
+  "name": ".NET runtimes (latest)",
+  "category": "runtimes",
+  "licensing": "freeware",
+  "description": "Keeps the supported .NET runtimes installed and current: .NET 10 and 11 (with Windows Forms and WPF on Windows), .NET Framework 4.8.1 or 4.8 where Windows doesn't bring it, and .NET 6 on Windows 7 SP1 and 8.1.",
+  "apps": [
+    {
+      "key": "dotnet-10",
+      "name": ".NET 10",
+      "homepage": "https://dotnet.microsoft.com/download/dotnet/10.0",
+      "licence": "LicenseRef-Microsoft-DotNet-Library",
+      "licence_kind": "freeware",
+      "group": ".NET",
+      "runtimes": [
+        {
+          "key": "dotnet-desktop-10-x64",
+          "name": ".NET desktop runtime 10 (x64)",
+          "source": "winget",
+          "package": "Microsoft.DotNet.DesktopRuntime.10",
+          "variant": "x64",
+          "prefs": {
+            "architectures": [
+              "x64"
+            ]
+          },
+          "runtime": {
+            "runtime": "dotnet_desktop",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "14393"
+              },
+              {
+                "id": "windows",
+                "min_version": "9200",
+                "max_version": "9600",
+                "role": "server"
+              }
+            ]
+          }
+        },
+        {
+          "key": "dotnet-desktop-10-x86",
+          "name": ".NET desktop runtime 10 (x86)",
+          "source": "winget",
+          "package": "Microsoft.DotNet.DesktopRuntime.10",
+          "variant": "x86",
+          "prefs": {
+            "architectures": [
+              "x86"
+            ]
+          },
+          "runtime": {
+            "runtime": "dotnet_desktop",
+            "arch": "x86",
+            "pc_architectures": [
+              "i686"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "14393"
+              },
+              {
+                "id": "windows",
+                "min_version": "9200",
+                "max_version": "9600",
+                "role": "server"
+              }
+            ]
+          }
+        },
+        {
+          "key": "dotnet-desktop-10-arm64",
+          "name": ".NET desktop runtime 10 (arm64)",
+          "source": "winget",
+          "package": "Microsoft.DotNet.DesktopRuntime.10",
+          "variant": "arm64",
+          "prefs": {
+            "architectures": [
+              "arm64"
+            ]
+          },
+          "runtime": {
+            "runtime": "dotnet_desktop",
+            "arch": "arm64",
+            "pc_architectures": [
+              "aarch64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "14393"
+              },
+              {
+                "id": "windows",
+                "min_version": "9200",
+                "max_version": "9600",
+                "role": "server"
+              }
+            ]
+          }
+        },
+        {
+          "key": "dotnet-10-ubuntu-24.04",
+          "name": ".NET runtime 10 (Ubuntu 24.04)",
+          "source": "apt",
+          "package": "dotnet-runtime-10.0",
+          "feeds": [
+            "ubuntu-24.04-updates",
+            "ubuntu-24.04"
+          ],
+          "runtime": {
+            "runtime": "dotnet",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "24.04",
+                "max_version": "24.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "dotnet-10-ubuntu-26.04",
+          "name": ".NET runtime 10 (Ubuntu 26.04)",
+          "source": "apt",
+          "package": "dotnet-runtime-10.0",
+          "feeds": [
+            "ubuntu-26.04-updates",
+            "ubuntu-26.04"
+          ],
+          "runtime": {
+            "runtime": "dotnet",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "26.04",
+                "max_version": "26.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "dotnet-10-el8",
+          "name": ".NET runtime 10 (Rocky, Alma, RHEL 8)",
+          "source": "dnf",
+          "package": "dotnet-runtime-10.0",
+          "feeds": [
+            "rocky-8-appstream"
+          ],
+          "runtime": {
+            "runtime": "dotnet",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "8",
+                "max_version": "8.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "8",
+                "max_version": "8.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "8",
+                "max_version": "8.99"
+              }
+            ]
+          }
+        },
+        {
+          "key": "dotnet-10-el9",
+          "name": ".NET runtime 10 (Rocky, Alma, RHEL 9)",
+          "source": "dnf",
+          "package": "dotnet-runtime-10.0",
+          "feeds": [
+            "rocky-9-appstream"
+          ],
+          "runtime": {
+            "runtime": "dotnet",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "9",
+                "max_version": "9.99"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "Long-term support until November 2028. Linux: Ubuntu 24.04 and 26.04, and Rocky, Alma and RHEL 8 and 9 (x64)."
+    },
+    {
+      "key": "dotnet-11",
+      "name": ".NET 11",
+      "homepage": "https://dotnet.microsoft.com/download/dotnet/11.0",
+      "licence": "LicenseRef-Microsoft-DotNet-Library",
+      "licence_kind": "freeware",
+      "group": ".NET",
+      "runtimes": [
+        {
+          "key": "dotnet-desktop-11-x64",
+          "name": ".NET desktop runtime 11 (x64)",
+          "source": "winget",
+          "package": "Microsoft.DotNet.DesktopRuntime.11",
+          "variant": "x64",
+          "prefs": {
+            "architectures": [
+              "x64"
+            ]
+          },
+          "runtime": {
+            "runtime": "dotnet_desktop",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "14393"
+              }
+            ]
+          }
+        },
+        {
+          "key": "dotnet-desktop-11-x86",
+          "name": ".NET desktop runtime 11 (x86)",
+          "source": "winget",
+          "package": "Microsoft.DotNet.DesktopRuntime.11",
+          "variant": "x86",
+          "prefs": {
+            "architectures": [
+              "x86"
+            ]
+          },
+          "runtime": {
+            "runtime": "dotnet_desktop",
+            "arch": "x86",
+            "pc_architectures": [
+              "i686"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "14393"
+              }
+            ]
+          }
+        },
+        {
+          "key": "dotnet-desktop-11-arm64",
+          "name": ".NET desktop runtime 11 (arm64)",
+          "source": "winget",
+          "package": "Microsoft.DotNet.DesktopRuntime.11",
+          "variant": "arm64",
+          "prefs": {
+            "architectures": [
+              "arm64"
+            ]
+          },
+          "runtime": {
+            "runtime": "dotnet_desktop",
+            "arch": "arm64",
+            "pc_architectures": [
+              "aarch64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "14393"
+              }
+            ]
+          }
+        },
+        {
+          "key": "dotnet-11-el8",
+          "name": ".NET runtime 11 (Rocky, Alma, RHEL 8)",
+          "source": "dnf",
+          "package": "dotnet-runtime-11.0",
+          "feeds": [
+            "rocky-8-appstream"
+          ],
+          "runtime": {
+            "runtime": "dotnet",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "8",
+                "max_version": "8.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "8",
+                "max_version": "8.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "8",
+                "max_version": "8.99"
+              }
+            ]
+          }
+        },
+        {
+          "key": "dotnet-11-el9",
+          "name": ".NET runtime 11 (Rocky, Alma, RHEL 9)",
+          "source": "dnf",
+          "package": "dotnet-runtime-11.0",
+          "feeds": [
+            "rocky-9-appstream"
+          ],
+          "runtime": {
+            "runtime": "dotnet",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "9",
+                "max_version": "9.99"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "Supported until November 2028. Linux: Rocky, Alma and RHEL 8 and 9 (x64); Ubuntu doesn't carry it."
+    },
+    {
+      "key": "dotnet-6",
+      "name": ".NET 6 for Windows 7 and 8.1",
+      "homepage": "https://dotnet.microsoft.com/download/dotnet/6.0",
+      "licence": "LicenseRef-Microsoft-DotNet-Library",
+      "licence_kind": "freeware",
+      "group": "Older Windows",
+      "runtimes": [
+        {
+          "key": "dotnet-desktop-6-x64",
+          "name": ".NET desktop runtime 6 (x64)",
+          "source": "winget",
+          "package": "Microsoft.DotNet.DesktopRuntime.6",
+          "variant": "x64",
+          "prefs": {
+            "architectures": [
+              "x64"
+            ]
+          },
+          "runtime": {
+            "runtime": "dotnet_desktop",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "7601",
+                "max_version": "7601",
+                "role": "client"
+              },
+              {
+                "id": "windows",
+                "min_version": "9600",
+                "max_version": "9600",
+                "role": "client"
+              }
+            ]
+          }
+        },
+        {
+          "key": "dotnet-desktop-6-x86",
+          "name": ".NET desktop runtime 6 (x86)",
+          "source": "winget",
+          "package": "Microsoft.DotNet.DesktopRuntime.6",
+          "variant": "x86",
+          "prefs": {
+            "architectures": [
+              "x86"
+            ]
+          },
+          "runtime": {
+            "runtime": "dotnet_desktop",
+            "arch": "x86",
+            "pc_architectures": [
+              "i686"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "7601",
+                "max_version": "7601",
+                "role": "client"
+              },
+              {
+                "id": "windows",
+                "min_version": "9600",
+                "max_version": "9600",
+                "role": "client"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "The last .NET for Windows 7 SP1 and 8.1. Microsoft ended its support in November 2024; leave it out if you have no such PCs."
+    },
+    {
+      "key": "dotnet-framework",
+      "name": ".NET Framework 4.8",
+      "homepage": "https://dotnet.microsoft.com/download/dotnet-framework",
+      "licence": "LicenseRef-Microsoft-DotNet-Library",
+      "licence_kind": "freeware",
+      "group": ".NET Framework",
+      "runtimes": [
+        {
+          "key": "dotnet-framework-481",
+          "name": ".NET Framework 4.8.1",
+          "source": "winget",
+          "package": "Microsoft.DotNet.Framework.Runtime",
+          "prefs": {
+            "architectures": [
+              "neutral"
+            ],
+            "display_name": "Microsoft .NET Framework 4.8.1"
+          },
+          "runtime": {
+            "runtime": "dotnet_framework",
+            "arch": "x64",
+            "release": 533320,
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "19042",
+                "max_version": "22000"
+              }
+            ]
+          }
+        },
+        {
+          "key": "dotnet-framework-48",
+          "name": ".NET Framework 4.8",
+          "source": "chocolatey",
+          "package": "netfx-4.8",
+          "runtime": {
+            "runtime": "dotnet_framework",
+            "arch": "x64",
+            "release": 528040,
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "7601",
+                "max_version": "7601"
+              },
+              {
+                "id": "windows",
+                "min_version": "9200",
+                "max_version": "9200",
+                "role": "server"
+              },
+              {
+                "id": "windows",
+                "min_version": "9600",
+                "max_version": "9600"
+              },
+              {
+                "id": "windows",
+                "min_version": "14393",
+                "max_version": "19041"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "Newer Windows has it built in. Installing it may need a restart."
+    }
+  ]
+}

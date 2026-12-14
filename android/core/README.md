@@ -54,6 +54,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `Provenance.java` | Where the apps on this device came from (inventory section `app_provenance`, contract §24, docs/design/app-provenance-tracing.md; the Rust agent's twin is provenance.rs). |
 | `SecurityTools.java` | Security tools inventory for Android (PLAN.md, Device inventory and change history: security tools), the twin of `mdm_core::security_tools`: matches installed packages against the shared catalog `schema/inventory/security-tools.json` … |
 | `SignedTime.java` | Signed server time and wrong device clocks (docs/contracts/v1.md §33), the Java twin of `mdm_core::signed_time`: the `timestamp` envelope is checked at the payload's own time, for this device and nonce, never before the last-known-good … |
+| `Storage.java` | Storage budget and pruning plan, the Java twin of `mdm_core::storage` (docs/design/storage-limits-and-logging-controls.md, "Storage budget" and "Agent storage job"). |
 | `StoreIcons.java` | The App Store's category kinds (owner, 5 Dec 2026), mirroring `mdm_core::store_icons`: a store category (free text) maps to one of twenty kinds by its words, anything else to `apps`. |
 | `StoreList.java` | One page of the app store, the Android twin of `mdm_core::store::page` (PLAN.md, "App lifecycle and internal app store": full-screen store). |
 | `SyncEngine.java` | One HTTPS sync round (docs/contracts/v1.md §5-7): fetch, verify every envelope against the trust store, refuse downgrades and replays, merge the group policies and hand back what to apply and which commands to run. |
@@ -65,4 +66,5 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `VaultSeal.java` | Credential vault sealing, `vault_seal@1` (docs/contracts/v1.md §13; PLAN.md, "Credential vault"). |
 | `VerifyException.java` | Why a signed item was refused (docs/contracts/v1.md §3). |
 | `WebApps.java` | One web app as `android.web_app@1` carries it (contract §28): the fields the agent uses, which icon to take, and which addresses belong to the app. |
+| `WorkProfileNotice.java` | Work profile notices (docs/design/android-work-profile-follow-ups.md, parts 1 and 3; server mdm-device work_profile.rs): which notice the agent's copy on the personal side sends, and the profile notice key it makes at BYOD setup. |
 <!-- modules:end -->

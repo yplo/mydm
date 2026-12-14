@@ -9,6 +9,9 @@
 //! (`Settings: <group>`) holding a single `mdm.agent_config@1` setting with the fully resolved
 //! values, signed and published like any policy and assigned to the group at priority 0, so a
 //! policy an admin writes with its own `mdm.agent_config@1` at a higher priority still wins.
+//!
+//! The same policy carries `windows.update_source@1` when the Settings page chooses a Windows
+//! Update server ([`crate::windows_update`]).
 
 use crate::{policy, rbac, AppState};
 use axum::{
@@ -42,17 +45,51 @@ async fn group_name(st: &AppState, group_id: Uuid) -> ApiResult<String> {
         .ok_or(ApiError::NotFound)
 }
 
+/// What a group's managed policy holds, as stored beside it: the `mdm.agent_config@1` value alone,
+/// or with the Windows Update server next to it.
+fn content(agent: Value, update_source: Option<&Value>) -> Value {
+    match update_source {
+        Some(u) => json!({"agent_config": agent, "update_source": u}),
+        None => agent,
+    }
+}
+
+/// The Windows Update server to deliver. With the choice incomplete (its address went missing),
+/// what the group has stays.
+fn update_source(
+    st: &AppState,
+    values: &reg::Values,
+    stored: Option<&reg::ManagedPolicy>,
+) -> Option<Value> {
+    match crate::windows_update::from_settings(st, values) {
+        Ok(v) => v,
+        Err(_) => stored.and_then(|m| m.value.get("update_source").cloned()),
+    }
+}
+
+/// Whether a group's managed policy lacks what the settings say, or isn't assigned.
+pub async fn behind(st: &AppState, group_id: Uuid, values: &reg::Values) -> ApiResult<bool> {
+    let ov = reg::overrides(&st.pool, st.tenant_id, Some(group_id)).await?;
+    let (agent, _) = reg::agent_config(values, &ov);
+    let mut conn = st.pool.acquire().await?;
+    let stored = reg::managed_policy(&mut conn, st.tenant_id, group_id).await?;
+    let source = update_source(st, values, stored.as_ref());
+    Ok(stored.map(|m| m.value) != Some(content(agent, source.as_ref())))
+}
+
 /// Bring one group's managed policy in line with the resolved values: create it the first time
 /// something differs from the defaults, publish a new signed version when the value changed, and
 /// keep it assigned to the group at priority 0.
 pub async fn sync_group(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult<()> {
     let values = reg::load(&st.pool, st.tenant_id).await?;
     let ov = reg::overrides(&st.pool, st.tenant_id, Some(group_id)).await?;
-    let (value, changed) = reg::agent_config(&values, &ov);
+    let (agent, changed) = reg::agent_config(&values, &ov);
     let mut conn = st.pool.acquire().await?;
     let existing = reg::managed_policy(&mut conn, st.tenant_id, group_id).await?;
     drop(conn);
-    if existing.is_none() && !changed {
+    let source = update_source(st, &values, existing.as_ref());
+    let value = content(agent.clone(), source.as_ref());
+    if existing.is_none() && !changed && source.is_none() {
         return Ok(()); // nothing differs from the defaults: nothing new for the group or its devices
     }
     if st.signer.is_none() {
@@ -75,18 +112,23 @@ pub async fn sync_group(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult
         .map(|a| a.version);
     let published_value = current.as_ref().map(|m| m.value.clone());
     if published_value.as_ref() != Some(&value) || version.is_none() {
-        let setting: Setting = serde_json::from_value(json!({
-            "type": reg::AGENT_CONFIG_TYPE,
-            "value": value,
-        }))
-        .map_err(|e| ApiError::Internal(e.into()))?;
+        let mut items = vec![json!({"type": reg::AGENT_CONFIG_TYPE, "value": agent})];
+        if let Some(u) = &source {
+            items.push(json!({
+                "type": crate::windows_update::SETTING_TYPE,
+                "value": u,
+                "platforms": ["windows"],
+            }));
+        }
+        let settings: Vec<Setting> =
+            serde_json::from_value(json!(items)).map_err(|e| ApiError::Internal(e.into()))?;
         let latest = policies::get(&st.pool, st.tenant_id, policy_id)
             .await?
             .and_then(|p| p.latest_version);
         let v = if published_value.as_ref() == Some(&value) && latest.is_some() {
             latest.unwrap_or_default()
         } else {
-            policy::sign_policy_version(st, &mut tx, policy_id, vec![setting], actor)
+            policy::sign_policy_version(st, &mut tx, policy_id, settings, actor)
                 .await?
                 .version
         };
@@ -118,7 +160,8 @@ async fn create_managed(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult
     if let Some(m) = reg::managed_policy(&mut tx, st.tenant_id, group_id).await? {
         return Ok(m.policy_id); // made meanwhile by another request
     }
-    let description = "Kept by the Settings page (Devices: agent timing). Change the values there.";
+    let description =
+        "Kept by the Settings page (agent timing, Windows Update server). Change the values there.";
     let mut candidate = policy_name(&name);
     let mut n = 1;
     let p = loop {

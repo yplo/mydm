@@ -9,6 +9,8 @@ FROM docker.io/library/rust:1-bookworm AS server
 WORKDIR /src
 COPY schema schema
 COPY server server
+# mdm-api builds in the upgrade notes it shows after an upgrade (upgrade.rs).
+COPY docs/UPGRADING.md docs/UPGRADING.md
 # The agent and the user apps are members of the server workspace, so Cargo needs their
 # manifests and sources.
 COPY agent/mdm-agent agent/mdm-agent
@@ -24,12 +26,30 @@ ARG CARGO_BUILD_JOBS
 ARG MDM_AGENT_VERSION
 RUN if [ -z "${MDM_AGENT_VERSION:-}" ]; then unset MDM_AGENT_VERSION; fi; cd server && cargo build ${CARGO_BUILD_JOBS:+-j "$CARGO_BUILD_JOBS"} --release -p mdm-api -p mdm-device -p mdm-broker -p mdm-staging -p mdm-edge -p mdm-supervisor -p mdm-keytool
 
+# The console's key setup module (server/crates/mdm-ceremony as WebAssembly; console/src/keySetup.tsx):
+# the browser makes the offline keys with it, so the server never holds them. wasm-bindgen-cli must be
+# the version of the wasm-bindgen crate in server/Cargo.lock (console/scripts/build-ceremony.sh checks it).
+FROM docker.io/library/rust:1-bookworm AS ceremony
+WORKDIR /src
+ARG CARGO_BUILD_JOBS
+RUN rustup target add wasm32-unknown-unknown \
+ && cargo install ${CARGO_BUILD_JOBS:+-j "$CARGO_BUILD_JOBS"} --locked wasm-bindgen-cli --version 0.2.130
+COPY schema schema
+COPY server server
+COPY docs/UPGRADING.md docs/UPGRADING.md
+COPY agent/mdm-agent agent/mdm-agent
+COPY agent/pam-mydm agent/pam-mydm
+COPY ui ui
+RUN cd server && cargo build ${CARGO_BUILD_JOBS:+-j "$CARGO_BUILD_JOBS"} --release -p mdm-ceremony --lib --target wasm32-unknown-unknown \
+ && wasm-bindgen --target web --out-dir /out target/wasm32-unknown-unknown/release/mdm_ceremony.wasm
+
 FROM docker.io/library/node:lts-bookworm-slim AS console
 WORKDIR /src
 COPY schema schema
 COPY console/package.json console/package-lock.json console/
 RUN cd console && npm ci
 COPY console console
+COPY --from=ceremony /out console/public/ceremony
 RUN cd console && npm run build
 
 FROM docker.io/library/debian:bookworm-slim

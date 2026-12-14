@@ -1,0 +1,826 @@
+{
+  "app_template_format": 1,
+  "id": "build-tools",
+  "name": "Build tools (open source)",
+  "category": "containers",
+  "licensing": "open_source",
+  "description": "Add-on for build machines: installs compilers and build tools for jobs that run on the machine itself (a runner with the shell executor). Jobs in containers bring their tools in their image, so a k3s host with the GitLab Runner template doesn't need these.",
+  "apps": [
+    {
+      "key": "git",
+      "name": "Git",
+      "homepage": "https://git-scm.com/",
+      "licence": "GPL-2.0-only",
+      "licence_kind": "open_source",
+      "group": "Build tools",
+      "runtimes": [
+        {
+          "key": "build-git-windows",
+          "name": "Git",
+          "source": "winget",
+          "package": "Git.Git",
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "17763"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-git-ubuntu-24.04",
+          "name": "Git (Ubuntu 24.04)",
+          "source": "apt",
+          "package": "git",
+          "feeds": [
+            "ubuntu-24.04-updates",
+            "ubuntu-24.04"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "24.04",
+                "max_version": "24.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-git-ubuntu-26.04",
+          "name": "Git (Ubuntu 26.04)",
+          "source": "apt",
+          "package": "git",
+          "feeds": [
+            "ubuntu-26.04-updates",
+            "ubuntu-26.04"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "26.04",
+                "max_version": "26.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-git-debian-13",
+          "name": "Git (Debian 13)",
+          "source": "apt",
+          "package": "git",
+          "feeds": [
+            "debian-13"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "debian",
+                "min_version": "13",
+                "max_version": "13.99"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-git-el9",
+          "name": "Git (Rocky, Alma, RHEL 9)",
+          "source": "dnf",
+          "package": "git",
+          "feeds": [
+            "rocky-9-appstream"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "9",
+                "max_version": "9.99"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "key": "cmake",
+      "name": "CMake",
+      "homepage": "https://cmake.org/",
+      "licence": "BSD-3-Clause",
+      "licence_kind": "open_source",
+      "group": "Build tools",
+      "runtimes": [
+        {
+          "key": "build-cmake-windows",
+          "name": "CMake",
+          "source": "winget",
+          "package": "Kitware.CMake",
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "17763"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-cmake-ubuntu-24.04",
+          "name": "CMake (Ubuntu 24.04)",
+          "source": "apt",
+          "package": "cmake",
+          "feeds": [
+            "ubuntu-24.04-updates",
+            "ubuntu-24.04"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "24.04",
+                "max_version": "24.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-cmake-ubuntu-26.04",
+          "name": "CMake (Ubuntu 26.04)",
+          "source": "apt",
+          "package": "cmake",
+          "feeds": [
+            "ubuntu-26.04-updates",
+            "ubuntu-26.04"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "26.04",
+                "max_version": "26.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-cmake-debian-13",
+          "name": "CMake (Debian 13)",
+          "source": "apt",
+          "package": "cmake",
+          "feeds": [
+            "debian-13"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "debian",
+                "min_version": "13",
+                "max_version": "13.99"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-cmake-el9",
+          "name": "CMake (Rocky, Alma, RHEL 9)",
+          "source": "dnf",
+          "package": "cmake",
+          "feeds": [
+            "rocky-9-appstream"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "9",
+                "max_version": "9.99"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "key": "gcc",
+      "name": "GCC and make",
+      "homepage": "https://gcc.gnu.org/",
+      "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "licence_kind": "open_source",
+      "group": "Compilers",
+      "runtimes": [
+        {
+          "key": "build-gcc-ubuntu-24.04",
+          "name": "GCC and make (Ubuntu 24.04)",
+          "source": "apt",
+          "package": "build-essential",
+          "feeds": [
+            "ubuntu-24.04-updates",
+            "ubuntu-24.04"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "24.04",
+                "max_version": "24.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-gcc-ubuntu-26.04",
+          "name": "GCC and make (Ubuntu 26.04)",
+          "source": "apt",
+          "package": "build-essential",
+          "feeds": [
+            "ubuntu-26.04-updates",
+            "ubuntu-26.04"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "26.04",
+                "max_version": "26.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-gcc-debian-13",
+          "name": "GCC and make (Debian 13)",
+          "source": "apt",
+          "package": "build-essential",
+          "feeds": [
+            "debian-13"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "debian",
+                "min_version": "13",
+                "max_version": "13.99"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-gcc-el9",
+          "name": "GCC and make (Rocky, Alma, RHEL 9)",
+          "source": "dnf",
+          "package": "gcc",
+          "feeds": [
+            "rocky-9-appstream"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "9",
+                "max_version": "9.99"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "On Debian and Ubuntu this is build-essential: GCC, G++, make and the C library's headers."
+    },
+    {
+      "key": "gcc-cpp",
+      "name": "G++ (Rocky, Alma, RHEL)",
+      "homepage": "https://gcc.gnu.org/",
+      "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "licence_kind": "open_source",
+      "group": "Compilers",
+      "runtimes": [
+        {
+          "key": "build-gcc-cpp-el9",
+          "name": "G++ (Rocky, Alma, RHEL 9)",
+          "source": "dnf",
+          "package": "gcc-c++",
+          "feeds": [
+            "rocky-9-appstream"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "9",
+                "max_version": "9.99"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "key": "make",
+      "name": "make (Rocky, Alma, RHEL)",
+      "homepage": "https://www.gnu.org/software/make/",
+      "licence": "GPL-3.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Build tools",
+      "runtimes": [
+        {
+          "key": "build-make-el9",
+          "name": "make (Rocky, Alma, RHEL 9)",
+          "source": "dnf",
+          "package": "make",
+          "feeds": [
+            "rocky-9-baseos"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "9",
+                "max_version": "9.99"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "key": "ninja",
+      "name": "Ninja",
+      "homepage": "https://ninja-build.org/",
+      "licence": "Apache-2.0",
+      "licence_kind": "open_source",
+      "group": "Build tools",
+      "runtimes": [
+        {
+          "key": "build-ninja-ubuntu-24.04",
+          "name": "Ninja (Ubuntu 24.04)",
+          "source": "apt",
+          "package": "ninja-build",
+          "feeds": [
+            "ubuntu-24.04-updates-universe",
+            "ubuntu-24.04-universe"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "24.04",
+                "max_version": "24.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-ninja-ubuntu-26.04",
+          "name": "Ninja (Ubuntu 26.04)",
+          "source": "apt",
+          "package": "ninja-build",
+          "feeds": [
+            "ubuntu-26.04-updates-universe",
+            "ubuntu-26.04-universe"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "26.04",
+                "max_version": "26.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-ninja-debian-13",
+          "name": "Ninja (Debian 13)",
+          "source": "apt",
+          "package": "ninja-build",
+          "feeds": [
+            "debian-13"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "debian",
+                "min_version": "13",
+                "max_version": "13.99"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "Windows and Rocky: not in a form that installs silently from the bundled feeds."
+    },
+    {
+      "key": "llvm",
+      "name": "LLVM and Clang",
+      "homepage": "https://llvm.org/",
+      "licence": "Apache-2.0 WITH LLVM-exception",
+      "licence_kind": "open_source",
+      "group": "Compilers",
+      "runtimes": [
+        {
+          "key": "build-llvm-windows",
+          "name": "LLVM",
+          "source": "winget",
+          "package": "LLVM.LLVM",
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "17763"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-clang-ubuntu-24.04",
+          "name": "Clang (Ubuntu 24.04)",
+          "source": "apt",
+          "package": "clang",
+          "feeds": [
+            "ubuntu-24.04-updates-universe",
+            "ubuntu-24.04-universe"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "24.04",
+                "max_version": "24.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-clang-ubuntu-26.04",
+          "name": "Clang (Ubuntu 26.04)",
+          "source": "apt",
+          "package": "clang",
+          "feeds": [
+            "ubuntu-26.04-updates-universe",
+            "ubuntu-26.04-universe"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "26.04",
+                "max_version": "26.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-clang-debian-13",
+          "name": "Clang (Debian 13)",
+          "source": "apt",
+          "package": "clang",
+          "feeds": [
+            "debian-13"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "debian",
+                "min_version": "13",
+                "max_version": "13.99"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-clang-el9",
+          "name": "Clang (Rocky, Alma, RHEL 9)",
+          "source": "dnf",
+          "package": "clang",
+          "feeds": [
+            "rocky-9-appstream"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "9",
+                "max_version": "9.99"
+              }
+            ]
+          }
+        }
+      ],
+      "note": "On Windows, linking needs the Microsoft build tools, which have a licence of their own and download gigabytes: install those by hand."
+    },
+    {
+      "key": "python",
+      "name": "Python 3",
+      "homepage": "https://www.python.org/",
+      "licence": "PSF-2.0",
+      "licence_kind": "open_source",
+      "group": "Languages",
+      "runtimes": [
+        {
+          "key": "build-python-windows",
+          "name": "Python 3.13",
+          "source": "winget",
+          "package": "Python.Python.3.13",
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "windows",
+                "min_version": "17763"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-python-ubuntu-24.04",
+          "name": "Python 3 (Ubuntu 24.04)",
+          "source": "apt",
+          "package": "python3",
+          "feeds": [
+            "ubuntu-24.04-updates",
+            "ubuntu-24.04"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "24.04",
+                "max_version": "24.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-python-ubuntu-26.04",
+          "name": "Python 3 (Ubuntu 26.04)",
+          "source": "apt",
+          "package": "python3",
+          "feeds": [
+            "ubuntu-26.04-updates",
+            "ubuntu-26.04"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "ubuntu",
+                "min_version": "26.04",
+                "max_version": "26.04"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-python-debian-13",
+          "name": "Python 3 (Debian 13)",
+          "source": "apt",
+          "package": "python3",
+          "feeds": [
+            "debian-13"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "debian",
+                "min_version": "13",
+                "max_version": "13.99"
+              }
+            ]
+          }
+        },
+        {
+          "key": "build-python-el9",
+          "name": "Python 3 (Rocky, Alma, RHEL 9)",
+          "source": "dnf",
+          "package": "python3",
+          "feeds": [
+            "rocky-9-baseos"
+          ],
+          "runtime": {
+            "runtime": "package",
+            "arch": "x64",
+            "pc_architectures": [
+              "x86_64"
+            ],
+            "os": [
+              {
+                "id": "rocky",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "almalinux",
+                "min_version": "9",
+                "max_version": "9.99"
+              },
+              {
+                "id": "rhel",
+                "min_version": "9",
+                "max_version": "9.99"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

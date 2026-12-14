@@ -118,6 +118,8 @@ pub struct DriverList {
     devices: ReportingDevices,
     cache: CacheUse,
     lookups: LookupSummary,
+    /// PCs use the organization's own WSUS server: no lookups, downloads or approvals here.
+    own_wsus: bool,
     catalog: CatalogState,
 }
 
@@ -177,12 +179,13 @@ pub async fn list(
             max_bytes: values.int("drivers.cache_max_gb") << 30,
             max_file_bytes: values.int("drivers.cache_max_file_mb") << 20,
         },
+        own_wsus: mdm_db::settings::own_wsus(&values),
         lookups: LookupSummary {
             hardware_ids: lookups.len(),
             checked: lookups.iter().filter(|l| l.checked_at.is_some()).count(),
             errors: lookups.iter().filter(|l| l.error.is_some()).count(),
             last_checked: lookups.iter().filter_map(|l| l.checked_at).max(),
-            discovery: values.bool("drivers.discovery"),
+            discovery: values.bool("drivers.discovery") && !mdm_db::settings::own_wsus(&values),
         },
         // The catalog has no API: when its pages change, lookups stop and this says so (drivers
         // already kept still reach devices; drivers can be added by hand meanwhile).
@@ -513,6 +516,7 @@ pub async fn manual(
     State(st): State<AppState>,
     Json(b): Json<Manual>,
 ) -> ApiResult<(StatusCode, Json<AddedDriver>)> {
+    crate::windows_update::refuse_with_own_wsus(&st, "drivers").await?;
     let sha = sha256(&b.sha256)?;
     let title = b.title.trim();
     if title.is_empty() || title.len() > 500 {
@@ -625,6 +629,9 @@ pub async fn approve(
 ) -> ApiResult<(StatusCode, Json<update_approvals::Approval>)> {
     let id = guid(&id)?;
     may_approve_for(b.group_id)?;
+    if b.action != "uninstall" {
+        crate::windows_update::refuse_with_own_wsus(&st, "drivers").await?;
+    }
     if !matches!(b.action.as_str(), "install" | "optional" | "uninstall") {
         return Err(ApiError::BadRequest(
             "action is install, optional or uninstall".into(),

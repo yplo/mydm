@@ -271,6 +271,7 @@
     </plurals>
     <string name="usersync_copied">已複製。60 秒後將從剪貼簿清除。</string>
     <string name="setting_mdm_download_rules">漫遊和計量付費網路下的下載</string>
+    <string name="setting_mdm_agent_storage">代理程式儲存空間預算</string>
     <string name="section_downloads">下載</string>
     <string name="key_downloads">應用程式下載</string>
     <string name="downloads_normal">正常下載</string>
@@ -296,4 +297,6 @@
     <string name="work_apps_paused_body">此裝置不符合貴組織的要求，因此您的工作應用程式已暫停。開啟 MyDM 查看需要修正的項目。</string>
     <string name="work_apps_resumed_title">工作應用程式已恢復</string>
     <string name="work_apps_resumed_body">此裝置已再次符合貴組織的要求，您的工作應用程式已恢復。</string>
+    <string name="wp_signin_title">登入以完成工作應用程式設定</string>
+    <string name="wp_signin_body">您的組織要求您先登入，才能設定這支手機的工作應用程式。輕觸即可登入；頁面會顯示代碼 %1$s。</string>
 </resources>

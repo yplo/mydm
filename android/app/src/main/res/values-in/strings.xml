@@ -271,6 +271,7 @@
     </plurals>
     <string name="usersync_copied">Disalin. Akan dihapus dari papan klip dalam 60 detik.</string>
     <string name="setting_mdm_download_rules">Unduhan saat roaming dan di jaringan terukur</string>
+    <string name="setting_mdm_agent_storage">Anggaran penyimpanan agen</string>
     <string name="section_downloads">Unduhan</string>
     <string name="key_downloads">Unduhan aplikasi</string>
     <string name="downloads_normal">Mengunduh seperti biasa</string>
@@ -296,4 +297,6 @@
     <string name="work_apps_paused_body">Aplikasi kerja Anda dijeda karena perangkat ini tidak memenuhi persyaratan organisasi Anda. Buka MyDM untuk melihat apa yang perlu diperbaiki.</string>
     <string name="work_apps_resumed_title">Aplikasi kerja dilanjutkan</string>
     <string name="work_apps_resumed_body">Perangkat ini kembali memenuhi persyaratan organisasi Anda, dan aplikasi kerja Anda sudah kembali.</string>
+    <string name="wp_signin_title">Masuk untuk menyelesaikan penyiapan aplikasi kerja</string>
+    <string name="wp_signin_body">Organisasi Anda meminta Anda masuk sebelum aplikasi kerja di ponsel ini disiapkan. Ketuk untuk masuk; halaman menampilkan kode %1$s.</string>
 </resources>

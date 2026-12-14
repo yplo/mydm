@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+mdm-core.workspace = true
 chrono.workspace = true
 hex.workspace = true
 http.workspace = true
@@ -32,6 +33,7 @@ quick-xml.workspace = true
 ruzstd.workspace = true
 
 [dev-dependencies]
+futures-util.workspace = true
 mdm-apk.workspace = true
 axum.workspace = true
 tokio.workspace = true

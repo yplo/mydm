@@ -66,7 +66,30 @@ pub async fn import(
     actor: &str,
     updates: &[NewUpdate<'_>],
 ) -> sqlx::Result<usize> {
-    for u in updates {
+    import_with(
+        conn,
+        tenant_id,
+        catalog_sha256,
+        created,
+        actor,
+        updates,
+        &|_| (),
+    )
+    .await
+}
+
+/// [`import`], telling `progress` how many updates are stored as it goes.
+pub async fn import_with(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    catalog_sha256: &str,
+    created: Option<&str>,
+    actor: &str,
+    updates: &[NewUpdate<'_>],
+    progress: &(dyn Fn(usize) + Sync),
+) -> sqlx::Result<usize> {
+    for (i, u) in updates.iter().enumerate() {
+        progress(i);
         sqlx::query(
             "INSERT INTO os_updates (tenant_id, update_id, revision_number, revision_id, kb, title, classification,
                  classification_name, severity, products, product_names, is_bundle, superseded_by, supersedes,
@@ -244,10 +267,10 @@ pub async fn products(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Produc
            SELECT product, coalesce(classification_name, 'Other') AS cname, count(*) AS n
              FROM p GROUP BY 1, 2
          )
-         SELECT p.product, max(p.name) AS name, count(*) AS updates, max(p.published_at) AS newest,
+         SELECT p.product, coalesce(max(p.name), p.product) AS name, count(*) AS updates, max(p.published_at) AS newest,
                 (SELECT coalesce(jsonb_agg(jsonb_build_object('name', c.cname, 'updates', c.n) ORDER BY c.n DESC), '[]'::jsonb)
                    FROM c WHERE c.product = p.product) AS classifications
-           FROM p GROUP BY p.product ORDER BY lower(max(p.name))",
+           FROM p GROUP BY p.product ORDER BY lower(coalesce(max(p.name), p.product))",
     )
     .bind(tenant_id)
     .fetch_all(pool)
