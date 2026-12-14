@@ -63,8 +63,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `net/DeviceRoute.java` | Connections to a device address that has no DNS record (`DeviceAddress`): they go to the console's name, while the TLS server name, the certificate check and the `Host` header keep the device's name. |
 | `net/HttpClient.java` | HTTPS to the MDM server. |
 | `provisioning/AdbEnrollActivity.java` | Lab enrollment after `adb shell dpm set-device-owner`: <pre>adb shell am start -n net.yplo.mydm.agent/.provisioning.AdbEnrollActivity \ --es server_url http://10.0.2.2:8081 --es enroll_token mdmenr_… [--es ca_sha256 …]</pre> The manifest … |
-| `provisioning/Enrollment.java` | Token enrollment (ARCHITECTURE.md §7): POST /device/v1/enroll with the token from the QR admin extras (or adb in the lab), check the returned key manifest against the returned trust roots before keeping anything, store the credential and … |
 | `provisioning/EnrollSignin.java` | Signing in before a personal phone enrolls (docs/design/android-work-profile-follow-ups.md, part 5; contract §34). |
+| `provisioning/Enrollment.java` | Token enrollment (ARCHITECTURE.md §7): POST /device/v1/enroll with the token from the QR admin extras (or adb in the lab), check the returned key manifest against the returned trust roots before keeping anything, store the credential and … |
 | `provisioning/GetProvisioningModeActivity.java` | Android 10+ provisioning asks the DPC which mode to set up. |
 | `provisioning/PolicyComplianceActivity.java` | Last provisioning step on Android 10+: switch a new work profile on, start enrollment with the admin extras, then let setup finish. |
 | `provisioning/WorkProfileNotices.java` | Work profile notices (docs/design/android-work-profile-follow-ups.md, parts 1 and 3). <p>Personal side: at BYOD setup this copy makes the profile notice key and puts it in the admin extras (`#prepare`); afterwards `#check` (a job every few … |

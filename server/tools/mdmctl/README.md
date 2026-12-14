@@ -31,8 +31,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 <!-- modules:begin -->
 | File | What it holds |
 | --- | --- |
-| `cli/staging.rs` | `mydmctl staging`: remote staging machines (docs/design/network-edge-and-staging-sites.md, "Remote staging: design (phase 2)"): adding one with its setup file, an air-gapped machine's join request, keys, work export, results import in … |
 | `cli.rs` | Command definitions and what each one sends. |
+| `cli/staging.rs` | `mydmctl staging`: remote staging machines (docs/design/network-edge-and-staging-sites.md, "Remote staging: design (phase 2)"): adding one with its setup file, an air-gapped machine's join request, keys, work export, results import in … |
 | `client.rs` | HTTP client for the admin API (`/api/v1`). |
 | `config.rs` | Saved sign-ins: one file of named profiles, each a server address and the token to send. |
 | `csv.rs` | A small CSV reader (RFC 4180: commas, double-quoted fields, `""` for a quote, CRLF or LF) for `mydmctl users import`, which takes the same file as the console's import. |

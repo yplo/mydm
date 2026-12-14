@@ -139,7 +139,7 @@ def collect():
     services = OrderedDict()
     for svc in sorted(p.name for p in SERVICES.iterdir() if (p / "src").is_dir()):
         rows = []
-        for f in sorted((SERVICES / svc / "src").glob("*.rs")):
+        for f in sorted((SERVICES / svc / "src").glob("*.rs"), key=posix):
             src = without_tests(f.read_text(encoding="utf-8"))
             for path, text, owner in split_routes(src):
                 key = (svc, f"{f.name}:{owner}") if (svc, f"{f.name}:{owner}") in PREFIX else (svc, f.name)
@@ -254,7 +254,7 @@ def resolve_type(expr: str, file: Path):
 def rust_plugins():
     """Setting type -> (agent module, majors, platforms) from `impl Plugin for X` blocks."""
     out = {}
-    for f in sorted(AGENT.rglob("*.rs")):
+    for f in sorted(AGENT.rglob("*.rs"), key=posix):
         src = without_tests(f.read_text(encoding="utf-8"))
         for m in re.finditer(r"impl\s+(?:crate::plugins::)?Plugin\s+for\s+(\w+)", src):
             body = src[m.end() : m.end() + 1500]
@@ -277,7 +277,7 @@ def rust_plugins():
 def java_users(type_name: str):
     """Android classes that name the setting type (DpcBackend's switch and the managers)."""
     hits = []
-    for f in sorted(ANDROID.rglob("*.java")):
+    for f in sorted(ANDROID.rglob("*.java"), key=posix):
         if f'"{type_name}"' in f.read_text(encoding="utf-8"):
             hits.append(f.stem)
     return hits
@@ -288,7 +288,7 @@ def api_users(type_name: str):
     it (publish-time fields, rollout, managed policies)."""
     names = [k for k, v in type_constants().items() if v == type_name]
     hits = []
-    for f in sorted(API_SRC.glob("*.rs")):
+    for f in sorted(API_SRC.glob("*.rs"), key=posix):
         src = without_tests(f.read_text(encoding="utf-8"))
         found = re.search(r'"' + re.escape(type_name) + r'(@\d+)?"', src)
         for stem, name in names:
@@ -309,7 +309,7 @@ def plugin_table():
         "| Setting type | Platforms | Applied by | Server side (`mdm-api`) |",
         "| --- | --- | --- | --- |",
     ]
-    for schema in sorted((ROOT / "schema" / "settings").glob("*.schema.json")):
+    for schema in sorted((ROOT / "schema" / "settings").glob("*.schema.json"), key=posix):
         full = schema.name[: -len(".schema.json")]
         name = full.split("@")[0]
         declared = json.loads(schema.read_text(encoding="utf-8")).get("x-platforms") or []
@@ -425,10 +425,15 @@ def describe(path: Path) -> str:
     return first_sentence(" ".join(out)) if out else ""
 
 
+def posix(p):
+    """Sort key for paths that is the same on every OS (Windows compares paths without case)."""
+    return p.as_posix()
+
+
 def module_table(globs):
     rows = []
     for g in globs:
-        for f in sorted(ROOT.glob(g)):
+        for f in sorted(ROOT.glob(g), key=posix):
             if "target" in f.parts or "tests" in f.parts or f.name == "tests.rs" or f.stem == "pch":
                 continue
             rows.append((f, describe(f)))
@@ -494,7 +499,7 @@ def openapi_doc(svc: str, base: str, title: str, perms):
     source = source_code()
     paths = OrderedDict()
     seen = set()
-    for f in sorted((SERVICES / svc / "src").glob("*.rs")):
+    for f in sorted((SERVICES / svc / "src").glob("*.rs"), key=posix):
         src = without_tests(f.read_text(encoding="utf-8"))
         for path, text, owner in split_routes(src):
             key = (svc, f"{f.name}:{owner}") if (svc, f"{f.name}:{owner}") in PREFIX else (svc, f.name)
