@@ -325,6 +325,7 @@
   "/device/v1/content/{sha256}": {
    "get": {
     "operationId": "content.device_download",
+    "summary": "`GET /device/v1/content/{sha256}` (with byte ranges; upstream blobs through pass-through), only for content named for this device ([`may_download`]).",
     "tags": [
      "/device/v1/content"
     ],

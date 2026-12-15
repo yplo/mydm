@@ -116,7 +116,7 @@ A **Readiness** panel in the policy editor (shown before **Publish**, and on dra
 
 ## Build spec, step 2: devices check and set up what a setting needs
 
-Status: proposed 9 Dec 2026, approved by the owner 12 Dec 2026 with the defaults in bold below; built on `feature/device-setup` as contract §48 (additive in v1), lab run in containers passed, merged with the owner's security review on 13 Dec 2026. Security path: the agent installs packages and may ask for a restart by itself.
+Status: proposed 9 Dec 2026, approved by the owner 12 Dec 2026 with the defaults in bold below; built on `feature/device-setup` as contract §48 (additive in v1), lab run in containers passed, merged with the owner's security review on 13 Dec 2026. Disk encryption recipes lab-run on `server/deploy/lab-luks-tpm-test.py`, KVM with a software TPM 2.0 and a LUKS2 root opened by dracut, 14 Dec 2026: Ubuntu 26.04 23/23 (both recipes installed by automatic setup) and Rocky 10 23/23 (neither needed: systemd has `systemd-cryptenroll`, dracut requires `tpm2-tools`); since then the disk encryption recipes stay installed while the drive opens with the TPM. Security path: the agent installs packages and may ask for a restart by itself.
 
 Step 1 predicts from the inventory. Step 2 lets the agent check for itself right before it applies a setting and, where the group allows it, install what is missing. Without it a Linux device that lacks `nftables` reports `desktop.firewall@1` as failed until somebody installs the package by hand.
 

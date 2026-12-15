@@ -145,7 +145,9 @@ pub(crate) fn wanted_by_setting(merged: &MergedPolicy) -> Vec<(String, String, S
             || !crate::cpu::fits_here(&m.setting.value)
             // Nor are runtimes for another release of the OS (`desktop.runtime@1`).
             || (m.setting.type_name() == mdm_core::runtimes::TYPE_NAME
-                && !crate::runtimes::fits_here(&m.setting.value));
+                && !crate::runtimes::fits_here(&m.setting.value))
+            // Guest tools of another hypervisor neither.
+            || !crate::virtualization::fits_here(m.setting.type_name(), &m.setting.value);
         if !skip {
             // Drivers: only those that fit this PC's hardware (most approved drivers don't).
             if m.setting.type_name() == DRIVERS {

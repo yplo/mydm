@@ -74,7 +74,7 @@ Build the server foundation every later phase relies on. Cross-cutting pieces (t
 
 **Done when:** a test client enrolls, pulls a signed policy, gets a command over MQTT and by polling with the broker stopped, renews an expired certificate through the recovery path; a Read-only token can't publish; a backup restores into a scratch database.
 
-Progress: 6 of 12 work items done; see [`TODO.md`](TODO.md#phase-1--core-platform-weeks-48).
+Progress: 7 of 12 work items done; see [`TODO.md`](TODO.md#phase-1--core-platform-weeks-48).
 
 ### Phase 2 — Admin console MVP (weeks 9–10)
 

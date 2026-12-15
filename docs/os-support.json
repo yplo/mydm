@@ -649,6 +649,22 @@
           "notes": "Linux: chrony or systemd-timesyncd; the time zone needs `timedatectl` (systemd); FreeBSD: ntpd and `tzsetup`"
         },
         {
+          "type": "desktop.serial_console@1",
+          "title": "serial console",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "—",
+            "yocto": "◐",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "GRUB menu, kernel messages and a sign-in prompt on a serial port; virtual machines only unless the setting says otherwise. Other boot loaders and image-built systems get the prompt only. Windows: Emergency Management Services, not while BitLocker protects the Windows drive"
+        },
+        {
           "type": "desktop.branding@1",
           "title": "branding images",
           "support": {
@@ -876,6 +892,38 @@
             "android": "—"
           },
           "notes": "MSI and silent EXE on Windows; .deb with apt, .rpm with dnf, yum or zypper. Yocto: only images with dpkg or rpm (not ipk). Alpine uses `linux.apk_package@1`"
+        },
+        {
+          "type": "windows.vm_guest_app@1",
+          "title": "virtual machine guest tools (Windows)",
+          "support": {
+            "windows": "✓",
+            "windows_legacy": "✓",
+            "debian": "—",
+            "rhel": "—",
+            "suse": "—",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "VMware Tools, the virtio drivers and others, as a tracked app installed only on virtual machines of the chosen hosts"
+        },
+        {
+          "type": "linux.vm_guest_tools@1",
+          "title": "virtual machine guest tools (Linux)",
+          "support": {
+            "windows": "—",
+            "windows_legacy": "—",
+            "debian": "✓",
+            "rhel": "✓",
+            "suse": "✓",
+            "alpine": "—",
+            "yocto": "—",
+            "freebsd": "—",
+            "android": "—"
+          },
+          "notes": "The tools of the host the machine runs on, from the distribution: QEMU guest agent, Open VM Tools, Hyper-V services; VirtualBox Guest Additions on Ubuntu and SUSE. Systems built or updated as an image only report"
         },
         {
           "type": "desktop.store_app@1",
@@ -1764,6 +1812,18 @@
       ],
       "guides": [
         "docs/WEB-ADMIN.md"
+      ]
+    },
+    {
+      "section": "Virtual machines",
+      "types": [
+        "linux.vm_guest_tools@1",
+        "windows.vm_guest_app@1",
+        "desktop.serial_console@1"
+      ],
+      "guides": [
+        "docs/WINDOWS-LINUX.md",
+        "docs/NETBOOT.md"
       ]
     },
     {

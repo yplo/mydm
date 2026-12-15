@@ -136,6 +136,11 @@ pub fn collect(sys: &dyn Sys) -> BTreeMap<String, Value> {
             serde_json::to_value(d).unwrap_or_default(),
         );
     }
+    // Virtual machine, container or physical, with the hypervisor's guest tools (contract §49.1).
+    out.insert(
+        mdm_core::virtualization::SECTION.into(),
+        serde_json::to_value(crate::virtualization::report(sys)).unwrap_or_default(),
+    );
     if let Some(image) = crate::image::collect(sys) {
         out.insert(crate::image::SECTION.into(), image);
     }
@@ -176,6 +181,7 @@ pub const NEWER_SECTIONS: &[&str] = &[
     mdm_core::password_reset::SECTION,
     mdm_core::provenance::SECTION,
     mdm_core::device_setup::SECTION,
+    mdm_core::virtualization::SECTION,
 ];
 
 /// Windows Update hasn't made one yet.

@@ -1830,10 +1830,8 @@ pub async fn add_to_policy(
         .find(|s| s.app_id == id)
     {
         if b.when_approved && !has_approved(&st, src.id).await? {
-            if !matches!(mode, "install" | "upgrade" | "store") {
-                return Err(ApiError::BadRequest(
-                    "mode is install, upgrade or store".into(),
-                ));
+            if !matches!(mode, "install" | "upgrade" | "store" | "vm") {
+                return Err(ApiError::BadRequest(crate::app_discovery::MODES.into()));
             }
             let policy = mdm_db::policies::get(&st.pool, st.tenant_id, b.policy_id)
                 .await?

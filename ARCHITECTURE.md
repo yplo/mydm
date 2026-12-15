@@ -149,7 +149,7 @@ flowchart TB
   UPD -.->|"pull approved image,<br/>backup, restart, roll back"| MDMC
 ```
 
-- **Images:** `mdm` (default) and `<version>-agents` with every agent package and the signed `agent-index.json` bundled for offline sites. Release versions are dates (`v26.12.2` → image `26.12.2`). Every published image is signed keyless with cosign and carries an SBOM and build provenance. The image will be layered (`base` → `remote` with `guacd` → `mesh` with `tailscaled` and `headscale`), each started only when its plugin is on (**planned**, phase 16).
+- **Images:** `mdm` (default) and `<version>-agents` with every agent package and the signed `agent-index.json` bundled for offline sites. Release versions are dates (`v26.12.2` → image `26.12.2`). Every published image is signed keyless with cosign and the server image carries an SBOM. The image will be layered (`base` → `remote` with `guacd` → `mesh` with `tailscaled` and `headscale`), each started only when its plugin is on (**planned**, phase 16).
 - **Compose** (`deploy/compose.yml`): `db`, `mdm`, and `clamav` under the profile `scan` for the malware scan. Headscale, FreeRADIUS and `mdm-time` are **planned** options.
 - **Server updates:** the console approves an image version; `deploy/mdm-host-update.sh` on the host pulls it by digest, backs up the database and rolls back on a failed health check. The server never updates its own container.
 - **Sizing:** the console's Settings → Server sizing panel estimates memory, disk and network for the features switched on (`console/src/sizing.ts`, measured lab figures) against `/system/v1/resources` from the supervisor.
@@ -719,6 +719,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `desktop.ransomware_protection@1` | Windows, Linux | Rust agent `ransomware/mod.rs` (`RansomwareProtection`) | schema validation only |
 | `desktop.runtime@1` | Windows, Linux | Rust agent `plugins/runtimes.rs` (`Runtimes`) | `app_arch`, `app_details`, `app_discovery`, `app_updates`, `training` |
 | `desktop.screen_lock@1` | Windows, Linux | Rust agent `plugins/screen_lock.rs` (`ScreenLock`) | `setup` |
+| `desktop.serial_console@1` | Windows, Linux | Rust agent `plugins/serial_console.rs` (`SerialConsolePlugin`) | schema validation only |
 | `desktop.signin_factor@1` | Windows, Linux, Freebsd | Rust agent `plugins/signin_factor.rs` (`SigninFactor`) | schema validation only |
 | `desktop.store_app@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`StoreApps`) | `app_arch`, `app_details`, `app_discovery`, `app_updates`, `store_requests` |
 | `desktop.temporary_admin@1` | Windows, Linux | Rust agent `admin_access.rs` (`TemporaryAdmin`) | `setup` |
@@ -737,12 +738,13 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `linux.k3s_app@1` | Linux | Rust agent `plugins/k3s.rs` (`K3sApp`) | schema validation only |
 | `linux.kiosk@1` | Linux | Rust agent `plugins/kiosk.rs` (`LinuxKiosk`) | schema validation only |
 | `linux.sysctl@1` | Linux | Rust agent `plugins/sysctl.rs` (`Sysctl`) | schema validation only |
+| `linux.vm_guest_tools@1` | Linux | Rust agent `plugins/vm_tools.rs` (`VmGuestTools`) | `device_setup` |
 | `mdm.agent_config@1` | Windows, Linux, Android, Freebsd | Rust agent `plugins/agent_config.rs` (`AgentConfig`); Android `DpcBackend`, `Labels` | `agent_settings` |
 | `mdm.agent_protection@1` | Windows | Rust agent `protection.rs` (`AgentProtectionPlugin`) | `default_policies`, `policy` |
 | `mdm.agent_storage@1` | Windows, Linux, Freebsd, Android | Rust agent `plugins/agent_config.rs` (`AgentStorage`); Android `DpcBackend`, `StorageJob`, `Labels` | schema validation only |
 | `mdm.agent_ui@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`AgentUi`); Android `DpcBackend`, `Labels`, `StatusActivity` | `default_policies`, `policy` |
 | `mdm.content_sources@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`ContentSources`); Android `DpcBackend`, `Labels` | `sites` |
-| `mdm.device_setup@1` | Linux | Rust agent `device_setup.rs` (`DeviceSetupPlugin`) | `readiness` |
+| `mdm.device_setup@1` | Linux | Rust agent `device_setup.rs` (`DeviceSetupPlugin`) | schema validation only |
 | `mdm.disk_encryption@1` | Windows, Linux, Android | Rust agent `disk_encryption.rs` (`DiskEncryption`); Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.download_rules@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.helpdesk@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`Helpdesk`); Android `DpcBackend`, `Labels`, `StatusActivity` | `setup` |
@@ -765,6 +767,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `windows.service@1` | Windows | Rust agent `plugins/services.rs` (`Services`) | `policy` |
 | `windows.update_source@1` | Windows | Rust agent `plugins/update_source.rs` (`UpdateSource`) | `agent_settings`, `windows_update` |
 | `windows.updates@1` | Windows | Rust agent `plugins/windows_updates.rs` (`WindowsUpdates`) | `updates` |
+| `windows.vm_guest_app@1` | Windows | Rust agent `plugins/applications.rs` (`VmGuestApp`) | `app_arch`, `app_details`, `app_discovery`, `app_updates` |
 <!-- plugins:end -->
 
 ## 9. Policy, content and command delivery

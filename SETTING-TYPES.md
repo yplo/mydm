@@ -49,6 +49,7 @@ Every setting a policy can carry, and where the agents carry it out. Taken from 
 | `freebsd.pf@1` firewall (pf) | — | — | — | — | — | — | — | ✓ | — | Rules in the pf anchor `mydm`, checked with `pfctl -n` first; the site's own pf.conf rules stay |
 | **Device** |  |  |  |  |  |  |  |  |  |  |
 | `desktop.time@1` time servers and time zone | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | ✓ | — | Linux: chrony or systemd-timesyncd; the time zone needs `timedatectl` (systemd); FreeBSD: ntpd and `tzsetup` |
+| `desktop.serial_console@1` serial console | ✓ | ✓ | ✓ | ✓ | ✓ | — | ◐ | — | — | GRUB menu, kernel messages and a sign-in prompt on a serial port; virtual machines only unless the setting says otherwise. Other boot loaders and image-built systems get the prompt only. Windows: Emergency Management Services, not while BitLocker protects the Windows drive |
 | `desktop.branding@1` branding images | ✓ | ✓ | ◐ | ◐ | ◐ | ◐ | ◐ | — | — | Windows: wallpaper, lock screen, screensaver, About logo; the firmware boot logo is not touched. Linux: GNOME, Cinnamon and MATE (dconf), LightDM GTK greeter, KDE lock screen, Plymouth boot logo |
 | `linux.sysctl@1` kernel parameters | — | — | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |  |
 | `linux.kiosk@1` kiosk | — | — | ◐ | ◐ | ◐ | ◐ | ◐ | — | — | One app in a `cage` session with automatic sign-in (GDM or LightDM); several apps report `failed` until the MyDM launcher exists |
@@ -64,6 +65,8 @@ Every setting a policy can carry, and where the agents carry it out. Taken from 
 | `freebsd.rc_conf@1` rc.conf and services | — | — | — | — | — | — | — | ✓ | — | `sysrc`; services started, stopped or restarted to match |
 | **Apps** |  |  |  |  |  |  |  |  |  |  |
 | `desktop.applications@1` application | ✓ | ✓ | ✓ | ✓ | ✓ | — | ◐ | — | — | MSI and silent EXE on Windows; .deb with apt, .rpm with dnf, yum or zypper. Yocto: only images with dpkg or rpm (not ipk). Alpine uses `linux.apk_package@1` |
+| `windows.vm_guest_app@1` virtual machine guest tools (Windows) | ✓ | ✓ | — | — | — | — | — | — | — | VMware Tools, the virtio drivers and others, as a tracked app installed only on virtual machines of the chosen hosts |
+| `linux.vm_guest_tools@1` virtual machine guest tools (Linux) | — | — | ✓ | ✓ | ✓ | — | — | — | — | The tools of the host the machine runs on, from the distribution: QEMU guest agent, Open VM Tools, Hyper-V services; VirtualBox Guest Additions on Ubuntu and SUSE. Systems built or updated as an image only report |
 | `desktop.store_app@1` app store app | ✓ | ✓ | ✓ | ✓ | ✓ | — | ◐ | — | — | Same packages as above, installed when a user asks. Store window: WinUI 3 on Windows 10 1809 and later, the tray's web store elsewhere |
 | `desktop.app_upgrade@1` upgrade where installed | ✓ | ✓ | ✓ | ✓ | ✓ | — | ◐ | — | — | Same packages as above; never installs fresh |
 | `desktop.web_app@1` web app | ✓ | — | ◐ | ◐ | ◐ | ◐ | ◐ | — | — | A web site as an app: Start menu shortcut and Installed apps entry on Windows, `.desktop` file and icons on Linux; needs Edge, Chrome or Chromium (Firefox opens a normal window). Required apps only so far; available ones aren't in the store yet |

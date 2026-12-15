@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Downloads from the content store (PLAN.md "Offline content"). Devices fetch blobs by SHA-256
-//! and check the hash themselves; the server only serves blobs registered to the device's tenant.
+//! and check the hash themselves; the server serves a device only blobs registered to its tenant
+//! that something sent to that device names ([`may_download`]): the policies of its own group,
+//! its open commands and unfinished script runs, or a current agent package.
 //! Agent APKs named in a QR code are public by hash: before enrollment the phone has no
 //! credential, and the QR's signature checksum protects the download (ARCHITECTURE.md §7.1).
 
@@ -15,8 +17,10 @@ use axum::{
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
-use mdm_db::apps;
+use mdm_db::{apps, content_access, devices, policies};
 use mdm_http::{ApiError, ApiResult};
+use serde_json::Value;
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 /// The bytes of a blob and its size: from the content store, or (pass-through, PLAN.md
@@ -158,7 +162,68 @@ async fn serve(
     ))
 }
 
-/// `GET /device/v1/content/{sha256}` (with byte ranges; upstream blobs through pass-through)
+/// Every content hash in a value (payloads name content by SHA-256, lowercased here).
+pub(crate) fn hashes_in(v: &Value, out: &mut BTreeSet<String>) {
+    match v {
+        Value::String(s) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            out.insert(s.to_ascii_lowercase());
+        }
+        Value::Array(a) => a.iter().for_each(|x| hashes_in(x, out)),
+        Value::Object(o) => o.values().for_each(|x| hashes_in(x, out)),
+        _ => {}
+    }
+}
+
+/// The content hashes a stored signed envelope's payload names (nothing when it doesn't parse).
+pub(crate) fn envelope_hashes(env: Value, out: &mut BTreeSet<String>) {
+    if let Some(p) = serde_json::from_value::<mdm_core::envelope::Envelope>(env)
+        .ok()
+        .and_then(|e| e.payload_bytes().ok())
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+    {
+        hashes_in(&p, out);
+    }
+}
+
+/// Whether a device may download `sha256`: content named by the policies of its own group (the
+/// ones the sync serves it, `sync.rs`), by its queued or delivered commands, by its unfinished
+/// script runs, or a current agent package. A device can't fetch another group's packages,
+/// images or script bodies by hash. Branch edges fetch any blob of their tenant (`edge.rs`).
+pub(crate) async fn may_download(
+    st: &AppState,
+    tenant_id: Uuid,
+    device_id: Uuid,
+    sha256: &str,
+) -> ApiResult<bool> {
+    let sha256 = sha256.to_ascii_lowercase();
+    if content_access::run_or_agent_blob(&st.pool, tenant_id, device_id, &sha256).await? {
+        return Ok(true);
+    }
+    let mut envelopes = Vec::new();
+    if let Some(group_id) = devices::get(&st.pool, tenant_id, device_id)
+        .await?
+        .and_then(|d| d.device_group_id)
+    {
+        if policies::latest_group_manifest(&st.pool, tenant_id, group_id)
+            .await?
+            .is_some()
+        {
+            envelopes.extend(policies::assigned_envelopes(&st.pool, tenant_id, group_id).await?);
+        }
+    }
+    envelopes.extend(content_access::open_command_envelopes(&st.pool, tenant_id, device_id).await?);
+    let mut named = BTreeSet::new();
+    for env in envelopes {
+        envelope_hashes(env, &mut named);
+        if named.contains(&sha256) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// `GET /device/v1/content/{sha256}` (with byte ranges; upstream blobs through pass-through),
+/// only for content named for this device ([`may_download`]).
 pub async fn device_download(
     State(st): State<AppState>,
     AuthedDevice(dev): AuthedDevice,
@@ -171,6 +236,11 @@ pub async fn device_download(
     let blob = apps::blob(&st.pool, dev.tenant_id, &sha256)
         .await?
         .ok_or(ApiError::NotFound)?;
+    // Not for this device: the same answer as an unknown hash, so a device learns nothing.
+    if !may_download(&st, dev.tenant_id, dev.id, &sha256).await? {
+        tracing::info!(device = %dev.id, sha256, "content not named for this device");
+        return Err(ApiError::NotFound);
+    }
     let (src, size) = source(&st, Some(dev.tenant_id), &sha256)
         .await?
         .ok_or(ApiError::NotFound)?;

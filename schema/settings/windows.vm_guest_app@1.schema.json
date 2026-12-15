@@ -1,0 +1,304 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/windows.vm_guest_app@1",
+  "title": "Virtual machine guest tools (Windows)",
+  "description": "Installs one package, such as VMware Tools or the virtio drivers with the QEMU guest agent, only on virtual machines of the hypervisors you choose. Every other PC, physical or virtual, is left alone and counts as compliant, so one policy can serve a mixed group. The package is a tracked app like any other: approved versions replace it. Hyper-V needs nothing, Windows has its guest services built in. Contract docs/contracts/v1.md §49.4.",
+  "x-category": "Virtual machines",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-impact": "The package is installed silently on matching virtual machines and kept up to date. Drivers for the network card or the disk can interrupt the connection for a few seconds, and some versions finish only after the next restart, which MyDM doesn't force.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android; use android.applications@1"
+  },
+  "type": "object",
+  "required": [
+    "name",
+    "format",
+    "environments"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "title": "Name",
+      "description": "Shown in reports and the console, e.g. \"7-Zip\".",
+      "x-from-app": true
+    },
+    "environments": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "title": "Install on virtual machines of",
+      "description": "Proxmox VE uses KVM. ESXi, vSphere and Workstation are all VMware.",
+      "items": {
+        "type": "string",
+        "enum": [
+          "kvm",
+          "vmware",
+          "virtualbox",
+          "hyperv",
+          "xen",
+          "amazon",
+          "google"
+        ],
+        "x-enum-descriptions": {
+          "kvm": "Proxmox VE, KVM and QEMU",
+          "vmware": "VMware (ESXi, vSphere, Workstation)",
+          "virtualbox": "VirtualBox",
+          "hyperv": "Hyper-V and Azure",
+          "xen": "Xen",
+          "amazon": "Amazon EC2",
+          "google": "Google Cloud"
+        }
+      }
+    },
+    "format": {
+      "type": "string",
+      "enum": [
+        "msi",
+        "exe"
+      ],
+      "title": "Package format",
+      "x-enum-descriptions": {
+        "msi": "Windows Installer package (.msi)",
+        "exe": "Windows installer program with silent switches (.exe)"
+      }
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9.+~:_-]{1,64}$",
+      "title": "Version",
+      "description": "The version this package installs. When set, a device with a different version installed is updated. Leave empty to only check that the application is there."
+    },
+    "product_code": {
+      "type": "string",
+      "pattern": "^\\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\}$",
+      "title": "MSI product code",
+      "description": "MSI only: the product code, e.g. {23170F69-40C1-2702-2301-000001000000}. It tells whether this version is installed and how to remove it."
+    },
+    "msi_properties": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9_.]{0,63}=[^\"\\r\\n]{0,256}$"
+      },
+      "title": "MSI properties",
+      "description": "MSI only: public properties for the installation, e.g. INSTALLDIR=C:\\Tools\\App or ALLUSERS=1."
+    },
+    "install_args": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "string",
+        "pattern": "^[^\"\\r\\n]{0,256}$"
+      },
+      "title": "Silent install switches",
+      "description": "EXE only: the installer's silent switches, e.g. /S or /quiet /norestart."
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "title": "Installed name",
+      "description": "EXE only: the name under Apps and features (the DisplayName in the registry's Uninstall list) that shows the application is installed; its DisplayVersion is compared with Version."
+    },
+    "display_name_match": {
+      "type": "string",
+      "enum": [
+        "exact",
+        "prefix"
+      ],
+      "default": "exact",
+      "title": "Match the installed name",
+      "description": "EXE only. Many installers add the version or architecture to the name (\"Notepad++ (64-bit x64)\", \"WinMerge 2.16.60.2 x64\"); \"prefix\" finds them by the start of the name, so the same name works for every version.",
+      "x-enum-descriptions": {
+        "exact": "The installed name is exactly this",
+        "prefix": "The installed name starts with this (followed by a space, bracket or the end)"
+      }
+    },
+    "install_scope": {
+      "type": "string",
+      "enum": [
+        "machine",
+        "package"
+      ],
+      "default": "package",
+      "title": "Install for",
+      "description": "MSI: \"All users\" installs per machine (ALLUSERS=1), also for packages built per user or for either; an ALLUSERS entry under MSI properties wins. The agent runs as the system account, so a per-user install would go to that account's profile, not to a person's: use All users. EXE: installers that offer the choice take it from their switches (the console adds /ALLUSERS for Inno Setup).",
+      "x-enum-descriptions": {
+        "machine": "All users (per machine)",
+        "package": "As the package is built"
+      }
+    },
+    "remove_desktop_shortcuts": {
+      "type": "boolean",
+      "default": false,
+      "title": "Remove desktop shortcuts",
+      "description": "Windows: after installing or updating, delete the shortcuts the installer put on the shared (Public) desktop. Shortcuts that were there before are kept."
+    },
+    "uninstall_on_removal": {
+      "type": "boolean",
+      "default": false,
+      "title": "Uninstall when this setting is removed",
+      "description": "Off: dropping the setting from the policy leaves the application installed. On: the agent uninstalls what it installed."
+    },
+    "mdm": {
+      "type": "object",
+      "title": "Package",
+      "description": "The package in the MDM's content store.",
+      "required": [
+        "sha256"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Package SHA-256",
+          "description": "Filled in when you upload the package under Apps.",
+          "x-from-app": true
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "Size (bytes)",
+          "x-from-app": true
+        },
+        "architectures": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "x86_64",
+              "aarch64",
+              "i686"
+            ]
+          },
+          "title": "Processor architectures",
+          "description": "What the package is built for. Devices with another processor skip it and report it as not for this device (not a failure); Windows on Arm also runs x64 and x86 packages, and 64-bit Windows runs x86 ones. Empty: every processor. Filled in from the package when the policy is published (MSI, .deb, .rpm); for an EXE, set it yourself or let the feed fill it.",
+          "x-enum-descriptions": {
+            "x86_64": "x64 (64-bit Intel and AMD)",
+            "aarch64": "Arm64",
+            "i686": "x86 (32-bit)"
+          },
+          "x-from-app": true
+        },
+        "components": {
+          "type": "array",
+          "maxItems": 64,
+          "x-from-app": true,
+          "title": "What it needs",
+          "description": "Packages installed before the app where the device lacks them (runtimes such as Visual C++ or .NET), in this order. Filled in from the tracked app's approved versions; never set it yourself. Older agents ignore it.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "format",
+              "mdm"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "format": {
+                "type": "string",
+                "maxLength": 8
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "at_least": {
+                "type": "string",
+                "maxLength": 64,
+                "description": "The oldest installed version that will do; absent: any."
+              },
+              "product_code": {
+                "type": "string",
+                "maxLength": 38
+              },
+              "install_args": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              },
+              "msi_properties": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              },
+              "detect": {
+                "type": "object",
+                "description": "How the device recognises an installed copy.",
+                "properties": {
+                  "display_names": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  },
+                  "match": {
+                    "type": "string",
+                    "enum": [
+                      "prefix",
+                      "exact"
+                    ]
+                  }
+                }
+              },
+              "mdm": {
+                "type": "object",
+                "required": [
+                  "sha256"
+                ],
+                "properties": {
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "architectures": {
+                    "type": "array",
+                    "maxItems": 3,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "app_id": {
+                    "type": "string",
+                    "maxLength": 64
+                  }
+                }
+              }
+            }
+          }
+        },
+        "app_id": {
+          "type": "string",
+          "format": "uuid",
+          "title": "Tracked app",
+          "description": "The catalog app this setting follows. When the app is tracked on a feed (App updates), approved new versions replace the package here automatically or when you roll them out. Agents ignore it."
+        }
+      }
+    }
+  }
+}

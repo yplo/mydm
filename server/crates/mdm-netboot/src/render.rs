@@ -56,6 +56,10 @@ pub struct ProfileSettings {
     /// Required for profiles on a Fedora installer image; optional on Rocky/Alma/RHEL (image
     /// mode). Empty: a package install. Older servers ignore the field.
     pub bootc_image: String,
+    /// Linux: the installer and the installed system use the first serial port as a console
+    /// beside the screen (docs/NETBOOT.md, "Serial console"), e.g. for Proxmox VE. Windows gets
+    /// it from a policy (`desktop.serial_console@1`). Older servers ignore the field.
+    pub serial_console: bool,
 }
 
 /// One prerequisite file for a Windows 7, 8 or 8.1 install.
@@ -91,6 +95,7 @@ impl Default for ProfileSettings {
             windows_prereqs: vec![],
             windows_product_key: String::new(),
             bootc_image: String::new(),
+            serial_console: false,
         }
     }
 }
@@ -580,6 +585,17 @@ pub struct BootTarget<'a> {
     pub ipv6: bool,
     /// Seconds to cancel before the disk is wiped (0 = none).
     pub countdown_secs: u32,
+    /// The profile's [`ProfileSettings::serial_console`] (Linux).
+    pub serial_console: bool,
+}
+
+/// The kernel's `console=` arguments for the first serial port beside the screen, the serial port
+/// last (it also gets the installer); what `desktop.serial_console@1` sets by default.
+fn console_args(arch: Option<&str>) -> String {
+    let arm = arch.and_then(crate::arch::normalise) == Some("aarch64");
+    mdm_core::serial_console::SerialConsole::default()
+        .kernel_args(arm, true)
+        .join(" ")
 }
 
 /// The loader name of MyDM's Windows PE boot configuration with `onecpu` for Windows 7, 8 and
@@ -698,6 +714,13 @@ pub fn install_boot(t: &BootTarget) -> Result<String, String> {
             if t.ipv6 { "dhcp6" } else { "dhcp" }
         ),
         _ => return Err(format!("network install of `{}` images is not supported yet", t.os_family)),
+    };
+    // Ubuntu's installer carries what follows its `---` over to the installed system; the
+    // kickstart says it for the others.
+    let cmdline = if t.serial_console {
+        format!("{cmdline} {}", console_args(t.arch))
+    } else {
+        cmdline
     };
     out.push_str(&format!(
         "imgfree\n\
@@ -1146,6 +1169,12 @@ pub fn kickstart_for(u: &UbuntuInstall, os_family: &str) -> String {
     } else {
         ""
     };
+    // On Arm the kernel and Anaconda take the installer's own console over.
+    let bootloader = if st.serial_console {
+        format!("bootloader --append=\"{}\"", console_args(None))
+    } else {
+        "bootloader".to_string()
+    };
     let script = firstboot_script(u.base, u.session_key, u.enroll_command);
     if let Some(image) = bootc {
         // The installer has neither the image's signature policy nor its keys, so it pulls without
@@ -1163,7 +1192,7 @@ pub fn kickstart_for(u: &UbuntuInstall, os_family: &str) -> String {
              zerombr\n\
              clearpart --all --initlabel\n\
              {autopart}\n\
-             bootloader\n\
+             {bootloader}\n\
              firstboot --disabled\n\
              selinux --enforcing\n\
              {ssh}\
@@ -1205,7 +1234,7 @@ pub fn kickstart_for(u: &UbuntuInstall, os_family: &str) -> String {
          zerombr\n\
          clearpart --all --initlabel\n\
          {autopart}\n\
-         bootloader\n\
+         {bootloader}\n\
          firstboot --disabled\n\
          selinux --enforcing\n\
          {ssh}\
@@ -1241,6 +1270,49 @@ pub fn ubuntu_meta_data(session_id: &str, hostname: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serial_console_reaches_installer_and_installed_system() {
+        let t = |os_family, serial_console| BootTarget {
+            base: "http://mdm.lan",
+            os_family,
+            windows_version: None,
+            arch: None,
+            image_id: "img",
+            kernel_path: "k",
+            initrd_path: "i",
+            session_key: "KEY",
+            title: "",
+            profile: "",
+            os_label: "",
+            hostname: "",
+            ipv6: false,
+            countdown_secs: 0,
+            serial_console,
+        };
+        let args = "console=tty0 console=ttyS0,115200n8";
+        let ubuntu = install_boot(&t("ubuntu", true)).unwrap();
+        assert!(ubuntu.contains(&format!("--- {args} || goto failed")));
+        assert!(!install_boot(&t("ubuntu", false))
+            .unwrap()
+            .contains("console=tty"));
+        assert!(install_boot(&t("rocky", true))
+            .unwrap()
+            .contains(&format!("inst.text {args} ||")));
+        let mut st = settings();
+        let ks = |st: &ProfileSettings| {
+            kickstart(&UbuntuInstall {
+                base: "http://mdm.lan",
+                session_key: "KEY",
+                hostname: None,
+                settings: st,
+                enroll_command: "true",
+            })
+        };
+        assert!(ks(&st).contains("\nbootloader\n"));
+        st.serial_console = true;
+        assert!(ks(&st).contains(&format!("\nbootloader --append=\"{args}\"\n")));
+    }
 
     fn settings() -> ProfileSettings {
         ProfileSettings {
@@ -1426,6 +1498,7 @@ mod tests {
             hostname: "pc-1",
             ipv6: false,
             countdown_secs: 10,
+            serial_console: false,
         })
         .unwrap();
         assert!(b.contains("kernel http://mdm.lan/boot/v1/images/img1/casper/vmlinuz initrd=initrd ip=dhcp url=http://mdm.lan/boot/v1/iso/img1/image.iso autoinstall ds=nocloud-net;s=http://mdm.lan/boot/v1/s/KEY/"));
@@ -1463,7 +1536,8 @@ mod tests {
             os_label: "",
             hostname: "",
             ipv6: false,
-            countdown_secs: 0
+            countdown_secs: 0,
+            serial_console: false,
         })
         .is_err());
     }
@@ -1485,6 +1559,7 @@ mod tests {
             hostname: "pc-1",
             ipv6: false,
             countdown_secs: 10,
+            serial_console: false,
         })
         .unwrap();
         assert!(b.contains("kernel http://mdm.lan/boot/v1/loader/wimboot || goto failed"));
@@ -1505,6 +1580,7 @@ mod tests {
             hostname: "pc-1",
             ipv6: false,
             countdown_secs: 10,
+            serial_console: false,
         })
         .unwrap();
         assert!(legacy.contains("initrd -n BCD http://mdm.lan/boot/v1/loader/bcd-onecpu BCD"));
@@ -1529,6 +1605,7 @@ mod tests {
             hostname: "",
             ipv6: false,
             countdown_secs: 0,
+            serial_console: false,
         };
         assert!(install_boot(&t("i686"))
             .unwrap()
@@ -1689,6 +1766,7 @@ mod tests {
             hostname: "",
             ipv6: false,
             countdown_secs: 0,
+            serial_console: false,
         })
         .unwrap();
         assert!(b.contains(
@@ -1733,6 +1811,7 @@ mod tests {
             hostname: "",
             ipv6: false,
             countdown_secs: 0,
+            serial_console: false,
         })
         .unwrap();
         assert!(b.contains(

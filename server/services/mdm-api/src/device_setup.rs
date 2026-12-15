@@ -68,7 +68,7 @@ pub async fn approve(
         .ok_or_else(|| ApiError::Conflict("this device's agent can't set up packages".into()))?;
     let platform: Platform = d.platform.parse().unwrap_or(Platform::Unknown);
     let settings = effective::group_settings(&st, d.device_group_id, platform).await?;
-    let setup = readiness::setup_of(&settings).unwrap_or_default();
+    let setup = readiness::setup_of(&settings);
 
     let mut ids = req.recipes;
     if ids.is_empty() {
@@ -93,7 +93,15 @@ pub async fn approve(
         })?;
         if !setup.allows(known) {
             return Err(ApiError::Conflict(format!(
-                "the device's policy doesn't allow setting up {i}: change Automatic setup of what settings need"
+                "the device's policy doesn't allow setting up {i}: change {}",
+                if known
+                    .serves
+                    .contains(&mdm_core::virtualization::TOOLS_SETTING)
+                {
+                    "Virtual machine guest tools"
+                } else {
+                    "Automatic setup of what settings need"
+                }
             )));
         }
     }

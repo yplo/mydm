@@ -2,6 +2,8 @@
   "Ransomware protection": "Perlindungan perisian tebusan",
   "Automatic setup of what settings need": "Persediaan automatik keperluan tetapan",
   "Agent logs and storage budget": "Log ejen dan bajet storan",
+  "Serial console": "Konsol bersiri",
+  "Virtual machine guest tools": "Alat tetamu mesin maya",
   "{duration} (granted at once)": "{duration} (diberikan serta-merta)",
   "{from}–{to} of {total}": "{from}–{to} daripada {total}",
   "{h} h {m} min": "{h} jam {m} min",

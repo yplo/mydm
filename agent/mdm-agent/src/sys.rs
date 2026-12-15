@@ -278,6 +278,10 @@ pub trait Sys: Send + Sync {
     fn path_exists(&self, path: &Path) -> bool {
         self.exists(path)
     }
+    /// The hypervisors' signatures in the processor's leaves from 0x40000000 (x86 only).
+    fn hypervisor_signatures(&self) -> Vec<String> {
+        vec![]
+    }
     /// Named pipes that exist now (Windows `\\.\pipe\`); empty elsewhere.
     fn named_pipes(&self) -> Vec<String> {
         vec![]
@@ -401,6 +405,35 @@ impl Default for OsSys {
 impl Sys for OsSys {
     fn is_real(&self) -> bool {
         true
+    }
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    fn hypervisor_signatures(&self) -> Vec<String> {
+        #[cfg(target_arch = "x86")]
+        use std::arch::x86::__cpuid;
+        #[cfg(target_arch = "x86_64")]
+        use std::arch::x86_64::__cpuid;
+        // A safe function in newer compilers, an unsafe one in older.
+        #[allow(unused_unsafe)]
+        // SAFETY: every processor that runs a supported Windows or Linux has CPUID.
+        let leaf = |n: u32| unsafe { __cpuid(n) };
+        // Leaf 1, ECX bit 31: there is a hypervisor, so the leaves below mean something.
+        if leaf(1).ecx & (1 << 31) == 0 {
+            return vec![];
+        }
+        // One that also offers Hyper-V's interface has its own leaves 0x100 further on.
+        [0x4000_0000u32, 0x4000_0100]
+            .iter()
+            .map(|&n| {
+                let l = leaf(n);
+                let b: Vec<u8> = [l.ebx, l.ecx, l.edx]
+                    .iter()
+                    .flat_map(|r| r.to_le_bytes())
+                    .collect();
+                String::from_utf8_lossy(&b)
+                    .trim_end_matches('\0')
+                    .to_string()
+            })
+            .collect()
     }
     #[cfg(windows)]
     fn on_battery(&self) -> Option<bool> {

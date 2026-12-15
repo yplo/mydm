@@ -1639,6 +1639,14 @@ async fn installed_app_linked_to_a_feed_package(pool: PgPool) {
     .await;
     assert_eq!(s, StatusCode::ACCEPTED, "{v}");
     assert_eq!(v["waiting"], true);
+    // The table also takes the mode for virtual machines (contract §49.4).
+    for mode in ["vm", "store"] {
+        sqlx::query("UPDATE app_policy_adds SET mode = $1")
+            .bind(mode)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
     let (_, list) = admin(&app, Method::GET, "/api/v1/apps", None).await;
     let row = |list: &Value| {
         list.as_array()
@@ -1824,6 +1832,49 @@ async fn installed_app_linked_to_a_feed_package(pool: PgPool) {
         names(&a),
         ["Early", "Everyone", "Keep apps current", "Store"]
     );
+    // Guest tools for virtual machines only (contract §49.4): MyDM knows the hypervisor from the
+    // package, and refuses to guess for any other app.
+    let package: String =
+        sqlx::query_scalar("SELECT package_id FROM app_sources WHERE app_id = $1::uuid")
+            .bind(&app_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let (_, vms) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Virtual machines"})),
+    )
+    .await;
+    for (id, want) in [
+        (package.as_str(), StatusCode::BAD_REQUEST),
+        ("vmware-tools", StatusCode::CREATED),
+        (package.as_str(), StatusCode::CONFLICT),
+    ] {
+        sqlx::query("UPDATE app_sources SET package_id = $1 WHERE app_id = $2::uuid")
+            .bind(id)
+            .bind(&app_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mode = if want == StatusCode::CONFLICT {
+            "install"
+        } else {
+            "vm"
+        };
+        let (s, v) = admin(
+            &app,
+            Method::POST,
+            &format!("/api/v1/apps/{app_id}/add-to-policy"),
+            Some(json!({"policy_id": vms["id"], "mode": mode})),
+        )
+        .await;
+        assert_eq!(s, want, "{v}");
+        if want == StatusCode::CREATED {
+            assert_eq!(v["type"], "windows.vm_guest_app@1", "{v}");
+        }
+    }
     let req = Request::builder()
         .uri(format!("/api/v1/apps/{app_id}/icon"))
         .header(header::AUTHORIZATION, format!("Bearer {ADMIN}"))

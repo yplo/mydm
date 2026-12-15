@@ -52,6 +52,7 @@ pub mod runtimes;
 pub mod scripts;
 pub mod secrets;
 pub mod security_tools;
+pub mod serial_console;
 pub mod services;
 pub mod signed_time;
 pub mod signin;
@@ -66,6 +67,7 @@ pub mod user_signin;
 pub mod user_sync;
 pub mod vault;
 pub mod versions;
+pub mod virtualization;
 pub mod web_apps;
 
 pub use platform::{DeviceStatus, Platform};

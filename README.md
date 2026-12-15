@@ -120,7 +120,7 @@ MyDM is one container image plus PostgreSQL 17. CI publishes the image to the Gi
 
 ### Verifying the image
 
-Every published image is signed with [cosign](https://docs.sigstore.dev/) (keyless, by the GitHub Actions workflow that built it) and carries an SBOM and build provenance. Check an image before you run it (the same works for `docker.io/yplo/mydm`):
+Every published image is signed with [cosign](https://docs.sigstore.dev/) (keyless, by the GitHub Actions workflow that built it) and, from 26.12.15 on, carries an SBOM. Check an image before you run it (the same works for `docker.io/yplo/mydm`):
 
 ```sh
 cosign verify ghcr.io/yplo/mydm:26.12.2 \

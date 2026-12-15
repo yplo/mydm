@@ -103,12 +103,14 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `plugins/runtimes.rs` | `desktop.runtime@1`: keep one shared runtime (Visual C++, .NET, ASP.NET Core, .NET Framework) installed and current (docs/design/runtime-templates.md). |
 | `plugins/screen_lock.rs` | `desktop.screen_lock@1`: lock after the session is idle. |
 | `plugins/security_policy.rs` | `windows.security_policy@1`: the Security Settings part of local group policy (docs/contracts/v1.md §16; PLAN.md, "Windows group policy without a domain"): account policies and local account options (`secedit`, `[System Access]`), user … |
+| `plugins/serial_console.rs` | `desktop.serial_console@1`: the machine's console on a serial port (docs/contracts/v1.md §49.5, docs/design/virtual-machine-guests.md), so Proxmox VE's `qm terminal` or a console server shows the boot menu, the kernel's messages and a … |
 | `plugins/services.rs` | `windows.service@1`: one Windows service per setting (contract §26.1; PLAN.md, Windows service hardening). |
 | `plugins/signin_factor.rs` | `desktop.signin_factor@1` on Linux and Windows. |
 | `plugins/sysctl.rs` | `linux.sysctl@1`: kernel parameters in `/etc/sysctl.d/90-mydm-<id>.conf`, loaded at once. |
 | `plugins/time.rs` | `desktop.time@1`: time servers and time zone (PLAN.md, Plugins: time sync). |
 | `plugins/update_source.rs` | `windows.update_source@1`: point Windows Update at the MDM's built-in WSUS endpoint (PLAN.md, "Distribution through the WSUS channel"; build plan phase 14). |
 | `plugins/user_signin.rs` | `desktop.user_signin@1`: sign in with a MyDM account (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"; the sign-in itself is `crate::signin`). |
+| `plugins/vm_tools.rs` | `linux.vm_guest_tools@1`: the hypervisor's guest tools on a virtual machine (docs/contracts/v1.md §49.3, docs/design/virtual-machine-guests.md). |
 | `plugins/web_apps.rs` | `desktop.web_app@1` (docs/contracts/v1.md §28.4; PLAN.md "Web apps as installable apps"): a web site from the catalogue installed as an app. |
 | `plugins/windows_updates.rs` | `windows.updates@1`: offline update scan against Microsoft's catalog and installs of approved updates **through the Windows Update channel** (PLAN.md, "Windows updates from the WSUS catalog"; README phase 7 spikes "offline scan and … |
 | `progress.rs` | How far the agent got with each package it is fetching or installing, by SHA-256 (PLAN.md, "Progress and notifications on devices"). |
@@ -137,6 +139,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `sys.rs` | The operating system as plugins see it: files, commands and (on Windows) the registry. |
 | `update.rs` | Signed self-update with rollback (README phase 5; docs/contracts/v1.md §14). |
 | `usersync.rs` | Settings sync relay (docs/design/user-settings-sync.md, "Where the code runs"; contract docs/contracts/v1.md §36.5): the person's own `mydm-sync` encrypts, decrypts and merges; the agent only passes its calls on to `/device/v1/user-sync/*` … |
+| `virtualization.rs` | Finds out whether this device is a physical machine, a virtual machine or a container, which hypervisor runs it and which of its guest tools are there (`mdm_core::virtualization`, docs/contracts/v1.md §49.1). |
 | `winaccounts.rs` | Windows local accounts through the network management API (contract §40): listing them and setting a temporary password that must be changed at the next sign-in. |
 | `winsvc.rs` | Windows services through the Service Control Manager (contract §26; PLAN.md, Windows service hardening). |
 | `winver.rs` | Which Windows release the agent runs on, so settings an older Windows can't carry out are reported `unsupported` instead of failing (PLAN.md "Windows 7, 8 and 8.1 agent"). |

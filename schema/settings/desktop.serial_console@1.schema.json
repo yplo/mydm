@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/desktop.serial_console@1",
+  "title": "Serial console",
+  "description": "Gives a machine a console on a serial port, for Proxmox VE's xterm.js console and qm terminal, virsh console or a console server. Linux: the GRUB menu, the kernel's messages and a sign-in prompt. Windows: the boot menu, stop errors and, where it is installed, the Special Administration Console. The machine needs a serial port: in Proxmox VE add one under Hardware, then shut the machine down and start it again. Contract docs/contracts/v1.md §49.5.",
+  "x-category": "Virtual machines",
+  "x-platforms": [
+    "windows",
+    "linux"
+  ],
+  "x-impact": "The start-up configuration changes: GRUB on Linux, the boot configuration on Windows. The sign-in prompt works at once, the rest from the next restart, which MyDM doesn't force. Everyone who can open the machine's console on the host gets a sign-in prompt, as on its screen. Linux systems that don't start with GRUB, image-based systems and Windows drives protected by BitLocker keep their start-up as it is and report why. Removing the setting puts everything back.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "properties": {
+    "port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4,
+      "default": 1,
+      "title": "Serial port",
+      "description": "1 is the first port: ttyS0 on Linux, COM1 on Windows, serial0 in Proxmox VE."
+    },
+    "speed": {
+      "type": "integer",
+      "enum": [
+        9600,
+        19200,
+        38400,
+        57600,
+        115200
+      ],
+      "default": 115200,
+      "title": "Speed (bits per second)",
+      "description": "Virtual ports ignore it; a console server needs the same speed."
+    },
+    "primary": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "serial",
+        "screen"
+      ],
+      "default": "auto",
+      "title": "Main console (Linux)",
+      "description": "Both consoles show the kernel's messages. The main one also gets the services' start messages, the emergency shell and the question for an encrypted drive's passphrase.",
+      "x-enum-descriptions": {
+        "auto": "The serial port; the screen when the system drive is encrypted (default)",
+        "serial": "The serial port",
+        "screen": "The screen"
+      }
+    },
+    "virtual_machines_only": {
+      "type": "boolean",
+      "default": true,
+      "title": "Virtual machines only",
+      "description": "On: physical computers are left alone. Turn it off for servers connected to a console server."
+    }
+  }
+}

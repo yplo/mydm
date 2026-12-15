@@ -16,6 +16,7 @@ import { Pager } from "./pager";
 import { JsonToggle, Paged, usePageSize } from "./readable";
 import { pickRows, SelectionBar, type Picked } from "./selection";
 import { batches, coveredBy } from "./versionDecision";
+import { isGuestTools } from "./virtualMachines";
 
 export interface Feed {
   id: string;
@@ -1157,7 +1158,7 @@ export function AppUpdateDetail({ id, embedded, go }: { id: string; embedded?: b
         </Note>
       )}
       <Msg msg={msg} />
-      <AddToPolicy sourceId={s.id} name={s.name} onDone={done} installOnly={installOnlyKind(s.feed_kind)} go={go} />
+      <AddToPolicy sourceId={s.id} name={s.name} packageId={s.package_id} onDone={done} installOnly={installOnlyKind(s.feed_kind)} go={go} />
       {deps && <NeedsSection id={id} name={s.name} d={deps} onDone={done} />}
       <Section title={t("Rules")} icon={ShieldCheck}>
         <div className="row">
@@ -2090,10 +2091,11 @@ function Blocklist({ feeds }: { feeds: Feed[] | null }) {
 }
 
 /** Put a tracked app in a policy: on every device, only where installed, or in the app store. */
-function AddToPolicy({ sourceId, name, onDone, installOnly, go }: { sourceId: string; name: string; onDone: (m: Flash) => void; installOnly?: boolean; go?: (r: string) => void }) {
+function AddToPolicy({ sourceId, name, packageId, onDone, installOnly, go }: { sourceId: string; name: string; packageId?: string; onDone: (m: Flash) => void; installOnly?: boolean; go?: (r: string) => void }) {
   const [policies] = useLoad<{ id: string; name: string }[]>("/policies");
   const [policy, setPolicy] = useState("");
-  const [mode, setMode] = useState(installOnly ? "install" : "upgrade");
+  const guest = !installOnly && isGuestTools(name, packageId);
+  const [mode, setMode] = useState(installOnly ? "install" : guest ? "vm" : "upgrade");
   const [added, setAdded] = useState<{ id: string; name: string } | null>(null);
   const add = async () => {
     try {
@@ -2125,6 +2127,7 @@ function AddToPolicy({ sourceId, name, onDone, installOnly, go }: { sourceId: st
             {!installOnly && <option value="upgrade">{t("Upgrade where installed: only devices that already have it, never installed fresh")}</option>}
             <option value="install">{t("Install everywhere: every device in the groups")}</option>
             {!installOnly && <option value="store">{t("Offer in the app store: users install it themselves")}</option>}
+            {guest && <option value="vm">{t("Virtual machines only: installed where the hypervisor matches")}</option>}
           </select>
         </label>
       </div>

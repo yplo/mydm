@@ -296,21 +296,65 @@ fn msi_updating_from(sys: &dyn Sys, a: &App, prev: Option<&Value>) -> Option<(St
         .find_map(|c| msi_version(sys, c).map(|v| (v, c.to_string())))
 }
 
+/// PowerShell that yields the Apps and features entry of an EXE-installed app, found by its
+/// display name: the exact name, or with `display_prefix` the name followed by the end, a space,
+/// a bracket or a dash ("Notepad++ (64-bit x64)", "WinMerge 2.16.60.2 x64"), compared without
+/// wildcards; the exact name before longer ones ("Git" before "Git LFS").
+fn exe_entry(a: &App) -> Option<String> {
+    let name = ps_quote(a.display_name.as_deref()?);
+    let filter = if a.display_prefix {
+        "$d -and ($d -eq $n -or ($d.StartsWith($n, [StringComparison]::OrdinalIgnoreCase) -and ' ([-'.Contains([string]$d[$n.Length])))"
+    } else {
+        "$d -eq $n"
+    };
+    Some(format!(
+        "$n = '{name}'; Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object {{ $d = $_.DisplayName; {filter} }} | Sort-Object {{ $_.DisplayName -ne $n }} | Select-Object -First 1"
+    ))
+}
+
+/// The MSI product code behind an EXE-installed app: many EXE installers (VMware Tools, most
+/// WiX and InstallShield bundles of one MSI) only wrap a Windows Installer package, and their
+/// Apps and features entry is then the MSI's own, keyed by its product code with
+/// `WindowsInstaller` = 1. Only a well-formed product code is returned, so nothing read from the
+/// registry ever reaches msiexec but `{8-4-4-4-12 hex}`.
+fn exe_msi_code(sys: &dyn Sys, a: &App) -> Option<String> {
+    let ps = format!(
+        "{} | Where-Object {{ $_.WindowsInstaller -eq 1 }} | ForEach-Object {{ 'code:' + $_.PSChildName }}",
+        exe_entry(a)?
+    );
+    let o = sys
+        .run(
+            "powershell.exe",
+            &["-NoProfile", "-NonInteractive", "-Command", &ps],
+        )
+        .ok()?;
+    o.stdout
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("code:"))
+        .map(str::trim)
+        .filter(|c| is_product_code(c))
+        .map(str::to_string)
+}
+
+fn is_product_code(c: &str) -> bool {
+    let Some(inner) = c.strip_prefix('{').and_then(|c| c.strip_suffix('}')) else {
+        return false;
+    };
+    let parts: Vec<&str> = inner.split('-').collect();
+    parts.len() == 5
+        && parts
+            .iter()
+            .zip([8, 4, 4, 4, 12])
+            .all(|(p, n)| p.len() == n && p.chars().all(|ch| ch.is_ascii_hexdigit()))
+}
+
 pub(super) fn detect(sys: &dyn Sys, a: &App) -> Option<String> {
     match a.format.as_str() {
         "msi" => msi_version(sys, a.product_code.as_deref()?),
         "exe" => {
-            let name = ps_quote(a.display_name.as_deref()?);
-            // Prefix: the name, then the end, a space, a bracket or a dash ("Notepad++ (64-bit
-            // x64)", "WinMerge 2.16.60.2 x64"), compared without wildcards.
-            let filter = if a.display_prefix {
-                "$d -and ($d -eq $n -or ($d.StartsWith($n, [StringComparison]::OrdinalIgnoreCase) -and ' ([-'.Contains([string]$d[$n.Length])))"
-            } else {
-                "$d -eq $n"
-            };
-            // The exact name before longer ones: "Git" before "Git LFS".
             let ps = format!(
-                "$n = '{name}'; Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object {{ $d = $_.DisplayName; {filter} }} | Sort-Object {{ $_.DisplayName -ne $n }} | Select-Object -First 1 | ForEach-Object {{ 'found:' + $_.DisplayVersion }}"
+                "{} | ForEach-Object {{ 'found:' + $_.DisplayVersion }}",
+                exe_entry(a)?
             );
             let o = sys
                 .run(
@@ -571,57 +615,61 @@ fn run_alone(sys: &dyn Sys, a: &App, file: &str) -> Result<Option<String>, Strin
 }
 
 fn uninstall(sys: &dyn Sys, a: &App) -> Result<(), String> {
-    let (ok, code, text) = match a.format.as_str() {
-        "msi" => {
-            let code = a.product_code.as_deref().unwrap_or_default();
-            out_text(sys.run("msiexec.exe", &["/x", code, "/qn", "/norestart"]))
-        }
-        "exe" => {
-            return Err(
-                "an EXE has no standard silent uninstall; package it as an MSI to remove it".into(),
-            )
-        }
-        "deb" => {
-            let p = a.package_name.as_deref().unwrap_or_default();
-            if has(sys, "apt-get") {
-                out_text(sys.run(
-                    "env",
-                    &[
-                        "DEBIAN_FRONTEND=noninteractive",
-                        "apt-get",
-                        "remove",
-                        "-y",
-                        "-q",
-                        p,
-                    ],
-                ))
-            } else {
-                out_text(sys.run("dpkg", &["-r", p]))
+    let (ok, code, text) =
+        match a.format.as_str() {
+            "msi" => {
+                let code = a.product_code.as_deref().unwrap_or_default();
+                out_text(sys.run("msiexec.exe", &["/x", code, "/qn", "/norestart"]))
             }
-        }
-        "rpm" => {
-            let p = a.package_name.as_deref().unwrap_or_default();
-            if has(sys, "dnf") {
-                out_text(sys.run("dnf", &["remove", "-y", "-q", p]))
-            } else if has(sys, "yum") {
-                out_text(sys.run("yum", &["remove", "-y", "-q", p]))
-            } else if has(sys, "zypper") {
-                out_text(sys.run("zypper", &["--non-interactive", "--quiet", "remove", p]))
-            } else {
-                out_text(sys.run("rpm", &["-e", p]))
+            // An EXE has no standard silent uninstall, unless it only wrapped an MSI.
+            "exe" => match exe_msi_code(sys, a) {
+                Some(code) => out_text(sys.run("msiexec.exe", &["/x", &code, "/qn", "/norestart"])),
+                None => return Err(
+                    "an EXE has no standard silent uninstall; package it as an MSI to remove it"
+                        .into(),
+                ),
+            },
+            "deb" => {
+                let p = a.package_name.as_deref().unwrap_or_default();
+                if has(sys, "apt-get") {
+                    out_text(sys.run(
+                        "env",
+                        &[
+                            "DEBIAN_FRONTEND=noninteractive",
+                            "apt-get",
+                            "remove",
+                            "-y",
+                            "-q",
+                            p,
+                        ],
+                    ))
+                } else {
+                    out_text(sys.run("dpkg", &["-r", p]))
+                }
             }
-        }
-        "apk" => {
-            let p = a.package_name.as_deref().unwrap_or_default();
-            out_text(sys.run("apk", &["del", "--quiet", p]))
-        }
-        "pkg" => {
-            let p = a.package_name.as_deref().unwrap_or_default();
-            let _ = sys.run("pkg", &["unlock", "-y", "-q", p]);
-            out_text(sys.run("pkg", &["delete", "-y", "-q", p]))
-        }
-        _ => unreachable!("checked in parse"),
-    };
+            "rpm" => {
+                let p = a.package_name.as_deref().unwrap_or_default();
+                if has(sys, "dnf") {
+                    out_text(sys.run("dnf", &["remove", "-y", "-q", p]))
+                } else if has(sys, "yum") {
+                    out_text(sys.run("yum", &["remove", "-y", "-q", p]))
+                } else if has(sys, "zypper") {
+                    out_text(sys.run("zypper", &["--non-interactive", "--quiet", "remove", p]))
+                } else {
+                    out_text(sys.run("rpm", &["-e", p]))
+                }
+            }
+            "apk" => {
+                let p = a.package_name.as_deref().unwrap_or_default();
+                out_text(sys.run("apk", &["del", "--quiet", p]))
+            }
+            "pkg" => {
+                let p = a.package_name.as_deref().unwrap_or_default();
+                let _ = sys.run("pkg", &["unlock", "-y", "-q", p]);
+                out_text(sys.run("pkg", &["delete", "-y", "-q", p]))
+            }
+            _ => unreachable!("checked in parse"),
+        };
     match (ok, code) {
         (true, _) | (false, 3010) | (false, 1641) | (false, 1605) => Ok(()),
         _ => Err(format!("uninstall exited {code}: {text}")),
@@ -917,6 +965,42 @@ impl Plugin for StoreApps {
         let mut v = value.clone();
         if let Some(o) = v.as_object_mut() {
             o.insert("action".into(), json!("available"));
+        }
+        Applications.apply(sys, id, &v, prev)
+    }
+    fn remove(&self, sys: &dyn Sys, record: &Value) -> Result<(), String> {
+        Applications.remove(sys, record)
+    }
+}
+
+/// `windows.vm_guest_app@1`: the same package fields, installed only on a virtual machine of one of
+/// the listed hypervisors (VMware Tools, the virtio drivers; docs/contracts/v1.md §49.4). Any
+/// other PC, physical or virtual, meets the setting as it is.
+pub struct VmGuestApp;
+
+impl Plugin for VmGuestApp {
+    fn name(&self) -> &'static str {
+        mdm_core::virtualization::APP_SETTING
+    }
+    fn majors(&self) -> &'static [u32] {
+        &[1]
+    }
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Windows]
+    }
+    fn apply(&self, sys: &dyn Sys, id: &str, value: &Value, prev: Option<&Value>) -> Applied {
+        if mdm_core::virtualization::environments(value).is_empty() {
+            return Applied::failed("`environments` names no hypervisor", prev.cloned());
+        }
+        let host = crate::virtualization::vm_host(sys);
+        if let Some(why) = crate::virtualization::not_for_this_machine(host, value) {
+            let mut r = Applied::ok(false, prev.cloned());
+            r.detail = Some(why);
+            return r;
+        }
+        let mut v = value.clone();
+        if let Some(o) = v.as_object_mut() {
+            o.insert("action".into(), json!("install"));
         }
         Applications.apply(sys, id, &v, prev)
     }
@@ -1675,6 +1759,50 @@ mod tests {
         let _g = crate::schedule::enter(at(3600));
         AppUpgrade.apply(&sys, "7zip", &upgrade(), None);
         assert!(sys.ran().iter().any(|c| c.starts_with("msiexec.exe /i")));
+    }
+
+    #[test]
+    fn an_exe_that_wrapped_an_msi_is_removed_through_its_product_code() {
+        let rec = json!({"format": "exe", "display_name": "VMware Tools",
+                         "uninstall_on_removal": true, "installed_by_agent": true});
+        let sys = FakeSys::new(Platform::Windows);
+        sys.answer(
+            "powershell.exe",
+            0,
+            "found:11.3.5.18557794\ncode:{6A8E7A1B-0C3D-4E5F-8A9B-0123456789AB}\n",
+        );
+        assert!(Applications.remove(&sys, &rec).is_ok());
+        assert!(
+            sys.ran().iter().any(
+                |c| c == "msiexec.exe /x {6A8E7A1B-0C3D-4E5F-8A9B-0123456789AB} /qn /norestart"
+            ),
+            "{:?}",
+            sys.ran()
+        );
+        // Anything but a plain product code from the registry never reaches msiexec.
+        let sys = FakeSys::new(Platform::Windows);
+        sys.answer(
+            "powershell.exe",
+            0,
+            "found:1.0\ncode:{6A8E7A1B} /i evil.msi\n",
+        );
+        assert!(Applications.remove(&sys, &rec).is_err());
+        assert!(!sys.ran().iter().any(|c| c.starts_with("msiexec")));
+        // An EXE with its own uninstaller (no Windows Installer entry) is still refused.
+        let sys = FakeSys::new(Platform::Windows);
+        sys.answer("powershell.exe", 0, "found:1.0\n");
+        assert!(Applications.remove(&sys, &rec).is_err());
+    }
+
+    #[test]
+    fn product_codes_are_checked() {
+        assert!(is_product_code("{6A8E7A1B-0C3D-4E5F-8A9B-0123456789AB}"));
+        assert!(!is_product_code("6A8E7A1B-0C3D-4E5F-8A9B-0123456789AB"));
+        assert!(!is_product_code("{6A8E7A1B-0C3D-4E5F-8A9B-0123456789AG}"));
+        assert!(!is_product_code(
+            "{6A8E7A1B-0C3D-4E5F-8A9B-0123456789AB} /i x"
+        ));
+        assert!(!is_product_code("VMware Tools"));
     }
 
     #[test]

@@ -1,0 +1,32 @@
+{
+  "template_format": 1,
+  "id": "linux-virtual-machines",
+  "name": "Linux virtual machines: guest tools and serial console",
+  "description": "For Linux servers and desktops that run as virtual machines. They get the guest tools of the hypervisor they run on (QEMU guest agent on Proxmox VE and KVM, Open VM Tools on VMware, the guest services on Hyper-V, the Guest Additions on VirtualBox), and machines with a serial port get a console on it, for Proxmox VE's xterm.js console. Physical computers and containers are left alone. For Windows virtual machines, add the tracked app (VMware Tools, RedHat.VirtIO) to a policy for virtual machines only.",
+  "category": "Virtual machines",
+  "platforms": [
+    "linux"
+  ],
+  "settings": [
+    {
+      "type": "linux.vm_guest_tools@1",
+      "id": "guest-tools",
+      "value": {
+        "mode": "auto"
+      }
+    },
+    {
+      "type": "desktop.serial_console@1",
+      "id": "serial-console",
+      "value": {
+        "port": 1,
+        "speed": 115200,
+        "primary": "auto",
+        "virtual_machines_only": true
+      },
+      "platforms": [
+        "linux"
+      ]
+    }
+  ]
+}

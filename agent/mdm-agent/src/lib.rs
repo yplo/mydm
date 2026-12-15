@@ -75,6 +75,7 @@ pub mod sync;
 pub mod sys;
 pub mod update;
 pub mod usersync;
+pub mod virtualization;
 #[cfg(windows)]
 pub mod winaccounts;
 #[cfg(windows)]

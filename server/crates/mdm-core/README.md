@@ -87,6 +87,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `scripts.rs` | Remote commands and scripts (docs/design/remote-commands-and-scripts.md): the wire types of the `run_script` command, the `mdm.script@1` setting and the run results, their limits and checks, trigger evaluation (schedules and missed slots), … |
 | `secrets.rs` | High-entropy bearer secrets (enrollment tokens, interim device credentials). |
 | `security_tools.rs` | Security tools inventory (PLAN.md, Device inventory and change history: "Security tools"): the anti-malware, EDR, SIEM/log agents, vulnerability scanners and NAC clients a device runs, whether each is running, and how fresh its signatures … |
+| `serial_console.rs` | `desktop.serial_console@1`: boot menu, kernel messages and a sign-in prompt on a serial port, for consoles such as Proxmox VE's `qm terminal` (docs/contracts/v1.md §49.5, docs/design/virtual-machine-guests.md). |
 | `services.rs` | Windows service hardening (PLAN.md, Windows service hardening; docs/contracts/v1.md §26): the setting `windows.service@1` (one setting per service, id = the service's short name in lower case), the agent's own protection setting … |
 | `signed_time.rs` | Signed server time and wrong device clocks (`timestamp@1`, docs/contracts/v1.md §33; docs/design/expired-certificates-and-reconnecting.md, "Wrong device clocks"). |
 | `signin.rs` | Codes and loopback addresses of the sign-in broker (contract §34; docs/design/identity-sso-and-sign-in-security.md, "One web sign-in for every device flow"), shared by the server, which makes and reads the codes, and the agents, which show … |
@@ -105,5 +106,6 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `user_sync/wire.rs` | Wire types of `/device/v1/user-sync/*` (docs/contracts/v1.md §36.4; docs/design/user-settings-sync.md, "Policy, server, API and RBAC"). |
 | `vault.rs` | Credential vault: sealed escrow of device admin passwords and the rollback rules (PLAN.md, "Credential vault: rotating device admin accounts"; docs/contracts/v1.md §13). |
 | `versions.rs` | API versions, discovery and fallback (PLAN.md, "Versioned APIs and backward compatibility"). |
+| `virtualization.rs` | What a device runs on: a physical PC, a virtual machine or a container, and the guest tools its hypervisor wants (docs/contracts/v1.md §49, docs/design/virtual-machine-guests.md). |
 | `web_apps.rs` | Web apps as installable apps (PLAN.md, "Web apps as installable apps"; docs/contracts/v1.md §28): the catalogue entry's fields and their checks, the icon set the server makes, and the W3C Web App Manifest written from an entry. |
 <!-- modules:end -->

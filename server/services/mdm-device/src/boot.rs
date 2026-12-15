@@ -449,6 +449,7 @@ async fn start(
         hostname: hostname.as_deref().unwrap_or(""),
         ipv6: ip.parse::<std::net::IpAddr>().is_ok_and(|a| a.is_ipv6()),
         countdown_secs: COUNTDOWN_SECS,
+        serial_console: settings.serial_console,
     })
     .map_err(ApiError::BadRequest)
 }

@@ -2,6 +2,8 @@
   "Ransomware protection": "Ransomware-Schutz",
   "Automatic setup of what settings need": "Automatische Einrichtung benötigter Pakete",
   "Agent logs and storage budget": "Agent-Protokolle und Speicherbudget",
+  "Serial console": "Serielle Konsole",
+  "Virtual machine guest tools": "Gast-Tools für virtuelle Maschinen",
   "{duration} (granted at once)": "{duration} (sofort gewährt)",
   "{from}–{to} of {total}": "{from}–{to} von {total}",
   "{h} h {m} min": "{h} h {m} min",

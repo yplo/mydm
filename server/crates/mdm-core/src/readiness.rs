@@ -160,8 +160,8 @@ pub struct Outcome {
 pub struct Device {
     pub platform: String,
     pub sections: BTreeMap<String, Value>,
-    /// The automatic setup its policy allows (`mdm.device_setup@1`).
-    pub setup: Option<device_setup::Setting>,
+    /// The automatic setup its policy allows.
+    pub setup: device_setup::Rules,
 }
 
 /// The requirements a schema declares; an error names what is malformed.
@@ -321,7 +321,7 @@ fn check_recipe(name: &str, dev: &Device) -> (State, Option<String>, Option<devi
     let Some(x) = report.get(name) else {
         return (State::NotReported, None, None);
     };
-    let allowed = dev.setup.as_ref().is_some_and(|s| s.allows(r));
+    let allowed = dev.setup.allows(r);
     let state = match x.state {
         S::Ready | S::NotNeeded => State::Ready,
         S::Unknown => State::NotReported,
@@ -503,7 +503,7 @@ mod tests {
         Device {
             platform: platform.into(),
             sections: serde_json::from_value(sections).unwrap(),
-            setup: None,
+            setup: Default::default(),
         }
     }
 
@@ -550,7 +550,7 @@ mod tests {
                 json!({"device_setup": {"recipes": [
                     {"id": "nftables", "state": state, "packages": ["nftables"]}]}}),
             );
-            d.setup = mode.map(|m| serde_json::from_value(json!({"mode": m})).unwrap());
+            d.setup.setup = mode.map(|m| serde_json::from_value(json!({"mode": m})).unwrap());
             check_device(r, &d).state
         };
         assert_eq!(with("ready", None), State::Ready);

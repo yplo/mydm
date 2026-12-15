@@ -26,6 +26,10 @@ Linux), hand changes are put back, and enforcement continues offline.
 - [Second factors at the sign-in](#second-factors-at-the-sign-in)
 - [Kiosks](#kiosks)
 - [Branding images](#branding-images)
+- [Virtual machines](#virtual-machines)
+  - [Guest tools on Linux](#guest-tools-on-linux)
+  - [Guest tools on Windows](#guest-tools-on-windows)
+  - [Serial console](#serial-console)
 - [Business hours and update timing](#business-hours-and-update-timing)
 - [Managing](#managing)
 <!-- toc:end -->
@@ -784,6 +788,47 @@ edits the boot loader.
 ![Windows lock screen](images/windows-11-branding-lockscreen.png)
 ![Linux boot logo with the disk password prompt](images/linux-branding-plymouth.png)
 
+## Virtual machines
+
+The device page shows under **Inventory → Virtual machine** whether a device is a physical computer, a virtual machine or a container, on which host it runs, and whether the host's guest tools are there ([design](design/virtual-machine-guests.md)). ESXi and Workstation look the same from inside and both show as VMware. Proxmox VE shows as KVM.
+
+Guest tools let the host shut a machine down cleanly, see its addresses and take consistent backups. LXC and Docker containers need none.
+
+### Guest tools on Linux
+
+Add **Virtual machine guest tools (Linux)** (`linux.vm_guest_tools@1`) to a policy, or start from the template **Linux virtual machines: guest tools and serial console**. The agent installs the package that fits the host from the repositories the device already uses: the QEMU guest agent on Proxmox VE and KVM, Open VM Tools on VMware, the guest services on Hyper-V, the Guest Additions on VirtualBox (not on Red Hat systems, whose repositories don't have them). Physical computers are left alone, so the policy can go to mixed groups.
+
+On Proxmox VE also turn on **Options → QEMU Guest Agent** for the machine, then shut it down and start it again. The setting says so while the option is off.
+
+The guest agent also lets the host's administrators run commands in the machine. If you don't run the host yourself, choose **Report it only**.
+
+### Guest tools on Windows
+
+The tools are apps you track and approve like any other:
+
+1. Under **Apps → Package browser** find **RedHat.VirtIO** on the winget feed for Proxmox VE and KVM (drivers and the QEMU guest agent), or **vmware-tools** on the Chocolatey feed for VMware, and add it. If a package waits for review because MyDM can't convert it, upload the vendor's MSI or EXE instead.
+2. Approve a version.
+3. Choose **Add to policy** and, under **On devices**, **Virtual machines only**. The policy then holds **Virtual machine guest tools (Windows)** (`windows.vm_guest_app@1`) with the host filled in.
+
+Hyper-V needs nothing: Windows has its guest services built in.
+
+### Serial console
+
+Add **Serial console** (`desktop.serial_console@1`) to see the boot menu, the start messages and a sign-in prompt on a serial port, for example in Proxmox VE's **xterm.js** console or with `qm terminal <id>`.
+
+1. In Proxmox VE choose the machine, then **Hardware → Add → Serial Port** with number 0. Shut the machine down and start it again; a restart from inside isn't enough.
+2. Assign a policy with the setting. The sign-in prompt appears in the next round, the boot menu and the start messages from the next restart.
+3. Open **Console → xterm.js** and press Enter.
+
+| | What you get |
+| --- | --- |
+| Debian, Ubuntu, Red Hat, Rocky, Fedora, SUSE with GRUB | Boot menu, kernel messages, sign-in prompt |
+| Other boot loaders, Bazzite and other image-based systems | The sign-in prompt only; the setting shows as unsupported |
+| Windows | The boot menu and stop errors. A command line only where the optional feature **Windows.Desktop.EMS-SAC.Tools** (on Windows Server: Special Administration Console) is there |
+| LXC containers | Nothing to do: Proxmox VE gives them a console |
+
+Where the system drive is encrypted, the question for its passphrase stays on the screen unless you set **Main console** to the serial port. While BitLocker protects the Windows drive the agent leaves the boot configuration alone, since a change could make BitLocker ask for the recovery key. Physical computers are skipped unless you turn **Virtual machines only** off.
+
 ## Business hours and update timing
 
 Add **Update schedule** (`mdm.update_schedule@1`) to a policy to choose when devices may install app, Windows, driver and agent updates and restart ([design](design/business-hours-and-activity-aware-updates.md)):
@@ -919,10 +964,16 @@ says which drive it waits for. The tray keeps asking either way. Dropping the
 setting puts the BitLocker policy values back; encryption stays on. On Linux the system drive must
 already be LUKS2-encrypted (the agent never encrypts a running system). On distributions with
 `systemd-cryptenroll`, dracut and `tpm2-tools` (Fedora, RHEL, Rocky, AlmaLinux; Ubuntu 26.04 after
-installing the packages `systemd-cryptsetup` and `tpm2-tools`) the tray asks the user once for
+installing the packages `systemd-cryptsetup` and `tpm2-tools`, by hand or through **Automatic setup
+of what settings need**, `mdm.device_setup@1`) the tray asks the user once for
 the drive's passphrase (and the new PIN); the agent then stores a recovery key in the vault, adds
 it to the drive and enrolls the TPM, so the next start asks only for the PIN (or nothing). The
-user's own passphrase keeps working. When you view the recovery key, the tray asks for the
+user's own passphrase keeps working. Until dracut has rebuilt the start-up image with the TPM
+unlock the setting stays pending; a rebuild that fails or is cut short (the agent stopped, the
+device shut down) is done again in a later round, without asking the user again. Once the drive
+opens with the TPM, `tpm2-tools` and `systemd-cryptsetup` stay installed even when the setting is
+dropped, because dracut can't build a start-up image for the TPM unlock without them (the TPM
+unlock itself stays too). When you view the recovery key, the tray asks for the
 passphrase once more so the agent can replace it. Ubuntu 24.04's initramfs-tools can't unlock with the
 TPM and is reported not compliant with the reason. On Android it checks that storage is encrypted and a
 screen lock is set.

@@ -9,13 +9,31 @@ image to the one that carries the agent packages, see
 **Contents**
 
 - [Next release (not released yet)](#next-release-not-released-yet)
+- [26.12.16](#261216)
 - [26.12.15](#261215)
 - [Baseline](#baseline)
 <!-- toc:end -->
 
 ## Next release (not released yet)
 
-- Nothing yet.
+Nothing yet.
+
+## 26.12.16
+
+- **Devices download only the files meant for them** (security fix, 15 Dec 2026). `GET /device/v1/content/{sha256}` now serves a device a file only when something sent to that device names it: a policy assigned to its own group, a command for it that is queued or delivered, a script run of its own that hasn't finished, or a current agent package. Any other hash answers `404`, as an unknown one always did, so a device can no longer fetch another group's packages, pictures or script bodies by their hash. Branch edges (`/edge/v1/content`) still fetch any file of their tenant. No migration, variable, secret or port.
+  - **Runs by itself:** everything. Agents already fetch only what their policies and commands name, so they need no update.
+  - **Check:** a device that is between policy versions can get `404` for a file its new policy no longer names; agents retry after their next sync and pick up the current files. A `404` that doesn't go away shows in the device's report as a failed download, and the server logs it at info level as `content not named for this device`.
+  - **By hand:** nothing.
+  - **Rolling back:** the older release serves any file of the tenant again.
+- **Virtual machines: guest tools and serial console** (contract §49; [guide](WINDOWS-LINUX.md#virtual-machines)). New settings `linux.vm_guest_tools@1`, `windows.vm_guest_app@1` and `desktop.serial_console@1`, the inventory section `virtualization`, the mode `vm` when an app is added to a policy, and **Serial console** in Linux boot profiles. Migration `20261212000600_vm_app_adds` widens a check on `app_policy_adds`. No new variable, secret, port or permission.
+  - **Runs by itself:** the migration. Devices with the new agent report whether they are virtual machines. Nothing is installed and no start-up configuration changes until a policy carries one of the settings.
+  - **By hand:** nothing.
+  - **Older agents:** report the settings unsupported (counted as compliant) and don't report the section.
+  - **Rolling back:** take the settings out of the policies first and let the devices sync, so the agents put the start-up configuration back; the older release refuses to publish policies with them, and an older agent can't undo them. The older release also refuses an app waiting to be added with mode `vm`: add or remove it before.
+- **TPM unlock of encrypted Linux drives, two fixes** (`mdm.disk_encryption@1`, [guide](WINDOWS-LINUX.md)). No migration, no setting change.
+  - **Runs by itself:** updated agents rebuild the start-up image again when the rebuild after enrolling the TPM failed or was cut short, and report the setting pending until it is done. Packages that automatic setup (`mdm.device_setup@1`) installed for disk encryption (`tpm2-tools`, `systemd-cryptsetup`) are no longer removed while `/etc/crypttab` names `tpm2-device`, so later `dracut -f` runs (kernel updates) keep working after the setting is dropped.
+  - **By hand:** devices enrolled by an older agent whose start-up image never got the TPM unlock (they still ask for the passphrase at every start although the setting is compliant) are not found by themselves: run `dracut -f` on them once, or with `tpm2-tools` missing after the setting was dropped, install it again (`apt-get install tpm2-tools systemd-cryptsetup`, `dnf install tpm2-tools`) and then run `dracut -f`.
+  - **Rolling back:** older agents ignore the pending mark in `/etc/dracut.conf.d/mydm-tpm2.conf` (a comment) and remove the packages again when the setting is gone.
 
 ## 26.12.15
 

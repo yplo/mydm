@@ -1083,10 +1083,36 @@ pub async fn import(
 pub struct AddToPolicy {
     policy_id: Uuid,
     /// `install` (`desktop.applications@1`, every device), `upgrade` (`desktop.app_upgrade@1`,
-    /// only where an older version is installed) or `store` (`desktop.store_app@1`).
+    /// only where an older version is installed), `store` (`desktop.store_app@1`) or `vm`
+    /// (`windows.vm_guest_app@1`, only on virtual machines of the app's hypervisor).
     mode: String,
     #[serde(default)]
     setting_id: Option<String>,
+}
+
+/// What `mode` may be, for an answer.
+pub(crate) const MODES: &str = "mode is install, upgrade, store or vm";
+
+/// The hypervisor a tracked app's guest tools are for, by the app's known name.
+fn vm_environment(
+    src: &app_updates::Source,
+    value: &serde_json::Map<String, Value>,
+) -> ApiResult<mdm_core::virtualization::Host> {
+    let windows = platforms_for_format(value.get("format").and_then(Value::as_str))
+        == vec![mdm_core::platform::Platform::Windows];
+    if !windows {
+        return Err(ApiError::BadRequest(
+            "mode vm is for Windows packages; Linux gets its tools from the setting Virtual machine guest tools (Linux)".into(),
+        ));
+    }
+    [&src.package_id, &src.name]
+        .iter()
+        .find_map(|n| mdm_core::virtualization::suggested_environment(n))
+        .ok_or_else(|| {
+            ApiError::BadRequest(
+                "MyDM doesn't know which hypervisor this app is for: add the setting Virtual machine guest tools (Windows) to the policy and choose it there".into(),
+            )
+        })
 }
 
 /// The platforms a package format installs on, so a Windows installer isn't offered to Linux PCs
@@ -1167,7 +1193,7 @@ pub(crate) async fn add_app_setting(
         .ok_or(ApiError::NotFound)?;
     let own = own_setting_type(&src.feed_kind);
     let setting_type = match mode {
-        "upgrade" | "store" if own.is_some() => {
+        "upgrade" | "store" | "vm" if own.is_some() => {
             return Err(ApiError::BadRequest(
                 "Alpine and FreeBSD packages can only be added to install (mode install)".into(),
             ))
@@ -1176,11 +1202,8 @@ pub(crate) async fn add_app_setting(
         "upgrade" => "desktop.app_upgrade@1",
         "store" => "desktop.store_app@1",
         "runtime" if runtime.is_some() => mdm_core::runtimes::SETTING_TYPE,
-        _ => {
-            return Err(ApiError::BadRequest(
-                "mode is install, upgrade or store".into(),
-            ))
-        }
+        "vm" => "windows.vm_guest_app@1",
+        _ => return Err(ApiError::BadRequest(MODES.into())),
     };
     let mut approved: Vec<app_updates::Upstream> =
         app_updates::upstream_versions(&st.pool, st.tenant_id, id)
@@ -1205,6 +1228,11 @@ pub(crate) async fn add_app_setting(
             if let Ok(Value::Object(r)) = serde_json::to_value(runtime) {
                 o.extend(r);
             }
+        }
+        "vm" => {
+            o.remove("action");
+            o.remove("package_name");
+            o.insert("environments".into(), json!([vm_environment(&src, o)?]));
         }
         "store" => {
             o.remove("action");

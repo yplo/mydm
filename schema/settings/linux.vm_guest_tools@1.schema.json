@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/linux.vm_guest_tools@1",
+  "title": "Virtual machine guest tools (Linux)",
+  "description": "Installs the guest tools that fit the hypervisor a Linux virtual machine runs on, from the distribution's own packages: the QEMU guest agent on Proxmox VE and other KVM hosts, Open VM Tools on VMware, the guest services on Hyper-V, the Guest Additions on VirtualBox. The agent finds out by itself where it runs. Physical machines and containers (LXC, Docker) need nothing and count as compliant. Contract docs/contracts/v1.md §49.3.",
+  "x-category": "Virtual machines",
+  "x-platforms": [
+    "linux"
+  ],
+  "x-impact": "A small distribution package and its service are added on virtual machines, from the repositories the device already uses. The host can then shut the machine down cleanly, see its addresses and take consistent backups; through the QEMU guest agent and VMware's guest operations, whoever administers the host can also run commands in the machine. Packages the agent installed are removed when the setting goes; tools that were there before stay. Proxmox VE also needs the machine's option QEMU Guest Agent turned on.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "x-requires": [
+    {
+      "id": "qemu-guest-agent",
+      "title": "QEMU guest agent",
+      "where": "device",
+      "platforms": [
+        "linux"
+      ],
+      "check": {
+        "kind": "recipe",
+        "name": "qemu-guest-agent"
+      },
+      "fix": "Install the package by hand, or let this setting install it"
+    },
+    {
+      "id": "open-vm-tools",
+      "title": "Open VM Tools",
+      "where": "device",
+      "platforms": [
+        "linux"
+      ],
+      "check": {
+        "kind": "recipe",
+        "name": "open-vm-tools"
+      },
+      "fix": "Install the package by hand, or let this setting install it"
+    },
+    {
+      "id": "open-vm-tools-desktop",
+      "title": "Open VM Tools for the desktop",
+      "where": "device",
+      "platforms": [
+        "linux"
+      ],
+      "check": {
+        "kind": "recipe",
+        "name": "open-vm-tools-desktop"
+      },
+      "fix": "Install the package by hand, or let this setting install it"
+    },
+    {
+      "id": "hyperv-daemons",
+      "title": "Hyper-V guest services",
+      "where": "device",
+      "platforms": [
+        "linux"
+      ],
+      "check": {
+        "kind": "recipe",
+        "name": "hyperv-daemons"
+      },
+      "fix": "Install the package by hand, or let this setting install it"
+    },
+    {
+      "id": "linux-cloud-tools",
+      "title": "Hyper-V guest services (Ubuntu)",
+      "where": "device",
+      "platforms": [
+        "linux"
+      ],
+      "check": {
+        "kind": "recipe",
+        "name": "linux-cloud-tools"
+      },
+      "fix": "Install the package by hand, or let this setting install it"
+    },
+    {
+      "id": "virtualbox-guest-utils",
+      "title": "VirtualBox Guest Additions",
+      "where": "device",
+      "platforms": [
+        "linux"
+      ],
+      "check": {
+        "kind": "recipe",
+        "name": "virtualbox-guest-utils"
+      },
+      "fix": "Install the package by hand, or let this setting install it"
+    }
+  ],
+  "type": "object",
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "approve",
+        "report"
+      ],
+      "default": "auto",
+      "title": "When the tools are missing",
+      "x-enum-descriptions": {
+        "auto": "Install them automatically, within the allowed update hours (default)",
+        "approve": "Install them after an admin approved it on the device's page",
+        "report": "Report it only; install nothing"
+      }
+    }
+  }
+}

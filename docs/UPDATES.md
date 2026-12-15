@@ -50,7 +50,7 @@ An installation on the plain image can move to the `-agents` image of the same o
 1. **Check that the tag exists** on [Docker Hub](https://hub.docker.com/r/yplo/mydm/tags): `<version>-agents` is published with the GitHub release, some time after the plain `<version>` image.
 2. **Never pick an older release than the one you run** (the console's **About** page shows it). On a server that follows `main`, wait for an `-agents` image of that release or a later one. Look up which version `latest-agents` is before you use it; naming the version is safer.
 3. **Back up** the database and the env file ([UPGRADING.md](UPGRADING.md) lists what each release changes).
-4. **Change the tag.** Where the compose file reads `image: docker.io/yplo/mydm:${MDM_VERSION}`, that is one line in the env file, for example `MDM_VERSION=26.12.15-agents`. With `deploy/compose.yml`, which names a local image, set `image:` to `ghcr.io/yplo/mydm:${MDM_VERSION}` or `docker.io/yplo/mydm:${MDM_VERSION}` first.
+4. **Change the tag.** Where the compose file reads `image: docker.io/yplo/mydm:${MDM_VERSION}`, that is one line in the env file, for example `MDM_VERSION=26.12.16-agents`. With `deploy/compose.yml`, which names a local image, set `image:` to `ghcr.io/yplo/mydm:${MDM_VERSION}` or `docker.io/yplo/mydm:${MDM_VERSION}` first.
 5. **Pull and start:** `docker compose --env-file mdm.env pull`, then `docker compose --env-file mdm.env up -d`.
 6. **Check** under **Settings → MyDM updates**: the packages of that version are listed. **Fetch** on one turns it to **Stored** within a minute, without internet access. The container's log says `bundled agent packages registered`, or `bundled agent index not used` with the reason.
 

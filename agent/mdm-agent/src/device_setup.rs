@@ -21,11 +21,12 @@ use crate::plugins::{Applied, Plugin};
 use crate::sys::Sys;
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use mdm_core::device_setup::{
-    recipe, Approval, Mode, Recipe, RecipeReport, Setting, SetupReport, State, RECIPES,
+    recipe, Approval, Mode, Recipe, RecipeReport, Rules, Setting, SetupReport, State, RECIPES,
     SETTING_NAME,
 };
 use mdm_core::directory_signin::Family;
 use mdm_core::policy::{CommandStatus, MergedPolicy};
+use mdm_core::virtualization::TOOLS_SETTING;
 use mdm_core::Platform;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -102,14 +103,14 @@ fn save(dir: &Path, book: &Book) -> anyhow::Result<()> {
     crate::state::write_private(&dir.join(FILE), &serde_json::to_vec_pretty(book)?)
 }
 
-/// The merged setting of the highest priority, if any.
-pub fn setting(merged: &MergedPolicy) -> Option<Setting> {
-    merged
-        .settings
-        .iter()
-        .filter(|s| s.setting.type_name() == SETTING_NAME)
-        .max_by_key(|s| s.priority)
-        .map(|s| serde_json::from_value(s.setting.value.clone()).unwrap_or_default())
+/// What the merged policy lets the agent set up; of each setting the highest priority counts.
+pub fn rules(merged: &MergedPolicy) -> Rules {
+    let mut all: Vec<_> = merged.settings.iter().collect();
+    all.sort_by_key(|s| std::cmp::Reverse(s.priority));
+    Rules::of_settings(
+        all.into_iter()
+            .map(|s| (s.setting.type_name(), &s.setting.value)),
+    )
 }
 
 fn serves(r: &Recipe, merged: &MergedPolicy) -> bool {
@@ -121,6 +122,9 @@ fn serves(r: &Recipe, merged: &MergedPolicy) -> bool {
 
 /// Whether the dependency would change anything on this device.
 fn relevant(sys: &dyn Sys, r: &Recipe) -> bool {
+    if r.serves.contains(&TOOLS_SETTING) {
+        return crate::virtualization::tool_belongs(sys, r.id);
+    }
     !r.serves.contains(&crate::disk_encryption::SETTING)
         || crate::disk_encryption::linux_tools_useful(sys)
 }
@@ -129,8 +133,13 @@ fn present(sys: &dyn Sys, r: &Recipe) -> bool {
     r.files.iter().any(|f| sys.path_exists(Path::new(f)))
 }
 
+/// Whether the recipe's files are there, whoever installed them.
+pub fn installed_here(sys: &dyn Sys, id: &str) -> bool {
+    recipe(id).is_some_and(|r| present(sys, r))
+}
+
 /// Why packages can't be installed on this system at all.
-fn sealed(sys: &dyn Sys) -> Option<&'static str> {
+pub(crate) fn sealed(sys: &dyn Sys) -> Option<&'static str> {
     if crate::image::built_in(sys).is_some() {
         return Some("this system is built as an image");
     }
@@ -147,9 +156,33 @@ pub struct Gate {
     /// Setting types (without the major) that wait, with the `pending` detail.
     held: BTreeMap<String, String>,
     /// Recipes that aren't ready, for the setting's own report.
-    open: Vec<String>,
+    open: Vec<Open>,
     /// Something the server should hear of now.
     pub changed: bool,
+}
+
+/// A recipe that isn't ready this round.
+#[derive(Debug, Clone)]
+pub struct Open {
+    pub id: &'static str,
+    pub state: State,
+    pub detail: String,
+}
+
+/// The recipes of the running round that `type_name` needs and that aren't ready.
+pub fn open_of(type_name: &str) -> Vec<Open> {
+    CURRENT.with(|c| {
+        c.borrow()
+            .as_ref()
+            .map(|g| {
+                g.open
+                    .iter()
+                    .filter(|o| recipe(o.id).is_some_and(|r| r.serves.contains(&type_name)))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
 }
 
 thread_local! {
@@ -197,7 +230,7 @@ fn prepare_with(
     if sys.platform() != Platform::Linux {
         return gate;
     }
-    let set = setting(merged);
+    let rules = rules(merged);
     let mut book = load(dir);
     let before = book.clone();
     let fam = family(sys);
@@ -207,7 +240,7 @@ fn prepare_with(
     {
         let mut e = book.remove(r.id).unwrap_or_default();
         e.packages = r.packages(fam).iter().map(|p| p.to_string()).collect();
-        if decide(sys, r, set.as_ref(), fam, &mut e, now) {
+        if decide(sys, r, rules.of(r), fam, &mut e, now) {
             // Written down before anything is installed.
             book.insert(r.id.into(), e.clone());
             match save(dir, &book) {
@@ -228,7 +261,11 @@ fn prepare_with(
             }
         }
         if e.state != State::Ready {
-            gate.open.push(words);
+            gate.open.push(Open {
+                id: r.id,
+                state: e.state,
+                detail: words,
+            });
         }
         book.insert(r.id.into(), e);
     }
@@ -447,6 +484,15 @@ fn take_back(sys: &dyn Sys, r: &Recipe, e: &mut Entry) -> Result<(), String> {
         );
         return Ok(());
     }
+    // The TPM unlock stays when the setting goes, and dracut can't build a start-up image for it
+    // without these (lab run 14 Dec 2026: every later `dracut -f`, a kernel update's too, failed).
+    if r.serves.contains(&"mdm.disk_encryption") && crate::disk_encryption::tpm_unlock_in_use(sys) {
+        tracing::info!(
+            recipe = r.id,
+            "kept: the encrypted drive opens with the TPM at start-up"
+        );
+        return Ok(());
+    }
     uninstall(sys, fam, &e.installed)?;
     tracing::info!(recipe = r.id, packages = %e.installed.join(" "), "removed again: no setting needs it");
     Ok(())
@@ -498,11 +544,11 @@ pub fn approve(
     if a.recipes.is_empty() {
         return (CommandStatus::Failed, "no recipes named".into());
     }
-    let set = setting(merged).unwrap_or_default();
+    let rules = rules(merged);
     let mut book = load(dir);
     for id in &a.recipes {
         match recipe(id) {
-            Some(r) if set.allows(r) && serves(r, merged) => {
+            Some(r) if rules.allows(r) && serves(r, merged) => {
                 let e = book.entry(id.clone()).or_default();
                 e.approved = true;
                 e.failures = 0;
@@ -590,11 +636,14 @@ impl Plugin for DeviceSetupPlugin {
         &[Platform::Linux]
     }
     fn apply(&self, _: &dyn Sys, _id: &str, _value: &Value, _prev: Option<&Value>) -> Applied {
+        // The guest tools speak for themselves (`linux.vm_guest_tools@1`).
         let open = CURRENT.with(|c| {
-            c.borrow()
-                .as_ref()
-                .map(|g| g.open.join("; "))
-                .unwrap_or_default()
+            let c = c.borrow();
+            let open = c.iter().flat_map(|g| &g.open);
+            open.filter(|o| mdm_core::virtualization::guest_tool(o.id).is_none())
+                .map(|o| o.detail.as_str())
+                .collect::<Vec<_>>()
+                .join("; ")
         });
         Applied {
             detail: Some(open).filter(|o| !o.is_empty()),
@@ -694,7 +743,7 @@ mod tests {
             let g = prepare(&d.0, &sys, &m, Utc::now());
             assert!(g.held.is_empty(), "the plugin reports what it always did");
             assert!(
-                g.open[0].contains("install the package nftables"),
+                g.open[0].detail.contains("install the package nftables"),
                 "{:?}",
                 g.open
             );
@@ -885,7 +934,11 @@ mod tests {
         for sys in [ostree, ro] {
             let d = tmp();
             let g = prepare(&d.0, &sys, &firewall("auto"), Utc::now());
-            assert!(g.open[0].contains("part of the image"), "{:?}", g.open);
+            assert!(
+                g.open[0].detail.contains("part of the image"),
+                "{:?}",
+                g.open
+            );
             assert_eq!(state(&d.0, "nftables"), State::Missing);
             assert_eq!(count(&sys, "apt-get"), 0);
         }
@@ -950,6 +1003,35 @@ mod tests {
             let stays = keep && crate::kept::is_kept("desktop.firewall");
             assert_eq!(sys.path_exists(Path::new(NFT)), stays);
         }
+    }
+
+    #[test]
+    fn tpm_packages_stay_while_the_drive_opens_with_the_tpm() {
+        let sys = ubuntu();
+        sys.answer("dpkg-query -W", 0, "install ok installed");
+        sys.answer("dpkg --dry-run --remove", 0, "");
+        let r = recipe("tpm2-tools").unwrap();
+        let entry = || Entry {
+            installed: vec!["tpm2-tools".into()],
+            ..Entry::default()
+        };
+        sys.put(
+            "/etc/crypttab",
+            "# x\ndm_crypt-0 UUID=3db6f91c-0e49-4eed-a08a-3e1be665faa4 none luks,discard,tpm2-device=auto\n",
+        );
+        take_back(&sys, r, &mut entry()).unwrap();
+        assert_eq!(
+            count(&sys, "apt-get remove"),
+            0,
+            "kept for the start-up image"
+        );
+        // Without the TPM unlock (or for another recipe) it goes as before.
+        sys.put(
+            "/etc/crypttab",
+            "dm_crypt-0 UUID=3db6f91c none luks\n# tpm2-device=auto\n",
+        );
+        take_back(&sys, r, &mut entry()).unwrap();
+        assert_eq!(count(&sys, "apt-get remove"), 1);
     }
 
     #[test]

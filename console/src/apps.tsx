@@ -29,6 +29,7 @@ import { AppProvenanceSection } from "./appProvenance";
 import { PackageName, packageText } from "./feedPackage";
 import { groupApps, type Family } from "./appFamilies";
 import { OtherPlatforms, UntrackDialog } from "./trackedApps";
+import { isGuestTools } from "./virtualMachines";
 
 type Go = (r: string) => void;
 
@@ -540,7 +541,8 @@ export function AddToPolicyDialog({ app, go, onClose, onDone }: { app: CatalogAp
   const src = app.sources?.[0];
   const installOnly = installOnlyKind(src?.feed_kind) || app.platform === "android";
   const [policy, setPolicy] = useState("");
-  const [mode, setMode] = useState(installOnly ? "install" : "upgrade");
+  const guest = !installOnly && isGuestTools(app.name, src?.package_id);
+  const [mode, setMode] = useState(installOnly ? "install" : guest ? "vm" : "upgrade");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Flash>(null);
   const [added, setAdded] = useState<{ id: string; name: string } | null>(null);
@@ -601,6 +603,7 @@ export function AddToPolicyDialog({ app, go, onClose, onDone }: { app: CatalogAp
               <option value="upgrade">{t("Upgrade where installed: only devices that already have it, never installed fresh")}</option>
               <option value="install">{t("Install everywhere: every device in the groups")}</option>
               <option value="store">{t("Offer in the app store: users install it themselves")}</option>
+              {guest && <option value="vm">{t("Virtual machines only: installed where the hypervisor matches")}</option>}
             </select>
           </label>
         )}

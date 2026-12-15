@@ -61,6 +61,7 @@ interface ProfileSettings {
   disk_layout?: string;
   accounts?: Account[];
   ssh_server?: boolean;
+  serial_console?: boolean;
   ssh_keys?: string[];
   /** Container image a bootc install deploys (Bazzite and other image-based Linux). */
   bootc_image?: string;
@@ -1138,6 +1139,7 @@ interface ProfileForm {
   keyboard: string;
   accounts: Account[];
   ssh_server: boolean;
+  serial_console: boolean;
   bootc_image: string;
   windows_edition: string;
   windows_timezone: string;
@@ -1199,6 +1201,7 @@ const BLANK_PROFILE: ProfileForm = {
   keyboard: "us",
   accounts: [],
   ssh_server: false,
+  serial_console: false,
   bootc_image: "",
   windows_edition: "",
   windows_timezone: "",
@@ -1222,6 +1225,7 @@ function Profiles({ l, reload }: { l: Lookup; reload: () => void }) {
       keyboard: p.settings.keyboard ?? "us",
       accounts: (p.settings.accounts ?? []).map((a) => ({ ...a })),
       ssh_server: !!p.settings.ssh_server,
+      serial_console: !!p.settings.serial_console,
       bootc_image: p.settings.bootc_image ?? "",
       windows_edition: p.settings.windows_edition ?? "",
       windows_timezone: p.settings.windows_timezone ?? "",
@@ -1249,6 +1253,7 @@ function Profiles({ l, reload }: { l: Lookup; reload: () => void }) {
             admin: !!a.admin,
           })),
         ssh_server: f.ssh_server,
+        ...(f.serial_console ? { serial_console: true } : {}),
         bootc_image: f.bootc_image.trim() || undefined,
         windows_edition: f.windows_edition.trim() || undefined,
         windows_timezone: f.windows_timezone.trim() || undefined,
@@ -1717,6 +1722,16 @@ function ProfileEditor({
                 onChange={(e) => setF({ ...f, ssh_server: e.target.checked })}
               />
               {t("Install the SSH server (Linux)")}
+            </label>
+          )}
+          {linux && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={f.serial_console}
+                onChange={(e) => setF({ ...f, serial_console: e.target.checked })}
+              />
+              {t("Serial console on the first serial port, for Proxmox VE and other hosts (Linux)")}
             </label>
           )}
         </div>

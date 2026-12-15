@@ -36,12 +36,14 @@ pub mod remove_apps;
 pub mod runtimes;
 pub mod screen_lock;
 pub mod security_policy;
+pub mod serial_console;
 pub mod services;
 pub mod signin_factor;
 pub mod sysctl;
 pub mod time;
 pub mod update_source;
 pub mod user_signin;
+pub mod vm_tools;
 pub mod web_apps;
 pub mod windows_updates;
 
@@ -131,6 +133,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(runtimes::Runtimes),
         Box::new(k3s::K3s),
         Box::new(k3s::K3sApp),
+        Box::new(applications::VmGuestApp),
         Box::new(time::Time),
         Box::new(network::Network),
         Box::new(group_policy::GroupPolicy),
@@ -155,6 +158,8 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(crate::clock::SignedTime),
         Box::new(crate::install_plan::Setting),
         Box::new(crate::device_setup::DeviceSetupPlugin),
+        Box::new(vm_tools::VmGuestTools),
+        Box::new(serial_console::SerialConsolePlugin),
         Box::new(crate::credentials::CredentialRotation),
         Box::new(crate::bitlocker::BitLocker),
         Box::new(crate::disk_encryption::DiskEncryption),
@@ -231,7 +236,16 @@ pub fn apply_all(
         current.insert(key.clone());
         // Install plans (docs/contracts/v1.md §38): a new version the server holds is not
         // installed; what is installed stays (its record is kept, so nothing is undone).
-        if let Some(why) = crate::install_plan::held_setting(s.type_name(), &s.id) {
+        // Guest tools of another hypervisor aren't going to be installed, so nothing is held.
+        let for_this_machine = s.type_name() != mdm_core::virtualization::APP_SETTING
+            || crate::virtualization::not_for_this_machine(
+                crate::virtualization::vm_host(sys),
+                &s.value,
+            )
+            .is_none();
+        if let Some(why) =
+            crate::install_plan::held_setting(s.type_name(), &s.id).filter(|_| for_this_machine)
+        {
             reports.push(report(SettingState::Pending, Some(why)));
             continue;
         }

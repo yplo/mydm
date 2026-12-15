@@ -42,6 +42,7 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
   - [Install plans](#install-plans)
   - [Readiness report](#readiness-report)
   - [Automatic setup](#automatic-setup)
+  - [Virtual machines](#virtual-machines)
   - [Branding images](#branding-images)
   - [Icon styles](#icon-styles)
 - [Apps and updates](#apps-and-updates)
@@ -103,7 +104,7 @@ Each name links to its description below.
 | [Server and platform](#server-and-platform) | [One container server](#one-container-server) · [Updates from the console](#updates-from-the-console) · [Branch sites and edges](#branch-sites-and-edges) · [Versioned APIs](#versioned-apis) · [MQTT push](#mqtt-push) · [Languages](#languages) |
 | [Enrollment and provisioning](#enrollment-and-provisioning) | [One-line install for Windows and Linux](#one-line-install-for-windows-and-linux) · [Android enrollment](#android-enrollment) · [Agent self-update](#agent-self-update) · [Older Windows versions](#older-windows-versions) · [Unenroll keeping the hardening](#unenroll-keeping-the-hardening) · [Sign in with a MyDM account](#sign-in-with-a-mydm-account) · [Linux sign-in with directory accounts](#linux-sign-in-with-directory-accounts) · [Kiosks](#kiosks) |
 | [Network boot](#network-boot) | [Network boot installs](#network-boot-installs) · [Reinstall and recovery](#reinstall-and-recovery) · [Replace device](#replace-device) · [Boot menu with IPv4 and IPv6](#boot-menu-with-ipv4-and-ipv6) |
-| [Policies and hardening](#policies-and-hardening) | [Policies and groups](#policies-and-groups) · [Windows and Linux settings](#windows-and-linux-settings) · [Android settings and commands](#android-settings-and-commands) · [Setting types by platform](#setting-types-by-platform) · [Policy templates](#policy-templates) · [CIS hardening templates](#cis-hardening-templates) · [Administrative Templates](#administrative-templates) · [Compare and merge policies](#compare-and-merge-policies) · [Effective policy](#effective-policy) · [Policy drafts](#policy-drafts) · [Install plans](#install-plans) · [Readiness report](#readiness-report) · [Automatic setup](#automatic-setup) · [Branding images](#branding-images) · [Icon styles](#icon-styles) |
+| [Policies and hardening](#policies-and-hardening) | [Policies and groups](#policies-and-groups) · [Windows and Linux settings](#windows-and-linux-settings) · [Android settings and commands](#android-settings-and-commands) · [Setting types by platform](#setting-types-by-platform) · [Policy templates](#policy-templates) · [CIS hardening templates](#cis-hardening-templates) · [Administrative Templates](#administrative-templates) · [Compare and merge policies](#compare-and-merge-policies) · [Effective policy](#effective-policy) · [Policy drafts](#policy-drafts) · [Install plans](#install-plans) · [Readiness report](#readiness-report) · [Automatic setup](#automatic-setup) · [Virtual machines](#virtual-machines) · [Branding images](#branding-images) · [Icon styles](#icon-styles) |
 | [Apps and updates](#apps-and-updates) | [App store and install progress](#app-store-and-install-progress) · [Desktop applications](#desktop-applications) · [Upstream app updates](#upstream-app-updates) · [Application templates](#application-templates) · [Package browser](#package-browser) · [F-Droid and Google Play apps](#f-droid-and-google-play-apps) · [Windows updates from the offline catalog](#windows-updates-from-the-offline-catalog) · [Built-in WSUS endpoint](#built-in-wsus-endpoint) · [Driver updates](#driver-updates) · [Business hours and update timing](#business-hours-and-update-timing) · [Roaming, metered networks and pauses](#roaming-metered-networks-and-pauses) · [Nightly cleanup](#nightly-cleanup) · [Storage budget](#storage-budget) |
 | [Security](#security) | [Signing and key rotation](#signing-and-key-rotation) · [Certificates and mutual TLS](#certificates-and-mutual-tls) · [Wrong device clocks](#wrong-device-clocks) · [Credential vault](#credential-vault) · [Remote password reset](#remote-password-reset) · [BitLocker recovery keys](#bitlocker-recovery-keys) · [Disk encryption and startup PIN](#disk-encryption-and-startup-pin) · [Offline codes and break-glass codes](#offline-codes-and-break-glass-codes) · [Settings sync](#settings-sync) · [Temporary admin rights](#temporary-admin-rights) · [App allow and block lists](#app-allow-and-block-lists) · [Ransomware protection](#ransomware-protection) · [Windows service hardening](#windows-service-hardening) · [Access control and sign-in](#access-control-and-sign-in) · [Audit log](#audit-log) · [Quiet to strangers and bans](#quiet-to-strangers-and-bans) |
 | [Inventory and compliance](#inventory-and-compliance) | [Device inventory](#device-inventory) · [Security tools inventory](#security-tools-inventory) · [Container inventory](#container-inventory) · [Compliance profiles](#compliance-profiles) |
@@ -526,6 +527,18 @@ When a Linux device lacks a package that a setting needs (nftables for the firew
 
 **Guide:** [The web admin console](docs/WEB-ADMIN.md) · **Setting types:** `mdm.device_setup@1`
 <!-- os:automatic-setup:end -->
+
+### Virtual machines
+
+MyDM sees whether a device is a physical computer, a virtual machine (Proxmox VE and other KVM hosts, VMware ESXi and Workstation, Hyper-V, VirtualBox) or a container (LXC, Docker), and installs the guest tools that fit: on Linux from the distribution's packages (QEMU guest agent, Open VM Tools, Hyper-V services, VirtualBox Guest Additions), on Windows as tracked apps that go to virtual machines of that host only. A serial console setting puts the boot menu, the start messages and a sign-in prompt on a serial port, for Proxmox VE's xterm.js console, and Linux network installs can use it from the start ([guide](docs/WINDOWS-LINUX.md#virtual-machines)).
+
+<!-- os:virtual-machines:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | ✓ | ✓ | ✓ | ✓ | — | ◐ | — | — |
+
+**Guide:** [Windows and Linux devices](docs/WINDOWS-LINUX.md), [Installing and recovering PCs from the network](docs/NETBOOT.md) · **Setting types:** `linux.vm_guest_tools@1`, `windows.vm_guest_app@1`, `desktop.serial_console@1`
+<!-- os:virtual-machines:end -->
 
 ### Branding images
 

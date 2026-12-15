@@ -25642,7 +25642,7 @@
      },
      "mode": {
       "type": "string",
-      "description": "`install` (`desktop.applications@1`, every device), `upgrade` (`desktop.app_upgrade@1`, only where an older version is installed) or `store` (`desktop.store_app@1`)."
+      "description": "`install` (`desktop.applications@1`, every device), `upgrade` (`desktop.app_upgrade@1`, only where an older version is installed), `store` (`desktop.store_app@1`) or `vm` (`windows.vm_guest_app@1`, only on virtual machines of the app's…"
      },
      "setting_id": {
       "type": [

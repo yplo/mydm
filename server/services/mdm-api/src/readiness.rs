@@ -14,7 +14,7 @@
 use crate::{effective, policy::SETTING_SCHEMAS, rbac, setting_support, AppState};
 use axum::extract::{Path, State};
 use axum::Json;
-use mdm_core::device_setup::Setting as SetupSetting;
+use mdm_core::device_setup::Rules;
 use mdm_core::keys::KeyRole;
 use mdm_core::platform::Platform;
 use mdm_core::policy::Setting;
@@ -334,19 +334,16 @@ async fn load_fleet(
             facts: Device {
                 platform,
                 sections: by.remove(&id).unwrap_or_default(),
-                setup: None,
+                setup: Default::default(),
             },
         })
         .collect();
     Ok((fleet.len(), fleet))
 }
 
-/// The `mdm.device_setup@1` among these settings.
-pub(crate) fn setup_of(settings: &[Setting]) -> Option<SetupSetting> {
-    settings
-        .iter()
-        .find(|s| s.type_name() == mdm_core::device_setup::SETTING_NAME)
-        .map(|s| serde_json::from_value(s.value.clone()).unwrap_or_default())
+/// What these settings let the agent set up (`mdm.device_setup@1`, `linux.vm_guest_tools@1`).
+pub(crate) fn setup_of(settings: &[Setting]) -> Rules {
+    Rules::of_settings(settings.iter().map(|s| (s.type_name(), &s.value)))
 }
 
 /// Fill in the automatic setup each Linux device's policy allows: the setting among those being
@@ -361,17 +358,17 @@ async fn add_setup(st: &AppState, settings: &[Setting], fleet: &mut [Fleet]) -> 
         return Ok(());
     }
     let here = setup_of(settings);
-    let mut by_group: BTreeMap<Option<Uuid>, Option<SetupSetting>> = BTreeMap::new();
+    let mut by_group: BTreeMap<Option<Uuid>, Rules> = BTreeMap::new();
     for d in fleet.iter_mut().filter(|d| d.facts.platform == "linux") {
-        if here.is_some() {
-            d.facts.setup = here.clone();
-            continue;
-        }
         if let std::collections::btree_map::Entry::Vacant(e) = by_group.entry(d.group_id) {
             let s = effective::group_settings(st, d.group_id, Platform::Linux).await?;
             e.insert(setup_of(&s));
         }
-        d.facts.setup = by_group.get(&d.group_id).cloned().flatten();
+        let group = by_group.get(&d.group_id).cloned().unwrap_or_default();
+        d.facts.setup = Rules {
+            setup: here.setup.clone().or(group.setup),
+            guest_tools: here.guest_tools.clone().or(group.guest_tools),
+        };
     }
     Ok(())
 }
@@ -766,7 +763,7 @@ mod tests {
             facts: Device {
                 platform: platform.into(),
                 sections: serde_json::from_value(sections).unwrap(),
-                setup: None,
+                setup: Default::default(),
             },
         }
     }

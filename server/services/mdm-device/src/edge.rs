@@ -242,18 +242,6 @@ async fn renew(
     Ok(Json(cert))
 }
 
-/// Every content hash in a value (policy payloads name content by SHA-256).
-fn hashes_in(v: &Value, out: &mut BTreeSet<String>) {
-    match v {
-        Value::String(s) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) => {
-            out.insert(s.to_ascii_lowercase());
-        }
-        Value::Array(a) => a.iter().for_each(|x| hashes_in(x, out)),
-        Value::Object(o) => o.values().for_each(|x| hashes_in(x, out)),
-        _ => {}
-    }
-}
-
 /// `GET /edge/v1/wanted`: what the site's devices need: the content the policies assigned to its
 /// groups name (only what is in the content store), and the current agent packages.
 async fn wanted(
@@ -262,13 +250,7 @@ async fn wanted(
 ) -> ApiResult<Json<Value>> {
     let mut hashes = BTreeSet::new();
     for env in edges::site_envelopes(&st.pool, e.tenant_id, e.site_id).await? {
-        if let Some(p) = serde_json::from_value::<mdm_core::envelope::Envelope>(env)
-            .ok()
-            .and_then(|e| e.payload_bytes().ok())
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        {
-            hashes_in(&p, &mut hashes);
-        }
+        crate::content::envelope_hashes(env, &mut hashes);
     }
     let list: Vec<String> = hashes.into_iter().collect();
     let mut items = edges::stored_sizes(&st.pool, e.tenant_id, &list).await?;

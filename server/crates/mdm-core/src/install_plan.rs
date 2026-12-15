@@ -333,7 +333,7 @@ pub fn named_items<'a>(settings: impl IntoIterator<Item = &'a Setting>) -> Vec<P
             "desktop.store_app@1" if hash(&mdm).is_some() => {
                 out.insert(app(Kind::StoreApp, text(v, "version")));
             }
-            "desktop.app_upgrade@1" if hash(&mdm).is_some() => {
+            "desktop.app_upgrade@1" | "windows.vm_guest_app@1" if hash(&mdm).is_some() => {
                 out.insert(app(Kind::AppUpgrade, text(v, "version")));
             }
             "android.applications@1" if hash(&mdm).is_some() => {

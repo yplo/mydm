@@ -2,6 +2,8 @@
   "Ransomware protection": "勒索軟體防護",
   "Automatic setup of what settings need": "自動設定所需元件",
   "Agent logs and storage budget": "代理程式記錄和儲存空間預算",
+  "Serial console": "序列主控台",
+  "Virtual machine guest tools": "虛擬機器客體工具",
   "{duration} (granted at once)": "{duration}（立即授予）",
   "{from}–{to} of {total}": "第 {from}–{to} 個，共 {total} 個",
   "{h} h {m} min": "{h} 小時 {m} 分鐘",

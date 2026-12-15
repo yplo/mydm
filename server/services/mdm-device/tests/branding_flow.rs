@@ -3,7 +3,8 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Branding images (PLAN.md, "Branding images"): policy authors upload images (and only images)
 //! for desktop.branding@1 / android.branding@1, the console reads them back, a policy may only
-//! reference images the content store holds, and devices download them like any content.
+//! reference images the content store holds, and devices download them like any content: only
+//! what the policies of their own group name.
 
 use axum::{
     body::Body,
@@ -269,14 +270,36 @@ async fn branding_images(opts: PgPoolOptions, connect: PgConnectOptions) {
     .await;
     assert_eq!(s, StatusCode::CREATED, "{}", String::from_utf8_lossy(&b));
 
-    // A device downloads the image like any content and checks its hash.
+    // A device of a group the policy is assigned to downloads the image and checks its hash.
+    let (_, g, _) = send(
+        &admin,
+        req(
+            Method::POST,
+            "/api/v1/device-groups",
+            ADMIN,
+            Some(json!({"name": "Branded"})),
+        ),
+    )
+    .await;
+    let gid = v(&g)["id"].as_str().unwrap().to_string();
+    let (s, b, _) = send(
+        &admin,
+        req(
+            Method::PUT,
+            &format!("/api/v1/device-groups/{gid}/policies"),
+            ADMIN,
+            Some(json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]})),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
     let (_, tok, _) = send(
         &admin,
         req(
             Method::POST,
             "/api/v1/enrollment-tokens",
             ADMIN,
-            Some(json!({"platform": "windows"})),
+            Some(json!({"platform": "windows", "device_group_id": gid})),
         ),
     )
     .await;
@@ -305,5 +328,177 @@ async fn branding_images(opts: PgPoolOptions, connect: PgConnectOptions) {
     .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(body, png);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Enroll a Windows device into a group; its device credential.
+async fn enroll(admin: &Router, device: &Router, gid: &str) -> String {
+    let (_, tok, _) = send(
+        admin,
+        req(
+            Method::POST,
+            "/api/v1/enrollment-tokens",
+            ADMIN,
+            Some(json!({"platform": "windows", "device_group_id": gid})),
+        ),
+    )
+    .await;
+    let (s, e, _) = send(
+        device,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/device/v1/enroll")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"token": v(&tok)["token"], "platform": "windows"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert!(s.is_success(), "{}", String::from_utf8_lossy(&e));
+    v(&e)["device_credential"].as_str().unwrap().to_string()
+}
+
+/// A device downloads only content that the policies of its own group name (or its own commands,
+/// `scripts_flow`): not another group's, not content no policy names, and not once unassigned.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn content_only_for_the_devices_group(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("mdm-content-scope-test-{}", uuid::Uuid::new_v4()));
+    let store = mdm_content::ContentStore::new(&dir);
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let admin = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek.clone())
+            .with_content(store.clone()),
+    );
+    let device = mdm_device::router(
+        mdm_device::AppState::new(pool.clone())
+            .with_kek(kek)
+            .with_content(store.clone()),
+    );
+    signing(&admin).await;
+
+    // Two groups, each with a policy naming its own wallpaper; one more file no policy names.
+    let mut groups = vec![];
+    let mut images = vec![];
+    for name in ["Sales", "Finance"] {
+        let png = [b"\x89PNG\r\n\x1a\n".as_slice(), name.as_bytes()].concat();
+        let (s, b, _) = send(&admin, raw("/api/v1/content/images", ADMIN, png, "w.png")).await;
+        assert_eq!(s, StatusCode::CREATED, "{}", String::from_utf8_lossy(&b));
+        let sha = v(&b)["sha256"].as_str().unwrap().to_string();
+        let (_, p, _) = send(
+            &admin,
+            req(
+                Method::POST,
+                "/api/v1/policies",
+                ADMIN,
+                Some(json!({"name": name})),
+            ),
+        )
+        .await;
+        let pid = v(&p)["id"].as_str().unwrap().to_string();
+        let (s, b, _) = send(
+            &admin,
+            req(
+                Method::POST,
+                &format!("/api/v1/policies/{pid}/versions"),
+                ADMIN,
+                Some(
+                    json!({"settings": [{"type": "desktop.branding@1", "id": "default", "value": {
+                    "wallpaper": {"image": {"sha256": sha, "name": "w.png"}, "style": "fill"}}}]}),
+                ),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{}", String::from_utf8_lossy(&b));
+        let (_, g, _) = send(
+            &admin,
+            req(
+                Method::POST,
+                "/api/v1/device-groups",
+                ADMIN,
+                Some(json!({"name": name})),
+            ),
+        )
+        .await;
+        let gid = v(&g)["id"].as_str().unwrap().to_string();
+        let (s, b, _) = send(
+            &admin,
+            req(
+                Method::PUT,
+                &format!("/api/v1/device-groups/{gid}/policies"),
+                ADMIN,
+                Some(json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]})),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+        groups.push(gid);
+        images.push(sha);
+    }
+    let (s, b, _) = send(
+        &admin,
+        raw(
+            "/api/v1/content",
+            ADMIN,
+            b"not in any policy".to_vec(),
+            "x.bin",
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{}", String::from_utf8_lossy(&b));
+    let unnamed = v(&b)["sha256"].as_str().unwrap().to_string();
+
+    let cred = enroll(&admin, &device, &groups[0]).await;
+    let get = |sha: &str, upper: bool| {
+        let sha = if upper {
+            sha.to_ascii_uppercase()
+        } else {
+            sha.to_string()
+        };
+        req(
+            Method::GET,
+            &format!("/device/v1/content/{sha}"),
+            &cred,
+            None,
+        )
+    };
+    assert_eq!(
+        send(&device, get(&images[0], false)).await.0,
+        StatusCode::OK
+    );
+    // Another group's file and a file no policy names look like unknown hashes.
+    assert_eq!(
+        send(&device, get(&images[1], false)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send(&device, get(&unnamed, false)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    // Uppercase hex is no way around it.
+    assert_ne!(send(&device, get(&images[1], true)).await.0, StatusCode::OK);
+
+    // Once the policy is no longer assigned to its group, its file isn't served either.
+    let gid = &groups[0];
+    let (s, b, _) = send(
+        &admin,
+        req(
+            Method::PUT,
+            &format!("/api/v1/device-groups/{gid}/policies"),
+            ADMIN,
+            Some(json!({"assignments": []})),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+    assert_eq!(
+        send(&device, get(&images[0], false)).await.0,
+        StatusCode::NOT_FOUND
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

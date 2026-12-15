@@ -57,6 +57,8 @@ pub const ROLLOUT_TYPES: &[&str] = &[
     "linux.apk_package@1",
     // FreeBSD packages from pkg repositories (docs/design/freebsd-agent.md).
     "freebsd.pkg_package@1",
+    // Guest tools on virtual machines only (contract §49.4).
+    "windows.vm_guest_app@1",
 ];
 
 /// Length check with a minimum (trimmed text must not be empty when `min` is 1).

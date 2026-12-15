@@ -27,6 +27,8 @@ export function appModeLabel(type: string): string {
       return t("Upgrade where installed");
     case "desktop.store_app@1":
       return t("Offered in the app store");
+    case "windows.vm_guest_app@1":
+      return t("Virtual machines only");
     case "android.applications@1":
       return t("Android app");
     default:

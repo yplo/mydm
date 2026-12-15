@@ -100,7 +100,9 @@ async fn content_apps_and_qr(opts: PgPoolOptions, connect: PgConnectOptions) {
         .insert("x-content-sha256", "00".repeat(32).parse().unwrap());
     assert_eq!(send(&admin, bad).await.0, StatusCode::BAD_REQUEST);
 
-    // A device of this tenant can download it; nothing else is served.
+    // Even a device of this tenant gets it only when its group's policies or its commands name it
+    // (branding_flow `content_only_for_the_devices_group`); nothing else is served.
+
     let (_, tok) = send(
         &admin,
         json_req(
@@ -132,7 +134,13 @@ async fn content_apps_and_qr(opts: PgPoolOptions, connect: PgConnectOptions) {
         ),
     )
     .await;
-    assert_eq!((s, body.as_slice()), (StatusCode::OK, b"hello".as_slice()));
+    assert_eq!(
+        s,
+        StatusCode::NOT_FOUND,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+
     let unknown = "11".repeat(32);
     assert_eq!(
         send(

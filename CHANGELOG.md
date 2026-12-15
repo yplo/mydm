@@ -5,6 +5,38 @@ time; [`AGENTS.md`](AGENTS.md) §5 "Releases and publishing"). What an admin mus
 is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 [`FEATURES.md`](FEATURES.md). The GitHub Release of each version starts with its section here.
 
+<!-- toc:begin -->
+**Contents**
+
+- [26.12.16](#261216)
+- [26.12.15](#261215)
+<!-- toc:end -->
+
+## 26.12.16
+
+The first full release since the baseline: server images, agent packages and the `-agents` image.
+26.12.15 was published only as a server image, so this release also brings everything listed
+under [26.12.15](https://github.com/yplo/mydm/blob/main/CHANGELOG.md#261215). Servers and devices
+on 26.12.2 are reinstalled, not upgraded
+([Baseline](https://github.com/yplo/mydm/blob/main/docs/UPGRADING.md#baseline)).
+
+**Server and console**
+
+- Security fix: a device can download only the files that its own policies, commands and script
+  runs name, or a current agent package. Before, a device that knew a file's hash could fetch
+  another group's file.
+- Serial console as an option in Linux network boot profiles, and guest tools as a way to add an
+  app to a policy.
+- Docker images carry an SBOM and a signature, and no build provenance.
+
+**Agents**
+
+- Virtual machines: the inventory shows whether a device is a virtual machine and on which host;
+  new settings install the guest tools on Linux and Windows and turn on a serial console.
+- TPM unlock of encrypted Linux drives: an interrupted rebuild of the start-up image is done
+  again, and the packages it needs stay installed while it is in use.
+- Windows: apps whose EXE installer only wraps an MSI can be removed again.
+
 ## 26.12.15
 
 The **baseline release**. Its database starts from one baseline migration, and its agents and

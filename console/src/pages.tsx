@@ -1281,6 +1281,7 @@ function PolicyTemplates({ go, onCreated }: { go: Go; onCreated: () => void }) {
 const CATEGORY_ICONS: Record<string, LucideIcon> = {
   Agent: Bot,
   Apps: Package,
+  "Virtual machines": Boxes,
   Device: Smartphone,
   Network: Wifi,
   Security: ShieldCheck,

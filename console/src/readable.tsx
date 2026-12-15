@@ -11,6 +11,7 @@ import { Braces, Check, Copy, Cpu, Table2 } from "lucide-react";
 import { fmtDateTime, fmtNumber, t, tn } from "./i18n";
 import { PAGE_SIZES, Pager } from "./pager";
 import { Empty, Status, nice } from "./ui";
+import { machineLabel } from "./virtualMachines";
 
 type Obj = Record<string, unknown>;
 
@@ -373,11 +374,12 @@ interface SectionRow {
 }
 
 /** Sections in the order they are shown; others follow in alphabetical order. */
-const SECTION_ORDER = ["hardware", "os", "image", "network", "apps", "containers", "security", "users", "local_accounts", "directory_accounts", "mdm"];
+const SECTION_ORDER = ["hardware", "virtualization", "os", "image", "network", "apps", "containers", "security", "users", "local_accounts", "directory_accounts", "mdm"];
 
 function sectionTitle(name: string): string {
   const titles: Record<string, string> = {
     hardware: t("Hardware"),
+    virtualization: t("Virtual machine"),
     os: t("Operating system"),
     network: t("Network"),
     apps: t("Software"),
@@ -641,6 +643,56 @@ function reasonLabel(v: unknown): string {
 }
 
 /** The os section, with the device clock (os.clock, docs/contracts/v1.md §33) shown on its own. */
+/** The `virtualization` section: where the device runs, the host's guest tools and the serial
+ * console. Physical PCs show one line. */
+function Virtualization({ data }: { data: Obj }) {
+  const tools = Array.isArray(data.guest_tools) ? data.guest_tools.filter(isObj) : null;
+  const ports = Array.isArray(data.serial_ports) ? data.serial_ports.map(String) : null;
+  const vm = data.kind === "vm";
+  return (
+    <dl className="kv">
+      <dt>{t("Runs on")}</dt>
+      <dd>
+        {machineLabel(data.kind, data.platform)}
+        {typeof data.product === "string" && data.product && <span className="muted"> · {data.product}</span>}
+      </dd>
+      {vm && tools && (
+        <>
+          <dt>{t("Guest tools")}</dt>
+          <dd>
+            {tools.length === 0
+              ? t("None found")
+              : tools.map((x, i) => (
+                  <div key={i}>
+                    {String(x.name ?? "")}{" "}
+                    {typeof x.running === "boolean" && <Status value={x.running ? "compliant" : "pending"} label={x.running ? t("Running") : t("Not running")} />}
+                  </div>
+                ))}
+          </dd>
+        </>
+      )}
+      {vm && data.platform === "kvm" && typeof data.agent_channel === "boolean" && (
+        <>
+          <dt>{t("Guest agent channel")}</dt>
+          <dd>{data.agent_channel ? t("Turned on at the host") : t("Turned off at the host: in Proxmox VE turn on Options, QEMU Guest Agent, then shut the machine down and start it again")}</dd>
+        </>
+      )}
+      {vm && ports && (
+        <>
+          <dt>{t("Serial ports")}</dt>
+          <dd>{ports.length === 0 ? t("None") : <span className="mono">{ports.join(", ")}</span>}</dd>
+        </>
+      )}
+      {typeof data.serial_console === "boolean" && (
+        <>
+          <dt>{t("Serial console")}</dt>
+          <dd>{data.serial_console ? t("On") : t("Off")}</dd>
+        </>
+      )}
+    </dl>
+  );
+}
+
 function OperatingSystem({ data }: { data: Obj }) {
   const clock = isObj(data.clock) ? data.clock : null;
   const skew = clock && typeof clock.skew_seconds === "number" ? clock.skew_seconds : null;
@@ -753,6 +805,7 @@ function DirectoryAccounts({ data }: { data: Obj }) {
 function InventorySection({ name, data }: { name: string; data: unknown }) {
   if (name === "containers") return <Containers data={data} />;
   if (name === "directory_accounts" && isObj(data)) return <DirectoryAccounts data={data} />;
+  if (name === "virtualization" && isObj(data)) return <Virtualization data={data} />;
   if (name === "hardware" && isObj(data)) return <Hardware data={data} />;
   if (name === "network" && isObj(data)) return <Network data={data} />;
   if (name === "os" && isObj(data)) return <OperatingSystem data={data} />;

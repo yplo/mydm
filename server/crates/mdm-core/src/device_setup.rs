@@ -64,6 +64,53 @@ impl Setting {
     }
 }
 
+/// What a device's policy says about setting things up. Every recipe follows exactly one setting:
+/// a virtual machine's guest tools `linux.vm_guest_tools@1`, everything else
+/// `mdm.device_setup@1`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Rules {
+    pub setup: Option<Setting>,
+    pub guest_tools: Option<Setting>,
+}
+
+impl Rules {
+    /// From settings given as (type without the major, value); the first of each type counts.
+    pub fn of_settings<'a>(settings: impl IntoIterator<Item = (&'a str, &'a Value)>) -> Self {
+        let mut r = Rules::default();
+        for (name, v) in settings {
+            if name == SETTING_NAME && r.setup.is_none() {
+                r.setup = Some(serde_json::from_value(v.clone()).unwrap_or_default());
+            } else if name == crate::virtualization::TOOLS_SETTING && r.guest_tools.is_none() {
+                r.guest_tools = Some(guest_tools(v));
+            }
+        }
+        r
+    }
+    /// The setting that decides about `r`.
+    pub fn of(&self, r: &Recipe) -> Option<&Setting> {
+        if r.serves.contains(&crate::virtualization::TOOLS_SETTING) {
+            self.guest_tools.as_ref()
+        } else {
+            self.setup.as_ref()
+        }
+    }
+    pub fn allows(&self, r: &Recipe) -> bool {
+        self.of(r).is_some_and(|s| s.allows(r))
+    }
+}
+
+/// The value of `linux.vm_guest_tools@1`: only a mode. Whoever adds the setting wants the tools
+/// installed, so a missing mode is `auto`; an unknown one still installs nothing.
+fn guest_tools(v: &Value) -> Setting {
+    Setting {
+        mode: match v.get("mode") {
+            None | Some(Value::Null) => Mode::Auto,
+            Some(m) => serde_json::from_value(m.clone()).unwrap_or_default(),
+        },
+        ..Setting::default()
+    }
+}
+
 /// One dependency the agent can set up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Recipe {
@@ -135,6 +182,78 @@ pub const RECIPES: &[Recipe] = &[
         debian: &["tpm2-tools"],
         rhel: &["tpm2-tools"],
         suse: &["tpm2.0-tools"],
+        restart: false,
+        unit: None,
+    },
+    // A virtual machine's guest tools (contract §49.3): they follow `linux.vm_guest_tools@1`
+    // instead of this setting, and only where `virtualization::GUEST_TOOLS` says they belong.
+    Recipe {
+        id: "qemu-guest-agent",
+        title: "QEMU guest agent",
+        serves: &[crate::virtualization::TOOLS_SETTING],
+        files: &["/usr/sbin/qemu-ga", "/usr/bin/qemu-ga"],
+        debian: &["qemu-guest-agent"],
+        rhel: &["qemu-guest-agent"],
+        suse: &["qemu-guest-agent"],
+        restart: false,
+        unit: None,
+    },
+    Recipe {
+        id: "open-vm-tools",
+        title: "Open VM Tools",
+        serves: &[crate::virtualization::TOOLS_SETTING],
+        files: &["/usr/bin/vmtoolsd"],
+        debian: &["open-vm-tools"],
+        rhel: &["open-vm-tools"],
+        suse: &["open-vm-tools"],
+        restart: false,
+        unit: None,
+    },
+    Recipe {
+        id: "open-vm-tools-desktop",
+        title: "Open VM Tools for the desktop",
+        serves: &[crate::virtualization::TOOLS_SETTING],
+        files: &["/usr/bin/vmware-user-suid-wrapper"],
+        debian: &["open-vm-tools-desktop"],
+        rhel: &["open-vm-tools-desktop"],
+        suse: &["open-vm-tools-desktop"],
+        restart: false,
+        unit: None,
+    },
+    Recipe {
+        id: "hyperv-daemons",
+        title: "Hyper-V guest services",
+        serves: &[crate::virtualization::TOOLS_SETTING],
+        files: &[
+            "/usr/sbin/hv_kvp_daemon",
+            "/usr/sbin/hypervkvpd",
+            "/usr/lib/hyper-v/bin/hv_kvp_daemon",
+        ],
+        debian: &["hyperv-daemons"],
+        rhel: &["hypervkvpd", "hypervvssd", "hypervfcopyd"],
+        suse: &["hyper-v"],
+        restart: false,
+        unit: None,
+    },
+    Recipe {
+        id: "linux-cloud-tools",
+        title: "Hyper-V guest services (Ubuntu)",
+        serves: &[crate::virtualization::TOOLS_SETTING],
+        files: &["/usr/sbin/hv_kvp_daemon"],
+        debian: &["linux-cloud-tools-common", "linux-cloud-tools-virtual"],
+        rhel: &[],
+        suse: &[],
+        restart: false,
+        unit: None,
+    },
+    Recipe {
+        id: "virtualbox-guest-utils",
+        title: "VirtualBox Guest Additions",
+        serves: &[crate::virtualization::TOOLS_SETTING],
+        files: &["/usr/sbin/VBoxService"],
+        debian: &["virtualbox-guest-utils"],
+        rhel: &[],
+        suse: &["virtualbox-guest-tools"],
         restart: false,
         unit: None,
     },
@@ -275,6 +394,20 @@ mod tests {
             ..all
         }
         .allows(&restarts));
+    }
+
+    #[test]
+    fn guest_tools_follow_their_own_setting() {
+        let nft = recipe("nftables").unwrap();
+        let ga = recipe("qemu-guest-agent").unwrap();
+        let (auto, none) = (json!({"mode": "auto"}), json!({}));
+        let r = Rules::of_settings([("mdm.device_setup", &auto)]);
+        assert!(r.allows(nft) && !r.allows(ga));
+        let r = Rules::of_settings([("linux.vm_guest_tools", &none)]);
+        assert!(!r.allows(nft) && r.allows(ga));
+        let later = json!({"mode": "later"});
+        assert!(!Rules::of_settings([("linux.vm_guest_tools", &later)]).allows(ga));
+        assert!(!Rules::default().allows(ga));
     }
 
     #[test]

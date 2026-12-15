@@ -40,6 +40,7 @@ installer's answer files.** User files are not restored.
 - [A new machine: enrolment code](#a-new-machine-enrolment-code)
 - [Windows](#windows)
   - [Windows 7, 8 and 8.1](#windows-7-8-and-81)
+- [Serial console](#serial-console)
 - [Bazzite and other bootc images](#bazzite-and-other-bootc-images)
 - [Recovering a known device](#recovering-a-known-device)
 - [Machines without a boot profile](#machines-without-a-boot-profile)
@@ -565,6 +566,12 @@ What is different from a Windows 10 or 11 install:
 | <img src="images/netboot-windows-7-countdown.png" alt="The MyDM network install countdown for Windows 7" width="380"> | <img src="images/netboot-windows-7-pe.png" alt="Windows PE applying Windows 7 through WIMGAPI" width="380"> |
 | <img src="images/windows-7-netboot-firstboot.png" alt="Windows 7 installing its updates at first start" width="380"> | <img src="images/windows-7-netboot-signin.png" alt="Windows 7 sign-in screen with the work account tile" width="380"> |
 | <img src="images/windows-8-1-netboot-signin.png" alt="Windows 8.1 sign-in screen with the work account tile" width="380"> | |
+
+## Serial console
+
+Tick **Serial console on the first serial port** in a Linux boot profile to follow the installation in Proxmox VE's xterm.js console or on a console server. The machine needs a serial port: in Proxmox VE **Hardware → Add → Serial Port**. The installed system keeps the kernel's messages and a sign-in prompt on that port. For the boot menu too, and for Windows, use the setting **Serial console** in a policy ([guide](WINDOWS-LINUX.md#serial-console)). The network boot menu itself stays on the screen.
+
+Windows PE has no drivers for Proxmox VE's virtio disk and network card: give a Windows machine a SATA disk and an Intel E1000 card for the installation. A policy can then add the drivers ([guide](WINDOWS-LINUX.md#guest-tools-on-windows)).
 
 ## Bazzite and other bootc images
 

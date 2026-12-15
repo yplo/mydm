@@ -38,6 +38,7 @@ use mdm_core::policy::{MergedPolicy, SettingState};
 use mdm_core::vault;
 use mdm_core::Platform;
 use serde_json::{json, Value};
+use std::path::Path;
 
 pub const SETTING: &str = de::SETTING;
 
@@ -946,6 +947,11 @@ pub fn linux_tools_useful(sys: &dyn Sys) -> bool {
         && linux_root(&discover_linux(sys)).is_some()
 }
 
+/// Whether the root drive is encrypted, so the start may ask for its passphrase.
+pub fn linux_root_encrypted(sys: &dyn Sys) -> bool {
+    linux_root(&discover_linux(sys)).is_some()
+}
+
 /// The root file system's LUKS volume.
 fn linux_root(vols: &[LinuxVolume]) -> Option<(&LinuxVolume, LuksManaged)> {
     let v = vols.iter().find(|v| v.mount == "/")?;
@@ -1057,15 +1063,58 @@ fn luks_enrol_tpm(sys: &dyn Sys, m: &LuksManaged, current: &str, pin: Option<&st
         Some(false) => {}
         None => bail!("the volume has no line in /etc/crypttab; add tpm2-device=auto by hand"),
     }
-    let conf = std::path::Path::new("/etc/dracut.conf.d/mydm-tpm2.conf");
-    if sys.read_string(conf)?.is_none() {
-        sys.write(conf, b"# Written by MyDM: TPM2 unlock of encrypted drives\nadd_dracutmodules+=\" tpm2-tss \"\n", 0o644)?;
-    }
+    // Marked as not rebuilt yet until dracut has finished, so a rebuild that fails or is cut
+    // short (the service stopped, the device shut down) is done again in a later round, without
+    // the passphrase: the TPM token is in the header by now.
+    sys.write(
+        Path::new(DRACUT_CONF),
+        format!("{DRACUT_CONF_BODY}{IMAGE_PENDING}").as_bytes(),
+        0o644,
+    )?;
+    rebuild_image(sys)
+}
+
+/// dracut's settings for the TPM unlock, written by [`luks_enrol_tpm`].
+const DRACUT_CONF: &str = "/etc/dracut.conf.d/mydm-tpm2.conf";
+const DRACUT_CONF_BODY: &str =
+    "# Written by MyDM: TPM2 unlock of encrypted drives\nadd_dracutmodules+=\" tpm2-tss \"\n";
+/// In [`DRACUT_CONF`] while the start-up image hasn't been rebuilt with it (lab run 14 Dec 2026:
+/// an agent stopped during `dracut -f` left the token enrolled, the image without the TPM, and
+/// the setting compliant).
+const IMAGE_PENDING: &str = "# MyDM: the start-up image still has to be rebuilt\n";
+
+/// The TPM unlock is enrolled but the start-up image doesn't have it yet.
+fn image_pending(sys: &dyn Sys) -> bool {
+    sys.read_string(Path::new(DRACUT_CONF))
+        .ok()
+        .flatten()
+        .is_some_and(|c| c.contains(IMAGE_PENDING))
+}
+
+/// `dracut -f`, then [`DRACUT_CONF`] without the pending mark.
+fn rebuild_image(sys: &dyn Sys) -> Result<()> {
     let o = sys.run("dracut", &["-f"])?;
     if !o.ok() {
         bail!("rebuilding the start-up image failed: {}", o.text());
     }
+    sys.write(Path::new(DRACUT_CONF), DRACUT_CONF_BODY.as_bytes(), 0o644)?;
     Ok(())
+}
+
+/// Whether an encrypted drive opens with the TPM at start-up (`tpm2-device=` in /etc/crypttab):
+/// then the start-up image needs tpm2-tools and systemd-cryptsetup to build, so automatic setup
+/// keeps them once installed (`device_setup::take_back`), even after the setting is gone.
+pub fn tpm_unlock_in_use(sys: &dyn Sys) -> bool {
+    sys.read_string(Path::new("/etc/crypttab"))
+        .ok()
+        .flatten()
+        .is_some_and(|tab| {
+            tab.lines()
+                .map(str::trim)
+                .filter(|l| !l.starts_with('#'))
+                .filter_map(|l| l.split_whitespace().nth(3))
+                .any(|opts| opts.split(',').any(|o| o.starts_with("tpm2-device=")))
+        })
 }
 
 /// /etc/crypttab with `tpm2-device=auto` on the line for this volume (by `UUID=` or device).
@@ -1128,6 +1177,12 @@ fn enforce_linux(sys: &dyn Sys, cfg: &Config, st: &State, out: &mut Outcome) {
     let escrowed =
         !cfg.escrow_recovery_key || st.vault.get(&account).and_then(|h| h.counter).is_some();
     let wanted = PASSPHRASE_WANTED.swap(false, std::sync::atomic::Ordering::SeqCst);
+    if ok && image_pending(sys) {
+        match rebuild_image(sys) {
+            Ok(()) => tracing::info!("start-up image rebuilt for the TPM unlock"),
+            Err(e) => out.problems.push(format!("disk encryption: {e:#}")),
+        }
+    }
     if ok && pin_wanted && cfg.users_can_change_pin && v.unlock.contains(&Unlock::TpmPin) {
         out.pin_change = Some(cfg.min_pin_length);
     }
@@ -1191,6 +1246,9 @@ fn verdict(sys: &dyn Sys, cfg: &Config) -> Result<Verdict> {
                     }
                 }
                 Verdict::Working(d) | Verdict::NeedsUser(d) => Verdict::NotMet(d),
+                Verdict::Met if image_pending(sys) => Verdict::Working(
+                    "the TPM unlock is enrolled; the start-up image is rebuilt with it next".into(),
+                ),
                 v => v,
             })
         }
@@ -1647,6 +1705,7 @@ mod tests {
 
     #[test]
     fn linux_pin_change_enrols_again_with_the_passphrase_in_the_environment() {
+        let _one = serial();
         let sys = linux_lab(r#"{"0":{"type":"systemd-tpm2","keyslots":["2"],"tpm2-pin":true}}"#);
         let m = merged(json!({"startup_unlock": "tpm_pin", "escrow_recovery_key": false}));
         let st = crate::state::State::default_for_tests();
@@ -1729,6 +1788,7 @@ mod tests {
 
     #[test]
     fn linux_reports_without_enrolling() {
+        let _one = serial();
         let sys = FakeSys::new(Platform::Linux);
         sys.answer(
             "lsblk",
@@ -1761,6 +1821,13 @@ mod tests {
     }
 
     const LUKS_UUID: &str = "8b0f0c0a-1111-4222-8333-444455556666";
+
+    /// The Linux tests share a round's secrets (`PENDING`, `PASSPHRASE_WANTED`, statics of this
+    /// module), so they run one at a time: in parallel one test could take another's passphrase.
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        ONE.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     fn linux_lab(tokens: &str) -> FakeSys {
         let sys = FakeSys::new(Platform::Linux);
@@ -1807,6 +1874,7 @@ mod tests {
 
     #[test]
     fn linux_enrols_the_tpm_with_the_users_passphrase_and_pin() {
+        let _one = serial();
         let sys = linux_lab("{}");
         let m = merged(json!({"startup_unlock": "tpm_pin", "escrow_recovery_key": false}));
         let st = crate::state::State::default_for_tests();
@@ -1865,7 +1933,50 @@ mod tests {
     }
 
     #[test]
+    fn linux_rebuilds_a_start_up_image_that_was_cut_short() {
+        let _one = serial();
+        // Lab run 14 Dec 2026: the agent stopped while dracut ran, after the token was enrolled.
+        let sys = linux_lab(r#"{"0":{"type":"systemd-tpm2","keyslots":["2"]}}"#);
+        sys.put(DRACUT_CONF, &format!("{DRACUT_CONF_BODY}{IMAGE_PENDING}"));
+        let m = merged(json!({"escrow_recovery_key": false}));
+        let st = crate::state::State::default_for_tests();
+        let a = DiskEncryption.apply(&sys, "d", &m.settings[0].setting.value, None);
+        assert_eq!(
+            a.state,
+            SettingState::Pending,
+            "not compliant yet: {:?}",
+            a.detail
+        );
+        // dracut fails: reported, still pending, tried again next round without the passphrase.
+        sys.answer(
+            "dracut -f",
+            1,
+            "dracut[E]: Module 'tpm2-tss' cannot be installed.",
+        );
+        let o = enforce(&sys, &m, &st);
+        assert!(
+            o.problems.iter().any(|p| p.contains("tpm2-tss")),
+            "{:?}",
+            o.problems
+        );
+        assert_eq!(o.luks_setup, None, "no new passphrase is asked for");
+        assert!(image_pending(&sys));
+        sys.answer("dracut -f", 0, "");
+        let o = enforce(&sys, &m, &st);
+        assert!(o.problems.is_empty(), "{:?}", o.problems);
+        assert_eq!(sys.file(DRACUT_CONF).unwrap(), DRACUT_CONF_BODY);
+        let a = DiskEncryption.apply(&sys, "d", &m.settings[0].setting.value, None);
+        assert_eq!(a.state, SettingState::Compliant, "{:?}", a.detail);
+        assert_eq!(sys.ran().iter().filter(|r| *r == "dracut -f").count(), 2);
+        assert!(
+            !tpm_unlock_in_use(&sys),
+            "the lab crypttab has no tpm2-device yet"
+        );
+    }
+
+    #[test]
     fn linux_without_tpm2_tools_is_reported_not_enrolled() {
+        let _one = serial();
         let sys = linux_lab("{}");
         sys.remove(std::path::Path::new("/usr/bin/tpm2")).unwrap();
         let m = merged(json!({}));
@@ -1877,6 +1988,7 @@ mod tests {
 
     #[test]
     fn linux_without_dracut_is_reported_not_enrolled() {
+        let _one = serial();
         let sys = linux_lab("{}");
         sys.remove(std::path::Path::new("/usr/sbin/dracut"))
             .unwrap();
