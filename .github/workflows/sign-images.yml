@@ -7,6 +7,11 @@ on:
       tags:
         description: Image tags to sign (space-separated)
         default: "26.12.2 26.12.2-agents latest latest-agents"
+  workflow_call:          # registry-cleanup.yml, after it changed images
+    inputs:
+      tags:
+        type: string
+        required: true
 
 permissions:
   contents: read

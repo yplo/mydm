@@ -127,7 +127,7 @@ Then open `http://<host>:8080`, sign in with the admin token ([web admin guide](
 | Size | About 200 MB unpacked | About 120 MB more (the agent packages) |
 | Use it for | Servers that can reach github.com | Air-gapped or offline sites, labs without internet |
 
-Run it exactly like the plain image; only the tag changes, and nothing else needs setting:
+Run it exactly like the plain image; only the tag changes, and nothing else needs setting ([moving an existing installation](https://github.com/yplo/mydm/blob/main/docs/UPDATES.md#switch-to-the-image-with-the-agents-inside)):
 
 ```yaml
   mdm:

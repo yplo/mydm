@@ -18,6 +18,7 @@ How MyDM's own software is kept up to date from the console: the agents on your 
 
 - [Two signatures](#two-signatures)
 - [Where agent packages come from](#where-agent-packages-come-from)
+  - [Switch to the image with the agents inside](#switch-to-the-image-with-the-agents-inside)
 - [Releasing an agent version to devices](#releasing-an-agent-version-to-devices)
 - [Rollout of agent releases](#rollout-of-agent-releases)
   - [Rollout per group, Update now and Halt](#rollout-per-group-update-now-and-halt)
@@ -41,6 +42,23 @@ Open **Settings → MyDM updates**. **Agent packages from the publisher** lists 
 
 - With internet access, staging reads the index every 6 hours (**Check now** to read it at once) and downloads a package the first time something needs it: a device, an install script, a signed release, or **Fetch** on this page. **Download new versions at once** under Settings downloads every new version straight away.
 - Without internet access, run the `-agents` image, which carries every package and its signed index, or **Upload offline bundle** (the `mydm-agents-<version>-<arch>.tar.gz` from the release page). Desktop machines get the agent and its desktop add-on together.
+
+### Switch to the image with the agents inside
+
+An installation on the plain image can move to the `-agents` image of the same or a newer release at any time. It is the same server with one more layer, so the database, settings, keys and devices stay as they are, and no variable, secret or port changes.
+
+1. **Check that the tag exists** on [Docker Hub](https://hub.docker.com/r/yplo/mydm/tags): `<version>-agents` is published with the GitHub release, some time after the plain `<version>` image.
+2. **Never pick an older release than the one you run** (the console's **About** page shows it). On a server that follows `main`, wait for an `-agents` image of that release or a later one. Look up which version `latest-agents` is before you use it; naming the version is safer.
+3. **Back up** the database and the env file ([UPGRADING.md](UPGRADING.md) lists what each release changes).
+4. **Change the tag.** Where the compose file reads `image: docker.io/yplo/mydm:${MDM_VERSION}`, that is one line in the env file, for example `MDM_VERSION=26.12.15-agents`. With `deploy/compose.yml`, which names a local image, set `image:` to `ghcr.io/yplo/mydm:${MDM_VERSION}` or `docker.io/yplo/mydm:${MDM_VERSION}` first.
+5. **Pull and start:** `docker compose --env-file mdm.env pull`, then `docker compose --env-file mdm.env up -d`.
+6. **Check** under **Settings → MyDM updates**: the packages of that version are listed. **Fetch** on one turns it to **Stored** within a minute, without internet access. The container's log says `bundled agent packages registered`, or `bundled agent index not used` with the reason.
+
+What runs by itself: at its start the server checks the bundled index against the publisher's pinned key and registers the packages. A package that was still waiting for its download is taken from the image instead; one that is already stored stays as it is. Devices notice nothing, and agents update only as your rollout settings say. Staging may stay connected: it is still needed for app feeds, drivers and Windows updates, and it finds agent versions newer than the bundled ones.
+
+**Later updates:** change the tag to the next `<version>-agents`. The host updater (`deploy/mdm-host-update.sh`) installs the plain image named in the signed index, so after such an update set the `-agents` tag again if you want the agents bundled.
+
+**Going back:** set the plain tag of the same version and start again. Packages already stored stay; those known only from the image can't be fetched until you use the `-agents` image again or upload the offline bundle.
 
 ## Releasing an agent version to devices
 

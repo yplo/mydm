@@ -324,6 +324,26 @@ jobs:
       - name: Logs on failure
         if: failure()
         run: docker logs mdm || true
+      # The builder can copy GitHub's push event, with the pusher's email address, into an image's
+      # provenance. A tiny build shows which setting leaves it out; without one there is no provenance.
+      - name: Provenance without personal details
+        id: provenance
+        if: github.event_name == 'push'
+        run: |
+          set -eu
+          dir="$(mktemp -d)"
+          printf 'FROM scratch\nCOPY Containerfile /\n' > "$dir/Containerfile"
+          marked() {
+            docker buildx build --provenance="$1" -f "$dir/Containerfile" -o "type=oci,dest=$RUNNER_TEMP/probe.tar" "$dir"
+            test "$(tar -xOf "$RUNNER_TEMP/probe.tar" | grep -ac github_event_payload)" != 0
+          }
+          marked mode=max || echo "::notice::this builder no longer records the push event"
+          if marked mode=min; then
+            echo "::warning::mode=min records the push event too: publishing without provenance"
+            echo "mode=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=mode=min" >> "$GITHUB_OUTPUT"
+          fi
       - uses: docker/login-action@v3
         if: github.event_name == 'push'
         with:
@@ -340,7 +360,7 @@ jobs:
         if: github.event_name == 'push'
         uses: docker/build-push-action@v6
         with:
-          provenance: mode=max
+          provenance: ${{ steps.provenance.outputs.mode }}
           sbom: true
           context: .
           file: deploy/Containerfile

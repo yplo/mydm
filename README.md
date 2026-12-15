@@ -262,7 +262,7 @@ MDM_DEMO=1 docker compose --env-file mdm.env up -d   # then sign in at http://<h
 | Size | About 200 MB unpacked | About 120 MB more (the agent packages) |
 | Use it for | Servers that can reach github.com | Air-gapped or offline sites, labs without internet |
 
-Run it exactly like the plain image; only the tag changes, and nothing else needs setting:
+Run it exactly like the plain image; only the tag changes, and nothing else needs setting ([moving an existing installation](docs/UPDATES.md#switch-to-the-image-with-the-agents-inside)):
 
 ```yaml
   mdm:

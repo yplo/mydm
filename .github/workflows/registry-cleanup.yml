@@ -1,0 +1,64 @@
+name: registry-cleanup
+# Takes personal details out of published images and deletes old ones, on GHCR and Docker Hub
+# (scripts/registry_cleanup.py). Only ever run by hand from the Actions tab; without "apply" it
+# prints what it would do.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "strip: clean and sign the kept tags. delete: remove old tags and leftovers"
+        type: choice
+        options: [strip, delete]
+        default: strip
+      apply:
+        description: Do it (otherwise only list)
+        type: boolean
+        default: false
+      strip_tags:
+        description: Tags to keep and clean
+        default: "26.12.15 latest 26.12.2 main sha-d7c301f sha-cd15471 sha-101dce5"
+      delete_tags:
+        description: Tags to delete
+        default: "sha-a03ed58 sha-81f4f63 sha-da35a41 sha-75ee4a3 sha-cbd9487 sha-5e9aa89 sha-acf87aa sha-b60958b sha-cdf96dc sha-7d28465 sha-ba42755 sha-65ccacc sha-12b7b7e sha-4974c0a sha-c8defae sha-0678e07 sha-1109978 sha-980a7da sha-5d20256 sha-36366e0"
+      digests:
+        description: "delete: digests that strip replaced (from its log)"
+        default: ""
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write       # keyless cosign signatures
+
+concurrency: registry-cleanup
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-24.04
+    env:
+      OWNER: ${{ github.repository_owner }}
+      HUB_OWNER: ${{ vars.DOCKERHUB_USERNAME }}
+      APPLY: ${{ inputs.apply && '--apply' || '' }}
+      STRIP_TAGS: ${{ inputs.strip_tags }}
+      DELETE_TAGS: ${{ inputs.delete_tags }}
+      DIGESTS: ${{ inputs.digests }}
+      GHCR_USER: ${{ github.actor }}
+      GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      HUB_USER: ${{ vars.DOCKERHUB_USERNAME }}
+      HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Clean the kept tags
+        if: inputs.action == 'strip'
+        run: python3 scripts/registry_cleanup.py strip --owner "$OWNER" --hub-owner "$HUB_OWNER" --tags "$STRIP_TAGS" $APPLY
+      - name: Delete
+        if: inputs.action == 'delete'
+        run: python3 scripts/registry_cleanup.py delete --owner "$OWNER" --hub-owner "$HUB_OWNER" --tags "$DELETE_TAGS" --digests "$DIGESTS" $APPLY
+
+  # Through sign-images.yml, so the signatures carry an identity the README tells people to accept.
+  sign:
+    needs: cleanup
+    if: inputs.action == 'strip' && inputs.apply
+    uses: ./.github/workflows/sign-images.yml
+    with:
+      tags: ${{ inputs.strip_tags }}
+    secrets: inherit

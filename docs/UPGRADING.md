@@ -1,7 +1,9 @@
 # Upgrading MyDM
 
 What to do when you move an existing installation to a newer release. Releases are named by date
-(`yy.m.d`, see [`AGENTS.md`](../AGENTS.md) §5 "Releases and publishing").
+(`yy.m.d`, see [`AGENTS.md`](../AGENTS.md) §5 "Releases and publishing"). To move from the plain
+image to the one that carries the agent packages, see
+[Switch to the image with the agents inside](UPDATES.md#switch-to-the-image-with-the-agents-inside).
 
 <!-- toc:begin -->
 **Contents**
