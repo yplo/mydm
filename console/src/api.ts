@@ -14,6 +14,8 @@ import { isServerDown, notifyServerDown } from "./systemStatus";
 const TOKEN_KEY = "mydm.token";
 /** The person's own session while they are signed in as another account. */
 const OWN_KEY = "mydm.ownToken";
+/** Why the console signed this tab out by itself, shown once on the sign-in page. */
+const REASON_KEY = "mydm.signOutReason";
 
 export function getToken(): string | null {
   return sessionStorage.getItem(TOKEN_KEY);
@@ -48,7 +50,8 @@ export function backToOwn(): boolean {
 type SessionMessage =
   | { type: "ask"; id: string }
   | { type: "give"; id: string; token: string }
-  | { type: "signout"; token: string };
+  | { type: "signout"; token: string; reason?: string }
+  | { type: "active"; at: number };
 
 const CHANNEL = "mydm.session";
 let channel: BroadcastChannel | null = null;
@@ -70,17 +73,92 @@ function openChannel(): BroadcastChannel | null {
       // account) has ended on the server too.
       if (m.token === getToken() || m.token === sessionStorage.getItem(OWN_KEY)) {
         setToken(null);
+        if (typeof m.reason === "string") sessionStorage.setItem(REASON_KEY, m.reason);
         window.location.reload();
       }
+    } else if (m?.type === "active" && typeof m.at === "number") {
+      noteActivity(m.at, false);
     }
   });
   return channel;
+}
+
+// When the person last used the console (clicked, typed, scrolled or touched it) in any of its tabs.
+// Every request tells the server how long ago that was (X-MyDM-Idle), so the console's own background
+// refreshes don't keep an unattended session alive (auth.idle_minutes).
+let lastInput = Date.now();
+let lastShared = 0;
+let shareTimer: ReturnType<typeof setTimeout> | null = null;
+let lastPing = 0;
+const activityListeners = new Set<() => void>();
+/** How often activity is passed to the other tabs and to the server, at most. */
+const SHARE_MS = 15_000;
+const PING_MS = 30_000;
+
+export function lastActive(): number {
+  return lastInput;
+}
+
+/** Seconds since the person last used the console. */
+export function idleSeconds(): number {
+  return Math.max(0, Math.floor((Date.now() - lastInput) / 1000));
+}
+
+/** Called on every change of lastActive(). */
+export function onActivity(f: () => void): () => void {
+  activityListeners.add(f);
+  return () => void activityListeners.delete(f);
+}
+
+/** The person used the console at `at`: tell the other tabs (`share`), and the server at most every 30
+ * seconds, so its idle timeout sees activity on pages that send no requests of their own. */
+export function noteActivity(at = Date.now(), share = true) {
+  if (at <= lastInput) return;
+  lastInput = at;
+  activityListeners.forEach((f) => f());
+  if (!share || !getToken()) return;
+  const ch = openChannel();
+  if (ch) {
+    const send = () => {
+      shareTimer = null;
+      lastShared = Date.now();
+      ch.postMessage({ type: "active", at: lastInput } satisfies SessionMessage);
+    };
+    if (Date.now() - lastShared >= SHARE_MS) send();
+    else if (!shareTimer) shareTimer = setTimeout(send, SHARE_MS - (Date.now() - lastShared));
+  }
+  if (Date.now() - lastPing >= PING_MS) {
+    lastPing = Date.now();
+    void request("GET", "/me").catch(() => undefined);
+  }
+}
+
+let watching = false;
+function watchActivity() {
+  if (watching || typeof window.addEventListener !== "function") return;
+  watching = true;
+  const on = () => noteActivity();
+  for (const e of ["pointerdown", "keydown", "wheel", "touchstart"]) window.addEventListener(e, on, { passive: true, capture: true });
+}
+
+/** Headers for a request with the session: the token and how long the person has been away. */
+export function authHeaders(): Record<string, string> {
+  const token = getToken();
+  return token ? { Authorization: `Bearer ${token}`, "X-MyDM-Idle": String(idleSeconds()) } : {}; // i18n-ignore
+}
+
+/** Why this tab was signed out by itself, for the sign-in page; read once. */
+export function takeSignOutReason(): string | null {
+  const r = sessionStorage.getItem(REASON_KEY);
+  sessionStorage.removeItem(REASON_KEY);
+  return r;
 }
 
 /** Start answering the console's other tabs, and, when this tab has no session yet, ask them for
  * theirs: true once this tab has one. Waits at most `waitMs` for an answer (none when no other
  * console tab is signed in). */
 export function shareSession(waitMs = 300): Promise<boolean> {
+  watchActivity();
   const ch = openChannel();
   if (getToken()) return Promise.resolve(true);
   if (!ch) return Promise.resolve(false);
@@ -104,11 +182,13 @@ export function shareSession(waitMs = 300): Promise<boolean> {
   });
 }
 
-/** Sign out: forget this tab's sessions and tell the console's other tabs that use the same one. */
-export function signOut() {
+/** Sign out: forget this tab's sessions and tell the console's other tabs that use the same one.
+ * `reason` (an automatic sign-out) is shown on the sign-in page of every tab that used it. */
+export function signOut(reason?: string) {
   const token = ownToken();
   setToken(null);
-  if (token) openChannel()?.postMessage({ type: "signout", token } satisfies SessionMessage);
+  if (reason) sessionStorage.setItem(REASON_KEY, reason);
+  if (token) openChannel()?.postMessage({ type: "signout", token, reason } satisfies SessionMessage);
 }
 
 /** The server refused `token`. A session as another account falls back to the person's own; the
@@ -130,9 +210,8 @@ export class ApiError extends Error {
 }
 
 async function request<T>(method: string, path: string, body?: unknown, raw?: Blob, headers: Record<string, string> = {}): Promise<T> {
-  const h: Record<string, string> = { Accept: "application/json", ...headers };
+  const h: Record<string, string> = { Accept: "application/json", ...authHeaders(), ...headers };
   const token = getToken();
-  if (token) h.Authorization = `Bearer ${token}`; // i18n-ignore
   let payload: BodyInit | undefined;
   if (raw) {
     payload = raw;
@@ -180,17 +259,14 @@ export const api = {
 
 /** GET a binary answer (an image for a preview) with the session's token. */
 export async function fetchBlob(path: string): Promise<Blob> {
-  const token = getToken();
-  const resp = await fetch(`/api/v1${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }); // i18n-ignore
+  const resp = await fetch(`/api/v1${path}`, { headers: authHeaders() });
   if (!resp.ok) throw new ApiError(resp.status, "error", resp.statusText);
   return resp.blob();
 }
 
 /** POST a JSON body and take a binary answer (a zip), with the API's error handling. */
 export async function postBlob(path: string, body: unknown): Promise<Blob> {
-  const token = getToken();
-  const h: Record<string, string> = { "Content-Type": "application/json" }; // i18n-ignore
-  if (token) h.Authorization = `Bearer ${token}`; // i18n-ignore
+  const h: Record<string, string> = { "Content-Type": "application/json", ...authHeaders() }; // i18n-ignore
   const resp = await fetch(`/api/v1${path}`, { method: "POST", headers: h, body: JSON.stringify(body) });
   if (!resp.ok) {
     let e: { error?: { code?: string; message?: string } } | null = null;
@@ -271,6 +347,8 @@ export interface Policy {
   latest_version?: number;
   /** Kept by the Settings page for this device group: read-only here. */
   managed_group_id?: string | null;
+  /** A platform's built-in default policy (added 14 Dec 2026): editable, not deletable. */
+  default_platform?: string | null;
   /** Set when the policy was deleted (archived); its versions stay readable. */
   deleted_at?: string | null;
   /** The unpublished draft, when there is one (added 6 Dec 2026; missing from older servers). */

@@ -369,6 +369,8 @@ The boot menu has numbered choices and shows the machine's IPv4 and IPv6 configu
 
 Policies with forms generated from the setting JSON Schemas, published as immutable signed versions; device groups with signed manifests and one-click rollback.
 
+Every installation comes with a built-in default policy per platform (Windows, Linux, Android, FreeBSD) that only keeps the MyDM agent loaded and running (on Windows with the agent watchdog), on a default group that devices enrolled without a group join. Admins edit and extend them; they can't be deleted ([guide](docs/WEB-ADMIN.md#built-in-default-policies)).
+
 <!-- os:policies-and-groups:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |

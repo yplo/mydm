@@ -55,7 +55,7 @@ The first piece of the settings registry is the **Settings** page in the web con
 
 | Category | Settings | Who may change |
 | --- | --- | --- |
-| Sign-in and sessions | `auth.session_hours` 12 (1–168), `auth.idle_minutes` 0 = off (0–1440), `auth.password_min_length` 10 (8–128), `auth.lockout_failures` 10 (3–100), `auth.lockout_minutes` 15 (1–1440), `auth.step_up_minutes` 5 (1–15), `auth.require_second_factor` on (off lets local accounts skip setting up a second step at sign-in; audited) | Owner (`setting.edit_security`) |
+| Sign-in and sessions | `auth.session_hours` 12 (1–168), `auth.idle_minutes` 30 (0–1440, 0 = off; counts only use of the console, `X-MyDM-Idle`), `auth.idle_warn_minutes` 2 (1–60, warning before an automatic sign-out), `auth.password_min_length` 10 (8–128), `auth.lockout_failures` 10 (3–100), `auth.lockout_minutes` 15 (1–1440), `auth.step_up_minutes` 5 (1–15), `auth.require_second_factor` on (off lets local accounts skip setting up a second step at sign-in; audited) | Owner (`setting.edit_security`) |
 | Credential vault | `vault.approval_required` off (env `MDM_VAULT_APPROVAL`), `vault.request_hours` 24, `vault.approval_minutes` 60, `vault.retention_days` 365 (env), `vault.keep_min` 10 (env) | Owner |
 | Signing and keys | `signing.policy_key_days` 730, `signing.command_key_days` 365 (30–3650), `devices.cert_days` 365 (30–1095) | Owner |
 | Enrollment and devices | `enrollment.token_hours` 24 (1–720), `enrollment.token_max_uses` 1 (1–10000), `commands.expiry_days` 7 (1–90), `devices.poll_secs` 300 (60–3600), `content.max_upload_mb` 4096 (env `MDM_CONTENT_MAX_MB`) | Owner or Admin (`setting.edit`) |

@@ -10,7 +10,7 @@ const reload = vi.fn();
 Object.assign(globalThis, { sessionStorage: storage, localStorage: storage });
 (globalThis as { window?: unknown }).window = { ...(globalThis as { window?: object }).window, location: { reload, hash: "" }, dispatchEvent: () => true, addEventListener: () => {} };
 
-const { actWith, getToken, setToken, shareSession, signOut } = await import("./api");
+const { actWith, authHeaders, getToken, idleSeconds, lastActive, noteActivity, setToken, shareSession, signOut, takeSignOutReason } = await import("./api");
 
 type Msg = { type: string; id?: string; token?: string };
 let other: BroadcastChannel;
@@ -77,5 +77,37 @@ describe("sharing the session with new tabs", () => {
     other.postMessage({ type: "signout", token: "mdmses_someone" });
     await new Promise((r) => setTimeout(r, 50));
     expect(getToken()).toBe("mdmses_mine");
+  });
+
+  it("an automatic sign-out tells the other tabs why", async () => {
+    setToken("mdmses_own");
+    const told = next();
+    signOut("idle");
+    expect(await told).toEqual({ type: "signout", token: "mdmses_own", reason: "idle" });
+    expect(takeSignOutReason()).toBe("idle");
+    expect(takeSignOutReason()).toBeNull();
+
+    setToken("mdmses_own");
+    other.postMessage({ type: "signout", token: "mdmses_own", reason: "expired" });
+    await vi.waitFor(() => expect(getToken()).toBeNull());
+    expect(takeSignOutReason()).toBe("expired");
+  });
+
+  it("requests say how long the person has been away, and activity in another tab counts", async () => {
+    setToken("mdmses_own");
+    expect(authHeaders()["X-MyDM-Idle"]).toMatch(/^\d+$/);
+    const later = lastActive() + 5000;
+    other.postMessage({ type: "active", at: later });
+    await vi.waitFor(() => expect(lastActive()).toBe(later));
+    expect(idleSeconds()).toBe(0);
+  });
+
+  it("activity here is passed to the other tabs", async () => {
+    vi.stubGlobal("fetch", async () => ({ ok: true, status: 200, statusText: "", text: async () => "{}" }));
+    setToken("mdmses_own");
+    const told = next();
+    const at = Date.now() + 60_000;
+    noteActivity(at);
+    expect(await told).toEqual({ type: "active", at });
   });
 });

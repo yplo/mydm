@@ -73,6 +73,22 @@ session of the console tab that's already open, so you don't sign in again. The 
 once every console tab is closed, the browser is signed out. **Sign out** ends the session on the server and in every
 console tab that uses it. A tab where you are signed in as another account keeps that to itself: new tabs open as you.
 
+**Automatic sign-out.** The console signs you out by itself in two cases, and warns you shortly before (setting
+**Sign-out warning**, `auth.idle_warn_minutes`, default 2 minutes):
+
+- **Idle timeout** (`auth.idle_minutes`, Owner, default 30 minutes; 0 turns it off): when you haven't clicked, typed,
+  scrolled or touched any console tab for that long. The console's own background refreshes don't count, so a tab
+  left open on a busy page still signs out. The warning has **Stay signed in**; any click or key press in a
+  console tab does the same.
+- **Session length** (`auth.session_hours`, Owner, default 12 hours, up to 168): a fixed limit counted from when you
+  signed in. It can't be extended: the warning asks you to save your work, and **Sign in again now** takes you
+  straight to the sign-in page.
+
+These settings are under **Settings → Sign-in and protection**. All your console tabs follow the same timer and sign out together; the
+sign-in page then says why. The server applies the same limits by itself, so an API call with an old session is
+refused too. While you are signed in as another account the idle timeout still applies, and the session ends when
+that account's time is up, as described below. API tokens and the bootstrap token have no idle timeout.
+
 **Without a second step:** where two-step sign-in is optional (setting **Require two-step sign-in** off), the console
 offers to set one up after the password and you can skip it. Tick **Don't ask me again** before skipping and your
 account is no longer asked. You can still set one up at any time under **Your account**. If an Owner makes two-step
@@ -683,6 +699,15 @@ and approvals go, while its history stays in the audit log and its name is free 
 
 ![Groups](images/console-groups.png)
 
+#### Default groups
+
+Every installation has one default group per platform: **Windows (default)**, **Linux
+(default)**, **Android (default)** and **FreeBSD (default)**. A device enrolled with a token that
+names no group joins its platform's default group, so it gets that platform's built-in default
+policy (see [Built-in default policies](#built-in-default-policies)) instead of no policy at all.
+A token with a group still puts the device in that group. Assign more policies to a default group
+like to any other group; it can't be deleted.
+
 #### Effective policy
 
 When a group has several policies, **Effective policy** (a tab next to **Assignments** on the
@@ -966,6 +991,29 @@ Images are stored in the content store like any other file and referenced by the
 authors can upload images (only images) without the general content upload permission.
 
 ![Creating a branded wallpaper](images/console-branding.png)
+
+#### Built-in default policies
+
+MyDM comes with one default policy per platform, **MyDM agent (Windows)**, **MyDM agent
+(Linux)**, **MyDM agent (Android)** and **MyDM agent (FreeBSD)**, each assigned at priority 0 to
+its platform's [default group](#default-groups). They do only what the MyDM agent itself needs:
+
+- the agent app (Android) or the tray (Windows, Linux) loaded with its default settings
+  (`mdm.agent_ui@1`);
+- on Windows, also the agent watchdog (`mdm.agent_protection@1` with **Restart the agent if it is
+  stopped**): a scheduled task starts the agent's service again and sets it back to automatic.
+  The service lock is off, so local administrators can still stop the service; turn it on in the
+  policy if you want that.
+
+The agent is installed by the enrollment itself (the one-line script, the MSI or package, or the
+Android QR code); the default policy keeps it loaded and running. The policies carry a
+**built-in default** tag. Edit them and publish new versions like any policy, add settings to
+them, or assign other policies with a higher priority to the default group: what you change stays,
+MyDM never publishes over it. **Delete policy** is not offered for them, so they aren't lost by
+accident.
+
+They are made once signing keys exist: on a new installation right after the first-run setup, on
+an upgraded one at the first start of the new release (see [Upgrading](UPGRADING.md)).
 
 ### Admin Templates
 

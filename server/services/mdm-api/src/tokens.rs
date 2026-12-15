@@ -30,6 +30,19 @@ pub struct Me {
     pub preferences: preferences::Preferences,
     /// Whose rights the caller is using, while signed in as another account.
     pub impersonating: Option<crate::impersonate::Impersonating>,
+    /// When a console session ends by itself (added 14 Dec 2026, for the sign-out notice); `null` for
+    /// API and bootstrap tokens. Older consoles ignore it.
+    pub session: Option<SessionTimes>,
+}
+
+/// The caller's session limits: `expires_at` is fixed (`auth.session_hours`); the idle timeout
+/// (`idle_minutes`, 0 = off) counts from `last_active_at`. The console warns `warn_minutes` before.
+#[derive(Serialize)]
+pub struct SessionTimes {
+    pub expires_at: DateTime<Utc>,
+    pub last_active_at: DateTime<Utc>,
+    pub idle_minutes: i64,
+    pub warn_minutes: i64,
 }
 
 /// The console language saved for the caller.
@@ -65,17 +78,33 @@ pub struct AuditAnswer {
 /// `preferences` (added 30 Nov 2026) holds the person's console language; older consoles ignore it.
 /// `impersonating` is set while the person uses another account's rights (`impersonate.rs`).
 pub async fn me(State(st): State<AppState>) -> ApiResult<Json<Me>> {
-    let (actor, role, scope, impersonating) = rbac::PRINCIPAL
+    let (actor, role, scope, impersonating, session_id) = rbac::PRINCIPAL
         .try_with(|p| {
             (
                 p.actor.clone(),
                 p.role.clone(),
                 p.device_groups.clone(),
                 p.impersonating.clone(),
+                p.session_id,
             )
         })
-        .unwrap_or_else(|_| ("system".into(), Role::ReadOnly.into(), None, None));
+        .unwrap_or_else(|_| ("system".into(), Role::ReadOnly.into(), None, None, None));
     let prefs = preferences::get(&st.pool, st.tenant_id, &preference_key()).await?;
+    let session = match session_id {
+        Some(id) => match mdm_db::oidc::session_times(&st.pool, id).await? {
+            Some((expires_at, last_active_at)) => {
+                let v = crate::settings::values(&st).await?;
+                Some(SessionTimes {
+                    expires_at,
+                    last_active_at,
+                    idle_minutes: v.int("auth.idle_minutes"),
+                    warn_minutes: v.int("auth.idle_warn_minutes"),
+                })
+            }
+            None => None,
+        },
+        None => None,
+    };
     Ok(Json(Me {
         role: role.key().to_string(),
         role_name: role.name().map(str::to_string),
@@ -84,6 +113,7 @@ pub async fn me(State(st): State<AppState>) -> ApiResult<Json<Me>> {
         device_groups: scope,
         preferences: prefs,
         impersonating,
+        session,
     }))
 }
 

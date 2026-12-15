@@ -32,6 +32,7 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [Unenrollment: user requests and remote unenroll](unenrollment-user-requests-and-remote-unenroll.md) | — |
 | [Roaming, metered networks and user pause](roaming-metered-networks-and-user-pause.md) | — |
 | [Policy model](policy-model.md) | [Compare and merge policies](policy-model.md#compare-and-merge-policies) |
+| [Built-in default policy per platform](default-agent-policies.md) | Built 14 Dec 2026 on `feature/default-agent-policies`: a default group and agent policy per platform that devices enrolled without a group join |
 | [Policy drafts and install plans](policy-drafts-and-install-plans.md) | Approved 6 Dec 2026: unpublished drafts of a policy (built); signed short-lived approvals of a device's install plan (built on `feature/install-plans`, contract §38 awaiting review) |
 | [Configurable settings](configurable-settings.md) | [Global server settings page (first build, 30 Nov 2026)](configurable-settings.md#global-server-settings-page-first-build-30-nov-2026) · [Device-side settings and group levels (approved and built 30 Nov 2026)](configurable-settings.md#device-side-settings-and-group-levels-approved-and-built-30-nov-2026) |
 | [Storage limits and logging controls](storage-limits-and-logging-controls.md) | — |

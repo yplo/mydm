@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from "react";
 import { AppWindow } from "lucide-react";
-import { getToken } from "./api";
+import { authHeaders } from "./api";
 
 const cache = new Map<string, Promise<string | null>>();
 
@@ -14,8 +14,7 @@ function load(appId: string, sha: string): Promise<string | null> {
   const key = `${appId}:${sha}`;
   let p = cache.get(key);
   if (!p) {
-    const token = getToken();
-    p = fetch(`/api/v1/apps/${appId}/icon`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }) // i18n-ignore
+    p = fetch(`/api/v1/apps/${appId}/icon`, { headers: authHeaders() }) // i18n-ignore
       .then((r) => (r.ok ? r.blob() : null))
       .then((b) => (b && b.type.startsWith("image/") ? URL.createObjectURL(b) : null))
       .catch(() => null);

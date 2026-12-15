@@ -20,6 +20,9 @@ pub struct Policy {
     pub latest_version: Option<i64>,
     /// Kept by the Settings page for this device group (read-only on the Policies page).
     pub managed_group_id: Option<Uuid>,
+    /// Set on a platform's built-in default policy (`default_policies`): editable, not deletable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_platform: Option<String>,
     /// Set when the policy was deleted (archived); its versions stay readable.
     pub deleted_at: Option<DateTime<Utc>>,
     /// The unpublished draft, when there is one: `updated_by`, `updated_at`, `base_version`
@@ -31,6 +34,7 @@ pub struct Policy {
 const POLICY_COLS: &str = "p.id, p.name, p.description, p.created_by, p.created_at, p.deleted_at,
     (SELECT MAX(version) FROM policy_versions v WHERE v.tenant_id = p.tenant_id AND v.policy_id = p.id) AS latest_version,
     (SELECT m.device_group_id FROM settings_managed_policies m WHERE m.tenant_id = p.tenant_id AND m.policy_id = p.id) AS managed_group_id,
+    (SELECT dp.platform FROM default_policies dp WHERE dp.tenant_id = p.tenant_id AND dp.policy_id = p.id) AS default_platform,
     (SELECT jsonb_build_object('updated_by', d.updated_by, 'updated_at', d.updated_at, 'base_version', d.base_version)
        FROM policy_drafts d WHERE d.tenant_id = p.tenant_id AND d.policy_id = p.id) AS draft";
 

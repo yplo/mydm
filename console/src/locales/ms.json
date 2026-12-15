@@ -4034,5 +4034,14 @@
   "Not a group any more: no group": "Bukan kumpulan lagi: tiada kumpulan",
   "No group": "Tiada kumpulan",
   "Require sign-in": "Wajibkan log masuk",
-  "After Android's setup screens the person signs in with their work account and becomes the phone's user. A forwarded link alone then enrolls nothing. Needs single sign-on, and a MyDM app from this release or later.": "Selepas skrin persediaan Android, orang itu log masuk dengan akaun kerjanya dan menjadi pengguna telefon. Pautan yang dimajukan sahaja tidak mendaftarkan apa-apa. Memerlukan log masuk tunggal, dan apl MyDM daripada keluaran ini atau lebih baharu."
+  "After Android's setup screens the person signs in with their work account and becomes the phone's user. A forwarded link alone then enrolls nothing. Needs single sign-on, and a MyDM app from this release or later.": "Selepas skrin persediaan Android, orang itu log masuk dengan akaun kerjanya dan menjadi pengguna telefon. Pautan yang dimajukan sahaja tidak mendaftarkan apa-apa. Memerlukan log masuk tunggal, dan apl MyDM daripada keluaran ini atau lebih baharu.",
+  "You were signed out because the console wasn't used for a while. Sign in again to continue.": "Anda telah dilog keluar kerana konsol tidak digunakan untuk seketika. Log masuk semula untuk meneruskan.",
+  "Your session has ended. Sign in again to continue.": "Sesi anda telah tamat. Log masuk semula untuk meneruskan.",
+  "You will be signed out in {left} because the console isn't being used.": "Anda akan dilog keluar dalam {left} kerana konsol tidak digunakan.",
+  "Stay signed in": "Kekal log masuk",
+  "Your session ends at {time}. Save your work, then sign in again.": "Sesi anda tamat pada {time}. Simpan kerja anda, kemudian log masuk semula.",
+  "Sign in again now": "Log masuk semula sekarang",
+  "built-in default": "lalai terbina dalam",
+  "The built-in default policy for {platform}: devices enrolled without a group get it through their platform's default group. You can edit and extend it, but not delete it.": "Dasar lalai terbina dalam untuk {platform}: peranti yang didaftarkan tanpa kumpulan menerimanya melalui kumpulan lalai platformnya. Anda boleh mengedit dan melanjutkannya, tetapi tidak boleh memadamnya.",
+  "Script SHA-256": "SHA-256 skrip"
 }

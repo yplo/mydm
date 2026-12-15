@@ -5,6 +5,7 @@ import { BreakGlassWarning } from "./breakGlass";
 import { UpgradeBanner } from "./upgradeWizard";
 import { RansomwarePage, RansomwareWarning } from "./ransomware";
 import { ImpersonationBanner } from "./impersonate";
+import { SessionTimeout } from "./sessionTimeout";
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, getToken, setToken, shareSession, signOut } from "./api";
@@ -314,6 +315,7 @@ function App() {
       </nav>
       <main key={pageKey(route)} ref={content}>
         {me?.impersonating && <ImpersonationBanner as={me.impersonating} role={me.role_name ?? me.role.replace(/_/g, " ")} />}
+        {me?.session && <SessionTimeout session={me.session} hard={!me.impersonating} />}
         {can(me, "user.break_glass") && <BreakGlassWarning route={route} />}
         {can(me, "setting.edit") && <UpgradeBanner route={route} />}
         {can(me, "ransomware.view") && <RansomwareWarning route={route} />}

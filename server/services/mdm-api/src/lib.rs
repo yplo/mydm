@@ -39,6 +39,7 @@ mod break_glass;
 pub mod cleanup;
 pub mod compliance;
 pub mod compliance_actions;
+pub mod default_policies;
 pub mod demo_traces;
 pub mod deployments;
 pub mod device_setup;
@@ -1295,6 +1296,16 @@ async fn authenticate(State(state): State<AppState>, mut req: Request, next: Nex
     }
 }
 
+/// `X-MyDM-Idle`: seconds since the person last used the console (in any of its tabs). Requests
+/// without it (API clients, older consoles) count as activity now. Capped at a day.
+fn idle_secs(headers: &axum::http::HeaderMap) -> i64 {
+    headers
+        .get("x-mydm-idle")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .map_or(0, |v| v.clamp(0, 86_400))
+}
+
 /// The caller's principal; `Ok(None)` when the request carries no bearer credential at all.
 async fn resolve_principal(
     state: &AppState,
@@ -1325,12 +1336,13 @@ async fn resolve_principal(
         let role = roles::resolve(state, &s.role).await?;
         // Idle timeout from the global settings (0 = off).
         let idle = settings::idle_minutes(state).await?;
-        if !mdm_db::oidc::touch_session(&state.pool, s.id, idle).await? {
+        let away = idle_secs(headers);
+        if !mdm_db::oidc::touch_session(&state.pool, s.id, idle, away).await? {
             return Err(ApiError::Unauthorized);
         }
         // Work with another account's rights keeps the person's own session from idling out.
         if let Some(own) = s.own_session_id {
-            if !mdm_db::oidc::touch_session(&state.pool, own, idle).await? {
+            if !mdm_db::oidc::touch_session(&state.pool, own, idle, away).await? {
                 return Err(ApiError::Unauthorized);
             }
         }

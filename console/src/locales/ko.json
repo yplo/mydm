@@ -4034,5 +4034,14 @@
   "Not a group any more: no group": "더 이상 그룹이 아님: 그룹 없음",
   "No group": "그룹 없음",
   "Require sign-in": "로그인 필요",
-  "After Android's setup screens the person signs in with their work account and becomes the phone's user. A forwarded link alone then enrolls nothing. Needs single sign-on, and a MyDM app from this release or later.": "Android 설정 화면이 끝난 뒤 사용자가 업무 계정으로 로그인하면 이 휴대폰의 사용자가 됩니다. 전달된 링크만으로는 아무것도 등록되지 않습니다. 싱글 사인온과 이 릴리스 이상의 MyDM 앱이 필요합니다."
+  "After Android's setup screens the person signs in with their work account and becomes the phone's user. A forwarded link alone then enrolls nothing. Needs single sign-on, and a MyDM app from this release or later.": "Android 설정 화면이 끝난 뒤 사용자가 업무 계정으로 로그인하면 이 휴대폰의 사용자가 됩니다. 전달된 링크만으로는 아무것도 등록되지 않습니다. 싱글 사인온과 이 릴리스 이상의 MyDM 앱이 필요합니다.",
+  "You were signed out because the console wasn't used for a while. Sign in again to continue.": "콘솔을 한동안 사용하지 않아 로그아웃되었습니다. 계속하려면 다시 로그인하세요.",
+  "Your session has ended. Sign in again to continue.": "세션이 종료되었습니다. 계속하려면 다시 로그인하세요.",
+  "You will be signed out in {left} because the console isn't being used.": "콘솔을 사용하지 않아 {left} 후에 로그아웃됩니다.",
+  "Stay signed in": "로그인 유지",
+  "Your session ends at {time}. Save your work, then sign in again.": "세션이 {time}에 종료됩니다. 작업을 저장한 다음 다시 로그인하세요.",
+  "Sign in again now": "지금 다시 로그인",
+  "built-in default": "기본 제공 기본값",
+  "The built-in default policy for {platform}: devices enrolled without a group get it through their platform's default group. You can edit and extend it, but not delete it.": "{platform}용 기본 제공 기본 정책입니다. 그룹 없이 등록된 기기는 플랫폼의 기본 그룹을 통해 이 정책을 받습니다. 편집하고 확장할 수 있지만 삭제할 수는 없습니다.",
+  "Script SHA-256": "스크립트 SHA-256"
 }

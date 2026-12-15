@@ -28,6 +28,7 @@ pub mod compliance;
 pub mod compliance_actions;
 pub mod compliance_refs;
 pub mod custom_roles;
+pub mod default_policies;
 pub mod deployments;
 pub mod device_sso;
 pub mod devices;

@@ -48,6 +48,11 @@ pub async fn delete_group(
 ) -> ApiResult<Json<groups::Archived>> {
     let actor = crate::rbac::actor();
     let mut tx = st.pool.begin().await?;
+    if mdm_db::default_policies::is_default_group(&mut tx, st.tenant_id, id).await? {
+        return Err(ApiError::Conflict(
+            "this is a platform's default group, which devices enrolled without a group join; it can't be deleted".into(),
+        ));
+    }
     let done = match groups::archive(&mut tx, st.tenant_id, id, &actor).await? {
         Ok(d) => d,
         Err(groups::ArchiveRefused::NotFound) => return Err(ApiError::NotFound),

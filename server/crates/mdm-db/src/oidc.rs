@@ -265,10 +265,17 @@ pub async fn live_session(pool: &PgPool, hashes: &[String]) -> sqlx::Result<Opti
     .await
 }
 
-/// Idle timeout (`auth.idle_minutes`, 0 = off): whether session `id` has seen a request within
-/// `idle_minutes`; if so, record this one. `last_seen_at` is written at most once a minute, so a
-/// busy console doesn't write on every request. Sessions idle too long are revoked.
-pub async fn touch_session(pool: &PgPool, id: Uuid, idle_minutes: i64) -> sqlx::Result<bool> {
+/// Idle timeout (`auth.idle_minutes`, 0 = off): whether session `id` has seen activity within
+/// `idle_minutes`; if so, record this request as activity from `idle_secs` ago (0 = now). The console
+/// sends how long the person has not touched it (`X-MyDM-Idle`), so its own background refreshes don't
+/// keep an unattended session alive. `last_seen_at` only moves forward and is written at most every 30
+/// seconds, so a busy console doesn't write on every request. Sessions idle too long are revoked.
+pub async fn touch_session(
+    pool: &PgPool,
+    id: Uuid,
+    idle_minutes: i64,
+    idle_secs: i64,
+) -> sqlx::Result<bool> {
     let alive: bool = sqlx::query_scalar(
         "SELECT $2 <= 0 OR COALESCE(last_seen_at, created_at) > now() - make_interval(mins => $2::int)
            FROM admin_sessions WHERE id = $1",
@@ -280,10 +287,12 @@ pub async fn touch_session(pool: &PgPool, id: Uuid, idle_minutes: i64) -> sqlx::
     .unwrap_or(false);
     if alive {
         sqlx::query(
-            "UPDATE admin_sessions SET last_seen_at = now()
-              WHERE id = $1 AND (last_seen_at IS NULL OR last_seen_at < now() - interval '1 minute')",
+            "UPDATE admin_sessions SET last_seen_at = now() - make_interval(secs => $2::double precision)
+              WHERE id = $1
+                AND COALESCE(last_seen_at, created_at) < now() - make_interval(secs => $2::double precision) - interval '30 seconds'",
         )
         .bind(id)
+        .bind(idle_secs.max(0) as f64)
         .execute(pool)
         .await?;
     } else {
@@ -295,6 +304,19 @@ pub async fn touch_session(pool: &PgPool, id: Uuid, idle_minutes: i64) -> sqlx::
         .await?;
     }
     Ok(alive)
+}
+
+/// When session `id` ends by itself, and when it was last used, for the console's sign-out notice.
+pub async fn session_times(
+    pool: &PgPool,
+    id: Uuid,
+) -> sqlx::Result<Option<(DateTime<Utc>, DateTime<Utc>)>> {
+    sqlx::query_as(
+        "SELECT expires_at, COALESCE(last_seen_at, created_at) FROM admin_sessions WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
 }
 
 /// Sign out. Signing out while using another account's rights also ends the person's own session.

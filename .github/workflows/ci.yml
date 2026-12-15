@@ -24,10 +24,24 @@ jobs:
         options: --health-cmd "pg_isready -U mdm" --health-interval 5s --health-retries 20
     env:
       DATABASE_URL: postgres://mdm:mdm@localhost:5432/mdm
+      # A whole-workspace test run (tags, Cargo.lock changes, big merges) filled the runner's disk
+      # on 14 Dec 2026. Line tables only and no incremental data keep server/target to a fraction
+      # of its size; panics still name file and line.
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
       # The previous commit of the push (pull requests: their base), for scripts/ci-affected.py.
       GITHUB_BEFORE: ${{ github.event.before }}
       GITHUB_BASE_SHA: ${{ github.event.pull_request.base.sha }}
     steps:
+      # The ubuntu-24.04 image leaves about 14 GB free; these preinstalled SDKs (unused here) give
+      # back about 30 GB more.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell
+          df -h /
       - uses: actions/checkout@v5
         with:
           fetch-depth: 100

@@ -612,9 +612,10 @@ async fn demo_boot_profiles_follow_the_images(opts: PgPoolOptions, connect: PgCo
     // not run here), nothing waits any more.
     boot_image(&pool, "Windows 11", "windows").await;
     assert!(run_pending(&st).await.unwrap(), "the demo keys still wait");
-    // Nor are the sample apps fetched, which the sample devices wait for.
+    // Nor are the sample apps fetched, which the sample devices wait for; and the default agent
+    // policies wait for the first-run wizard (default_policies_flow.rs).
     sqlx::query(
-        "UPDATE setup_steps SET outcome = 'added' WHERE step IN ('demo_keys', 'demo_traces')",
+        "UPDATE setup_steps SET outcome = 'added' WHERE step IN ('demo_keys', 'demo_traces', 'default_policies')",
     )
     .execute(&pool)
     .await

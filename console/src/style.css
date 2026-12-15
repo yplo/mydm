@@ -2963,7 +2963,8 @@ td.history-changed {
 }
 
 /* ---- signed in as another account (impersonate.tsx): stays in sight while scrolling ---- */
-.impersonation-banner {
+.impersonation-banner,
+.session-timeout {
   position: sticky;
   top: 0;
   z-index: 20;

@@ -36256,6 +36256,17 @@
        }
       ],
       "description": "Whose rights the caller is using, while signed in as another account."
+     },
+     "session": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.tokens.SessionTimes"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "When a console session ends by itself (added 14 Dec 2026, for the sign-out notice); `null` for API and bootstrap tokens."
      }
     },
     "required": [
@@ -36265,7 +36276,8 @@
      "permissions",
      "device_groups",
      "preferences",
-     "impersonating"
+     "impersonating",
+     "session"
     ]
    },
    "api.tokens.NewToken": {
@@ -36311,6 +36323,32 @@
       "description": "BCP 47 tag (`de`, `pt-BR`), `system`, or null to forget the choice."
      }
     }
+   },
+   "api.tokens.SessionTimes": {
+    "description": "The caller's session limits: `expires_at` is fixed (`auth.session_hours`); the idle timeout (`idle_minutes`, 0 = off) counts from `last_active_at`.",
+    "type": "object",
+    "properties": {
+     "expires_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "last_active_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "idle_minutes": {
+      "type": "integer"
+     },
+     "warn_minutes": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "expires_at",
+     "last_active_at",
+     "idle_minutes",
+     "warn_minutes"
+    ]
    },
    "api.trace_learning.DecideAnswer": {
     "type": "object",
@@ -47552,6 +47590,13 @@
       ],
       "format": "uuid",
       "description": "Kept by the Settings page for this device group (read-only on the Policies page)."
+     },
+     "default_platform": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Set on a platform's built-in default policy (`default_policies`): editable, not deletable."
      },
      "deleted_at": {
       "type": [

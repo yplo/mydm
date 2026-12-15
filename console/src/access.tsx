@@ -8,6 +8,7 @@ import { createCredential } from "./webauthn";
 import { useLoad, useServerPage, fail, Msg, type Flash } from "./pages";
 import { ChevronDown, ChevronRight, CircleCheck, FileUp, Fingerprint, KeyRound, LogIn, Pencil, Plus, RotateCcw, Ban, Save, ScrollText, ShieldCheck, Smartphone, Trash2, UserCheck, UserCog, UserPlus, Users as UsersIcon } from "lucide-react";
 import { SignInAs, type Impersonating } from "./impersonate";
+import type { SessionTimes } from "./sessionTimeout";
 import { accountsFromCsv, type AccountRow } from "./adminUsersCsv";
 import { Empty, NewPasswordFields, Note, passwordProblem, QrCode, Section, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
@@ -28,6 +29,8 @@ export interface Me {
   preferences?: { locale?: string | null };
   /** Set while signed in as another account; missing from older servers. */
   impersonating?: Impersonating | null;
+  /** When the session ends by itself (added 14 Dec 2026); null for tokens, missing from older servers. */
+  session?: SessionTimes | null;
 }
 
 /** Whether the signed-in role grants a permission (the server checks again on every request). */

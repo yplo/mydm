@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+import { oneLinerRows, type OneLinerCommands } from "./oneLiners";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import {
   ArrowLeftRight,
@@ -1686,7 +1687,8 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
               actions={
                 <>
                   <span className="tag">{detail.latest_version ? t("latest v{version}", { version: String(detail.latest_version) }) : t("not published")}</span>
-                  {!detail.managed_group_id && !detail.deleted_at && (
+                  {detail.default_platform && <span className="tag">{t("built-in default")}</span>}
+                  {!detail.managed_group_id && !detail.default_platform && !detail.deleted_at && (
                     <button className="danger" onClick={removePolicy}>
                       <Trash2 aria-hidden="true" />
                       {t("Delete policy")}
@@ -1696,6 +1698,9 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
               }
             >
               {detail.deleted_at && <Note>{t("This policy was deleted. Its published versions stay readable, but it can't be changed or assigned.")}</Note>}
+              {detail.default_platform && (
+                <Note>{t("The built-in default policy for {platform}: devices enrolled without a group get it through their platform's default group. You can edit and extend it, but not delete it.", { platform: detail.default_platform })}</Note>
+              )}
               <PolicyInfo id={id} name={detail.name} description={detail.description} platforms={policyPlatforms} onSaved={reload} />
             </Section>
           </div>
@@ -1908,7 +1913,7 @@ export function Enrollment() {
   const [byod, setByod] = useState<{ qr_svg: string; token: string; link: string; apk_url: string } | null>(null);
   const [byodUses, setByodUses] = useState(50);
   const [byodSignin, setByodSignin] = useState(false);
-  const [lines, setLines] = useState<{ token: string; commands: Record<string, string> } | null>(null);
+  const [lines, setLines] = useState<{ token: string; commands: OneLinerCommands } | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
   const [show, setShow] = useState(false);
   const isWindows = navigator.userAgent.includes("Windows");
@@ -2055,21 +2060,24 @@ export function Enrollment() {
           )}
         </div>
         {lines &&
-          Object.entries(lines.commands)
-            .sort(([a]) => ((a.includes("windows") || a.includes("powershell")) === isWindows ? -1 : 1))
-            .map(([k, v]) => (
-              <div key={k} className="oneliner">
-                <div className="oneliner-head">
-                  <PlatformIcon platform={k.includes("windows") || k.includes("powershell") ? "windows" : k.includes("freebsd") ? "freebsd" : "linux"} />
-                  <h3>{nice(k)}</h3>
-                  <button onClick={() => navigator.clipboard.writeText(String(v))}>
-                    <Copy aria-hidden="true" />
-                    {t("Copy")}
-                  </button>
-                </div>
-                <pre className="secret">{mask(String(v), lines.token)}</pre>
+          oneLinerRows(lines.commands, isWindows).map((r) => (
+            <div key={r.key} className="oneliner">
+              <div className="oneliner-head">
+                <PlatformIcon platform={r.platform} />
+                <h3>{r.title}</h3>
+                <button onClick={() => navigator.clipboard.writeText(r.command)}>
+                  <Copy aria-hidden="true" />
+                  {t("Copy")}
+                </button>
               </div>
-            ))}
+              <pre className="secret">{mask(r.command, lines.token)}</pre>
+              {r.sha256 && (
+                <p className="hint">
+                  {t("Script SHA-256")}: <span className="mono">{r.sha256}</span>
+                </p>
+              )}
+            </div>
+          ))}
       </Section>
       </div>
     </>

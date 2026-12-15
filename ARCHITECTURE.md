@@ -738,9 +738,9 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `linux.kiosk@1` | Linux | Rust agent `plugins/kiosk.rs` (`LinuxKiosk`) | schema validation only |
 | `linux.sysctl@1` | Linux | Rust agent `plugins/sysctl.rs` (`Sysctl`) | schema validation only |
 | `mdm.agent_config@1` | Windows, Linux, Android, Freebsd | Rust agent `plugins/agent_config.rs` (`AgentConfig`); Android `DpcBackend`, `Labels` | `agent_settings` |
-| `mdm.agent_protection@1` | Windows | Rust agent `protection.rs` (`AgentProtectionPlugin`) | `policy` |
+| `mdm.agent_protection@1` | Windows | Rust agent `protection.rs` (`AgentProtectionPlugin`) | `default_policies`, `policy` |
 | `mdm.agent_storage@1` | Windows, Linux, Freebsd, Android | Rust agent `plugins/agent_config.rs` (`AgentStorage`); Android `DpcBackend`, `StorageJob`, `Labels` | schema validation only |
-| `mdm.agent_ui@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`AgentUi`); Android `DpcBackend`, `Labels`, `StatusActivity` | `policy` |
+| `mdm.agent_ui@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`AgentUi`); Android `DpcBackend`, `Labels`, `StatusActivity` | `default_policies`, `policy` |
 | `mdm.content_sources@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`ContentSources`); Android `DpcBackend`, `Labels` | `sites` |
 | `mdm.device_setup@1` | Linux | Rust agent `device_setup.rs` (`DeviceSetupPlugin`) | `readiness` |
 | `mdm.disk_encryption@1` | Windows, Linux, Android | Rust agent `disk_encryption.rs` (`DiskEncryption`); Android `DpcBackend`, `Labels` | schema validation only |

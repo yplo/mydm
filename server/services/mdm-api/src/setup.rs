@@ -426,6 +426,9 @@ pub async fn first_start(st: &AppState, feeds: DefaultFeeds, demo: bool) -> anyh
             );
         }
     }
+    // The built-in default policy per platform (crate::default_policies), on new installations
+    // and on upgrade alike; it waits for the first-run wizard and the signing keys.
+    setup::claim(&mut tx, st.tenant_id, "default_policies", PENDING).await?;
     tx.commit().await?;
     run_pending(st).await?;
     Ok(report)
@@ -547,6 +550,33 @@ pub async fn run_pending(st: &AppState) -> anyhow::Result<bool> {
             }
         }
     }
+    if st.signer.is_some()
+        && setup::outcome(&mut conn, st.tenant_id, "default_policies")
+            .await?
+            .as_deref()
+            == Some(PENDING)
+    {
+        // After the wizard (it runs only while nothing exists yet) and once signing keys exist.
+        // (Without MDM_KEK nothing can be signed until a restart with it: no point waiting.)
+        let wizard_done = setup::outcome(&mut conn, st.tenant_id, crate::wizard::STEP)
+            .await?
+            .is_some();
+        if !wizard_done || !crate::default_policies::policy_key_ready(st).await? {
+            waiting = true;
+        } else {
+            match crate::default_policies::ensure(st).await {
+                Ok(true) => {
+                    setup::set_outcome(&mut conn, st.tenant_id, "default_policies", "added")
+                        .await?;
+                }
+                Ok(false) => waiting = true,
+                Err(e) => {
+                    tracing::warn!(error = %e, "default agent policies not published yet");
+                    waiting = true;
+                }
+            }
+        }
+    }
     if let Some(step) = setup::list(&st.pool, st.tenant_id)
         .await?
         .into_iter()
@@ -593,6 +623,7 @@ pub const STEPS: &[(&str, &str)] = &[
     ("demo_traces", "Sample devices with app origins"),
     ("demo_boot_images", "Linux boot images downloaded"),
     ("demo_boot", "Network boot install profiles"),
+    ("default_policies", "Default agent policy per platform"),
 ];
 
 /// Reports how many of this tenant's recorded steps are finished, as an `MDM-PROGRESS` line the

@@ -394,6 +394,11 @@ pub async fn delete_policy(
     let actor = crate::rbac::actor();
     let mut tx = st.pool.begin().await?;
     refuse_managed(&mut tx, &st, id).await?;
+    if mdm_db::default_policies::is_default_policy(&mut tx, st.tenant_id, id).await? {
+        return Err(ApiError::Conflict(
+            "this is a platform's built-in default policy (it keeps the MyDM agent running); edit it instead of deleting it".into(),
+        ));
+    }
     let done = match policies::archive(&mut tx, st.tenant_id, id, &actor).await? {
         Ok(d) => d,
         Err(policies::ArchiveRefused::NotFound) => return Err(ApiError::NotFound),

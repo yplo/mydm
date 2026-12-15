@@ -4034,5 +4034,14 @@
   "Not a group any more: no group": "已不是群組：無群組",
   "No group": "無群組",
   "Require sign-in": "要求登入",
-  "After Android's setup screens the person signs in with their work account and becomes the phone's user. A forwarded link alone then enrolls nothing. Needs single sign-on, and a MyDM app from this release or later.": "在 Android 的設定畫面之後，此人以工作帳戶登入，並成為這支手機的使用者。這樣僅憑轉寄的連結無法註冊任何裝置。需要單一登入，以及此版本或更新的 MyDM 應用程式。"
+  "After Android's setup screens the person signs in with their work account and becomes the phone's user. A forwarded link alone then enrolls nothing. Needs single sign-on, and a MyDM app from this release or later.": "在 Android 的設定畫面之後，此人以工作帳戶登入，並成為這支手機的使用者。這樣僅憑轉寄的連結無法註冊任何裝置。需要單一登入，以及此版本或更新的 MyDM 應用程式。",
+  "You were signed out because the console wasn't used for a while. Sign in again to continue.": "由於一段時間未使用主控台，您已被登出。請重新登入以繼續。",
+  "Your session has ended. Sign in again to continue.": "您的工作階段已結束。請重新登入以繼續。",
+  "You will be signed out in {left} because the console isn't being used.": "由於主控台未被使用，您將在 {left} 後被登出。",
+  "Stay signed in": "保持登入",
+  "Your session ends at {time}. Save your work, then sign in again.": "您的工作階段將於 {time} 結束。請儲存您的工作，然後重新登入。",
+  "Sign in again now": "立即重新登入",
+  "built-in default": "內建預設",
+  "The built-in default policy for {platform}: devices enrolled without a group get it through their platform's default group. You can edit and extend it, but not delete it.": "{platform} 的內建預設原則：未指定群組註冊的裝置會透過其平台的預設群組取得此原則。您可以編輯和擴充它，但無法刪除它。",
+  "Script SHA-256": "指令碼 SHA-256"
 }

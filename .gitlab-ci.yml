@@ -115,6 +115,11 @@ rust:
     # which the image otherwise trusts without a password (staging_role test checks passwords).
     POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
     DATABASE_URL: postgres://mdm:mdm@postgres:5432/mdm
+    # As on GitHub (its runner's disk filled on 14 Dec 2026): a much smaller server/target, which
+    # is also the cache this job uploads.
+    CARGO_INCREMENTAL: "0"
+    CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    CARGO_PROFILE_TEST_DEBUG: line-tables-only
     # Enough history to find the merge request's base (or the push's previous commit); without
     # it scripts/ci-affected.py checks the whole workspace.
     GIT_DEPTH: "100"

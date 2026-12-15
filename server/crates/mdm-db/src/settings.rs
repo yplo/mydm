@@ -385,7 +385,8 @@ const TRAY_WORK: &str =
 pub const REGISTRY: &[Def] = &[
     // Sign-in and sessions
     def("auth.session_hours", "sign_in", "Session length", "How long a console sign-in lasts before the admin must sign in again.", int(1, 168, "hours"), Default::Int(12), Edit::Owner),
-    def("auth.idle_minutes", "sign_in", "Idle timeout", "Sign an admin out after this long without any request from the console. 0 turns it off.", int(0, 1440, "minutes"), Default::Int(0), Edit::Owner),
+    def("auth.idle_minutes", "sign_in", "Idle timeout", "Sign an admin out after this long without using the console (clicks, typing, scrolling in any of its tabs; the console's own refreshes don't count). 0 turns it off.", int(0, 1440, "minutes"), Default::Int(30), Edit::Owner),
+    def("auth.idle_warn_minutes", "sign_in", "Sign-out warning", "How long before an automatic sign-out the console warns, so the admin can stay signed in (idle timeout) or save their work (session length).", int(1, 60, "minutes"), Default::Int(2), Edit::Owner),
     def("auth.password_min_length", "sign_in", "Minimum password length", "For local console accounts, checked when a password is set or reset.", int(8, 128, "characters"), Default::Int(10), Edit::Owner),
     def("auth.lockout_failures", "sign_in", "Failed sign-ins before lockout", "Wrong passwords or codes in a row before a local account is locked.", int(3, 100, "attempts"), Default::Int(10), Edit::Owner),
     def("auth.lockout_minutes", "sign_in", "Lockout duration", "How long a locked local account stays locked.", int(1, 1440, "minutes"), Default::Int(15), Edit::Owner),

@@ -4166,5 +4166,14 @@
   "Not a group any more: no group": "Keine Gruppe mehr: keine Gruppe",
   "No group": "Keine Gruppe",
   "Require sign-in": "Anmeldung verlangen",
-  "After Android's setup screens the person signs in with their work account and becomes the phone's user. A forwarded link alone then enrolls nothing. Needs single sign-on, and a MyDM app from this release or later.": "Nach den Einrichtungsseiten von Android meldet sich die Person mit ihrem Arbeitskonto an und wird Benutzer des Handys. Ein weitergeleiteter Link allein registriert dann nichts. Erfordert Single Sign-on und eine MyDM-App ab dieser Version."
+  "After Android's setup screens the person signs in with their work account and becomes the phone's user. A forwarded link alone then enrolls nothing. Needs single sign-on, and a MyDM app from this release or later.": "Nach den Einrichtungsseiten von Android meldet sich die Person mit ihrem Arbeitskonto an und wird Benutzer des Handys. Ein weitergeleiteter Link allein registriert dann nichts. Erfordert Single Sign-on und eine MyDM-App ab dieser Version.",
+  "You were signed out because the console wasn't used for a while. Sign in again to continue.": "Sie wurden abgemeldet, weil die Konsole eine Weile nicht benutzt wurde. Melden Sie sich erneut an, um fortzufahren.",
+  "Your session has ended. Sign in again to continue.": "Ihre Sitzung ist beendet. Melden Sie sich erneut an, um fortzufahren.",
+  "You will be signed out in {left} because the console isn't being used.": "Sie werden in {left} abgemeldet, weil die Konsole nicht benutzt wird.",
+  "Stay signed in": "Angemeldet bleiben",
+  "Your session ends at {time}. Save your work, then sign in again.": "Ihre Sitzung endet um {time}. Speichern Sie Ihre Arbeit und melden Sie sich dann erneut an.",
+  "Sign in again now": "Jetzt erneut anmelden",
+  "built-in default": "eingebauter Standard",
+  "The built-in default policy for {platform}: devices enrolled without a group get it through their platform's default group. You can edit and extend it, but not delete it.": "Die eingebaute Standardrichtlinie für {platform}: Geräte, die ohne Gruppe registriert werden, erhalten sie über die Standardgruppe ihrer Plattform. Sie können sie bearbeiten und erweitern, aber nicht löschen.",
+  "Script SHA-256": "SHA-256 des Skripts"
 }

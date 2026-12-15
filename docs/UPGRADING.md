@@ -7,10 +7,24 @@ What to do when you move an existing installation to a newer release. Releases a
 **Contents**
 
 - [Next release (not released yet)](#next-release-not-released-yet)
+- [26.12.15](#261215)
 - [Baseline](#baseline)
 <!-- toc:end -->
 
 ## Next release (not released yet)
+
+- Nothing yet.
+
+## 26.12.15
+
+The baseline release (see [Baseline](#baseline)): installations of 26.12.2 are reinstalled, not upgraded. The notes below are for servers that ran a build of `main` between 4 and 15 Dec 2026.
+
+- **Built-in default policy per platform** ([guide](WEB-ADMIN.md#built-in-default-policies), [design](design/default-agent-policies.md)). Migration `20261214000300_default_policies` adds the table `default_policies`. New read-only field `default_platform` on policies in `/api/v1/policies`. No new variable, secret, port or setting type.
+  - **Runs by itself:** at the first start of the new release, once the first-run setup is done and a policy signing key is active, the setup step `default_policies` creates the groups **Windows (default)**, **Linux (default)**, **Android (default)** and **FreeBSD (default)** and the policies **MyDM agent (…)**, signs version 1 of each with the existing policy key and assigns it to its group at priority 0 (audited as `system:setup`). A name that is already taken gets " (2)". Without `MDM_KEK` the step waits for a start with it.
+  - **Devices that already have a group are not touched**, and devices enrolled earlier without a group stay without one. From now on a device enrolled with a token that names no group joins its platform's default group; tokens with a group, and on Android a group set for the management mode (`enrollment.android_group.<mode>`), still win.
+  - **By hand:** nothing. To give ungrouped devices that were enrolled earlier the default policy, move them to their platform's default group on the Devices page. Windows devices in a default group get the agent watchdog; turn it off in **MyDM agent (Windows)** if you don't want it.
+  - **Older agents:** the settings are existing ones (`mdm.agent_ui@1`, `mdm.agent_protection@1`); an agent that doesn't know one reports it `unsupported`, which counts as compliant.
+  - **Rolling back:** the previous release ignores the table and the field; the groups and policies stay as ordinary ones, and new devices without a group are enrolled without one again.
 
 - **Android work profile follow-ups** ([guide](ANDROID-MANAGEMENT.md#work-profiles), design `docs/design/android-work-profile-follow-ups.md`; migration `20261214000800_work_profile_notices`, runs by itself): new columns on `devices` (`work_off_since`, `work_profile_likely_removed_at`, `work_profile_removed_at`, `work_profile_removal_disputed_at`) and `enrollment_tokens.require_signin`, table `work_profile_notice_keys`; device routes `POST /device/v1/work-profile/notice-key` and `/work-profile/notice` (no port change, behind a reverse proxy pass them like the rest of `/device/v1`); settings `enrollment.android_group.fully_managed|byod_work_profile|cope_work_profile` (empty), `devices.byod_removed_after_days` (30) and `devices.byod_unenroll_after_days` (90); optional fields `android.wifi@1` `allowOnPersonalDevices` and `require_signin` on `POST /api/v1/enrollment/android-byod`.
   - **Runs by itself:** nothing moves enrolled phones. From the upgrade on, a personal phone silent for 30 days shows **Work profile likely removed** and is retired 60 days later; set both settings to 0 first if you don't want that.
@@ -43,6 +57,11 @@ What to do when you move an existing installation to a newer release. Releases a
   - **Runs by itself:** `mdm-api` grants the role its rights at every start, so the upgrade fixes it, and packages already waiting are fetched within a minute.
   - **By hand:** nothing. To fix an older server before upgrading: `docker exec <postgres container> psql -U mdm -d mdm -c "GRANT INSERT ON agent_releases TO mdm_staging; GRANT UPDATE (is_current) ON agent_releases TO mdm_staging;"`.
   - **Rolling back:** the grants stay and are harmless to the older release.
+- **Automatic sign-out of the web console** ([guide](WEB-ADMIN.md#signing-in), no migration). The idle timeout `auth.idle_minutes` now defaults to **30 minutes** (it was 0, off), and it counts only real use of the console: the console sends `X-MyDM-Idle` (seconds since the person last clicked or typed) with every request, and its background refreshes no longer keep a session alive. New setting `auth.idle_warn_minutes` (default 2): how long before an automatic sign-out the console warns, with **Stay signed in** for the idle timeout. `GET /api/v1/me` gains `session` (`expires_at`, `last_active_at`, `idle_minutes`, `warn_minutes`; null for tokens). New tabs also take the session of an open console tab instead of asking to sign in again.
+  - **Runs by itself:** everything. Servers that never changed **Idle timeout** get the new default of 30 minutes; a value an Owner saved, including 0, stays.
+  - **By hand:** to keep the old behaviour, set **Settings → Sign-in and protection → Idle timeout** to 0. Scripts and API clients are not affected: requests without `X-MyDM-Idle` count as activity, as before.
+  - **Devices and agents:** not affected.
+  - **Rolling back:** the older release ignores `auth.idle_warn_minutes` and the header, and its console doesn't warn; the idle default goes back to off unless an Owner saved a value.
 - **Apps bring what they need** ([guide](APP-STORE.md#what-an-app-needs), [design](design/app-dependencies.md)). Migration `20261212000200`: new columns in `app_sources` and `app_upstream_versions`. New optional fields `mdm.components` and `mdm.package_sets` in `desktop.applications@1`, `desktop.store_app@1` and `desktop.app_upgrade@1`; new optional inventory field `os.releases` (Linux). No new variable, secret or port.
   - **Runs by itself:** staging records for every new version what it needs. The review note "depends on …: track it as its own app first" goes away for stored versions, and a version that waited for nothing else goes back to quarantine and from there the usual way. **Policies don't change on upgrade**: a group gets an app's components or packages with its next rollout.
   - **By hand:** existing tracked apps don't track what they need by themselves; tick **Also track what it needs** on the app's page where you want it. To complete groups at once, use **Add it now** (Windows) or **Add its packages** (apt, dnf). For Linux, add the distribution's repositories as feeds beside the vendor's.

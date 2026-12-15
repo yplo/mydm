@@ -79,6 +79,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `cleanup.rs` | Nightly cleanup (PLAN.md, "One place for apps and updates": retention). |
 | `compliance.rs` | Compliance profiles in the admin API (PLAN.md, Compliance configuration; docs/contracts/v1.md §20): XCCDF/OVAL import into a draft profile, the fleet summary and per-device results. |
 | `compliance_actions.rs` | Compliance actions (docs/design/compliance-configuration.md, "Actions when a device isn't compliant"): per device group, steps that run once a device has been non-compliant for a while (tell the user, quarantine it, lock it), quarantine by … |
+| `default_policies.rs` | Built-in default policy per platform (owner, 14 Dec 2026; docs/design/default-agent-policies.md). |
 | `demo_traces.rs` | Demo mode's sample devices with app origins (owner, 7 Dec 2026: "also add trace samples to the demo"; docs/design/app-provenance-tracing.md, "The chain in the console"). |
 | `deployments.rs` | Trial, A/B and gradual deployment of approved app versions and Windows updates (PLAN.md, "Agent and server updates from the console"). |
 | `device_setup.rs` | Approving automatic setup on a device (docs/contracts/v1.md §48, docs/design/dependency-checks-and-automatic-setup.md "Build spec, step 2"; security path): `POST /api/v1/devices/{id}/setup` (`device.setup`, device-group scope) sends the … |

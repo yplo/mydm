@@ -408,6 +408,88 @@ async fn server_settings(opts: PgPoolOptions, connect: PgConnectOptions) {
     let (s, _) = call(&app, Method::GET, "/api/v1/me", Some(session), None).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED, "an idle session stays revoked");
 
+    // The console's own refreshes say how long the person has been away (`X-MyDM-Idle`): they don't
+    // keep the session alive, and `/me` tells the console when it ends.
+    let session = "mdmses_test_session_token_away_456789";
+    let mut tx = pool.begin().await.unwrap();
+    let sess = mdm_db::oidc::create_session(
+        &mut tx,
+        DEFAULT_TENANT_ID,
+        &mdm_core::secrets::hash_secret(session),
+        "local:y",
+        "y",
+        "owner",
+        None,
+        chrono::Utc::now() + chrono::Duration::hours(1),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let away = |secs: i64| {
+        let r = Request::builder()
+            .uri("/api/v1/me")
+            .header(header::AUTHORIZATION, format!("Bearer {session}"))
+            .header("X-MyDM-Idle", secs.to_string())
+            .body(Body::empty())
+            .unwrap();
+        let app = app.clone();
+        async move {
+            let resp = app.oneshot(r).await.unwrap();
+            let s = resp.status();
+            let b = resp.into_body().collect().await.unwrap().to_bytes();
+            (
+                s,
+                serde_json::from_slice::<Value>(&b).unwrap_or(Value::Null),
+            )
+        }
+    };
+    sqlx::query(
+        "UPDATE admin_sessions SET last_seen_at = now() - interval '4 minutes' WHERE id = $1",
+    )
+    .bind(sess.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // Away for 4 minutes too: last_seen_at doesn't move.
+    let (s, me) = away(240).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(me["session"]["idle_minutes"], 5);
+    assert_eq!(me["session"]["warn_minutes"], 2);
+    assert!(me["session"]["expires_at"].is_string());
+    let seen: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT last_seen_at FROM admin_sessions WHERE id = $1")
+            .bind(sess.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        chrono::Utc::now() - seen > chrono::Duration::minutes(3),
+        "a background refresh is no activity"
+    );
+    // Used a few seconds ago: counts.
+    let (s, _) = away(5).await;
+    assert_eq!(s, StatusCode::OK);
+    let seen: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT last_seen_at FROM admin_sessions WHERE id = $1")
+            .bind(sess.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(chrono::Utc::now() - seen < chrono::Duration::minutes(1));
+    // Away past the timeout: refreshes alone end the session.
+    sqlx::query(
+        "UPDATE admin_sessions SET last_seen_at = now() - interval '6 minutes' WHERE id = $1",
+    )
+    .bind(sess.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (s, _) = away(360).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    // A token has no session to end.
+    let (_, me) = call(&app, Method::GET, "/api/v1/me", Some(ADMIN), None).await;
+    assert!(me["session"].is_null());
+
     // Environment variables lock a setting (this test binary runs one test, so the env is ours).
     std::env::set_var("MDM_VAULT_KEEP_MIN", "20");
     let (_, l) = call(&app, Method::GET, "/api/v1/settings", Some(ADMIN), None).await;

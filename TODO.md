@@ -62,6 +62,7 @@ Every branch below is pushed to GitLab and has its own folder beside the main ch
 
 | Branch | Folder | What it holds | Status |
 | --- | --- | --- | --- |
+| `feature/default-agent-policies` | `mydm-default-policies` | Built-in default policy per platform (owner, 14 Dec 2026; `docs/design/default-agent-policies.md`, migration `20261214000300`): a default group and `MyDM agent (<platform>)` policy for Windows, Linux, Android and FreeBSD, published by the setup step `default_policies` on new installs and upgrades; devices enrolled without a group join it; neither can be deleted. Touches enrollment (group choice only; signing unchanged) | **ready** once tests pass; owner's look at the enrollment change; lab run: enroll one Windows VM with a token without a group |
 | `feature/app-dependencies` | `mydm-app-deps` | Apps bring what they need (contract §46, migration `20261212000200`; security path: the server adds packages to signed policies) | **ready** (tests and the Linux lab run passed; owner's security review, then merge) |
 
 Merged 13 Dec 2026 on the owner's instruction ("Deploy with this config"): `feature/device-proxy-443` (devices through a reverse proxy on 443, optionally with only the console's name in DNS; guide `docs/REVERSE-PROXY.md`; real agents behind Nginx Proxy Manager 10/10, `server/deploy/lab-proxy443-test.sh`; still to do: an Android device through the proxy) and `feature/wizard-preset-code`.

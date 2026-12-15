@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { useEffect, useState } from "react";
-import { api, setToken } from "./api";
+import { api, setToken, takeSignOutReason } from "./api";
+import { signOutReasonText } from "./sessionTimeout";
 import { getAssertion } from "./webauthn";
 import { MonitorSmartphone } from "lucide-react";
 import { LanguageSwitch, QrCode, ThemeSwitch } from "./ui";
@@ -108,6 +109,8 @@ export function SignIn({ onDone, username = "" }: { onDone: () => void; /** Fill
   const [err, setErr] = useState<string | null>(
     fromSso ? decodeURIComponent(fromSso[1]) : null,
   );
+  // Signed out by the console itself (idle timeout or end of the session), in this tab or another.
+  const [ended] = useState(() => signOutReasonText(takeSignOutReason()));
   const [sso, setSso] = useState(false);
   const [user, setUser] = useState({ username, password: "" });
   const [ch, setCh] = useState<Challenge | null>(null);
@@ -271,6 +274,11 @@ export function SignIn({ onDone, username = "" }: { onDone: () => void; /** Fill
   return (
     <div className="signin">
       <Brand />
+      {ended && (
+        <p className="hint" role="status">
+          {ended}
+        </p>
+      )}
       {sso && (
         <>
           <a className="button primary" href="/api/v1/auth/oidc/login">

@@ -4034,5 +4034,14 @@
   "Not a group any more: no group": "グループではなくなりました：グループなし",
   "No group": "グループなし",
   "Require sign-in": "サインインを必須にする",
-  "After Android's setup screens the person signs in with their work account and becomes the phone's user. A forwarded link alone then enrolls nothing. Needs single sign-on, and a MyDM app from this release or later.": "Android の設定画面の後、その人が仕事用アカウントでサインインし、このスマートフォンのユーザーになります。転送されたリンクだけでは何も登録されません。シングル サインオンと、このリリース以降の MyDM アプリが必要です。"
+  "After Android's setup screens the person signs in with their work account and becomes the phone's user. A forwarded link alone then enrolls nothing. Needs single sign-on, and a MyDM app from this release or later.": "Android の設定画面の後、その人が仕事用アカウントでサインインし、このスマートフォンのユーザーになります。転送されたリンクだけでは何も登録されません。シングル サインオンと、このリリース以降の MyDM アプリが必要です。",
+  "You were signed out because the console wasn't used for a while. Sign in again to continue.": "コンソールがしばらく使用されなかったため、サインアウトしました。続行するにはもう一度サインインしてください。",
+  "Your session has ended. Sign in again to continue.": "セッションが終了しました。続行するにはもう一度サインインしてください。",
+  "You will be signed out in {left} because the console isn't being used.": "コンソールが使用されていないため、{left}後にサインアウトします。",
+  "Stay signed in": "サインインしたままにする",
+  "Your session ends at {time}. Save your work, then sign in again.": "セッションは{time}に終了します。作業を保存してから、もう一度サインインしてください。",
+  "Sign in again now": "今すぐもう一度サインイン",
+  "built-in default": "組み込みの既定",
+  "The built-in default policy for {platform}: devices enrolled without a group get it through their platform's default group. You can edit and extend it, but not delete it.": "{platform} の組み込みの既定ポリシーです。グループなしで登録されたデバイスは、プラットフォームの既定グループを通じてこのポリシーを受け取ります。編集や追加はできますが、削除はできません。",
+  "Script SHA-256": "スクリプトの SHA-256"
 }

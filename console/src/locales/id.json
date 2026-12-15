@@ -4034,5 +4034,14 @@
   "Not a group any more: no group": "Bukan grup lagi: tanpa grup",
   "No group": "Tanpa grup",
   "Require sign-in": "Wajibkan masuk",
-  "After Android's setup screens the person signs in with their work account and becomes the phone's user. A forwarded link alone then enrolls nothing. Needs single sign-on, and a MyDM app from this release or later.": "Setelah layar penyiapan Android, orang tersebut masuk dengan akun kerjanya dan menjadi pengguna ponsel. Tautan yang diteruskan saja tidak mendaftarkan apa pun. Memerlukan sistem masuk tunggal, dan aplikasi MyDM dari rilis ini atau yang lebih baru."
+  "After Android's setup screens the person signs in with their work account and becomes the phone's user. A forwarded link alone then enrolls nothing. Needs single sign-on, and a MyDM app from this release or later.": "Setelah layar penyiapan Android, orang tersebut masuk dengan akun kerjanya dan menjadi pengguna ponsel. Tautan yang diteruskan saja tidak mendaftarkan apa pun. Memerlukan sistem masuk tunggal, dan aplikasi MyDM dari rilis ini atau yang lebih baru.",
+  "You were signed out because the console wasn't used for a while. Sign in again to continue.": "Anda telah keluar karena konsol tidak digunakan selama beberapa waktu. Masuk lagi untuk melanjutkan.",
+  "Your session has ended. Sign in again to continue.": "Sesi Anda telah berakhir. Masuk lagi untuk melanjutkan.",
+  "You will be signed out in {left} because the console isn't being used.": "Anda akan dikeluarkan dalam {left} karena konsol tidak digunakan.",
+  "Stay signed in": "Tetap masuk",
+  "Your session ends at {time}. Save your work, then sign in again.": "Sesi Anda berakhir pada {time}. Simpan pekerjaan Anda, lalu masuk lagi.",
+  "Sign in again now": "Masuk lagi sekarang",
+  "built-in default": "bawaan default",
+  "The built-in default policy for {platform}: devices enrolled without a group get it through their platform's default group. You can edit and extend it, but not delete it.": "Kebijakan default bawaan untuk {platform}: perangkat yang didaftarkan tanpa grup mendapatkannya melalui grup default platformnya. Anda dapat mengedit dan memperluasnya, tetapi tidak dapat menghapusnya.",
+  "Script SHA-256": "SHA-256 skrip"
 }

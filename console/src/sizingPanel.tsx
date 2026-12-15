@@ -12,7 +12,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Gauge, RotateCcw, Sparkles } from "lucide-react";
 import { Note, Section } from "./ui";
 import { t } from "./i18n";
-import { getToken } from "./api";
+import { authHeaders } from "./api";
 import { defaultsOn, detectOn, plan, type Advice, type Inputs, type Issue, type Plan, type Resources, type Row, type Switch } from "./sizing";
 
 /** Load the supervisor's figures; refreshes every 15 seconds. `null` while unknown. */
@@ -24,8 +24,7 @@ export function useResources(): { resources: Resources | null; error: boolean } 
     const load = async () => {
       try {
         // Only for a signed-in admin: the supervisor checks the token with the admin API.
-        const token = getToken();
-        const r = await fetch("/system/v1/resources", { cache: "no-store", headers: token ? { Authorization: `Bearer ${token}` } : {} }); // i18n-ignore
+        const r = await fetch("/system/v1/resources", { cache: "no-store", headers: authHeaders() }); // i18n-ignore
         if (!r.ok) throw new Error(String(r.status));
         const body = (await r.json()) as Resources;
         if (!stop) {

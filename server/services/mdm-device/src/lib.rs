@@ -819,9 +819,18 @@ async fn enroll(
         }
     }
 
+    // A token that names no group: on Android the group set for the management mode, otherwise
+    // (and when none is set) the platform's default group with its built-in default policy
+    // (docs/design/default-agent-policies.md), once it exists; otherwise no group, as before.
     let group = match token.device_group_id {
         Some(g) => Some(g),
-        None => mode_group(&st, &mut tx, token.tenant_id, &req).await?,
+        None => match mode_group(&st, &mut tx, token.tenant_id, &req).await? {
+            Some(g) => Some(g),
+            None => {
+                mdm_db::default_policies::group_for(&mut tx, token.tenant_id, req.platform.as_str())
+                    .await?
+            }
+        },
     };
     let credential = secrets::generate_secret("mdmdev");
     let device = devices::insert(
