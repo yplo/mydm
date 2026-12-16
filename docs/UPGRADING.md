@@ -9,7 +9,7 @@ image to the one that carries the agent packages, see
 **Contents**
 
 - [Next release (not released yet)](#next-release-not-released-yet)
-- [26.12.17](#261217)
+- [26.12.18](#261218)
 - [26.12.16](#261216)
 - [26.12.15](#261215)
 - [Baseline](#baseline)
@@ -19,7 +19,9 @@ image to the one that carries the agent packages, see
 
 Nothing yet.
 
-## 26.12.17
+## 26.12.18
+
+This is the release planned as 26.12.17. A server already on the 26.12.17 image has these changes and can move to 26.12.18 like any other.
 
 - **New app versions from feeds are found again.** In 26.12.16 the staging service ran out of database connections whenever it had a new app version to record. Tracked apps then showed the error `pool timed out while waiting for an open connection` and got no new versions.
   - **Runs by itself:** everything. Each tracked app is checked again at its feed's next interval (6 hours by default). The staging service now uses up to 9 database connections instead of 5.
@@ -42,10 +44,10 @@ Nothing yet.
   - **Older agents** don't use RSA: the RSA chain only serves clients that offer nothing but RSA.
   - **Rolling back:** the older release ignores `key_family`, so with an RSA intermediate active it could serve either chain to agents; withdraw the RSA server CA before going back. Devices keep the roots in their trust store until a policy changes them.
 
-- **Devices stop applying the policies of a group they left** ([contract §7](contracts/v1.md)). The sync answer now names every group the device is in, in a list signed for that device with the command key (`group_membership@1`, with the device's ID, the time and a counter that only moves forward), and 26.12.17 agents (Windows, Linux, FreeBSD and Android) drop what they held for any other group and undo its settings. Before, an agent kept the manifest of every group it had ever been in. MyDM has no way to move a device between groups yet (devices keep the group they enrolled into, and a replacement inherits it), so this mostly matters for devices whose group a database change or a future feature moves; it also keeps a device's merged policy equal to the one the server expects. Agents ignore a list that doesn't verify, names another device, or is older than the last one they took, so nobody can strip a device's policies without the command key. Migration `20261217000200_group_membership_counter` adds the table `group_membership_counters`. No variable, secret, port or setting; a server without `MDM_KEK` sends no list, and its devices keep what they hold.
-  - **Runs by itself:** at the first sync after both the server and the agent are on 26.12.17. A device that was ever moved between groups undoes the settings of its old groups then; its next report no longer lists them.
+- **Devices stop applying the policies of a group they left** ([contract §7](contracts/v1.md)). The sync answer now names every group the device is in, in a list signed for that device with the command key (`group_membership@1`, with the device's ID, the time and a counter that only moves forward), and 26.12.18 agents (Windows, Linux, FreeBSD and Android) drop what they held for any other group and undo its settings. Before, an agent kept the manifest of every group it had ever been in. MyDM has no way to move a device between groups yet (devices keep the group they enrolled into, and a replacement inherits it), so this mostly matters for devices whose group a database change or a future feature moves; it also keeps a device's merged policy equal to the one the server expects. Agents ignore a list that doesn't verify, names another device, or is older than the last one they took, so nobody can strip a device's policies without the command key. Migration `20261217000200_group_membership_counter` adds the table `group_membership_counters`. No variable, secret, port or setting; a server without `MDM_KEK` sends no list, and its devices keep what they hold.
+  - **Runs by itself:** at the first sync after both the server and the agent are on 26.12.18. A device that was ever moved between groups undoes the settings of its old groups then; its next report no longer lists them.
   - **By hand:** nothing. If a device should keep settings from an old group, assign that policy to its current group before upgrading the agents.
-  - **Older agents** ignore `group_membership` and keep what they hold, as before. A 26.12.17 agent with an older server keeps everything too.
+  - **Older agents** ignore `group_membership` and keep what they hold, as before. A 26.12.18 agent with an older server keeps everything too.
   - **Rolling back:** an older server doesn't send the list, so agents keep what they hold from then on; settings already undone come back only if their group is the device's group again. Restoring a database backup needs nothing either: counters follow the server's clock, so devices take the next list.
 
 - **MyDM's roots on every device** ([guide](WEB-ADMIN.md#mydm-roots-on-every-device)). A built-in policy **MyDM roots** carries every root in use into the trust store of Windows, Linux and Android devices (`desktop.ca_certificates@1`, `android.ca_certificate@1`). The server keeps it current with the roots and assigns it to every device group, custom ones too, at priority −1000, below anything an admin assigns, also when an admin changes a group's assignments. Devices without a group, enrolled before the default groups existed, get it through the new built-in group **Devices without a group**: they stay without a group, but are sent that group's manifest, and the group also counts for them for the files its policies name, Windows update approvals, sign-in settings, readiness and update rollouts. The policy can't be edited or deleted, nor the group deleted. Migration `20261217000100_root_policy` adds the table `root_policies`; the policy list (`GET /api/v1/policies`) marks the policy `root_policy: true`, and the effective policy shows it as kept by MyDM. No variable, secret, port or setting.

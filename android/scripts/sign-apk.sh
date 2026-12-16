@@ -29,11 +29,15 @@ aligned="$out.aligned"
 "$BUILD_TOOLS/zipalign" -f -p 4 "$in" "$aligned"
 lineage=""
 [ -n "${ANDROID_LINEAGE:-}" ] && lineage="--lineage $ANDROID_LINEAGE"
+# No --key-pass: apksigner uses the keystore's password for the key too. The same file given twice
+# would be read line by line, the key's password from a second line that isn't there.
 # shellcheck disable=SC2086
 "$BUILD_TOOLS/apksigner" sign --ks "$ANDROID_KEYSTORE" --ks-key-alias "$alias" \
-  --ks-pass "file:$ANDROID_KEYSTORE_PASS_FILE" --key-pass "file:$ANDROID_KEYSTORE_PASS_FILE" \
+  --ks-pass "file:$ANDROID_KEYSTORE_PASS_FILE" \
   --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true $lineage \
   --out "$out" "$aligned"
 rm -f "$aligned" "$out.idsig"
-"$BUILD_TOOLS/apksigner" verify --min-sdk-version 26 --print-certs "$out" | grep -E '^Signer #1 certificate (DN|SHA-256)'
+# Newer build tools say "V3.0 Signer: certificate ..." where older ones say "Signer #1 certificate ...".
+certs=$("$BUILD_TOOLS/apksigner" verify --min-sdk-version 26 --print-certs "$out")
+printf '%s\n' "$certs" | grep -E 'certificate (DN|SHA-256)' || { echo "no signer in $out" >&2; exit 1; }
 echo "signed: $out"

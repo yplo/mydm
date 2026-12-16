@@ -8,15 +8,18 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 <!-- toc:begin -->
 **Contents**
 
-- [26.12.17](#261217)
+- [26.12.18](#261218)
 - [26.12.16](#261216)
 - [26.12.15](#261215)
 <!-- toc:end -->
 
-## 26.12.17
+## 26.12.18
+
+The release planned as 26.12.17, with a signed Android app added. Of 26.12.17 only the server image
+was published, without agents; use 26.12.18 instead.
 
 Upgrading from 26.12.16 needs nothing by hand for most servers; the details are in
-[`docs/UPGRADING.md`](https://github.com/yplo/mydm/blob/main/docs/UPGRADING.md#261217).
+[`docs/UPGRADING.md`](https://github.com/yplo/mydm/blob/main/docs/UPGRADING.md#261218).
 
 **Server and console**
 
@@ -50,6 +53,8 @@ Upgrading from 26.12.16 needs nothing by hand for most servers; the details are 
   registers no product (such as Firefox's) is no longer installed at every sync.
 - Devices drop the policies of a group they are no longer in.
 - Windows 7 and 8: the agent starts again. The agents of 26.12.15 and 26.12.16 don't start there.
+- Android: the release has the agent app signed with MyDM's release key
+  (`mydm-agent-26.12.18-offline-release.apk`).
 - Android: kiosks with several apps get a new home screen, Android no longer asks which home app to
   use, location reports no longer come every minute, and downloads can be paused from the App Store,
   with a reminder before the pause ends.
