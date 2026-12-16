@@ -34,9 +34,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 /// How often the listener's own certificate and the accepted authorities are looked at again.
-const RELOAD: Duration = Duration::from_secs(600);
-/// A new certificate for the listener this often (it lives 90 days).
-const REISSUE: Duration = Duration::from_secs(86_400 * 30);
+const RELOAD: Duration = tls::RECHECK;
 
 // --- the certificate address ------------------------------------------------------------------
 
@@ -160,7 +158,7 @@ pub async fn listen(
     let refused = tls::Refused::default();
     let app = router(st.clone().with_shield(shield), refused.clone());
     tokio::spawn(async move {
-        let mut own: Option<(Chain, std::time::Instant)> = None;
+        let mut own: Option<Chain> = None;
         let mut tx: Option<tokio::sync::watch::Sender<Arc<rustls::ServerConfig>>> = None;
         let mut listener = Some(listener);
         let mut said = false;
@@ -205,18 +203,21 @@ async fn config(
     st: &AppState,
     host: &str,
     files: Option<&(String, String)>,
-    own: &mut Option<(Chain, std::time::Instant)>,
+    own: &mut Option<Chain>,
     refused: &tls::Refused,
 ) -> anyhow::Result<rustls::ServerConfig> {
     let (chain, key) = match files {
         Some((c, k)) => tls::from_files(c, k)?,
         None => {
-            if own.as_ref().is_none_or(|(_, at)| at.elapsed() > REISSUE) {
+            let due = match own.as_ref() {
+                Some((chain, _)) => tls::issue_due(&st.pool, chain).await?,
+                None => true,
+            };
+            if due {
                 let kek = st.signer.as_ref().map(|s| &s.kek);
-                let c = tls::issue_from_ca(&st.pool, kek, &[host.to_string()]).await?;
-                *own = Some((c, std::time::Instant::now()));
+                *own = Some(tls::issue_from_ca(&st.pool, kek, &[host.to_string()]).await?);
             }
-            own.as_ref().expect("just set").0.clone()
+            own.clone().expect("just set")
         }
     };
     let issuers = tls::device_identity_subjects(&st.pool, st.tenant_id).await?;

@@ -41,7 +41,7 @@ API = "http://127.0.0.1:18890"
 DEV_PORT = 18891
 DB = "mdm_scripts_lab"
 CT = "mydm-scripts-lab"
-VMRUN = r"C:\Program Files (x86)\VMware\VMware Workstation\vmrun.exe"
+VMRUN = r"C:\Program Files\VMware\VMware Workstation\vmrun.exe"
 # In /usr/local/bin (SELinux type bin_t), so on Rocky the service runs unconfined like the packaged
 # /usr/bin/mydm-agent; from /usr/local/lib it would be confined and could neither connect nor start scripts.
 A = "/usr/local/bin/mdm-scripts-lab-agent"

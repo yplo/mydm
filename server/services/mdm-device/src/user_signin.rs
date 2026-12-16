@@ -120,7 +120,10 @@ pub(crate) async fn merged_setting(
     desktop: &str,
     android: &str,
 ) -> ApiResult<Option<Value>> {
-    let Some(group) = device.device_group_id else {
+    // A device without a group gets the group kept for those (MyDM's roots and what admins add).
+    let Some(group) =
+        mdm_db::root_policy::policy_group(&st.pool, tenant_id, device.device_group_id).await?
+    else {
         return Ok(None);
     };
     let platform: Platform = device.platform.parse().unwrap_or(Platform::Unknown);

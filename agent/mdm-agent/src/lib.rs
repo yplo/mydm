@@ -63,6 +63,7 @@ pub mod script_exec;
 pub mod scripts;
 pub mod security_tools;
 pub mod selfremove;
+pub mod server_trust;
 pub mod service;
 #[cfg(windows)]
 pub mod shortcut;

@@ -180,6 +180,7 @@ public final class SyncJobService extends JobService {
             recoverCommands(ctx, store, http, engine, st, now);
             return;
         }
+        ServerRoots.follow(store, st, credential);
         store.saveState(st); // held manifests, revisions and seen commands survive a crash below
 
         DpcBackend backend = new DpcBackend(ctx, http);

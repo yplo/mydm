@@ -3,6 +3,7 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! Helpers shared by the HTTP services (`mdm-api`, `mdm-device`).
 
+pub mod codesign;
 pub mod guard;
 pub mod proxy_cert;
 pub mod serve;

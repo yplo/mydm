@@ -25,6 +25,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 <!-- modules:begin -->
 | File | What it holds |
 | --- | --- |
+| `codesign.rs` | The code-signing and time-stamping certificates in use (docs/design/code-signing.md), shared by `mdm-api` (signing uploads) and `mdm-device` (the public time-stamping address). |
 | `guard.rs` | Quiet answers for unrecognised traffic, per-address rate limits and fail2ban-style bans (PLAN.md, "Quiet answers to unrecognised traffic"). |
 | `lib.rs` | Helpers shared by the HTTP services (`mdm-api`, `mdm-device`). |
 | `proxy_cert.rs` | Device client certificates passed on by a reverse proxy that ends TLS on port 443 (docs/design/device-api-behind-a-reverse-proxy.md). |

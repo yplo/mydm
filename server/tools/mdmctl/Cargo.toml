@@ -37,6 +37,7 @@ ed25519-dalek.workspace = true
 mdm-content.workspace = true
 mdm-db.workspace = true
 mdm-device.workspace = true
+mdm-saml = { workspace = true, features = ["test-idp"] }
 mdm-signer.workspace = true
 sqlx.workspace = true
 uuid.workspace = true

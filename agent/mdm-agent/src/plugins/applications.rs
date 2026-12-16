@@ -116,7 +116,18 @@ pub(super) fn probe(
 
 /// The version installed now of an app this agent installed earlier (crate::app_origin).
 pub(crate) fn installed_version(sys: &dyn Sys, o: &Installed) -> Option<String> {
-    if o.format != "msi" || o.product_code.is_none() {
+    // An MSI that registered no product (Mozilla's runs its EXE installer) is found by the
+    // installed name its install added, after its product code.
+    let msi = o.format == "msi" && o.product_code.is_some();
+    if let Some(v) = o
+        .product_code
+        .as_deref()
+        .filter(|_| msi)
+        .and_then(|c| msi_version(sys, c))
+    {
+        return Some(v);
+    }
+    if !msi || !o.display_names.is_empty() {
         if let Some(v) = o.display_names.iter().find_map(|n| {
             let a = probe("exe", None, None, Some(n.clone()), o.display_prefix);
             detect(sys, &a)
@@ -348,9 +359,106 @@ fn is_product_code(c: &str) -> bool {
             .all(|(p, n)| p.len() == n && p.chars().all(|ch| ch.is_ascii_hexdigit()))
 }
 
+/// One entry under Apps and features: its name, version and whether Windows Installer wrote it.
+#[derive(Debug, Clone, PartialEq)]
+struct ArpEntry {
+    name: String,
+    version: String,
+    msi: bool,
+}
+
+/// Every entry under Apps and features (both registry views); `None` when it can't be read.
+fn arp_entries(sys: &dyn Sys) -> Option<Vec<ArpEntry>> {
+    let ps = "Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } | ForEach-Object { 'arp' + [char]9 + [int]($_.WindowsInstaller -eq 1) + [char]9 + $_.DisplayVersion + [char]9 + $_.DisplayName }";
+    let o = sys
+        .run(
+            "powershell.exe",
+            &["-NoProfile", "-NonInteractive", "-Command", ps],
+        )
+        .ok()
+        .filter(|o| o.ok())?;
+    let all: Vec<ArpEntry> = o
+        .stdout
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.trim_end_matches('\r').splitn(4, '\t');
+            (f.next()? == "arp").then_some(())?;
+            let msi = f.next()? == "1";
+            let version = f.next()?.trim().to_string();
+            let name = f.next()?.trim().to_string();
+            (!name.is_empty() && name.chars().count() <= 200).then_some(ArpEntry {
+                name,
+                version,
+                msi,
+            })
+        })
+        .collect();
+    // A machine always lists something: an empty answer is a failed read, not an empty list.
+    (!all.is_empty()).then_some(all)
+}
+
+/// The installed name an MSI's install added under Apps and features when the MSI itself
+/// registered no product (Mozilla's Firefox MSI only runs the EXE installer, which adds
+/// "Mozilla Firefox (x64 en-US)" and "Mozilla Maintenance Service"). Among the entries that are
+/// new or have a new version, the one sharing the most words with the app's name, or the only
+/// one; `None` when that doesn't single one out.
+fn learned_msi_name(app: &str, before: &[ArpEntry], after: &[ArpEntry]) -> Option<String> {
+    let words = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.chars().count() >= 3)
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let mut new: Vec<&ArpEntry> = after
+        .iter()
+        .filter(|e| {
+            !before
+                .iter()
+                .any(|b| b.name == e.name && b.version == e.version)
+        })
+        .collect();
+    // What Windows Installer wrote has a product code of its own: the EXE's entry comes first.
+    if new.iter().any(|e| !e.msi) {
+        new.retain(|e| !e.msi);
+    }
+    new.dedup_by(|a, b| a.name == b.name);
+    if let [only] = new.as_slice() {
+        return Some(only.name.clone());
+    }
+    let want = words(app);
+    let score = |e: &ArpEntry| words(&e.name).iter().filter(|w| want.contains(w)).count();
+    let best = new.iter().map(|e| score(e)).max().filter(|&n| n > 0)?;
+    let mut top = new.iter().filter(|e| score(e) == best);
+    let first = top.next()?;
+    top.next().is_none().then(|| first.name.clone())
+}
+
+/// The report for an MSI that registered no product and whose installed name isn't known.
+fn unregistered(a: &App) -> String {
+    format!(
+        "the installer finished, but the MSI registered no product under {} (it may only run \
+         another installer, like Mozilla's Firefox MSI) and its entry under Apps and features \
+         couldn't be told; it isn't run again for this package. Set the installed name \
+         (display_name) so {} is found by it",
+        a.product_code.as_deref().unwrap_or_default(),
+        a.name
+    )
+}
+
 pub(super) fn detect(sys: &dyn Sys, a: &App) -> Option<String> {
     match a.format.as_str() {
-        "msi" => msi_version(sys, a.product_code.as_deref()?),
+        "msi" => msi_version(sys, a.product_code.as_deref()?).or_else(|| {
+            // Some MSIs register no product and only run an EXE installer (Mozilla's Firefox
+            // MSI): found by the name under Apps and features instead, when one is known.
+            a.display_name.as_ref()?;
+            detect(
+                sys,
+                &App {
+                    format: "exe".into(),
+                    ..a.clone()
+                },
+            )
+        }),
         "exe" => {
             let ps = format!(
                 "{} | ForEach-Object {{ 'found:' + $_.DisplayVersion }}",
@@ -701,10 +809,20 @@ impl Plugin for Applications {
         &[Platform::Windows, Platform::Linux]
     }
     fn apply(&self, sys: &dyn Sys, id: &str, value: &Value, prev: Option<&Value>) -> Applied {
-        let a = match parse(value) {
+        let mut a = match parse(value) {
             Ok(a) => a,
             Err(e) => return Applied::failed(e, prev.cloned()),
         };
+        // An MSI that registered no product is found by the installed name learned at its
+        // install, unless the admin gave one.
+        let named = a.display_name.is_some();
+        let learned = prev
+            .and_then(|p| opt(&p["msi_display_name"]))
+            .filter(|_| a.format == "msi" && !named);
+        if learned.is_some() {
+            a.display_name = learned.clone();
+            a.display_prefix = false;
+        }
         if let Err(e) = fits(sys, &a.format) {
             return Applied {
                 state: SettingState::Unsupported,
@@ -732,6 +850,10 @@ impl Plugin for Applications {
             "uninstall_on_removal": value["uninstall_on_removal"].as_bool().unwrap_or(false),
             "installed_by_agent": prev.and_then(|p| p["installed_by_agent"].as_bool()).unwrap_or(false),
         });
+        if let Some(n) = &learned {
+            rec["msi_display_name"] = json!(n);
+            rec["display_name_match"] = Value::Null;
+        }
         let found = detect(sys, &a);
         rec["installed_version"] = json!(found);
         rec["origin"] = carried(prev, found.as_deref(), origin(value, &a));
@@ -798,6 +920,16 @@ impl Plugin for Applications {
                 record: Some(rec),
             };
         }
+        // An MSI that registered no product isn't run in every round: once per package, then
+        // reported until the admin names it or sends another package.
+        let unregistered_sha = a.sha256.clone().filter(|_| a.format == "msi" && !named);
+        if found.is_none()
+            && unregistered_sha.is_some()
+            && prev.and_then(|p| p["msi_unregistered"].as_str()) == unregistered_sha.as_deref()
+        {
+            rec["msi_unregistered"] = json!(unregistered_sha);
+            return Applied::failed(unregistered(&a), Some(rec));
+        }
         // An update of an installed app waits for business hours and activity
         // (`mdm.update_schedule@1`); a first install and an app store request don't.
         let mut from = found.clone();
@@ -820,6 +952,9 @@ impl Plugin for Applications {
         let desktop = (a.remove_shortcuts && sys.platform() == Platform::Windows)
             .then(|| public_desktop(sys));
         let before = desktop.as_deref().map(|d| shortcuts(sys, d));
+        let arp_before = (a.format == "msi" && !named && sys.platform() == Platform::Windows)
+            .then(|| arp_entries(sys))
+            .flatten();
         match install(sys, &a) {
             Ok(mut note) => {
                 if let (Some(d), Some(before)) = (&desktop, &before) {
@@ -838,7 +973,31 @@ impl Plugin for Applications {
                 note = note.or(parts_note);
                 rec["installed_by_agent"] =
                     json!(found.is_none() || rec["installed_by_agent"] == json!(true));
-                let after = detect(sys, &a);
+                let mut after = detect(sys, &a);
+                if after.is_none() {
+                    let learned = arp_before.as_ref().and_then(|b| {
+                        learned_msi_name(&a.name, b, &arp_entries(sys).unwrap_or_default())
+                    });
+                    if let Some(n) = learned {
+                        a.display_name = Some(n.clone());
+                        a.display_prefix = false;
+                        after = detect(sys, &a);
+                        if after.is_some() {
+                            rec["display_name"] = json!(n);
+                            rec["display_name_match"] = Value::Null;
+                            rec["msi_display_name"] = json!(n);
+                            note = note.or(Some(format!(
+                                "the MSI registered no product under {}; found as \"{n}\" under Apps and features",
+                                a.product_code.as_deref().unwrap_or_default()
+                            )));
+                        }
+                    }
+                    if after.is_none() && !restart {
+                        if let Some(sha) = &unregistered_sha {
+                            rec["msi_unregistered"] = json!(sha);
+                        }
+                    }
+                }
                 rec["installed_version"] = json!(after);
                 rec["origin"] = match &after {
                     Some(v) if a.version.as_deref().is_some_and(|w| !same_version(v, w)) => {
@@ -865,6 +1024,9 @@ impl Plugin for Applications {
                         let mut r = Applied::ok(true, Some(rec));
                         r.detail = note;
                         r
+                    }
+                    None if rec["msi_unregistered"].is_string() => {
+                        Applied::failed(unregistered(&a), Some(rec))
                     }
                     None => Applied::failed(
                         format!("the installer finished but {} is not detected", a.name),
@@ -1792,6 +1954,167 @@ mod tests {
         let sys = FakeSys::new(Platform::Windows);
         sys.answer("powershell.exe", 0, "found:1.0\n");
         assert!(Applications.remove(&sys, &rec).is_err());
+    }
+
+    const FX: &str = "{1294A4C5-9977-480F-9497-C0EA1E630130}";
+
+    fn firefox() -> Value {
+        json!({"name": "Mozilla Firefox", "action": "install", "format": "msi",
+               "product_code": FX,
+               "mdm": {"sha256": "f".repeat(64), "local_path": r"C:\ProgramData\MDM\content\ffff"}})
+    }
+
+    const ARP: &str = "powershell.exe -NoProfile -NonInteractive -Command Get-ItemProperty";
+    const BY_NAME: &str =
+        "powershell.exe -NoProfile -NonInteractive -Command $n = 'Mozilla Firefox (x64 en-US)'";
+
+    #[test]
+    fn the_name_an_msi_install_added_is_picked() {
+        let e = |name: &str, version: &str, msi: bool| ArpEntry {
+            name: name.into(),
+            version: version.into(),
+            msi,
+        };
+        let before = vec![e("7-Zip 24.08 (x64)", "24.08", false)];
+        let after = vec![
+            e("7-Zip 24.08 (x64)", "24.08", false),
+            e("Mozilla Firefox (x64 en-US)", "146.0", false),
+            e("Mozilla Maintenance Service", "146.0", false),
+        ];
+        assert_eq!(
+            learned_msi_name("Mozilla Firefox", &before, &after).as_deref(),
+            Some("Mozilla Firefox (x64 en-US)")
+        );
+        assert_eq!(
+            learned_msi_name("Firefox ESR", &before, &after).as_deref(),
+            Some("Mozilla Firefox (x64 en-US)")
+        );
+        // Two equally good names, or none new: nothing is guessed.
+        assert_eq!(learned_msi_name("Browser", &before, &after), None);
+        assert_eq!(learned_msi_name("Mozilla Firefox", &after, &after), None);
+        // A new version of the same entry counts; a lone new entry is taken whatever its name.
+        let updated = vec![e("Mozilla Firefox (x64 en-US)", "147.0", false)];
+        assert_eq!(
+            learned_msi_name("Web browser", &after, &updated).as_deref(),
+            Some("Mozilla Firefox (x64 en-US)")
+        );
+        // An EXE's entry comes before what Windows Installer registered.
+        let mixed = vec![
+            e("Helper runtime", "1.0", true),
+            e("Browser X", "2.0", false),
+        ];
+        assert_eq!(
+            learned_msi_name("Something", &[], &mixed).as_deref(),
+            Some("Browser X")
+        );
+    }
+
+    #[test]
+    fn an_msi_that_registers_no_product_is_found_by_the_name_it_added() {
+        let sys = FakeSys::new(Platform::Windows);
+        // Before and after the install the fake shows the same list: nothing new to learn.
+        sys.answer(ARP, 0, "arp\t0\t24.08\t7-Zip 24.08 (x64)\n");
+        let r = Applications.apply(&sys, "firefox", &firefox(), None);
+        assert_eq!(r.state, SettingState::Failed);
+        assert!(
+            r.detail
+                .as_deref()
+                .unwrap()
+                .contains("registered no product"),
+            "{:?}",
+            r.detail
+        );
+        let rec = r.record.unwrap();
+        assert_eq!(rec["msi_unregistered"], json!("f".repeat(64)));
+        let n = sys
+            .ran()
+            .iter()
+            .filter(|c| c.starts_with("msiexec"))
+            .count();
+        assert_eq!(n, 1);
+        // The next round reports it again without running the installer.
+        let r = Applications.apply(&sys, "firefox", &firefox(), Some(&rec));
+        assert_eq!(r.state, SettingState::Failed);
+        assert!(r.detail.as_deref().unwrap().contains("isn't run again"));
+        assert_eq!(
+            sys.ran()
+                .iter()
+                .filter(|c| c.starts_with("msiexec"))
+                .count(),
+            1
+        );
+        // Another package is tried once more.
+        let mut v = firefox();
+        v["mdm"]["sha256"] = json!("e".repeat(64));
+        Applications.apply(&sys, "firefox", &v, Some(&rec));
+        assert_eq!(
+            sys.ran()
+                .iter()
+                .filter(|c| c.starts_with("msiexec"))
+                .count(),
+            2
+        );
+        // A name the admin gives finds it, and the installer isn't run.
+        let mut v = firefox();
+        v["display_name"] = json!("Mozilla Firefox (x64 en-US)");
+        sys.answer(BY_NAME, 0, "found:146.0\n");
+        let r = Applications.apply(&sys, "firefox", &v, Some(&rec));
+        assert_eq!(r.state, SettingState::Compliant, "{:?}", r.detail);
+        let rec = r.record.unwrap();
+        assert!(rec["msi_unregistered"].is_null());
+        assert_eq!(rec["installed_version"], "146.0");
+        assert_eq!(
+            sys.ran()
+                .iter()
+                .filter(|c| c.starts_with("msiexec"))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_learned_name_keeps_an_msi_without_product_from_being_installed_again() {
+        let sys = FakeSys::new(Platform::Windows);
+        sys.answer(BY_NAME, 0, "found:146.0\n");
+        let prev = json!({"format": "msi", "product_code": FX,
+                          "msi_display_name": "Mozilla Firefox (x64 en-US)"});
+        let r = Applications.apply(&sys, "firefox", &firefox(), Some(&prev));
+        assert_eq!(r.state, SettingState::Compliant, "{:?}", r.detail);
+        assert!(!sys.ran().iter().any(|c| c.starts_with("msiexec")));
+        let rec = r.record.unwrap();
+        assert_eq!(rec["msi_display_name"], "Mozilla Firefox (x64 en-US)");
+        assert_eq!(rec["display_name"], "Mozilla Firefox (x64 en-US)");
+        // A newer version in the policy runs the installer; the name still finds the old one.
+        let mut v = firefox();
+        v["version"] = json!("147.0");
+        let r = Applications.apply(&sys, "firefox", &v, Some(&rec));
+        assert!(sys.ran().iter().any(|c| c.starts_with("msiexec.exe /i")));
+        assert!(
+            r.detail.as_deref().unwrap().contains("version is 146.0"),
+            "{:?}",
+            r.detail
+        );
+    }
+
+    #[test]
+    fn the_installed_version_of_an_msi_without_product_comes_from_its_name() {
+        let sys = FakeSys::new(Platform::Windows);
+        sys.answer(BY_NAME, 0, "found:146.0\n");
+        let o = Installed {
+            app_id: Default::default(),
+            format: "msi".into(),
+            version: None,
+            sha256: None,
+            product_code: Some(FX.into()),
+            package_name: None,
+            display_names: vec!["Mozilla Firefox (x64 en-US)".into()],
+            display_prefix: false,
+            at: None,
+            folders: vec![],
+            helpers: vec![],
+            started: None,
+        };
+        assert_eq!(installed_version(&sys, &o).as_deref(), Some("146.0"));
     }
 
     #[test]

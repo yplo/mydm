@@ -430,6 +430,12 @@ h2 > svg {
   align-items: center;
 }
 
+/* The home page's tables side by side, one under the other on a phone (dashboard.tsx). */
+.dashboard-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 16px;
+}
 .stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -845,6 +851,11 @@ pre {
   flex: none;
   margin-top: 2px;
   color: var(--accent);
+}
+/* A hash or ID in a note (the root CA pin) breaks instead of widening the page at phone width. */
+.note > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .note-ok {
   background: var(--ok-soft);

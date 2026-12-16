@@ -7,7 +7,6 @@ import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.os.BatteryManager;
 import android.provider.Settings;
 
@@ -15,16 +14,19 @@ import com.github.openjson.JSONArray;
 import com.github.openjson.JSONObject;
 
 import net.yplo.mydm.agent.ui.KioskActivity;
+import net.yplo.mydm.launcher.KioskApps;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * {@code android.kiosk@1} in offline mode (PLAN.md, "Android kiosk mode and QR provisioning").
- * The agent's own {@link KioskActivity} becomes the persistent home app and runs in lock task with
- * only the allowed apps (single app: started straight away and restarted; multi app: a grid). This is
- * the basic launcher of the month-1 MVP; the Launcher3 fork replaces the grid in phase 4.
- * An offline unlock code (exit_kiosk) suspends the kiosk for the profile's exit time.
+ * A multi-app kiosk's home screen is the Launcher3 fork (docs/design/android-kiosk-launcher3.md),
+ * switched on here and made the persistent home app; it runs in lock task with only the allowed
+ * apps. A single-app kiosk, or a multi-app one whose home screen kept crashing
+ * ({@link KioskHomeGuard}), uses the agent's own {@link KioskActivity} (single app: started straight
+ * away and restarted; multi app: the basic grid). An offline unlock code (exit_kiosk) suspends the
+ * kiosk for the profile's exit time.
  */
 final class KioskManager {
     static final String STATE = "kiosk";
@@ -37,10 +39,6 @@ final class KioskManager {
         this.ctx = ctx;
         this.dpm = dpm;
         this.admin = admin;
-    }
-
-    private ComponentName home() {
-        return new ComponentName(ctx, KioskActivity.class);
     }
 
     static int lockTaskFeatures(JSONObject custom) {
@@ -111,29 +109,54 @@ final class KioskManager {
             dpm.setLockTaskFeatures(admin, features);
             changed = true;
         }
-        IntentFilter home = new IntentFilter(Intent.ACTION_MAIN);
-        home.addCategory(Intent.CATEGORY_HOME);
-        home.addCategory(Intent.CATEGORY_DEFAULT);
-        dpm.addPersistentPreferredActivity(admin, home, home());
+        // Multi app: the Launcher3 fork, unless it kept crashing with this setting and agent.
+        boolean fellBack = false;
+        boolean fork = "multi_app".equals(mode);
+        if (fork && KioskHomeGuard.fellBack(ctx, KioskHomeGuard.signature(ctx, v))) {
+            fork = false;
+            fellBack = true;
+        }
+        k.put("home", fork ? "fork" : "basic");
+        boolean listChanged = fork && KioskHomeGuard.writeConfig(ctx, k.optString("title", ""), apps);
+        ComponentName screen = fork ? HomeScreens.kiosk(ctx) : HomeScreens.basicKiosk(ctx);
+        boolean switched = HomeScreens.show(ctx, screen);
+        if (!fork) KioskHomeGuard.clearConfig(ctx);
+        changed |= switched;
         if (mdm != null && mdm.optBoolean("keepScreenOnWhileCharging", false)) {
             dpm.setGlobalSetting(admin, Settings.Global.STAY_ON_WHILE_PLUGGED_IN,
                     String.valueOf(BatteryManager.BATTERY_PLUGGED_AC | BatteryManager.BATTERY_PLUGGED_USB | BatteryManager.BATTERY_PLUGGED_WIRELESS));
         }
-        // Bring the kiosk to the front (it starts lock task itself).
-        Intent i = new Intent(ctx, KioskActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        ctx.startActivity(i);
+        if (fork) {
+            if (switched) {
+                // It starts lock task by itself (lockTaskMode if_whitelisted).
+                HomeScreens.open(ctx, screen, new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                        .setComponent(screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), true);
+            } else if (listChanged) {
+                ctx.sendBroadcast(new Intent(KioskApps.ACTION_RELOAD).setPackage(ctx.getPackageName()));
+            }
+            changed |= listChanged;
+        } else {
+            // Bring the kiosk to the front (it starts lock task itself).
+            Intent i = new Intent(ctx, KioskActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            HomeScreens.open(ctx, screen, i, switched);
+        }
+        if (fellBack) {
+            return new PolicyBackend.Result("applied", "basic kiosk screen in use: the home screen stopped three times");
+        }
         return PolicyBackend.Result.of(changed ? "applied" : "compliant");
     }
 
     /** Leave kiosk mode: home app back to normal, no lock task packages. */
     void release(boolean forget) {
         try {
-            dpm.clearPackagePersistentPreferredActivities(admin, ctx.getPackageName());
+            HomeScreens.show(ctx, null);
             dpm.setLockTaskPackages(admin, new String[0]);
             dpm.setGlobalSetting(admin, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, "0");
         } catch (RuntimeException ignored) {
             // not device owner any more
         }
+        KioskHomeGuard.clearConfig(ctx);
         ctx.sendBroadcast(new Intent(KioskActivity.ACTION_EXIT).setPackage(ctx.getPackageName()));
+        ctx.sendBroadcast(new Intent(KioskApps.ACTION_EXIT).setPackage(ctx.getPackageName()));
     }
 }

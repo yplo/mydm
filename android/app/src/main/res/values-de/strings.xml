@@ -22,6 +22,7 @@
     <string name="sync_now">Jetzt synchronisieren</string>
     <string name="syncing">Wird synchronisiert…</string>
     <string name="app_store">App-Store</string>
+    <string name="kiosk_device_settings">Geräteeinstellungen</string>
     <string name="section_settings">Einstellungen Ihrer Organisation</string>
     <string name="section_device">Dieses Gerät</string>
     <string name="role_fully_managed">Vollständig verwaltet</string>
@@ -295,6 +296,8 @@
     <string name="downloads_waiting_metered">%1$d warten auf WLAN oder ein anderes nicht getaktetes Netzwerk</string>
     <string name="downloads_pause">Downloads pausieren</string>
     <string name="downloads_resume">Downloads fortsetzen</string>
+    <string name="download_pause_ending_title">Downloads gehen bald weiter</string>
+    <string name="download_pause_ending_body">Ihre Download-Pause endet um %1$s. Dann starten die App-Installationen und Updates, die gewartet haben.</string>
     <string name="downloads_pause_hint">App-Installationen und -Updates warten. Kritische Updates Ihrer Organisation können trotzdem heruntergeladen werden.</string>
     <string name="pause_1_hour">1 Stunde</string>
     <string name="pause_1_day">1 Tag</string>

@@ -127,6 +127,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle
+            android/gradle/wrapper/gradle-wrapper.properties
+      # Gradle and the plugins, again when a repository doesn't answer. Apart from the tests, so
+      # a failing test is never run again until it passes.
+      - name: Fetch Gradle and the plugins
+        run: |
+          for i in 1 2 3; do ./gradlew --no-daemon help && break; [ "$i" -lt 3 ] || exit 1; sleep 20; done
+        working-directory: android
       # The ubuntu-24.04 image ships the Android SDK (ANDROID_HOME); setup-android@v3 failed there.
       - run: ./gradlew --no-daemon :core:test :app:assembleOfflineDebug :app:checkOfflineHasNoGoogle :app:checkApkAbis
         working-directory: android

@@ -96,10 +96,17 @@ async fn the_edge_signs_in_with_its_certificate_over_tls(pool: PgPool) {
     let (chain, key) = mdm_device::tls::issue_from_ca(&dstate, &["localhost".into()])
         .await
         .unwrap();
-    let cfg = mdm_device::tls::server_config(chain, key).unwrap();
+    let cfg = mdm_http::tls::keep_issued(
+        pool.clone(),
+        dstate.kek.clone(),
+        vec!["localhost".into()],
+        (chain, key),
+        std::time::Duration::from_millis(100),
+    )
+    .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    tokio::spawn(mdm_device::tls::serve(listener, cfg, device));
+    tokio::spawn(mdm_device::tls::serve_changing(listener, cfg, device));
 
     let (_, site) = send(
         &admin,
@@ -144,6 +151,67 @@ async fn the_edge_signs_in_with_its_certificate_over_tls(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(issued, 1);
+
+    // The server's root is replaced (docs/design/root-ca-rotation.md): the edge takes the new one
+    // because the root it holds signed it, and drops the old one at the end.
+    let held = || {
+        let pem = std::fs::read_to_string(tmp.join("server-root.pem")).unwrap();
+        pem.matches("BEGIN CERTIFICATE").count()
+    };
+    let two = mdm_pki::next_root(&root, &root_key, 15).unwrap();
+    let (s, next) = send(
+        &admin,
+        Method::POST,
+        "/api/v1/pki/roots",
+        Some(json!({"certificate_pem": mdm_pki::der_to_pem(&two.cert)})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{next}");
+    edge.sync().await.unwrap();
+    assert_eq!(held(), 1, "no root vouches for it yet");
+    let (s, v) = send(
+        &admin,
+        Method::POST,
+        "/api/v1/pki/roots",
+        Some(json!({"certificate_pem": mdm_pki::der_to_pem(&two.cert),
+            "cross_certificate_pem": mdm_pki::der_to_pem(&two.cross)})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    edge.sync().await.unwrap();
+    assert_eq!(held(), 2);
+    let step =
+        |id: &Value, what: &str| format!("/api/v1/pki/roots/{}/{what}", id.as_str().unwrap());
+    let (s, v) = send(
+        &admin,
+        Method::POST,
+        &step(&next["id"], "activate"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    intermediate(&admin, "server_tls", &two.cert, &two.key).await;
+    intermediate(&admin, "edge", &two.cert, &two.key).await;
+    let (_, pki) = send(&admin, Method::GET, "/api/v1/pki", None).await;
+    let old = pki["authorities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["status"] == "retiring")
+        .unwrap()["id"]
+        .clone();
+    let (s, v) = send(&admin, Method::POST, &step(&old, "retire"), Some(json!({}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    for _ in 0..100 {
+        edge.sync().await.unwrap();
+        if held() == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let pem = std::fs::read_to_string(tmp.join("server-root.pem")).unwrap();
+    assert_eq!(pem, mdm_pki::der_to_pem(&two.cert));
+    edge.sync().await.unwrap();
 
     // Revoked: its certificate stops working at once.
     let (s, _) = send(

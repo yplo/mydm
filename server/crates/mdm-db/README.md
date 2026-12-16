@@ -44,12 +44,14 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `boot_downloads.rs` | Boot image downloads (table `boot_image_downloads`): a bundled Linux preset or an extra ISO, queued by `mdm-api`, fetched and checked by `mdm-staging`, then added as a boot image by `mdm-api` … |
 | `break_glass.rs` | The emergency ("break-glass") Owner account: its row in `admin_users`, its password and every sign-in with it (docs/design/role-based-access-control-for-admins.md, "Build spec: break-glass owner account"). |
 | `cleanup.rs` | Nightly cleanup (PLAN.md, "One place for apps and updates": retention): what to revoke, retire and delete. |
+| `codesign.rs` | Code-signing and time-stamping certificates, and uploads signed into new copies (docs/design/code-signing.md; migration 20261216000600). |
 | `commands.rs` | Per-device command outbox and compliance reports (docs/contracts/v1.md §6-7; ARCHITECTURE.md §9.3). |
 | `compliance.rs` | Compliance profile results (PLAN.md, Compliance configuration; docs/contracts/v1.md §20). |
 | `compliance_actions.rs` | Compliance actions (docs/design/compliance-configuration.md, "Actions when a device isn't compliant"): each device group's plan of steps, every device's current non-compliance and quarantine, and the lookups network access control systems … |
 | `compliance_refs.rs` | Compliance by framework (PLAN.md, "Compliance configuration", Microsoft security baselines): the framework controls each rule of a published `desktop.compliance_profile@1` serves (its `references`, e.g. |
 | `content_access.rs` | What a device may download from the content store (`/device/v1/content/{sha256}`): only content that something sent to that device names. |
 | `custom_roles.rs` | Custom console roles and their insert-only history (docs/design/role-based-access-control-for-admins.md, "Build spec: custom roles"). |
+| `dashboard.rs` | The console's home page (docs/design/console-look-and-feel-icons-and-layout.md, "Dashboard home"; docs/design/compliance-configuration.md, "Fleet dashboard"): read-only counts over the live devices in the caller's device-group scope. |
 | `default_policies.rs` | Built-in default policy per platform (docs/design/default-agent-policies.md): which policy and which default group belong to each platform. |
 | `deployments.rs` | Trial, A/B and gradual deployment of approved app versions (`app`) and Windows updates (`os_update`), with the phases of agent releases (`mdm_core::updates`; PLAN.md, "Agent and server updates from the console"). |
 | `device_sso.rs` | Silent single sign-on on managed devices (contract §41): the session an OS sign-in starts, device-user certificates, what the server checked at the sign-in, and the one-time tickets that take a browser from the certificate address to the … |
@@ -59,6 +61,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `end_users.rs` | Device users: the people who use managed devices, as opposed to console accounts (`users.rs`). |
 | `envelope_signatures.rs` | Signatures added to envelopes after they were stored (dual signing, docs/contracts/v1.md §29): insert-only, keyed by payload type, payload SHA-256 and key, attached when an envelope is served. |
 | `feed_packages.rs` | Package lists of feeds, for the console's package browser and name suggestions (PLAN.md, "Upstream updates", package browser and offline search cache): the full index of apt and F-Droid repositories (checked against their signature), and … |
+| `group_membership.rs` | The counter of signed group lists (`group_membership@1`, docs/contracts/v1.md §7). |
 | `groups.rs` | Device groups (PLAN.md, "Groups and targeting"): create, list, check, and `archive`, which deletes a group by marking it deleted and renaming it so its history is kept. |
 | `impersonation.rs` | Console sessions with another account's rights (docs/design/role-based-access-control-for-admins.md, "Build spec: signing in as another account"). |
 | `ingest.rs` | Ingest queue: device reports waiting to be applied (docs/design/scalability-device-side-decisions-queues-and-server-pools.md, "Build spec: ingest queue"). |
@@ -80,6 +83,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `releases.rs` | Signed desktop agent releases (`agent_release@1`, signed offline with the release key; README phase 5, "signed self-update with rollback"). |
 | `replacements.rs` | Device replacements (docs/contracts/v1.md §43): an admin names the device new hardware replaces; enrollment links the new record to it; a background step wipes and retires the old one as chosen. |
 | `roles.rs` | Restricted PostgreSQL roles for services that don't own the schema (staging hardening, 30 Nov 2026 security review; PLAN.md, per-service DB roles). |
+| `root_policy.rs` | MyDM's roots on every device (docs/design/default-agent-policies.md): the tenant's policy with the trust store settings for MyDM's root CAs, assigned by the server to every device group, and the group whose manifest devices without a group … |
 | `saml.rs` | SAML 2.0 service provider state (docs/design/identity-sso-and-sign-in-security.md, "SAML 2.0"): the SAML columns of `identity_providers`, SAML login rows in `oidc_logins` (`protocol = 'saml'`), the replay cache `saml_assertions_seen` and … |
 | `scans.rs` | Malware scan results of staged packages (PLAN.md "Malware scan of staged packages before approval"): insert-only, one row per scanner and scan, written by staging. |
 | `scripts.rs` | Script library, versions, runs and run output (docs/design/remote-commands-and-scripts.md). |

@@ -16,8 +16,8 @@ ip=${2:?usage: lab-linux-test.sh <vm name> <vm ip>}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 API=${API:-http://127.0.0.1:8080/api/v1}
 ADMIN=$(cat "$ROOT/.lab/admin.txt")
-VMRUN=${VMRUN:-"/c/Program Files (x86)/VMware/VMware Workstation/vmrun.exe"}
-VMX=$(cygpath -w "${LAB_VMS:-/e/VirtualMachines/mydm-lab}/$name/$name.vmx")
+VMRUN=${VMRUN:-"/c/Program Files/VMware/VMware Workstation/vmrun.exe"}
+VMX=$(cygpath -w "${LAB_VMS:-/f/VirtualMachines/mydm-lab}/$name/$name.vmx")
 HOST_IP=${HOST_IP:-192.168.243.1}
 # A branch test server reached another way (an SSH reverse tunnel): its address and ports on the VM.
 SERVER_IP=${SERVER_IP:-$HOST_IP}

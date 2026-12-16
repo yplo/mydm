@@ -12,7 +12,7 @@
 The server (mdm-api 18900, mdm-device 18901, database mdm_lukstpm_lab) runs in one container on the
 Podman machine's network, QEMU and swtpm in another one that gets /dev/kvm and nothing else of the
 host. The machines (UEFI, OVMF without Secure Boot) start from the Ubuntu 26.04 and Rocky 10 cloud
-images in E:/VirtualMachines/mydm-lab/images (IMAGES overrides). A cloud image has no encrypted
+images in F:/VirtualMachines/mydm-lab/images (IMAGES overrides). A cloud image has no encrypted
 drive, so the script first moves the root file system onto a LUKS2 volume on a second disk, the
 way an installer lays it out (EFI and /boot plain, the root encrypted, opened by /etc/crypttab in a
 dracut start-up image), and types the passphrase on the serial port at every start until the TPM
@@ -48,7 +48,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 LAB = os.path.join(ROOT, ".lab-lukstpm")
-IMAGES = os.environ.get("IMAGES", "E:/VirtualMachines/mydm-lab/images")
+IMAGES = os.environ.get("IMAGES", "F:/VirtualMachines/mydm-lab/images")
 API = "http://127.0.0.1:18900"
 DB = "mdm_lukstpm_lab"
 CT = "mydm-lukstpm"

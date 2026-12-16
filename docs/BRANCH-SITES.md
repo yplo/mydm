@@ -18,6 +18,7 @@ A branch office with a slow or metered link to the MyDM server can run an **edge
 - [Add a site](#add-a-site)
 - [Add an edge](#add-an-edge)
 - [Run the edge](#run-the-edge)
+  - [Moving off the old edge](#moving-off-the-old-edge)
 - [Watching and revoking edges](#watching-and-revoking-edges)
 - [From the command line](#from-the-command-line)
 - [Older agents](#older-agents)
@@ -77,6 +78,12 @@ podman run -d --name mydm-edge --env-file edge.env -p 8081:8081 \
 ```
 
 At its first start the edge makes a key, sends a certificate request with the token and gets an edge certificate (or a bearer credential where the server has no edge CA yet). It then signs in with it, renews it at 70 % of its life, and checks the server for its site's files every 10 minutes (`MDM_EDGE_SYNC_SECS`). The token is only read at the first start; remove it from the env file afterwards. All edge variables are in [AGENTS.md §5](../AGENTS.md#5-build-run-and-test) and [server/README.md](../server/README.md).
+
+### Moving off the old edge
+
+Before the edge cache, an edge was started with `MDM_ROLE=edge` and the **central database URL** (`MDM_DATABASE_URL`) instead of `MDM_SERVER_URL`. That old edge still starts, but it is deprecated and goes in a later release: it needs the database over the WAN and caches nothing. When one starts, its log says so, and it writes `edge.legacy_running` to the audit log when it starts and once a day while it runs (at most once per host and 12 hours). Until a week after the last entry, **Settings → MyDM updates → After the upgrade** lists **Edges on the central database** with the host names, and Owners and Admins see the upgrade banner on every page.
+
+To move it: add the site and an edge here, then start the host again with the env file above (`MDM_SERVER_URL` and a join token, no `MDM_DATABASE_URL`). The check clears a week after the old edge stopped.
 
 ## Watching and revoking edges
 

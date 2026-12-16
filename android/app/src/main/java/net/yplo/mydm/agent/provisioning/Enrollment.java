@@ -164,13 +164,16 @@ public final class Enrollment {
             java.util.List<String> pems = new java.util.ArrayList<>();
             for (int i = 0; i < chain.length(); i++) pems.add(chain.getString(i));
             JSONArray roots = e.optJSONArray("root_cas");
-            if (roots != null && roots.length() > 0) pems.add(roots.getString(0));
+            int own = pems.size();
+            for (int i = 0; roots != null && i < roots.length(); i++) pems.add(roots.getString(i));
             java.util.List<java.security.cert.X509Certificate> certs = net.yplo.mydm.agent.net.DeviceIdentity.parsePems(pems);
             if (pin != null && !pin.isEmpty()) {
                 boolean pinned = false;
                 for (java.security.cert.X509Certificate c : certs) pinned |= B64.sha256Hex(c.getEncoded()).equalsIgnoreCase(pin);
                 if (!pinned) throw new IllegalStateException("enrollment chain does not contain the pinned root CA");
             }
+            // Any listed root may be the pinned one; only the first is kept with the key.
+            if (certs.size() > own + 1) certs = new java.util.ArrayList<>(certs.subList(0, own + 1));
             net.yplo.mydm.agent.net.DeviceIdentity.storeChain(net.yplo.mydm.agent.net.DeviceIdentity.ALIAS, certs);
         }
         store.putSecret("credential", e.getString("device_credential").getBytes(java.nio.charset.StandardCharsets.UTF_8));

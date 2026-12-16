@@ -6,6 +6,7 @@
 // Updates (versions waiting, approval rules, blocklist), Installed, Web apps, App control and the agent packages.
 // Each app has its own page (#/app/<id>) with its uploaded versions, the feeds it is kept up to date from
 // (versions, approval, rollout) and the policies that use it.
+import { ForceInstall } from "./forceInstall";
 import { Fragment, useEffect, useState } from "react";
 import { AppWindow, ChevronDown, ChevronRight, CircleSlash, CloudDownload, FileSliders, Info, Link2, ListChecks, Package, Pencil, Plus, Save, Send, ShieldBan, ShieldCheck, X } from "lucide-react";
 import { api } from "./api";
@@ -668,6 +669,7 @@ export function AppPage({ id, go }: { id: string; go: Go }) {
       </Section>
       {adding && <AddToPolicyDialog app={a} go={go} onClose={() => setAdding(false)} onDone={reload} />}
       <AppApprovalSection app={a} feeds={[...new Set(d.sources.map((s) => s.feed_name))]} installs={d.installs ?? []} approved={d.approved ?? []} removed={d.approval_removed ?? []} onChange={reload} />
+      {a.platform === "android" && <ForceInstall appId={a.id} name={a.name} />}
       <AppFileTree appId={a.id} />
       <AppProvenanceSection appId={a.id} />
       {d.versions.length > 0 && (

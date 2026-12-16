@@ -5520,6 +5520,153 @@
     "x-mydm-permission": "device.view"
    }
   },
+  "/api/v1/apps/{id}/force-install": {
+   "get": {
+    "operationId": "app_force.show",
+    "summary": "The groups whose policies have an Android app, and on which of them its install is forced now.",
+    "tags": [
+     "/api/v1/apps"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.app_force.ForceOut"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view (GET); policy.publish"
+   },
+   "post": {
+    "operationId": "app_force.force_install",
+    "summary": "Force an Android app's install now on the groups whose policies require it, past roaming, metered networks and the person's pause.",
+    "tags": [
+     "/api/v1/apps"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.app_force.ForceRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.app_force.ForceOut"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.view (GET); policy.publish"
+   }
+  },
+  "/api/v1/apps/{id}/force-install/end": {
+   "post": {
+    "operationId": "app_force.end_force",
+    "summary": "End a force before the next version does, so the download rules count again.",
+    "tags": [
+     "/api/v1/apps"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.app_force.ForceRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.app_force.ForceOut"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "policy.publish"
+   }
+  },
   "/api/v1/apps/{id}/icon": {
    "get": {
     "operationId": "apps.app_icon",
@@ -7472,6 +7619,80 @@
     "x-mydm-permission": "setting.edit"
    }
   },
+  "/api/v1/code-signing": {
+   "get": {
+    "operationId": "codesign.status",
+    "summary": "The code-signing CA and the certificates it issued.",
+    "tags": [
+     "/api/v1/code-signing"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.codesign.Status"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "key.view"
+   }
+  },
+  "/api/v1/code-signing/renew": {
+   "post": {
+    "operationId": "codesign.renew",
+    "summary": "Issue a new certificate for a purpose now.",
+    "tags": [
+     "/api/v1/code-signing"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.codesign.RenewIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.codesign.CertView"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "key.manage"
+   }
+  },
   "/api/v1/compliance/actions": {
    "get": {
     "operationId": "compliance_actions.list",
@@ -7646,7 +7867,7 @@
   "/api/v1/compliance/failing-rules": {
    "get": {
     "operationId": "compliance.failing_rules",
-    "summary": "Rules failing on the most devices.",
+    "summary": "Rules failing on the most devices, optionally for one profile, group or platform, with the devices that report nothing.",
     "tags": [
      "/api/v1/compliance"
     ],
@@ -7654,7 +7875,102 @@
      {
       "name": "profile_id",
       "in": "query",
+      "required": false,
+      "description": "One profile; all profiles when absent.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "group_id",
+      "in": "query",
+      "required": false,
+      "description": "Devices of one group.",
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "platform",
+      "in": "query",
+      "required": false,
+      "description": "Devices of one platform (`windows`, `linux`, `freebsd`, `android`).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.compliance.FailingRules"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
+  "/api/v1/compliance/failing-rules/devices": {
+   "get": {
+    "operationId": "compliance.failing_devices",
+    "summary": "The devices whose latest result of a rule is `fail`, with the value each found, in the same scope as the report.",
+    "tags": [
+     "/api/v1/compliance"
+    ],
+    "parameters": [
+     {
+      "name": "rule_id",
+      "in": "query",
       "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "profile_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "group_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "platform",
+      "in": "query",
+      "required": false,
       "schema": {
        "type": "string"
       }
@@ -7680,7 +7996,7 @@
           "items": {
            "type": "array",
            "items": {
-            "$ref": "#/components/schemas/db.compliance.FailingRule"
+            "$ref": "#/components/schemas/db.compliance.FailingDevice"
            }
           }
          },
@@ -8179,6 +8495,48 @@
     "x-mydm-permission": "app.view"
    }
   },
+  "/api/v1/content/{sha256}/sign": {
+   "post": {
+    "operationId": "codesign.sign_existing",
+    "summary": "Sign an EXE or MSI already in the content store (an upload from before signing was set up).",
+    "tags": [
+     "/api/v1/content"
+    ],
+    "parameters": [
+     {
+      "name": "sha256",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.codesign.SignOutcome"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "app.upload"
+   }
+  },
   "/api/v1/content/{sha256}/store": {
    "post": {
     "operationId": "pass_through.store",
@@ -8376,6 +8734,38 @@
      }
     },
     "x-mydm-permission": "secret.view_admin_password"
+   }
+  },
+  "/api/v1/dashboard": {
+   "get": {
+    "operationId": "dashboard.get",
+    "summary": "The fleet at a glance: devices by platform, by compliance and by when they were last seen, and compliance profile rates by profile, platform and group.",
+    "tags": [
+     "/api/v1/dashboard"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.dashboard.Dashboard"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
    }
   },
   "/api/v1/deployments": {
@@ -15352,6 +15742,7 @@
   "/api/v1/pki": {
    "get": {
     "operationId": "pki.overview",
+    "summary": "The certificate authorities, and how far a root rotation has come on the devices.",
     "tags": [
      "/api/v1/pki"
     ],
@@ -15362,6 +15753,38 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/api.pki.PkiOverview"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "key.view"
+   }
+  },
+  "/api/v1/pki/health": {
+   "get": {
+    "operationId": "pki.health",
+    "summary": "When the certificate authorities end and how many issued certificates end soon or have ended.",
+    "tags": [
+     "/api/v1/pki"
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.pki.PkiHealth"
         }
        }
       }
@@ -15475,6 +15898,59 @@
     "x-mydm-permission": "key.manage"
    }
   },
+  "/api/v1/pki/intermediates/{id}/withdraw": {
+   "post": {
+    "operationId": "pki.withdraw_intermediate",
+    "summary": "Withdraw an intermediate: cancel a pending one, retire the RSA server CA (RSA-only clients then get nothing; everything else uses the ECDSA chain), or revoke a replaced one whose key may be in other …",
+    "tags": [
+     "/api/v1/pki"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.pki.WithdrawIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.pki.Ca"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "key.manage"
+   }
+  },
   "/api/v1/pki/roots": {
    "post": {
     "operationId": "pki.add_root",
@@ -15493,7 +15969,123 @@
      }
     },
     "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.pki.Ca"
+        }
+       }
+      }
+     },
      "201": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.pki.Ca"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "key.manage"
+   }
+  },
+  "/api/v1/pki/roots/{id}/activate": {
+   "post": {
+    "operationId": "pki.activate_root",
+    "summary": "Switch to a root: new intermediates are signed by it from now on, and the one before is retiring.",
+    "tags": [
+     "/api/v1/pki"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.pki.RootStepIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/db.pki.Ca"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "key.manage"
+   }
+  },
+  "/api/v1/pki/roots/{id}/retire": {
+   "post": {
+    "operationId": "pki.retire_root",
+    "summary": "Retire a replaced root, or give up the next one.",
+    "tags": [
+     "/api/v1/pki"
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/api.pki.RootStepIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
       "description": "Success.",
       "content": {
        "application/json": {
@@ -26373,6 +26965,96 @@
      }
     }
    },
+   "api.app_force.ForceOut": {
+    "description": "Answer of the force-install routes.",
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.app_force.ForcedItem"
+      }
+     }
+    },
+    "required": [
+     "items"
+    ]
+   },
+   "api.app_force.ForceRequest": {
+    "type": "object",
+    "properties": {
+     "group_ids": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "description": "Groups to force it on; default every group whose policies install the app."
+     },
+     "policy_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid",
+      "description": "Only the item in this policy."
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Why (kept in the audit log)."
+     }
+    }
+   },
+   "api.app_force.ForcedItem": {
+    "description": "One policy item of one group, and what happened to it.",
+    "type": "object",
+    "properties": {
+     "group_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "group_name": {
+      "type": "string"
+     },
+     "policy_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "policy_version": {
+      "type": "integer",
+      "description": "The policy version the group has now."
+     },
+     "version_code": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "outcome": {
+      "type": "string",
+      "description": "`GET`: `forced` (until the next version), `critical` (set by hand, stays), `ready` (can be forced)."
+     },
+     "rules_hold_critical": {
+      "type": "boolean",
+      "description": "The group's download rules make critical items wait too, so the force changes nothing while a phone roams, is on a metered network or is paused."
+     }
+    },
+    "required": [
+     "group_id",
+     "group_name",
+     "policy_id",
+     "policy_version",
+     "version_code",
+     "outcome",
+     "rules_hold_critical"
+    ]
+   },
    "api.app_templates.AppTemplate": {
     "type": "object",
     "properties": {
@@ -26876,6 +27558,11 @@
       "type": "integer",
       "minimum": 0,
       "description": "Versions whose automatic approval waits for something new they need."
+     },
+     "waiting_for_rescan": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Versions whose automatic approval waits for a malware rescan (`scan.max_age_hours`)."
      }
     },
     "required": [
@@ -26888,7 +27575,8 @@
      "template_apps_offered",
      "policy_adds",
      "dependencies_tracked",
-     "waiting_for_dependencies"
+     "waiting_for_dependencies",
+     "waiting_for_rescan"
     ]
    },
    "api.app_updates.FeedPatch": {
@@ -28146,10 +28834,15 @@
     "type": "object",
     "properties": {
      "blob": {
-      "$ref": "#/components/schemas/db.apps.Blob"
+      "$ref": "#/components/schemas/db.apps.Blob",
+      "description": "The stored file the setting uses: the signed copy when MyDM signed the upload."
      },
      "info": {
       "$ref": "#/components/schemas/pkginfo.PkgInfo"
+     },
+     "signature": {
+      "$ref": "#/components/schemas/api.codesign.SignOutcome",
+      "description": "Authenticode signing of an EXE or MSI that came unsigned (docs/design/code-signing.md)."
      },
      "setting": {
       "description": "A ready `desktop.applications@1` value for a policy that installs this package."
@@ -28158,6 +28851,7 @@
     "required": [
      "blob",
      "info",
+     "signature",
      "setting"
     ]
    },
@@ -29219,6 +29913,147 @@
      "replaced_by"
     ]
    },
+   "api.codesign.CertView": {
+    "description": "A certificate in use, as the console shows it.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "purpose": {
+      "type": "string"
+     },
+     "subject": {
+      "type": "string"
+     },
+     "sha256": {
+      "type": "string"
+     },
+     "not_before": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "not_after": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "status": {
+      "type": "string"
+     },
+     "cert_pem": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "purpose",
+     "subject",
+     "sha256",
+     "not_before",
+     "not_after",
+     "status",
+     "cert_pem"
+    ]
+   },
+   "api.codesign.RenewIn": {
+    "type": "object",
+    "properties": {
+     "purpose": {
+      "type": "string",
+      "description": "`code_signing` or `timestamping`."
+     },
+     "revoke": {
+      "type": "boolean",
+      "description": "Revoke the old certificate (its key may have leaked): it goes on the code-signing CA's CRL, and Windows devices that check it stop trusting what it signed."
+     }
+    },
+    "required": [
+     "purpose"
+    ]
+   },
+   "api.codesign.SignOutcome": {
+    "description": "What happened to an upload's signature.",
+    "type": "object",
+    "properties": {
+     "status": {
+      "type": "string",
+      "description": "`signed` (MyDM signed it now or earlier), `already_signed` (left as it came), `not_signed` (left unsigned: `reason` says why) or `not_applicable` (not an EXE or MSI)."
+     },
+     "sha256": {
+      "type": "string",
+      "description": "The blob the catalog should use: the signed copy, or the upload itself."
+     },
+     "size": {
+      "type": "integer"
+     },
+     "source_sha256": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The upload as it came, when a signed copy is used instead."
+     },
+     "signer": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The signer's subject (MyDM's code-signing certificate) when signed here."
+     },
+     "timestamp": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "`local`, `url` or `none`."
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "status",
+     "sha256",
+     "size"
+    ]
+   },
+   "api.codesign.Status": {
+    "type": "object",
+    "properties": {
+     "ca_ready": {
+      "type": "boolean",
+      "description": "Whether the code-signing CA is active (Certificate authorities, role `code_signing`)."
+     },
+     "ca_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "certificates": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.codesign.CertView"
+      },
+      "description": "Every signing certificate, newest first (retired ones stay: what they signed stays valid)."
+     },
+     "signed_uploads": {
+      "type": "integer",
+      "description": "How many uploads MyDM signed."
+     }
+    },
+    "required": [
+     "ca_ready",
+     "ca_id",
+     "certificates",
+     "signed_uploads"
+    ]
+   },
    "api.compliance.ComplianceResults": {
     "type": "object",
     "properties": {
@@ -29263,6 +30098,29 @@
     },
     "required": [
      "profiles",
+     "not_reporting"
+    ]
+   },
+   "api.compliance.FailingRules": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.compliance.FailingRule"
+      },
+      "description": "Rules failing on the most devices first."
+     },
+     "not_reporting": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.compliance.PlatformCount"
+      },
+      "description": "Devices in the same group and platform that report no compliance results at all; they never count as failing (AGENTS.md rule 5)."
+     }
+    },
+    "required": [
+     "items",
      "not_reporting"
     ]
    },
@@ -29610,6 +30468,124 @@
     "required": [
      "after_hours",
      "action"
+    ]
+   },
+   "api.dashboard.Compliance": {
+    "description": "The compliance profile tiles: rate per profile and platform, per device group, and the desktop devices that report no profile result at all.",
+    "type": "object",
+    "properties": {
+     "by_profile": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.compliance.ProfileSummary"
+      }
+     },
+     "by_group": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.dashboard.GroupCompliance"
+      }
+     },
+     "not_reporting": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.dashboard.PlatformCount"
+      }
+     }
+    },
+    "required": [
+     "by_profile",
+     "by_group",
+     "not_reporting"
+    ]
+   },
+   "api.dashboard.Count": {
+    "description": "A count under a key (a platform, a compliance state).",
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string"
+     },
+     "devices": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "key",
+     "devices"
+    ]
+   },
+   "api.dashboard.Dashboard": {
+    "type": "object",
+    "properties": {
+     "not_seen_days": {
+      "type": "integer",
+      "description": "Setting `devices.not_seen_days`."
+     },
+     "devices": {
+      "$ref": "#/components/schemas/api.dashboard.Devices"
+     },
+     "compliance": {
+      "$ref": "#/components/schemas/api.dashboard.Compliance"
+     }
+    },
+    "required": [
+     "not_seen_days",
+     "devices",
+     "compliance"
+    ]
+   },
+   "api.dashboard.Devices": {
+    "description": "The devices tiles.",
+    "type": "object",
+    "properties": {
+     "total": {
+      "type": "integer",
+      "description": "Live devices in scope."
+     },
+     "by_platform": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.dashboard.Count"
+      }
+     },
+     "by_compliance": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.dashboard.Count"
+      },
+      "description": "By the last policy report: `compliant`, `non_compliant`, other states as the agent sent them, and `not_reporting` for devices that never sent one."
+     },
+     "not_seen": {
+      "type": "integer",
+      "description": "Seen before, but not within `not_seen_days`."
+     },
+     "never_seen": {
+      "type": "integer",
+      "description": "Enrolled but never seen since (pending enrollments, devices that never synced)."
+     }
+    },
+    "required": [
+     "total",
+     "by_platform",
+     "by_compliance",
+     "not_seen",
+     "never_seen"
+    ]
+   },
+   "api.dashboard.PlatformCount": {
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string"
+     },
+     "devices": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "platform",
+     "devices"
     ]
    },
    "api.deployments.CompletedItem": {
@@ -30718,7 +31694,7 @@
      },
      "managed": {
       "type": "boolean",
-      "description": "A policy MyDM keeps for the group (`Settings: <group>`, `Drivers: <group>`)."
+      "description": "A policy MyDM keeps for the group (`Settings: <group>`, `Drivers: <group>`, MyDM roots)."
      },
      "deleted": {
       "type": "boolean"
@@ -31406,11 +32382,26 @@
        "null"
       ]
      },
+     "rsa_root_ca": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "SHA-256 of the RSA chain's root in use, when there is one."
+     },
      "authorities": {
       "type": "array",
       "items": {
        "$ref": "#/components/schemas/api.key_setup.CaState"
-      }
+      },
+      "description": "ECDSA chain (the one agents use)."
+     },
+     "rsa_authorities": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.key_setup.CaState"
+      },
+      "description": "RSA chain: its server TLS CA, for clients that take only RSA."
      },
      "pin": {
       "$ref": "#/components/schemas/api.key_setup.Pin"
@@ -31426,7 +32417,9 @@
      "keys",
      "manifest_version",
      "root_ca",
+     "rsa_root_ca",
      "authorities",
+     "rsa_authorities",
      "pin",
      "kek"
     ]
@@ -32050,6 +33043,65 @@
      "resets"
     ]
    },
+   "api.pki.CaHealth": {
+    "description": "One certificate authority's end date (docs/design/root-ca-rotation.md, \"Certificate health\").",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "role": {
+      "type": "string"
+     },
+     "key_family": {
+      "type": "string",
+      "description": "`ecdsa` or `rsa` (the server TLS chain for clients that take only RSA)."
+     },
+     "status": {
+      "type": "string"
+     },
+     "cert_sha256": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "not_after": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "days_left": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "Whole days until it ends; negative once it has ended; `null` without a certificate."
+     },
+     "state": {
+      "type": "string",
+      "description": "`ok`, `ending_soon` (within `ca_warn_days`), `ended`, or `no_certificate` (an intermediate whose request waits for the offline signature)."
+     },
+     "warn": {
+      "type": "boolean",
+      "description": "Admins are warned about it: an active or next CA that ends soon or has ended."
+     }
+    },
+    "required": [
+     "id",
+     "role",
+     "key_family",
+     "status",
+     "cert_sha256",
+     "not_after",
+     "days_left",
+     "state",
+     "warn"
+    ]
+   },
    "api.pki.CertIn": {
     "type": "object",
     "properties": {
@@ -32066,10 +33118,56 @@
     "properties": {
      "role": {
       "type": "string"
+     },
+     "key_type": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "`ecdsa-p384` (default) or `rsa-4096`: the chain the intermediate joins, signed by that family's root."
      }
     },
     "required": [
      "role"
+    ]
+   },
+   "api.pki.PkiHealth": {
+    "description": "Certificate health: when the CAs end, and how the certificates issued to devices, edges and staging machines stand.",
+    "type": "object",
+    "properties": {
+     "ca_warn_days": {
+      "type": "integer",
+      "description": "Setting `pki.ca_warn_days`: CAs ending within this many days are `ending_soon`."
+     },
+     "cert_warn_days": {
+      "type": "integer",
+      "description": "Setting `pki.cert_warn_days`: issued certificates ending within this many days count as ending soon."
+     },
+     "authorities": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.pki.CaHealth"
+      },
+      "description": "Every CA that isn't retired, roots first."
+     },
+     "issued": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.pki.IssuedHealth"
+      },
+      "description": "Per kind of holder: `device`, `edge`, `staging`."
+     },
+     "server_renew_days": {
+      "type": "integer",
+      "description": "Server certificates made from the server TLS CA (`MDM_TLS_NAMES`) aren't stored: each service renews its own this many days before it ends, and whenever the CA changes."
+     }
+    },
+    "required": [
+     "ca_warn_days",
+     "cert_warn_days",
+     "authorities",
+     "issued",
+     "server_renew_days"
     ]
    },
    "api.pki.PkiOverview": {
@@ -32083,11 +33181,15 @@
      },
      "live_issued_certificates": {
       "type": "integer"
+     },
+     "rotation": {
+      "$ref": "#/components/schemas/api.pki.Rotation"
      }
     },
     "required": [
      "authorities",
-     "live_issued_certificates"
+     "live_issued_certificates",
+     "rotation"
     ]
    },
    "api.pki.RootIn": {
@@ -32095,11 +33197,95 @@
     "properties": {
      "certificate_pem": {
       "type": "string"
+     },
+     "cross_certificate_pem": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "For the next root: its name and key signed by the root in use (`mydmctl keytool ca-root-next`), so devices that know only the old root stay connected."
      }
     },
     "required": [
      "certificate_pem"
     ]
+   },
+   "api.pki.RootStepIn": {
+    "type": "object",
+    "properties": {
+     "confirm_missing": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "How many devices may be left without the new list, as the overview counts them."
+     },
+     "compromised": {
+      "type": "boolean",
+      "description": "Retiring only: the old root's key may be in other hands."
+     }
+    }
+   },
+   "api.pki.Rotation": {
+    "description": "How far devices are with the newest list of trusted roots (contract §50).",
+    "type": "object",
+    "properties": {
+     "trust_version": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "Version of the newest list; `null` until a second root is registered."
+     },
+     "devices": {
+      "$ref": "#/components/schemas/db.pki.TrustCounts"
+     },
+     "signed_by": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.pki.SignedBy"
+      },
+      "description": "Root by the intermediate it signed: both IDs, for intermediates in use."
+     }
+    },
+    "required": [
+     "trust_version",
+     "devices",
+     "signed_by"
+    ]
+   },
+   "api.pki.SignedBy": {
+    "type": "object",
+    "properties": {
+     "intermediate_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "root_id": {
+      "type": "string",
+      "format": "uuid"
+     }
+    },
+    "required": [
+     "intermediate_id",
+     "root_id"
+    ]
+   },
+   "api.pki.WithdrawIn": {
+    "type": "object",
+    "properties": {
+     "compromised": {
+      "type": "boolean",
+      "description": "The CA's key may be in other hands: revoke it and every certificate it issued."
+     },
+     "confirm_devices": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "How many devices would have to be enrolled again, as the refusal counted them."
+     }
+    }
    },
    "api.play.AddAnswer": {
     "description": "Answer of `POST /api/v1/apps/play`.",
@@ -35901,6 +37087,13 @@
         "type": "null"
        }
       ]
+     },
+     "categories": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.cleanup.CategoryUse"
+      },
+      "description": "The content store by category, largest first (`mdm_db::cleanup::content_by_category`); together they add up to `content_files` and `content_bytes`."
      }
     },
     "required": [
@@ -35920,7 +37113,8 @@
      "planned_bytes",
      "deleted_files",
      "deleted_bytes",
-     "database"
+     "database",
+     "categories"
     ]
    },
    "api.storage.Database": {
@@ -39867,6 +41061,7 @@
        "key_manifest",
        "policy_version",
        "group_manifest",
+       "group_membership",
        "agent_config",
        "server_trust",
        "mesh_acl",
@@ -44797,6 +45992,26 @@
      "created_at"
     ]
    },
+   "db.cleanup.CategoryUse": {
+    "description": "What one kind of content takes in the content store (docs/design/storage-limits-and-logging-controls.md, \"Storage page\"): `apps` (app installers and the packages that go with them, app icons), `windows_updates` (Windows update files),…",
+    "type": "object",
+    "properties": {
+     "category": {
+      "type": "string"
+     },
+     "files": {
+      "type": "integer"
+     },
+     "bytes": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "category",
+     "files",
+     "bytes"
+    ]
+   },
    "db.cleanup.OldVersion": {
     "description": "Approved app versions beyond what each app keeps: the newest approved (the current one) plus `keep_previous_approved` (the app's own, else `default_keep`) earlier ones.",
     "type": "object",
@@ -45019,20 +46234,104 @@
      "received_at"
     ]
    },
+   "db.compliance.FailingDevice": {
+    "description": "A device whose latest result of a rule is `fail`, with what it found.",
+    "type": "object",
+    "properties": {
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "platform": {
+      "type": "string"
+     },
+     "group_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "group_name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "profile_id": {
+      "type": "string"
+     },
+     "profile_version": {
+      "type": "integer"
+     },
+     "actual": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "detail": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "checked_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "device_id",
+     "hostname",
+     "platform",
+     "group_id",
+     "group_name",
+     "profile_id",
+     "profile_version",
+     "actual",
+     "detail",
+     "checked_at"
+    ]
+   },
    "db.compliance.FailingRule": {
-    "description": "Rules failing on the most devices for a profile (latest result per device).",
+    "description": "Rules failing on the most devices (latest result per device and setting), across the fleet or for one profile, group or platform (docs/design/compliance-configuration.md, \"Failing-rule report\").",
     "type": "object",
     "properties": {
      "rule_id": {
       "type": "string"
      },
      "devices": {
-      "type": "integer"
+      "type": "integer",
+      "description": "Devices whose latest result of the rule is `fail`."
+     },
+     "profile_id": {
+      "type": "string"
+     },
+     "title": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The rule's title from the published profile, when the profile was indexed with one."
+     },
+     "reporting": {
+      "type": "integer",
+      "description": "Devices of the same scope that report this profile at all."
      }
     },
     "required": [
      "rule_id",
-     "devices"
+     "devices",
+     "profile_id",
+     "title",
+     "reporting"
     ]
    },
    "db.compliance.ProfileSummary": {
@@ -45471,6 +46770,53 @@
      "permissions",
      "changed_by",
      "changed_at"
+    ]
+   },
+   "db.dashboard.GroupCompliance": {
+    "description": "Compliance profile results per device group (devices outside any group under `group_id` `null`): devices with a result, and how many of those are compliant, non-compliant or neither.",
+    "type": "object",
+    "properties": {
+     "group_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "uuid"
+     },
+     "group_name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "results": {
+      "type": "integer"
+     },
+     "compliant": {
+      "type": "integer"
+     },
+     "non_compliant": {
+      "type": "integer"
+     },
+     "unknown": {
+      "type": "integer"
+     },
+     "last_checked_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "group_id",
+     "group_name",
+     "results",
+     "compliant",
+     "non_compliant",
+     "unknown",
+     "last_checked_at"
     ]
    },
    "db.deployments.Row": {
@@ -47500,6 +48846,17 @@
        "null"
       ],
       "format": "date-time"
+     },
+     "cross_cert_pem": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Roots only: this root's name and key signed by the root before it (docs/design/root-ca-rotation.md)."
+     },
+     "key_family": {
+      "type": "string",
+      "description": "`ecdsa` or `rsa`: the chain this CA belongs to (`mdm_pki::KeyFamily`)."
      }
     },
     "required": [
@@ -47511,7 +48868,58 @@
      "cert_sha256",
      "not_after",
      "created_at",
-     "activated_at"
+     "activated_at",
+     "key_family"
+    ]
+   },
+   "db.pki.IssuedHealth": {
+    "description": "How the certificates MyDM issued stand, per kind of holder (`device`, `edge`, `staging`): each holder's newest certificate that isn't revoked, of holders still in use (devices not retired, edges and staging machines not revoked).",
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string"
+     },
+     "valid": {
+      "type": "integer",
+      "description": "Valid for more than the warning time."
+     },
+     "ending_soon": {
+      "type": "integer",
+      "description": "Valid, but ends within the warning time."
+     },
+     "ended": {
+      "type": "integer",
+      "description": "Ended and not renewed."
+     }
+    },
+    "required": [
+     "kind",
+     "valid",
+     "ending_soon",
+     "ended"
+    ]
+   },
+   "db.pki.TrustCounts": {
+    "description": "Active devices by how far they are with the newest list.",
+    "type": "object",
+    "properties": {
+     "current": {
+      "type": "integer",
+      "description": "Done with the newest list."
+     },
+     "behind": {
+      "type": "integer",
+      "description": "Their agent knows the list but hasn't finished the newest one."
+     },
+     "not_reported": {
+      "type": "integer",
+      "description": "Their agent is too old to say."
+     }
+    },
+    "required": [
+     "current",
+     "behind",
+     "not_reported"
     ]
    },
    "db.policies.Archived": {
@@ -47597,6 +49005,10 @@
        "null"
       ],
       "description": "Set on a platform's built-in default policy (`default_policies`): editable, not deletable."
+     },
+     "root_policy": {
+      "type": "boolean",
+      "description": "MyDM's roots policy (`root_policies`): kept by the server on every group, read-only."
      },
      "deleted_at": {
       "type": [

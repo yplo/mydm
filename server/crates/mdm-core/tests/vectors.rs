@@ -771,3 +771,141 @@ fn storage_plan() {
     }
     check("storage-plan.json", &json!({ "cases": cases }));
 }
+
+/// The signed list of trusted root CAs (docs/contracts/v1.md §50). The certificates are stand-ins:
+/// the check compares hashes and leaves X.509 to the agents' TLS code.
+#[test]
+fn server_trust() {
+    use mdm_core::envelope::VerifyError;
+    use mdm_core::secrets::sha256_hex;
+    use mdm_core::server_trust::{accept, RootStatus};
+    let t = |s: &str| s.parse().unwrap();
+    let (root_k, policy_k, command_k) = (key(1), key(2), key(3));
+    let root_kid = signing_kid(KeyRole::TrustRoot, 1, root_k.verifying_key().as_bytes());
+    let policy_kid = signing_kid(KeyRole::Policy, 1, policy_k.verifying_key().as_bytes());
+    let command_kid = signing_kid(KeyRole::Command, 1, command_k.verifying_key().as_bytes());
+    let mk = |kid: &str, role, k: &SigningKey| ManifestKey {
+        kid: kid.into(),
+        role,
+        alg: "ed25519".into(),
+        public_key: b64(k.verifying_key().as_bytes()),
+        status: KeyStatus::Active,
+        valid_from: t("2026-11-01T00:00:00Z"),
+        valid_until: t("2028-11-01T00:00:00Z"),
+    };
+    let root = RootKey {
+        kid: root_kid.clone(),
+        alg: "ed25519".into(),
+        public_key: b64(root_k.verifying_key().as_bytes()),
+        status: KeyStatus::Active,
+    };
+    let manifest = KeyManifest {
+        format: KEY_MANIFEST_FORMAT.into(),
+        tenant_id: DEFAULT_TENANT_ID,
+        version: 1,
+        issued_at: t("2026-11-25T00:00:00Z"),
+        trust_roots: vec![root.clone()],
+        keys: vec![
+            mk(&policy_kid, KeyRole::Policy, &policy_k),
+            mk(&command_kid, KeyRole::Command, &command_k),
+        ],
+        revoked: vec![],
+        require_algs: vec![],
+    };
+    let manifest_env =
+        Envelope::sign(PayloadType::KeyManifest, &root_kid, &root_k, &manifest).unwrap();
+
+    let entry = |der: &[u8], status: &str| {
+        let std_b64 = b64(der).replace('-', "+").replace('_', "/");
+        let pad = "=".repeat((4 - std_b64.len() % 4) % 4);
+        json!({"sha256": sha256_hex(der), "status": status, "later": true,
+            "certificate_pem": format!("-----BEGIN CERTIFICATE-----\n{std_b64}{pad}\n-----END CERTIFICATE-----\n")})
+    };
+    let (old, new) = (b"old root \xff\xfe certificate", b"new root certificate");
+    let list = |tenant: uuid::Uuid, version: i64, roots: Value| {
+        json!({"format": "server_trust@1", "tenant_id": tenant, "version": version,
+            "issued_at": "2026-11-25T00:00:00Z", "roots": roots, "later": 1})
+    };
+    let sign =
+        |v: &Value| Envelope::sign(PayloadType::ServerTrust, &policy_kid, &policy_k, v).unwrap();
+    let me = DEFAULT_TENANT_ID;
+    let announced = sign(&list(
+        me,
+        2,
+        json!([
+            entry(old, "active"),
+            entry(new, "next"),
+            entry(b"x", "not_known_yet")
+        ]),
+    ));
+    let switched = sign(&list(
+        me,
+        3,
+        json!([entry(new, "active"), entry(old, "retiring")]),
+    ));
+    let retired = sign(&list(me, 4, json!([entry(new, "active")])));
+    let mut wrong_hash = entry(new, "active");
+    wrong_hash["sha256"] = json!(sha256_hex(old));
+    let invalid = json!({
+        "wrong_role": Envelope::sign(PayloadType::ServerTrust, &command_kid, &command_k, &list(me, 5, json!([entry(new, "active")]))).unwrap(),
+        "wrong_tenant": sign(&list("0193a5b0-0000-7000-8000-0000000000ff".parse().unwrap(), 5, json!([entry(new, "active")]))),
+        "wrong_format": sign(&{ let mut v = list(me, 5, json!([entry(new, "active")])); v["format"] = json!("server_trust@2"); v }),
+        "wrong_hash": sign(&list(me, 5, json!([wrong_hash]))),
+        "no_usable_root": sign(&list(me, 5, json!([entry(new, "revoked")]))),
+        "empty": sign(&list(me, 5, json!([]))),
+        "version_zero": sign(&list(me, 0, json!([entry(new, "active")]))),
+    });
+    // Checked while version 3 is held.
+    let while_held = json!({
+        "downgrade": announced,
+        "conflict": sign(&list(me, 3, json!([entry(old, "active")]))),
+    });
+
+    let mut store = TrustStore::new(me, vec![root.clone()]);
+    store.accept_manifest(&manifest_env).unwrap();
+    let now = t("2026-12-01T00:00:00Z");
+    let first = accept(&store, None, &announced, now).unwrap().unwrap();
+    let pins: Vec<_> = first.list.trusted().map(|r| r.sha256.clone()).collect();
+    assert_eq!(pins, [sha256_hex(old), sha256_hex(new)]);
+    assert_eq!(first.list.roots[2].status, RootStatus::Unknown);
+    assert!(accept(&store, Some(&first), &announced, now)
+        .unwrap()
+        .is_none());
+    let held = accept(&store, Some(&first), &switched, now)
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.list.version, 3);
+    for (name, env) in invalid.as_object().unwrap() {
+        let env: Envelope = serde_json::from_value(env.clone()).unwrap();
+        assert!(accept(&store, None, &env, now).is_err(), "{name}");
+    }
+    let env = |v: &Value| serde_json::from_value::<Envelope>(v.clone()).unwrap();
+    assert!(matches!(
+        accept(&store, Some(&held), &env(&while_held["downgrade"]), now),
+        Err(VerifyError::Downgrade { held: 3, got: 2 })
+    ));
+    assert!(matches!(
+        accept(&store, Some(&held), &env(&while_held["conflict"]), now),
+        Err(VerifyError::Conflict(3))
+    ));
+    // Another payload type never passes for a list.
+    let policy_env = Envelope::sign(
+        PayloadType::PolicyVersion,
+        &policy_kid,
+        &policy_k,
+        &list(me, 5, json!([entry(new, "active")])),
+    )
+    .unwrap();
+    assert!(accept(&store, None, &policy_env, now).is_err());
+
+    check(
+        "server-trust.json",
+        &json!({"description": "server_trust@1 (docs/contracts/v1.md §50): accept the valid lists in order, each pins the hashes beside it; refuse every invalid one with nothing held, and every while_held one after `switched`. Keys as in envelopes.json. The certificates are stand-ins, not X.509.",
+            "tenant_id": me, "verify_at": "2026-12-01T00:00:00Z", "trust_roots": [root], "key_manifest": manifest_env,
+            "valid": [
+                {"name": "announced", "version": 2, "envelope": announced, "pins": [sha256_hex(old), sha256_hex(new)]},
+                {"name": "switched", "version": 3, "envelope": switched, "pins": [sha256_hex(new), sha256_hex(old)]},
+                {"name": "retired", "version": 4, "envelope": retired, "pins": [sha256_hex(new)]}],
+            "invalid": invalid, "while_held": while_held}),
+    );
+}

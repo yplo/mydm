@@ -8,9 +8,51 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 <!-- toc:begin -->
 **Contents**
 
+- [26.12.17](#261217)
 - [26.12.16](#261216)
 - [26.12.15](#261215)
 <!-- toc:end -->
+
+## 26.12.17
+
+Upgrading from 26.12.16 needs nothing by hand for most servers; the details are in
+[`docs/UPGRADING.md`](https://github.com/yplo/mydm/blob/main/docs/UPGRADING.md#261217).
+
+**Server and console**
+
+- The console opens on a home page: devices by platform and compliance, devices not seen for a
+  while, and compliance profile rates.
+- The root certificate authority can be replaced without losing a device, and the console shows
+  when each authority and certificate ends and warns in time.
+- Certificates MyDM issues carry the addresses of their issuer and revocation list, and the
+  organization's name.
+- Failing compliance rules across the whole fleet, with the devices behind each rule.
+- Storage use per kind of content, and changed pass-through downloads in the console.
+- Force an Android app's install now, from the console or `mydmctl`.
+- Tracked apps get new versions again. In 26.12.16 they stopped with the error `pool timed out
+  while waiting for an open connection`.
+- Unsigned EXE and MSI uploads can be signed with a certificate from your own MyDM authority, and
+  Windows devices trust it. It starts once you create the code-signing intermediate.
+- New certificate authorities use stronger keys (ECDSA P-384), with an optional RSA 4096 chain for
+  clients that need it. An authority can be withdrawn, and the server's own certificates last 47
+  days and renew by themselves.
+- MyDM's root certificates reach every Windows, Linux and Android device, in any group or none.
+- An app's malware scan is repeated before automatic approval when the last one is old, and a feed
+  that limits requests is checked again after the wait it asks for.
+- The one-line enrollment commands install the newest agent right after a server update.
+- Default agent policies are made without waiting for the first-run wizard.
+- `mydmctl` commands for single sign-on and SAML; TortoiseGit and RabbitVCS in the development
+  templates.
+
+**Agents**
+
+- Windows: MyDM and MyDM App Store have their icon in the Start menu again, and an MSI that
+  registers no product (such as Firefox's) is no longer installed at every sync.
+- Devices drop the policies of a group they are no longer in.
+- Windows 7 and 8: the agent starts again. The agents of 26.12.15 and 26.12.16 don't start there.
+- Android: kiosks with several apps get a new home screen, Android no longer asks which home app to
+  use, location reports no longer come every minute, and downloads can be paused from the App Store,
+  with a reminder before the pause ends.
 
 ## 26.12.16
 

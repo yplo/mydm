@@ -46,13 +46,24 @@ async fn call(
 }
 
 /// The offline ceremony for one intermediate role.
-async fn intermediate(admin: &Router, role: &str, root: &[u8], root_key: &[u8]) {
+async fn intermediate(admin: &Router, role: &str, root: &[u8], root_key: &[u8]) -> String {
+    intermediate_of(admin, role, "ecdsa-p384", root, root_key).await
+}
+
+/// The same with a key type; returns the new intermediate's id.
+async fn intermediate_of(
+    admin: &Router,
+    role: &str,
+    key_type: &str,
+    root: &[u8],
+    root_key: &[u8],
+) -> String {
     let (s, ca) = call(
         admin,
         Method::POST,
         "/api/v1/pki/intermediates",
         Some(ADMIN),
-        Some(json!({"role": role})),
+        Some(json!({"role": role, "key_type": key_type})),
     )
     .await;
     assert_eq!(s, StatusCode::CREATED, "{ca}");
@@ -74,6 +85,7 @@ async fn intermediate(admin: &Router, role: &str, root: &[u8], root_key: &[u8]) 
     .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["status"], "active");
+    id.to_string()
 }
 
 async fn https_get(
@@ -127,10 +139,11 @@ async fn device_certificates_and_mtls(opts: PgPoolOptions, connect: PgConnectOpt
         .await
         .unwrap();
     let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
-    let admin = mdm_api::router(
-        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
-            .with_kek(kek.clone()),
-    );
+    let ast = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(kek.clone());
+    // Upgrade checks need this start recorded.
+    mdm_api::upgrade::record_start(&ast).await.unwrap();
+    let admin = mdm_api::router(ast);
     let dstate = mdm_device::AppState::new(pool.clone()).with_kek(kek);
     let device = mdm_device::router(dstate.clone());
 
@@ -176,6 +189,16 @@ async fn device_certificates_and_mtls(opts: PgPoolOptions, connect: PgConnectOpt
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 
+    // The Organization setting names the new intermediates (and so the certificates they issue).
+    let (s, v) = call(
+        &admin,
+        Method::PATCH,
+        "/api/v1/settings",
+        Some(ADMIN),
+        Some(json!({"values": {"branding.organization": "Example Corp"}})),
+    )
+    .await;
+    assert!(s.is_success(), "{v}");
     intermediate(&admin, "device_identity", &root, &root_key).await;
     intermediate(&admin, "server_tls", &root, &root_key).await;
 
@@ -222,6 +245,90 @@ async fn device_certificates_and_mtls(opts: PgPoolOptions, connect: PgConnectOpt
         .unwrap()
         .subject
         .contains(&device_id.to_string()));
+    // Leaf and issuer name the same organization.
+    assert_eq!(
+        mdm_pki::subject_org(&chain[0]).unwrap().0.as_deref(),
+        Some("Example Corp")
+    );
+    assert_eq!(
+        mdm_pki::subject_org(&chain[1]).unwrap().0.as_deref(),
+        Some("Example Corp")
+    );
+    // The upgrade check asks to roll intermediates once the organization's names change.
+    let ca_names = |admin: Router| async move {
+        let (_, u) = call(&admin, Method::GET, "/api/v1/upgrade", Some(ADMIN), None).await;
+        u["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "ca_names")
+            .unwrap()["state"]
+            .clone()
+    };
+    assert_eq!(ca_names(admin.clone()).await, "ok");
+    // A P-384 chain with no RSA root yet: the key-type check asks only for the RSA chain.
+    let (_, u) = call(&admin, Method::GET, "/api/v1/upgrade", Some(ADMIN), None).await;
+    let kt = u["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "ca_key_types")
+        .unwrap()
+        .clone();
+    assert_eq!(kt["state"], "needs_attention", "{kt}");
+    let what = kt["what"].as_str().unwrap();
+    assert!(
+        what.contains("RSA 4096 root") && !what.contains("P-256"),
+        "{what}"
+    );
+    let (s, v) = call(
+        &admin,
+        Method::PATCH,
+        "/api/v1/settings",
+        Some(ADMIN),
+        Some(json!({"values": {"branding.organization": "Example Holdings"}})),
+    )
+    .await;
+    assert!(s.is_success(), "{v}");
+    assert_eq!(ca_names(admin.clone()).await, "needs_attention");
+    // The issuing CA's certificate is public at its caIssuers address.
+    let ca = mdm_db::pki::active(&pool, DEFAULT_TENANT_ID, "device_identity")
+        .await
+        .unwrap()
+        .unwrap();
+    let resp = device
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/pki/ca/{}", ca.id))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers()[header::CONTENT_TYPE],
+        "application/pkix-cert"
+    );
+    assert_eq!(
+        resp.into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+        chain[1]
+    );
+    let (s, _) = call(
+        &device,
+        Method::GET,
+        &format!("/pki/ca/{}", uuid::Uuid::new_v4()),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
 
     // HTTPS: the server certificate chains to the root; the device logs in with its certificate.
     let (srv_chain, srv_key) = mdm_device::tls::issue_from_ca(&dstate, &["localhost".into()])
@@ -362,4 +469,242 @@ async fn device_certificates_and_mtls(opts: PgPoolOptions, connect: PgConnectOpt
             .count()
             >= 2
     );
+}
+
+/// With `settings.two_admin` on, the admin who registered a root can't be the one who switches to
+/// it (docs/design/root-ca-rotation.md, "Two admins"), and other roles can't touch roots at all.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn a_second_admin_switches_the_root(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let app = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]).with_kek(kek),
+    );
+    let session = |who: &'static str, role: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let token = format!("mdmses_{who}_session_token_0123456789012345");
+            let mut tx = pool.begin().await.unwrap();
+            mdm_db::oidc::create_session(
+                &mut tx,
+                DEFAULT_TENANT_ID,
+                &mdm_core::secrets::hash_secret(&token),
+                &format!("local:{who}"),
+                who,
+                role,
+                None,
+                chrono::Utc::now() + chrono::Duration::hours(1),
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            token
+        }
+    };
+    let (olga, oscar) = (
+        session("olga", "owner").await,
+        session("oscar", "owner").await,
+    );
+    let admin = session("adam", "admin").await;
+    let on = json!({"values": {"settings.two_admin": true}});
+    let (s, _) = call(
+        &app,
+        Method::PATCH,
+        "/api/v1/settings",
+        Some(ADMIN),
+        Some(on),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    let (one, key) = mdm_pki::new_root("Test Root", 15).unwrap();
+    let two = mdm_pki::next_root(&one, &key, 15).unwrap();
+    let pem = mdm_pki::der_to_pem;
+    let post = |who: &str, uri: String, body: Value| {
+        let (app, who) = (app.clone(), who.to_string());
+        async move { call(&app, Method::POST, &uri, Some(&who), Some(body)).await }
+    };
+    let roots = "/api/v1/pki/roots".to_string();
+    let body = json!({"certificate_pem": pem(&one)});
+    let (s, _) = post(&admin, roots.clone(), body.clone()).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = post(&olga, roots.clone(), body).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let body = json!({"certificate_pem": pem(&two.cert), "cross_certificate_pem": pem(&two.cross)});
+    let (s, next) = post(&olga, roots.clone(), body).await;
+    assert_eq!(s, StatusCode::CREATED, "{next}");
+    let activate = format!("{roots}/{}/activate", next["id"].as_str().unwrap());
+    let (s, v) = post(&olga, activate.clone(), json!({})).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    assert_eq!(v["error"]["code"], "second_admin_required");
+    let (s, v) = post(&oscar, activate, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+}
+
+/// Withdrawing a CA (docs/WEB-ADMIN.md, "Certificate authorities"): never one that
+/// devices or services still depend on without a replacement, and a revocation that would cut
+/// devices off only once their number is confirmed.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn withdrawing_a_ca(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let ast = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_kek(kek.clone());
+    let admin = mdm_api::router(ast);
+    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek));
+    let add_root = |der: Vec<u8>| {
+        let admin = admin.clone();
+        async move {
+            let (s, v) = call(
+                &admin,
+                Method::POST,
+                "/api/v1/pki/roots",
+                Some(ADMIN),
+                Some(json!({"certificate_pem": mdm_pki::der_to_pem(&der)})),
+            )
+            .await;
+            assert_eq!(s, StatusCode::CREATED, "{v}");
+            v["id"].as_str().unwrap().to_string()
+        }
+    };
+    let withdraw = |id: String, body: Value| {
+        let admin = admin.clone();
+        async move {
+            call(
+                &admin,
+                Method::POST,
+                &format!("/api/v1/pki/intermediates/{id}/withdraw"),
+                Some(ADMIN),
+                Some(body),
+            )
+            .await
+        }
+    };
+    let (root, root_key) = mdm_pki::new_root("Test Root", 15).unwrap();
+    add_root(root.clone()).await;
+    let first = intermediate(&admin, "device_identity", &root, &root_key).await;
+
+    // One enrolled device, with a certificate from the first intermediate.
+    let dev_key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
+    let csr = CertificateParams::default()
+        .serialize_request(&dev_key)
+        .unwrap()
+        .pem()
+        .unwrap();
+    let (_, tok) = call(
+        &admin,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(ADMIN),
+        Some(json!({"platform": "linux"})),
+    )
+    .await;
+    let (s, e) = call(
+        &device,
+        Method::POST,
+        "/device/v1/enroll",
+        None,
+        Some(json!({"token": tok["token"], "platform": "linux", "csr": csr})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{e}");
+    let leaf = mdm_pki::pem_to_der(e["certificate_chain"][0].as_str().unwrap()).unwrap();
+    let leaf_sha = mdm_pki::sha256_hex(&leaf);
+
+    // The ECDSA intermediate in use is replaced, never withdrawn: devices would have no issuer.
+    let (s, v) = withdraw(first.clone(), json!({})).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    // A pending request is simply cancelled.
+    let (s, pending) = call(
+        &admin,
+        Method::POST,
+        "/api/v1/pki/intermediates",
+        Some(ADMIN),
+        Some(json!({"role": "device_identity"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (s, v) = withdraw(pending["id"].as_str().unwrap().into(), json!({})).await;
+    assert_eq!((s, v["status"].as_str()), (StatusCode::OK, Some("retired")));
+
+    // A new one replaces it; the old one is retired and its certificates still work...
+    intermediate(&admin, "device_identity", &root, &root_key).await;
+    assert!(mdm_db::pki::live_device_cert(&pool, &leaf_sha)
+        .await
+        .unwrap()
+        .is_some());
+    let (s, _) = withdraw(first.clone(), json!({})).await;
+    assert_eq!(s, StatusCode::CONFLICT, "retired already");
+    // ...until it is revoked as compromised: that cuts the device off, so its number is confirmed.
+    let (s, v) = withdraw(first.clone(), json!({"compromised": true})).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert!(v.to_string().contains("1 devices"), "{v}");
+    let (s, v) = withdraw(
+        first.clone(),
+        json!({"compromised": true, "confirm_devices": 1}),
+    )
+    .await;
+    assert_eq!((s, v["status"].as_str()), (StatusCode::OK, Some("revoked")));
+    assert!(mdm_db::pki::live_device_cert(&pool, &leaf_sha)
+        .await
+        .unwrap()
+        .is_none());
+
+    // The RSA chain is optional: its intermediate can go, then its root.
+    let (rsa, rsa_key) = mdm_pki::new_root_for(
+        "Test Root (RSA)",
+        mdm_pki::Org::default(),
+        mdm_pki::KeyType::Rsa4096,
+        15,
+    )
+    .unwrap();
+    let rsa_root = add_root(rsa.clone()).await;
+    let rsa_tls = intermediate_of(&admin, "server_tls", "rsa-4096", &rsa, &rsa_key).await;
+    let retire_root = |body: Value| {
+        let admin = admin.clone();
+        let id = rsa_root.clone();
+        async move {
+            call(
+                &admin,
+                Method::POST,
+                &format!("/api/v1/pki/roots/{id}/retire"),
+                Some(ADMIN),
+                Some(body),
+            )
+            .await
+        }
+    };
+    let (s, v) = retire_root(json!({})).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert!(v.to_string().contains("server_tls"), "{v}");
+    let (s, v) = withdraw(rsa_tls, json!({})).await;
+    assert_eq!((s, v["status"].as_str()), (StatusCode::OK, Some("retired")));
+    let (s, v) = retire_root(json!({})).await;
+    assert_eq!(
+        (s, v["status"].as_str()),
+        (StatusCode::OK, Some("retired")),
+        "{v}"
+    );
+    // The ECDSA root in use stays: only switching to another one ends it.
+    let ec_root = mdm_db::pki::all_roots(&pool, DEFAULT_TENANT_ID)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.status == "active")
+        .unwrap();
+    let (s, _) = call(
+        &admin,
+        Method::POST,
+        &format!("/api/v1/pki/roots/{}/retire", ec_root.id),
+        Some(ADMIN),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
 }

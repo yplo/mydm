@@ -12,7 +12,7 @@
 import { t } from "./i18n";
 
 /** A configuration page shown as a Settings section. */
-export type SettingsPageId = "accounts" | "sign-in-as" | "roles" | "api-tokens" | "sso" | "sso-apps" | "signing-keys" | "key-setup" | "upgrade" | "app-feeds" | "agent-server-updates" | "sites" | "export" | "server-config" | "history";
+export type SettingsPageId = "accounts" | "sign-in-as" | "roles" | "api-tokens" | "sso" | "sso-apps" | "signing-keys" | "key-setup" | "cert-authorities" | "upgrade" | "app-feeds" | "agent-server-updates" | "sites" | "export" | "server-config" | "history";
 
 export interface TreePart {
   id: string;
@@ -63,7 +63,7 @@ export const TREE: TreeGroup[] = [
   {
     id: "keys",
     label: t("Keys and secrets"),
-    nodes: [all("keys", t("Signing keys and certificates"), page("key-setup", t("Key setup"), "key.view"), page("signing-keys", t("Signing keys"), "key.view"), cat("signing", t("Signing and certificates"))), one(cat("vault", t("Credential vault")))],
+    nodes: [all("keys", t("Signing keys and certificates"), page("key-setup", t("Key setup"), "key.view"), page("signing-keys", t("Signing keys"), "key.view"), page("cert-authorities", t("Certificate authorities"), "key.view"), cat("signing", t("Signing and certificates")), cat("code_signing", t("Code signing"))), one(cat("vault", t("Credential vault")))],
   },
   {
     id: "devices",

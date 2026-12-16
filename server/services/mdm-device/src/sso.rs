@@ -434,6 +434,7 @@ pub async fn certificate(
         &dev.id.to_string(),
         &s.end_user_id.to_string(),
         wire::CERT_DAYS,
+        &mdm_pki::IssuerLinks::for_ca(mdm_http::tls::pki_base_url().as_deref(), &ca.id.to_string()),
     )
     .map_err(|e| ApiError::BadRequest(e.to_string()))?;
     // The one before stays until its own end: a running browser keeps using the certificate it

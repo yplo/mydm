@@ -300,13 +300,16 @@ pub async fn plan(
         .await?
         .ok_or(ApiError::Unauthorized)?;
     let platform: Platform = device.platform.parse().unwrap_or(Platform::Unknown);
-    let merged = merged_for(&st, dev.tenant_id, device.device_group_id, platform).await?;
+    // A device without a group holds the manifest of the group kept for those (MyDM's roots).
+    let policy_group =
+        mdm_db::root_policy::policy_group(&st.pool, dev.tenant_id, device.device_group_id).await?;
+    let merged = merged_for(&st, dev.tenant_id, policy_group, platform).await?;
     let stale = merged.sha256 != req.merged_policy_sha256;
     let setting = InstallPlanSetting::from_settings(&merged.settings);
     let mut ctx = Ctx {
         st: &st,
         dev: &dev,
-        group: device.device_group_id,
+        group: policy_group,
         named: named_items(&merged.settings).into_iter().collect(),
         parts: merged
             .settings

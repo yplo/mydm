@@ -156,6 +156,8 @@ android:
     GRADLE_USER_HOME: $CI_PROJECT_DIR/android/.gradle-home
   script:
     - cd android
+    # Gradle and the plugins, again when a repository doesn't answer (as on GitHub).
+    - for i in 1 2 3; do ./gradlew --no-daemon help && break; [ "$i" -lt 3 ] || exit 1; sleep 20; done
     - ./gradlew --no-daemon :core:test :app:assembleOfflineDebug :app:checkOfflineHasNoGoogle :app:checkApkAbis
   after_script:
     # Lock files and per-run data Gradle leaves behind would only bloat or break the cache.
@@ -304,6 +306,7 @@ agent-packages-freebsd:
   cache:
     key: rust-pkg-$CI_JOB_NAME_SLUG-$CI_COMMIT_REF_SLUG
     fallback_keys: [rust-pkg-$CI_JOB_NAME_SLUG-$CI_DEFAULT_BRANCH]
+    when: always  # a failed job keeps what it downloaded of FreeBSD's base system
     paths:
       - .cargo/registry/index
       - .cargo/registry/cache

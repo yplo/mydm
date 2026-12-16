@@ -250,6 +250,8 @@ async fn main() -> anyhow::Result<()> {
     }
     // Remote staging: end old bundle key overlaps, drop expired uploads.
     mdm_api::staging_machines::spawn(state.clone());
+    // The signed list of trusted roots follows the roots and the policy key (contract §50).
+    mdm_api::server_trust::spawn(state.clone());
     {
         // Categories of feed packages stored before they had one (migration 20261205000500).
         let pool = state.pool.clone();

@@ -235,36 +235,128 @@ pub async fn rules(
     .await
 }
 
-/// Rules failing on the most devices for a profile (latest result per device).
+/// Rules failing on the most devices (latest result per device and setting), across the fleet or
+/// for one profile, group or platform (docs/design/compliance-configuration.md, "Failing-rule
+/// report"). Devices that report no results are never counted here; see [`not_reporting`].
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct FailingRule {
     pub rule_id: String,
+    /// Devices whose latest result of the rule is `fail`.
     pub devices: i64,
+    pub profile_id: String,
+    /// The rule's title from the published profile, when the profile was indexed with one.
+    pub title: Option<String>,
+    /// Devices of the same scope that report this profile at all.
+    pub reporting: i64,
 }
+
+/// Which devices a failing-rule query looks at.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FailingScope<'a> {
+    pub profile_id: Option<&'a str>,
+    pub group_id: Option<Uuid>,
+    pub platform: Option<&'a str>,
+}
+
+/// The time of each in-scope device's latest stored results per compliance setting. Starts from
+/// `device_compliance` (one row per device and setting) and takes `max(checked_at)` per row, which
+/// PostgreSQL answers from `compliance_results_device_idx (device_id, setting_id, checked_at
+/// DESC)` with one index lookup, so the report never reads older results. (Results are stored only
+/// when they change, so `device_compliance.checked_at` can be newer than the latest stored rows.)
+/// `MATERIALIZED` makes the join back to the results use all three columns of that index
+/// (device, setting and time), not the first two with the time as a filter.
+const LATEST: &str = "latest AS MATERIALIZED (
+            SELECT c.device_id, c.setting_id, c.profile_id, x.at
+              FROM device_compliance c
+              JOIN devices d ON d.id = c.device_id
+              CROSS JOIN LATERAL (
+                  SELECT max(r.checked_at) AS at FROM compliance_results r
+                   WHERE r.device_id = c.device_id AND r.setting_id = c.setting_id) x
+             WHERE c.tenant_id = $1 AND d.status <> 'retired' AND x.at IS NOT NULL
+               AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))
+               AND ($3::text IS NULL OR c.profile_id = $3)
+               AND ($4::uuid IS NULL OR d.device_group_id = $4)
+               AND ($5::text IS NULL OR d.platform = $5))";
 
 pub async fn failing_rules(
     pool: &PgPool,
     tenant_id: Uuid,
     groups: Option<&[Uuid]>,
-    profile_id: &str,
+    scope: FailingScope<'_>,
     limit: i64,
 ) -> sqlx::Result<Vec<FailingRule>> {
-    sqlx::query_as(
-        "WITH latest AS (
-            SELECT r.device_id, r.setting_id, max(r.checked_at) AS at FROM compliance_results r
-              JOIN device_compliance c ON c.device_id = r.device_id AND c.setting_id = r.setting_id
-              JOIN devices d ON d.id = r.device_id
-             WHERE r.tenant_id = $1 AND c.profile_id = $3 AND d.status <> 'retired'
-               AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))
+    sqlx::query_as(&format!(
+        "WITH {LATEST},
+         reporting AS (SELECT profile_id, count(DISTINCT device_id) AS n FROM latest GROUP BY 1),
+         failing AS (
+            SELECT l.profile_id, r.rule_id, count(DISTINCT r.device_id) AS devices
+              FROM compliance_results r
+              JOIN latest l ON l.device_id = r.device_id AND l.setting_id = r.setting_id
+                           AND l.at = r.checked_at
+             WHERE r.tenant_id = $1 AND r.outcome = 'fail'
              GROUP BY 1, 2)
-         SELECT r.rule_id, count(DISTINCT r.device_id) AS devices FROM compliance_results r
-           JOIN latest l ON l.device_id = r.device_id AND l.setting_id = r.setting_id AND l.at = r.checked_at
-          WHERE r.outcome = 'fail'
-          GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT $4",
-    )
+         SELECT f.rule_id, f.devices, f.profile_id,
+                (SELECT x.title FROM compliance_rule_refs x
+                  WHERE x.tenant_id = $1 AND x.profile_id = f.profile_id AND x.rule_id = f.rule_id
+                  ORDER BY x.profile_version DESC LIMIT 1) AS title,
+                coalesce(p.n, 0) AS reporting
+           FROM failing f LEFT JOIN reporting p ON p.profile_id = f.profile_id
+          ORDER BY f.devices DESC, f.profile_id, f.rule_id LIMIT $6"
+    ))
     .bind(tenant_id)
     .bind(groups)
-    .bind(profile_id)
+    .bind(scope.profile_id)
+    .bind(scope.group_id)
+    .bind(scope.platform)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+/// A device whose latest result of a rule is `fail`, with what it found.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct FailingDevice {
+    pub device_id: Uuid,
+    pub hostname: Option<String>,
+    pub platform: String,
+    pub group_id: Option<Uuid>,
+    pub group_name: Option<String>,
+    pub profile_id: String,
+    pub profile_version: i64,
+    pub actual: Option<String>,
+    pub detail: Option<String>,
+    pub checked_at: DateTime<Utc>,
+}
+
+/// The devices behind one failing rule, in the same scope as [`failing_rules`].
+pub async fn failing_devices(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    groups: Option<&[Uuid]>,
+    scope: FailingScope<'_>,
+    rule_id: &str,
+    limit: i64,
+) -> sqlx::Result<Vec<FailingDevice>> {
+    sqlx::query_as(&format!(
+        "WITH {LATEST}
+         SELECT DISTINCT ON (d.id) d.id AS device_id, d.hostname, d.platform,
+                d.device_group_id AS group_id, g.name AS group_name, l.profile_id,
+                r.profile_version, r.actual, r.detail, r.checked_at
+           FROM compliance_results r
+           JOIN latest l ON l.device_id = r.device_id AND l.setting_id = r.setting_id
+                        AND l.at = r.checked_at
+           JOIN devices d ON d.id = r.device_id
+           LEFT JOIN device_groups g ON g.id = d.device_group_id
+          WHERE r.tenant_id = $1 AND r.outcome = 'fail' AND r.rule_id = $6
+          ORDER BY d.id, r.checked_at DESC
+          LIMIT $7"
+    ))
+    .bind(tenant_id)
+    .bind(groups)
+    .bind(scope.profile_id)
+    .bind(scope.group_id)
+    .bind(scope.platform)
+    .bind(rule_id)
     .bind(limit)
     .fetch_all(pool)
     .await

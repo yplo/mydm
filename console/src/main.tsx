@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { BreakGlassWarning } from "./breakGlass";
+import { DashboardPage } from "./dashboard";
 import { UpgradeBanner } from "./upgradeWizard";
+import { CertHealthBanner } from "./certAuthorities";
 import { RansomwarePage, RansomwareWarning } from "./ransomware";
 import { ImpersonationBanner } from "./impersonate";
 import { SessionTimeout } from "./sessionTimeout";
@@ -55,7 +57,7 @@ loadBranding().then((b) => {
   const m = window.location.hash.match(/^#\/auth\/(mdmses_[A-Za-z0-9_-]+)$/);
   if (m) {
     setToken(m[1]);
-    history.replaceState(null, "", window.location.pathname + "#/devices");
+    history.replaceState(null, "", window.location.pathname + "#/dashboard");
   }
 }
 
@@ -71,7 +73,7 @@ function scriptPerms(me: Me | null): ScriptPerms {
 }
 
 function useRoute(): [string, (r: string) => void] {
-  const read = () => window.location.hash.replace(/^#\/?/, "") || "devices";
+  const read = () => window.location.hash.replace(/^#\/?/, "") || "dashboard";
   const [route, setRoute] = useState(read);
   useEffect(() => {
     const on = () => setRoute(read());
@@ -244,6 +246,9 @@ function App() {
     case "audit":
       body = <Audit only={route.split("/").slice(1)} />;
       break;
+    case "dashboard":
+      body = <DashboardPage canView={can(me, "device.view")} go={go} />;
+      break;
     case "settings":
       body = <SettingsPage section={arg} go={go} can={(p) => can(me, p)} />;
       break;
@@ -262,7 +267,7 @@ function App() {
         <button ref={menuButton} className="icon-only" aria-label={menu ? t("Close menu") : t("Open menu")} aria-expanded={menu} aria-controls="main-nav" onClick={() => setMenu(!menu)}>
           {menu ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
         </button>
-        <a className="topbar-brand" href="#/devices">
+        <a className="topbar-brand" href="#/dashboard">
           {productName(branding)}
         </a>
       </header>
@@ -274,7 +279,7 @@ function App() {
           if ((e.target as Element).closest("a")) setMenu(false);
         }}
       >
-        <a className="brand" href="#/devices">
+        <a className="brand" href="#/dashboard">
           <span className="brand-mark" aria-hidden="true">
             <MonitorSmartphone size={18} />
           </span>
@@ -318,6 +323,7 @@ function App() {
         {me?.session && <SessionTimeout session={me.session} hard={!me.impersonating} />}
         {can(me, "user.break_glass") && <BreakGlassWarning route={route} />}
         {can(me, "setting.edit") && <UpgradeBanner route={route} />}
+        {can(me, "key.view") && <CertHealthBanner route={route} />}
         {can(me, "ransomware.view") && <RansomwareWarning route={route} />}
         {header && info && <PageHeader icon={info.icon} title={info.title} subtitle={info.subtitle} trail={info.trail} />}
         {header && <PartStrip path={path} />}

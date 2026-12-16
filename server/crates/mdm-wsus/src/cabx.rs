@@ -245,7 +245,7 @@ mod tests {
     #[test]
     #[ignore]
     fn lab_catalog_index() {
-        let f = std::fs::File::open("E:/VirtualMachines/mydm-lab/wsus/wsusscn2.cab").unwrap();
+        let f = std::fs::File::open("F:/VirtualMachines/mydm-lab/wsus/wsusscn2.cab").unwrap();
         let got = extract(io::BufReader::new(f), |n| n == "index.xml").unwrap();
         assert!(String::from_utf8_lossy(&got["index.xml"]).contains("package2.cab"));
     }

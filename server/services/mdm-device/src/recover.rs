@@ -136,10 +136,14 @@ pub async fn commands_(
         server_time: Utc::now(),
         key_manifests,
         group_manifests: vec![],
+        // Not the device's groups: the held policy stays as it is.
+        group_membership: None,
         policies: vec![],
         commands,
         cursor: String::new(),
         poll_interval_secs: crate::poll_secs(&st, dev.tenant_id).await?,
+        // Comes with the first normal sync after the renewal.
+        server_trust: None,
     }))
 }
 
@@ -197,6 +201,27 @@ pub async fn acks(
     }
     tx.commit().await?;
     Ok(Json(AckResponse { accepted }))
+}
+
+/// `GET /pki/ca/{ca_id}`: one CA's certificate (DER), public: the Authority Information Access
+/// `caIssuers` address of the certificates it issued, so clients can complete a chain.
+pub async fn ca_certificate(
+    State(st): State<AppState>,
+    Path(ca_id): Path<Uuid>,
+) -> ApiResult<Response> {
+    let (_, ca) = pki::any_tenant(&st.pool, ca_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let pem = ca.cert_pem.as_deref().ok_or(ApiError::NotFound)?;
+    let der = mdm_pki::pem_to_der(pem).map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/pkix-cert"),
+            (header::CACHE_CONTROL, "max-age=3600"),
+        ],
+        der,
+    )
+        .into_response())
 }
 
 /// `GET /pki/crl/{ca_id}`: the CRL of one issuing CA (DER), public like any CRL. Regenerated on

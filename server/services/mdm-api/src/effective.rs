@@ -91,12 +91,14 @@ async fn assigned(st: &AppState, group_id: Uuid) -> ApiResult<Option<Assigned>> 
 }
 
 /// The settings a device of this group and platform should hold: the group's merged policy
-/// (readiness, `readiness.rs`).
+/// (readiness, `readiness.rs`). `None` is a device without a group: it gets the group kept for
+/// those (`root_policy::policy_group`).
 pub(crate) async fn group_settings(
     st: &AppState,
     group_id: Option<Uuid>,
     platform: Platform,
 ) -> ApiResult<Vec<Setting>> {
+    let group_id = mdm_db::root_policy::policy_group(&st.pool, st.tenant_id, group_id).await?;
     let Some(g) = group_id else {
         return Ok(vec![]);
     };
@@ -131,7 +133,7 @@ pub struct SourceRef {
     pub version: i64,
     pub priority: i32,
     pub latest_version: Option<i64>,
-    /// A policy MyDM keeps for the group (`Settings: <group>`, `Drivers: <group>`).
+    /// A policy MyDM keeps for the group (`Settings: <group>`, `Drivers: <group>`, MyDM roots).
     pub managed: bool,
     pub deleted: bool,
 }
@@ -279,7 +281,7 @@ fn explain(
             version,
             priority,
             latest_version: p.and_then(|p| p.latest_version),
-            managed: p.is_some_and(|p| p.managed_group_id.is_some()),
+            managed: p.is_some_and(|p| p.managed_group_id.is_some() || p.root_policy),
             deleted: p.is_some_and(|p| p.deleted_at.is_some()),
         }
     };
@@ -551,7 +553,10 @@ pub async fn device_effective(
         .await?
         .into_iter()
         .next();
-    let (explained, expected) = match d.device_group_id {
+    // A device without a group gets the group kept for those (MyDM's roots).
+    let policy_group =
+        mdm_db::root_policy::policy_group(&st.pool, st.tenant_id, d.device_group_id).await?;
+    let (explained, expected) = match policy_group {
         Some(g) => match assigned(&st, g).await? {
             Some(a) => {
                 let names = policy_names(&st).await?;

@@ -24,6 +24,7 @@ The multi-app kiosk's home screen: a fork of AOSP Launcher3 from the release tag
 | Path | What |
 | --- | --- |
 | `launcher3/upstream/` | Launcher3's `src`, `src_plugins`, `src_build_config`, `src_shortcuts_overrides` (the AOSP build's choices), `src_ui_overrides` (without Quickstep), `res`, `protos`, `protos_overrides` and its two manifests, kept as published for reference; `plugin_core/src` is SystemUI's plugin interfaces from `frameworks/base` (Launcher3's build reads them as a prebuilt jar) |
+| `launcher3/src/net/yplo/mydm/launcher/` | Our kiosk code (MyDM's licence headers): the allowed apps and title from the agent (`KioskApps`), the workspace written from the policy's list (`KioskLayout`), reload and exit broadcasts (`KioskHooks`) |
 | `launcher3/AndroidManifest.xml` | Our manifest: the components the kiosk needs, none exported |
 | `launcher3/build.gradle` | Library module `:launcher3` (namespace `com.android.launcher3`), protos as protobuf-lite |
 | `launcher3/NOTICE.txt` | Origin, archive hashes, the files we changed, the Apache License 2.0 |
@@ -38,7 +39,7 @@ The modules build with the agent: `./gradlew :app:assembleOfflineDebug` (JDK 17 
 
 ## How it sits in the agent
 
-The agent app depends on `:launcher3`, so the home screen is `com.android.launcher3.Launcher` inside the agent's package. It is declared `enabled="false"` and not exported: a phone not in kiosk mode never offers the agent as a home app. The kiosk code enables it and makes it the persistent home activity while kiosk mode is on (next step, TODO.md phase 4). Android's home role (`cmd package set-home-activity`) takes only an exported activity, so the fork is made home only as device owner, with `addPersistentPreferredActivity`, as `backend/KioskManager` does for `KioskActivity`. The launcher's workspace provider uses the authority `<agent package>.settings` and is not exported; `BuildConfig.APPLICATION_ID` is read from the running process, so the offline and `gms` flavours both work.
+The agent app depends on `:launcher3`, so the home screen is `com.android.launcher3.Launcher` inside the agent's package. It is declared `enabled="false"` and not exported: a phone not in kiosk mode never offers the agent as a home app. `backend/KioskManager` enables it and makes it the persistent home activity while a multi-app kiosk is on, and disables it again when the kiosk is dropped; `backend/KioskHomeGuard` falls back to the basic grid after three crashes in ten minutes ([design](../../docs/design/android-kiosk-launcher3.md)). Our own code lives in `src/net/yplo/mydm/launcher` (`KioskApps`, `KioskLayout`, `KioskHooks`), the rules it shares with the agent in `android/core` `KioskHome`. Android's home role (`cmd package set-home-activity`) takes only an exported activity, so the fork is made home only as device owner, with `addPersistentPreferredActivity`, as `backend/KioskManager` does for `KioskActivity`. The launcher's workspace provider uses the authority `<agent package>.settings` and is not exported; `BuildConfig.APPLICATION_ID` is read from the running process, so the offline and `gms` flavours both work.
 
 ## Changing upstream code
 

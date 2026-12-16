@@ -11,8 +11,8 @@ use mdm_core::api::{CommandResult, SyncResponse};
 use mdm_core::envelope::{Envelope, VerifyError};
 use mdm_core::keys::PayloadType;
 use mdm_core::policy::{
-    merge, Command, CommandStatus, CommandType, GroupManifest, MergedPolicy, PolicyRef,
-    PolicyVersion,
+    merge, Command, CommandStatus, CommandType, GroupManifest, GroupMembership, MergedPolicy,
+    PolicyRef, PolicyVersion, GROUP_MEMBERSHIP_FORMAT,
 };
 use mdm_core::Platform;
 use std::collections::BTreeMap;
@@ -38,6 +38,31 @@ fn expect(env: &Envelope, t: PayloadType) -> Result<(), VerifyError> {
             payload: env.payload_type,
         })
     }
+}
+
+/// A signed group list (`group_membership@1`) this device may take: signed by a command key,
+/// for this tenant and device, and newer than the last one taken.
+fn membership(st: &State, env: &Envelope, now: DateTime<Utc>) -> Result<GroupMembership, String> {
+    expect(env, PayloadType::GroupMembership).map_err(|e| e.to_string())?;
+    let m: GroupMembership = st.trust.open(env, now).map_err(|e| e.to_string())?;
+    if m.format != GROUP_MEMBERSHIP_FORMAT {
+        return Err(format!("unknown format {}", m.format));
+    }
+    if m.tenant_id != st.trust.tenant_id {
+        return Err(VerifyError::WrongTenant.to_string());
+    }
+    if m.device_id != st.device_id {
+        return Err("the list is for another device".into());
+    }
+    if let Some(held) = st.membership_counter {
+        if m.counter <= held {
+            return Err(format!(
+                "counter {} is not newer than the last one taken ({held})",
+                m.counter
+            ));
+        }
+    }
+    Ok(m)
 }
 
 pub fn key(policy_id: &uuid::Uuid, version: i64) -> String {
@@ -80,6 +105,27 @@ pub fn apply(st: &mut State, r: &SyncResponse, platform: Platform, now: DateTime
                 st.group_manifests.insert(gm.group_id, gm);
             }
             Err(e) => out.problems.push(format!("group_manifest: {e}")),
+        }
+    }
+    // The server names every group the device is in now, signed for this device (contract §7):
+    // manifests of groups the device left go, and with them those groups' policies (undone below
+    // like any unassigned setting). The revisions stay, so an old manifest of such a group is
+    // still refused. Without a list, or with one that fails to verify, names another device or
+    // tenant, or isn't newer than the last one taken, everything held stays.
+    if let Some(env) = &r.group_membership {
+        match membership(st, env, now) {
+            Ok(m) => {
+                st.membership_counter = Some(m.counter);
+                let before = st.group_manifests.len();
+                st.group_manifests.retain(|g, _| m.group_ids.contains(g));
+                if st.group_manifests.len() < before {
+                    tracing::info!(
+                        dropped = before - st.group_manifests.len(),
+                        "group manifests of groups this device left dropped"
+                    );
+                }
+            }
+            Err(e) => out.problems.push(format!("group_membership: {e}")),
         }
     }
 

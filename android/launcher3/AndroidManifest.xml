@@ -8,9 +8,15 @@
   owner, so nothing here is exported: the home screen is enabled and made the persistent home app by
   the agent while kiosk mode is on. Left out: widgets, notification dots, shortcut pinning, the grid
   provider (exported without a permission upstream), the test provider, the secondary display
-  launcher, the session receiver and the backup agent.
+  launcher, the session receiver, the backup agent and the home settings screen (a kiosk's layout
+  can't be changed: docs/design/android-kiosk-launcher3.md).
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The workspace tells the wallpaper service its size (Workspace.setWallpaperDimension); without
+         these the home screen crashes at its first layout. Both are normal permissions. -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <uses-permission android:name="android.permission.SET_WALLPAPER_HINTS" />
 
     <application>
         <activity
@@ -40,13 +46,6 @@
         <provider
             android:name="com.android.launcher3.LauncherProvider"
             android:authorities="${applicationId}.settings"
-            android:exported="false" />
-
-        <activity
-            android:name="com.android.launcher3.settings.SettingsActivity"
-            android:label="@string/settings_button_text"
-            android:theme="@style/HomeSettings.Theme"
-            android:autoRemoveFromRecents="true"
             android:exported="false" />
     </application>
 </manifest>

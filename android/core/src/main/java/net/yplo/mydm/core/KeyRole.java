@@ -32,7 +32,7 @@ public enum KeyRole {
                 }
             case COMMAND:
                 switch (payloadType) {
-                    case "command": case "plan_approval": case "timestamp": case "discovery":
+                    case "command": case "plan_approval": case "timestamp": case "discovery": case "group_membership":
                     case "compliance_evidence":
                         return true;
                     default:

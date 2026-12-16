@@ -63,6 +63,17 @@ static ALPINE_INDEXES: LazyLock<Mutex<AlpineIndexes>> = LazyLock::new(Default::d
 type FreebsdIndexes = HashMap<(Uuid, Uuid), Arc<mdm_feeds::freebsd::Index>>;
 static FREEBSD_INDEXES: LazyLock<Mutex<FreebsdIndexes>> = LazyLock::new(Default::default);
 
+/// The wait in seconds a rate-limited feed asked for, anywhere in an error's chain (the client's
+/// [`mdm_feeds::FeedError::RateLimited`]); `None` for any other failure. `mdm_db::app_updates::
+/// mark_polled` bounds it.
+pub fn asked_wait(e: &anyhow::Error) -> Option<u64> {
+    e.chain()
+        .find_map(|c| match c.downcast_ref::<mdm_feeds::FeedError>() {
+            Some(mdm_feeds::FeedError::RateLimited { retry_after, .. }) => Some(*retry_after),
+            _ => None,
+        })
+}
+
 /// How long a held apt index is used without asking the repository whether it changed.
 fn apt_max_age() -> chrono::Duration {
     chrono::Duration::minutes(10)
@@ -152,6 +163,7 @@ impl Staging {
                         now,
                         Some(&format!("{e:#}").chars().take(500).collect::<String>()),
                         false,
+                        asked_wait(&e),
                     )
                     .await?;
                 }
@@ -832,7 +844,6 @@ impl Staging {
         let known = db::upstream_versions(&self.pool, self.tenant_id, src.id).await?;
         let baseline = !src.baseline_done;
         let mut new = 0;
-        let mut conn = self.pool.acquire().await?;
         // New versions. The baseline round records only the newest offered version.
         // Older versions than the baseline are history, not updates.
         let floor = known
@@ -890,6 +901,9 @@ impl Staging {
             }
             tx.commit().await?;
         }
+        // Taken only now: each new version above has a transaction of its own, and holding a second
+        // connection meanwhile stalls every poll once the pool has one left.
+        let mut conn = self.pool.acquire().await?;
         // Known versions: still offered?
         for k in &known {
             let now_offered = wanted
@@ -943,6 +957,9 @@ impl Staging {
         drop(conn);
         // Convert what isn't yet.
         let mut converted = 0;
+        // The shortest wait a rate-limited download asked for: the next check comes then, not
+        // after the feed's poll interval.
+        let mut retry: Option<u64> = None;
         for u in db::unconverted(&self.pool, self.tenant_id, src.id).await? {
             let offered = wanted.iter().find(|v| v.version == u.version).cloned();
             match self
@@ -951,6 +968,9 @@ impl Staging {
             {
                 Ok(()) => converted += 1,
                 Err(e) => {
+                    if let Some(w) = asked_wait(&e) {
+                        retry = Some(retry.map_or(w, |r| r.min(w)));
+                    }
                     let msg = format!("{e:#}");
                     tracing::warn!(package = %src.package_id, version = %u.version, error = %msg, "conversion failed");
                     let mut conn = self.pool.acquire().await?;
@@ -998,7 +1018,7 @@ impl Staging {
             )
             .await?;
         }
-        db::mark_polled(&mut tx, self.tenant_id, src.id, now, None, true).await?;
+        db::mark_polled(&mut tx, self.tenant_id, src.id, now, None, true, retry).await?;
         tx.commit().await?;
         Ok((new, converted))
     }

@@ -81,8 +81,10 @@
             android:permission="android.permission.DUMP"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- The agent's home apps are off until their feature holds the phone (backend/HomeScreens). -->
         <activity
             android:name=".ui.KioskActivity"
+            android:enabled="false"
             android:exported="false"
             android:launchMode="singleTask"
             android:lockTaskMode="if_whitelisted"
@@ -97,6 +99,7 @@
         <!-- Lost mode (contract §42.2): the home app in lock task while the phone is lost. -->
         <activity
             android:name=".ui.LostModeActivity"
+            android:enabled="false"
             android:exported="false"
             android:launchMode="singleTask"
             android:lockTaskMode="if_whitelisted"
@@ -110,6 +113,7 @@
 
         <activity
             android:name=".ui.SigninActivity"
+            android:enabled="false"
             android:exported="false"
             android:launchMode="singleTask"
             android:lockTaskMode="if_whitelisted"
@@ -197,16 +201,17 @@
             android:name=".backend.AppControlRequestReceiver"
             android:exported="false" />
 
+        <!-- The reminder an hour before the person's download pause ends (contract §45). -->
+        <receiver
+            android:name=".backend.PauseReminderReceiver"
+            android:exported="false" />
+
         <!-- Location reports (contract §42.1): the alarm, movement, network changes (PendingIntents
-             the agent owns) and shutdown. ACTION_SHUTDOWN is one of the broadcasts a manifest
-             receiver still gets. -->
+             the agent owns). AgentApp registers it for ACTION_SHUTDOWN, which reaches only
+             receivers of running apps. -->
         <receiver
             android:name=".location.LocationReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.ACTION_SHUTDOWN" />
-            </intent-filter>
-        </receiver>
+            android:exported="false" />
 
         <receiver
             android:name=".sync.BootReceiver"

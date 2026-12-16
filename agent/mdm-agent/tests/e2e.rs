@@ -563,6 +563,211 @@ async fn unenroll_keeps_the_hardening(opts: PgPoolOptions, connect: PgConnectOpt
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A device that leaves a group stops applying that group's policies (contract §7, `group_ids`):
+/// the agent drops the manifests of groups the server no longer names and undoes their settings.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn leaving_a_group_drops_its_policies(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    mdm_agent::net::install_crypto();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let api = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek.clone()),
+    );
+    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_kek(kek.clone()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, device).await.unwrap() });
+    signing(&api).await;
+    let mut gids = vec![];
+    for name in ["Old group", "New group"] {
+        let (_, g) = admin(
+            &api,
+            Method::POST,
+            "/api/v1/device-groups",
+            Some(json!({"name": name})),
+        )
+        .await;
+        gids.push(g["id"].as_str().unwrap().to_string());
+    }
+    let (_, t) = admin(
+        &api,
+        Method::POST,
+        "/api/v1/enrollment-tokens",
+        Some(json!({"platform": "linux", "device_group_id": gids[0]})),
+    )
+    .await;
+    let dir = std::env::temp_dir().join(format!("mdm-agent-leave-{}", uuid::Uuid::new_v4()));
+    let store = Store::new(&dir);
+    let sys = FakeSys::new(Platform::Linux);
+    sys.put("/proc/sys/kernel/kptr_restrict", "0\n");
+    let st = agent::enroll(
+        &store,
+        &sys,
+        agent::EnrollArgs {
+            server: server.clone(),
+            token: t["token"].as_str().unwrap().into(),
+            ca_sha256: None,
+            detected: None,
+            allow_http: true,
+            reenroll: false,
+        },
+    )
+    .await
+    .unwrap();
+    // The old group hardens the kernel; the new group sets only the agent's check-in interval.
+    let mut pids = vec![];
+    for (name, setting) in [
+        (
+            "Hardening",
+            json!({"type": "linux.sysctl@1", "id": "hardening", "value": {"values": {"kernel.kptr_restrict": 2}}}),
+        ),
+        (
+            "Timing",
+            json!({"type": "mdm.agent_config@1", "value": {"poll_interval_secs": 120}}),
+        ),
+    ] {
+        let (_, p) = admin(
+            &api,
+            Method::POST,
+            "/api/v1/policies",
+            Some(json!({"name": name})),
+        )
+        .await;
+        let pid = p["id"].as_str().unwrap().to_string();
+        let (s, v) = admin(
+            &api,
+            Method::POST,
+            &format!("/api/v1/policies/{pid}/versions"),
+            Some(json!({"settings": [setting]})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        pids.push(pid);
+    }
+    for (gid, pid) in gids.iter().zip(&pids) {
+        let (s, v) = admin(
+            &api,
+            Method::PUT,
+            &format!("/api/v1/device-groups/{gid}/policies"),
+            Some(json!({"assignments": [{"policy_id": pid, "version": 1, "priority": 10}]})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+    let plugins = plugins::all();
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
+    let conf = "/etc/sysctl.d/90-mydm-hardening.conf";
+    assert!(sys.file(conf).is_some());
+
+    // Moved to the new group: the old group's manifest and its setting go, the new one's apply.
+    sqlx::query("UPDATE devices SET device_group_id = $2 WHERE id = $1")
+        .bind(st.device_id)
+        .bind(gids[1].parse::<uuid::Uuid>().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let r = agent::round(&store, &sys, &plugins).await.unwrap();
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
+    let held = store.load().unwrap().unwrap();
+    let groups: Vec<String> = held.group_manifests.keys().map(|g| g.to_string()).collect();
+    assert_eq!(groups, [gids[1].clone()]);
+    assert!(
+        sys.file(conf).is_none(),
+        "the old group's setting is undone"
+    );
+    assert!(sys
+        .ran()
+        .contains(&"sysctl -w kernel.kptr_restrict=0".to_string()));
+    assert!(r
+        .settings
+        .iter()
+        .any(|s| s.setting_type == "mdm.agent_config@1"));
+    assert!(!r
+        .settings
+        .iter()
+        .any(|s| s.setting_type == "linux.sysctl@1"));
+    // The old group's revision is kept, so a replayed old manifest is still refused.
+    assert!(held
+        .group_revisions
+        .contains_key(&gids[0].parse::<uuid::Uuid>().unwrap()));
+
+    // The list is signed for this device; the agent keeps what it holds unless a list verifies,
+    // names this device and is newer than the last one it took.
+    let taken = held
+        .membership_counter
+        .expect("a signed group list was taken");
+    let st_device = st.device_id;
+    let signer = mdm_signer::Signer::new(pool.clone(), kek);
+    let list = |device_id: uuid::Uuid, counter: i64, groups: Vec<uuid::Uuid>| {
+        let signer = signer.clone();
+        async move {
+            let m = mdm_core::policy::GroupMembership {
+                format: mdm_core::policy::GROUP_MEMBERSHIP_FORMAT.into(),
+                tenant_id: DEFAULT_TENANT_ID,
+                device_id,
+                issued_at: chrono::Utc::now(),
+                counter,
+                group_ids: groups,
+            };
+            signer
+                .sign(DEFAULT_TENANT_ID, PayloadType::GroupMembership, &m)
+                .await
+                .unwrap()
+        }
+    };
+    let answer = |env: Envelope| mdm_core::api::SyncResponse {
+        server_time: chrono::Utc::now(),
+        key_manifests: vec![],
+        group_manifests: vec![],
+        group_membership: Some(env),
+        policies: vec![],
+        commands: vec![],
+        cursor: String::new(),
+        poll_interval_secs: 60,
+        server_trust: None,
+    };
+    let try_list = |env: Envelope| {
+        let mut st = held.clone();
+        let out =
+            mdm_agent::sync::apply(&mut st, &answer(env), Platform::Linux, chrono::Utc::now());
+        (st, out.problems)
+    };
+    let kept = |st: &mdm_agent::state::State| st.group_manifests.len() == 1;
+    // A replayed list (counter not above the last one taken).
+    let (st, p) = try_list(list(st_device, taken, vec![]).await);
+    assert!(
+        kept(&st) && p.iter().any(|p| p.contains("not newer")),
+        "{p:?}"
+    );
+    // Another device's list.
+    let (st, p) = try_list(list(uuid::Uuid::new_v4(), taken + 10, vec![]).await);
+    assert!(
+        kept(&st) && p.iter().any(|p| p.contains("another device")),
+        "{p:?}"
+    );
+    // Changed after signing.
+    let mut forged = list(st_device, taken + 10, vec![]).await;
+    forged.payload = list(st_device, taken + 11, vec![]).await.payload;
+    let (st, p) = try_list(forged);
+    assert!(kept(&st) && !p.is_empty(), "{p:?}");
+    // Another payload type on it (its signature covers the type, too).
+    let mut retyped = list(st_device, taken + 12, vec![]).await;
+    retyped.payload_type = PayloadType::GroupManifest;
+    let (st, p) = try_list(retyped);
+    assert!(kept(&st) && !p.is_empty(), "{p:?}");
+    // A newer list for this device is taken: here, no group at all.
+    let (st, p) = try_list(list(st_device, taken + 13, vec![]).await);
+    assert!(p.is_empty(), "{p:?}");
+    assert!(st.group_manifests.is_empty());
+    assert_eq!(st.membership_counter, Some(taken + 13));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The offline ceremony for one intermediate role (as in mdm-device's pki_flow test).
 async fn intermediate(api: &Router, role: &str, root: &[u8], root_key: &[u8]) {
     let (s, ca) = admin(

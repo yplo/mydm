@@ -262,24 +262,114 @@ pub async fn results(
 
 #[derive(Deserialize)]
 pub struct FailingQuery {
-    profile_id: String,
+    /// One profile; all profiles when absent.
+    #[serde(default)]
+    profile_id: Option<String>,
+    /// Devices of one group.
+    #[serde(default)]
+    group_id: Option<Uuid>,
+    /// Devices of one platform (`windows`, `linux`, `freebsd`, `android`).
+    #[serde(default)]
+    platform: Option<String>,
     #[serde(default)]
     limit: Option<i64>,
 }
 
-/// `GET /api/v1/compliance/failing-rules?profile_id=`: rules failing on the most devices.
+impl FailingQuery {
+    fn scope(&self) -> ApiResult<db::FailingScope<'_>> {
+        check_len("profile_id", self.profile_id.as_deref(), 200)?;
+        check_len("platform", self.platform.as_deref(), 32)?;
+        Ok(db::FailingScope {
+            profile_id: self.profile_id.as_deref().filter(|p| !p.is_empty()),
+            group_id: self.group_id,
+            platform: self.platform.as_deref().filter(|p| !p.is_empty()),
+        })
+    }
+}
+
+#[derive(Serialize)]
+pub struct FailingRules {
+    /// Rules failing on the most devices first.
+    items: Vec<db::FailingRule>,
+    /// Devices in the same group and platform that report no compliance results at all; they
+    /// never count as failing (AGENTS.md rule 5).
+    not_reporting: Vec<PlatformCount>,
+}
+
+/// Devices with no compliance result, by platform, in the query's group and platform.
+async fn not_reporting_in(
+    st: &AppState,
+    groups: Option<&[Uuid]>,
+    scope: &db::FailingScope<'_>,
+) -> ApiResult<Vec<PlatformCount>> {
+    Ok(
+        db::not_reporting(&st.pool, st.tenant_id, groups, scope.group_id)
+            .await?
+            .into_iter()
+            .filter(|(p, _)| scope.platform.is_none_or(|want| want == p))
+            .map(|(platform, devices)| PlatformCount { platform, devices })
+            .collect(),
+    )
+}
+
+/// `GET /api/v1/compliance/failing-rules`: rules failing on the most devices, optionally for one
+/// profile, group or platform, with the devices that report nothing.
 pub async fn failing_rules(
     State(st): State<AppState>,
     Query(q): Query<FailingQuery>,
-) -> ApiResult<Json<Items<db::FailingRule>>> {
-    check_len("profile_id", Some(&q.profile_id), 200)?;
+) -> ApiResult<Json<FailingRules>> {
+    let scope = q.scope()?;
     let groups = caller_groups();
     let items = db::failing_rules(
         &st.pool,
         st.tenant_id,
         groups.as_deref(),
-        &q.profile_id,
-        q.limit.unwrap_or(20).clamp(1, 200),
+        scope,
+        q.limit.unwrap_or(20).clamp(1, 1000),
+    )
+    .await?;
+    let not_reporting = not_reporting_in(&st, groups.as_deref(), &scope).await?;
+    Ok(Json(FailingRules {
+        items,
+        not_reporting,
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct FailingDevicesQuery {
+    rule_id: String,
+    #[serde(default)]
+    profile_id: Option<String>,
+    #[serde(default)]
+    group_id: Option<Uuid>,
+    #[serde(default)]
+    platform: Option<String>,
+    #[serde(default)]
+    limit: Option<i64>,
+}
+
+/// `GET /api/v1/compliance/failing-rules/devices?rule_id=`: the devices whose latest result of
+/// a rule is `fail`, with the value each found, in the same scope as the report.
+pub async fn failing_devices(
+    State(st): State<AppState>,
+    Query(q): Query<FailingDevicesQuery>,
+) -> ApiResult<Json<Items<db::FailingDevice>>> {
+    check_len("rule_id", Some(&q.rule_id), 300)?;
+    let fq = FailingQuery {
+        profile_id: q.profile_id.clone(),
+        group_id: q.group_id,
+        platform: q.platform.clone(),
+        limit: q.limit,
+    };
+    let scope = fq.scope()?;
+    let groups = caller_groups();
+    let items = db::failing_devices(
+        &st.pool,
+        st.tenant_id,
+        groups.as_deref(),
+        scope,
+        &q.rule_id,
+        q.limit.unwrap_or(200).clamp(1, 5000),
     )
     .await?;
     Ok(Json(Items { items }))

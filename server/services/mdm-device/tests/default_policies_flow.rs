@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-//! Built-in default policy per platform (`mdm_api::default_policies`): made on upgrade once the
-//! wizard is done and a policy key exists, published once, assigned to a default group per
+//! Built-in default policy per platform (`mdm_api::default_policies`): made on upgrade once a
+//! policy key exists, published once, assigned to a default group per
 //! platform that devices enrolled without a group join; devices with a group stay where they are;
 //! neither the policy nor the group can be deleted.
 
@@ -196,14 +196,8 @@ async fn defaults_on_upgrade_and_for_new_devices(opts: PgPoolOptions, connect: P
         None
     );
 
-    // The upgrade: the step waits for the wizard (skipped on an existing site) and the keys.
+    // The upgrade: the step waits for a policy key.
     first_start(&st, DefaultFeeds::None, false).await.unwrap();
-    assert!(run_pending(&st).await.unwrap(), "waits for the wizard");
-    sqlx::query("INSERT INTO setup_steps (tenant_id, step, outcome) VALUES ($1, 'first_run_wizard', 'skipped: existing installation')")
-        .bind(DEFAULT_TENANT_ID)
-        .execute(&pool)
-        .await
-        .unwrap();
     assert!(run_pending(&st).await.unwrap(), "waits for a policy key");
     assert_eq!(count(&pool, "default_policies").await, 0);
     signing_keys(&admin).await;
@@ -321,4 +315,340 @@ async fn defaults_on_upgrade_and_for_new_devices(opts: PgPoolOptions, connect: P
     )
     .await;
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn a_new_installation_gets_them_and_stays_new(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    // A server set up through the API alone (keys, no console account, no wizard): the defaults
+    // come with the keys, and the installation still counts as new for the first-run wizard.
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let st =
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]).with_kek(kek);
+    let admin = mdm_api::router(st.clone());
+    first_start(&st, DefaultFeeds::None, false).await.unwrap();
+    signing_keys(&admin).await;
+    run_pending(&st).await.unwrap();
+    assert_eq!(count(&pool, "default_policies").await, 4);
+    assert_eq!(count(&pool, "policy_versions").await, 4);
+    let mut conn = pool.acquire().await.unwrap();
+    assert!(mdm_db::setup::is_fresh(&mut conn, DEFAULT_TENANT_ID)
+        .await
+        .unwrap());
+}
+
+/// The settings of a policy's latest version and that version.
+async fn latest(pool: &PgPool, policy: Uuid) -> (i64, Vec<mdm_core::policy::Setting>) {
+    let (version, env): (i64, Value) = sqlx::query_as(
+        "SELECT version, envelope FROM policy_versions WHERE policy_id = $1 ORDER BY version DESC LIMIT 1",
+    )
+    .bind(policy)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let env: Envelope = serde_json::from_value(env).unwrap();
+    let pv: mdm_core::policy::PolicyVersion =
+        mdm_core::envelope::parse_payload(&env.payload_bytes().unwrap()).unwrap();
+    (version, pv.settings)
+}
+
+/// MyDM's ECDSA and RSA roots reach every device (owner, 16 Dec 2026): one roots policy, kept
+/// current with the roots, on every group below any other policy (the default groups, custom
+/// groups, and the group whose manifest devices without a group get). The default policies
+/// drop the root settings they carried on the branch before (26.12.17 upgrade path).
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn mydm_roots_reach_every_device(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let st =
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]).with_kek(kek);
+    let admin = mdm_api::router(st.clone());
+    let device = mdm_device::router(mdm_device::AppState::new(pool.clone()));
+    first_start(&st, DefaultFeeds::None, false).await.unwrap();
+    signing_keys(&admin).await;
+    run_pending(&st).await.unwrap();
+    let rows: Vec<(String, Uuid, Uuid)> = sqlx::query_as(
+        "SELECT platform, policy_id, device_group_id FROM default_policies ORDER BY platform",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let policy = |p: &str| rows.iter().find(|r| r.0 == p).unwrap().clone();
+
+    // A custom group with a device, and a device from before the defaults without a group.
+    let (s, lab) = call(
+        &admin,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(ADMIN),
+        Some(json!({"name": "Lab"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{lab}");
+    let lab_id: Uuid = lab["id"].as_str().unwrap().parse().unwrap();
+    let lab_token = token(
+        &admin,
+        json!({"platform": "linux", "device_group_id": lab_id, "max_uses": 5}),
+    )
+    .await;
+    assert_eq!(
+        enroll(&pool, &device, &lab_token, "linux", "tux-lab").await,
+        Some(lab_id)
+    );
+    let open_token = token(&admin, json!({"max_uses": 5})).await;
+    enroll(&pool, &device, &open_token, "windows", "pc-old").await;
+    let old: Uuid = sqlx::query_scalar(
+        "UPDATE devices SET device_group_id = NULL WHERE hostname = 'pc-old' RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    // A default policy as the branch before published it, with a root in its trust store.
+    let (ec, _) = mdm_pki::new_root("Example ECDSA Root", 20).unwrap();
+    let b64 = |d: &[u8]| -> String {
+        mdm_pki::der_to_pem(d)
+            .lines()
+            .filter(|l| !l.starts_with("-----"))
+            .collect()
+    };
+    let (_, win_policy, win_group) = policy("windows");
+    let (_, mut old_settings) = latest(&pool, win_policy).await;
+    old_settings.push(
+        serde_json::from_value(json!({
+            "type": "desktop.ca_certificates@1",
+            "id": mdm_api::default_policies::ROOTS_ID,
+            "platforms": ["windows"],
+            "value": {"certificates": [{"name": "MyDM root ECDSA", "x509": b64(&ec), "store": "root"}]}
+        }))
+        .unwrap(),
+    );
+    {
+        let mut tx = pool.begin().await.unwrap();
+        let v = mdm_api::policy::sign_policy_version(
+            &st,
+            &mut tx,
+            win_policy,
+            old_settings,
+            "system:setup",
+        )
+        .await
+        .unwrap();
+        mdm_api::policy::sign_group_assignments(
+            &st,
+            &mut tx,
+            win_group,
+            &[(win_policy, v.version, 0)],
+            "system:setup",
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let with_root = latest(&pool, win_policy).await.0;
+
+    // No root yet: no roots policy.
+    mdm_api::default_policies::sync_roots(&st).await.unwrap();
+    assert_eq!(count(&pool, "root_policies").await, 0);
+
+    let (rsa, _) = mdm_pki::new_root_for(
+        "Example RSA Root",
+        mdm_pki::Org::default(),
+        mdm_pki::KeyType::Rsa4096,
+        20,
+    )
+    .unwrap();
+    for root in [&ec, &rsa] {
+        let (s, v) = call(
+            &admin,
+            Method::POST,
+            "/api/v1/pki/roots",
+            Some(ADMIN),
+            Some(json!({"certificate_pem": mdm_pki::der_to_pem(root)})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+        assert_eq!(v["status"], "active", "{v}");
+    }
+    mdm_api::default_policies::sync_roots(&st).await.unwrap();
+    let (root_policy, ungrouped): (Uuid, Uuid) =
+        sqlx::query_as("SELECT policy_id, ungrouped_group_id FROM root_policies")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    // The roots policy: both roots for Windows and Linux, one setting per root for Android.
+    let (version, settings) = latest(&pool, root_policy).await;
+    let desk = settings
+        .iter()
+        .find(|s| s.id == mdm_api::default_policies::ROOTS_ID)
+        .unwrap();
+    assert_eq!(desk.setting_type, "desktop.ca_certificates@1");
+    let certs: Vec<&str> = desk.value["certificates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["x509"].as_str().unwrap())
+        .collect();
+    assert_eq!(certs, [b64(&ec), b64(&rsa)]);
+    assert_eq!(
+        settings
+            .iter()
+            .filter(|s| s.setting_type == "android.ca_certificate@1")
+            .count(),
+        2
+    );
+
+    // On every live group at the lowest priority, on its latest version.
+    let groups: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM device_groups WHERE deleted_at IS NULL")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        groups.len(),
+        6,
+        "four default groups, Lab and devices without a group"
+    );
+    for g in &groups {
+        let (v, prio): (i64, i32) = sqlx::query_as(
+            "SELECT version, priority FROM group_policy_assignments WHERE group_id = $1 AND policy_id = $2",
+        )
+        .bind(g)
+        .bind(root_policy)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!((v, prio), (version, mdm_db::root_policy::PRIORITY));
+    }
+
+    // The default policy dropped its own root setting and kept the rest.
+    let (v, settings) = latest(&pool, win_policy).await;
+    assert_eq!(v, with_root + 1);
+    assert!(!settings
+        .iter()
+        .any(|s| s.id == mdm_api::default_policies::ROOTS_ID));
+    assert!(settings.iter().any(|s| s.setting_type == "mdm.agent_ui@1"));
+
+    // The device without a group gets the roots: its effective policy has them, from the roots policy.
+    let (s, eff) = call(
+        &admin,
+        Method::GET,
+        &format!("/api/v1/devices/{old}/effective-policy"),
+        Some(ADMIN),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{eff}");
+    let kept: Vec<&Value> = eff["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["id"] == mdm_api::default_policies::ROOTS_ID)
+        .collect();
+    assert_eq!(kept.len(), 1, "{eff}");
+    assert_eq!(kept[0]["source"]["policy_id"], json!(root_policy));
+    assert_eq!(kept[0]["source"]["managed"], json!(true));
+    assert_eq!(
+        mdm_db::root_policy::policy_group(&pool, DEFAULT_TENANT_ID, None)
+            .await
+            .unwrap(),
+        Some(ungrouped)
+    );
+
+    // An admin's assignment change keeps the roots; a new group gets them with its first manifest.
+    let (s, v) = call(
+        &admin,
+        Method::PUT,
+        &format!("/api/v1/device-groups/{lab_id}/policies"),
+        Some(ADMIN),
+        Some(json!({"assignments": []})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(
+        v["assignments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["policy_id"] == json!(root_policy)),
+        "{v}"
+    );
+
+    // Kept by the server: not published, renamed or deleted by hand; the group isn't deleted.
+    let (s, v) = call(
+        &admin,
+        Method::DELETE,
+        &format!("/api/v1/policies/{root_policy}"),
+        Some(ADMIN),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    let (s, v) = call(
+        &admin,
+        Method::POST,
+        &format!("/api/v1/policies/{root_policy}/versions"),
+        Some(ADMIN),
+        Some(json!({"settings": []})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    let (s, v) = call(
+        &admin,
+        Method::DELETE,
+        &format!("/api/v1/device-groups/{ungrouped}"),
+        Some(ADMIN),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+
+    // Nothing new when nothing changed; a retired root leaves every group.
+    let before = count(&pool, "policy_versions").await;
+    mdm_api::default_policies::sync_roots(&st).await.unwrap();
+    assert_eq!(count(&pool, "policy_versions").await, before);
+    let rsa_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM cert_authorities WHERE role = 'root' AND key_family = 'rsa'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let (s, v) = call(
+        &admin,
+        Method::POST,
+        &format!("/api/v1/pki/roots/{rsa_id}/retire"),
+        Some(ADMIN),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    mdm_api::default_policies::sync_roots(&st).await.unwrap();
+    let (v2, settings) = latest(&pool, root_policy).await;
+    assert_eq!(v2, version + 1);
+    assert_eq!(
+        settings
+            .iter()
+            .filter(|s| s.setting_type == "android.ca_certificate@1")
+            .count(),
+        1
+    );
+    let on: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM group_policy_assignments WHERE policy_id = $1 AND version = $2",
+    )
+    .bind(root_policy)
+    .bind(v2)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(on, 6);
 }

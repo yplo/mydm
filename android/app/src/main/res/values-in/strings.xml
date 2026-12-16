@@ -19,6 +19,7 @@
     <string name="sync_now">Sinkronkan sekarang</string>
     <string name="syncing">Menyinkronkan…</string>
     <string name="app_store">Toko aplikasi</string>
+    <string name="kiosk_device_settings">Pengaturan perangkat</string>
     <string name="section_settings">Pengaturan dari organisasi Anda</string>
     <string name="section_device">Perangkat ini</string>
     <string name="role_fully_managed">Dikelola sepenuhnya</string>
@@ -280,6 +281,8 @@
     <string name="downloads_waiting_metered">%1$d menunggu Wi-Fi atau jaringan tak terukur lainnya</string>
     <string name="downloads_pause">Jeda unduhan</string>
     <string name="downloads_resume">Lanjutkan unduhan</string>
+    <string name="download_pause_ending_title">Unduhan segera dilanjutkan</string>
+    <string name="download_pause_ending_body">Jeda unduhan Anda berakhir pada %1$s. Pemasangan dan pembaruan aplikasi yang menunggu akan dimulai saat itu.</string>
     <string name="downloads_pause_hint">Pemasangan dan pembaruan aplikasi akan menunggu. Pembaruan penting dari organisasi Anda mungkin tetap diunduh.</string>
     <string name="pause_1_hour">1 jam</string>
     <string name="pause_1_day">1 hari</string>

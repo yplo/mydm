@@ -6,7 +6,7 @@
 // sends (GET /api/v1/settings), so a new setting needs no console change. Values set by an
 // environment variable are shown locked; secrets are write-only.
 
-import { unusedBecause } from "./updateSource";
+import { placement, unusedBecause } from "./updateSource";
 import { BreakGlassSection } from "./breakGlass";
 import { useEffect, useMemo, useState } from "react";
 import { Archive, ArrowLeftRight, Download, Gauge, Globe, History, KeyRound, Languages, LifeBuoy, Lock, LogIn, Palette, RefreshCw, RotateCcw, Save, Server, Settings as SettingsIcon, Timer, Trash2, Boxes, Search, ShieldCheck, ShieldBan, Check, X, Clock, Smartphone, Undo2, Upload, Vault, Cpu, HardDrive, MapPin, type LucideIcon } from "lucide-react";
@@ -17,6 +17,7 @@ import { t, tj, tn } from "./i18n";
 import { CleanupReport } from "./cleanup";
 import { BackupsPanel } from "./backupsPanel";
 import { DeviceStoragePanel, StoragePanel } from "./storagePanel";
+import { PassThroughPanel } from "./passThrough";
 import { WindowsCatalog } from "./osCatalog";
 import { IngestPanel } from "./ingestPanel";
 import { SizingSection } from "./sizingPanel";
@@ -33,6 +34,7 @@ import { SignInAsPage } from "./impersonate";
 import { Sites } from "./sites";
 import { Roles } from "./roles";
 import { KeySetup } from "./keySetup";
+import { CertAuthorities, CertHealth } from "./certAuthorities";
 import { UpgradeNotes } from "./upgradeWizard";
 import { pickNode, pickPart, searchTree, visibleTree, type TreePart } from "./settingsTree";
 import { TreeLayout } from "./sideTree";
@@ -255,17 +257,20 @@ function CategoryCard({ cat, list, reload, refresh, source }: { cat: Category; l
   const updateSource = "windows_update.source" in drafts ? drafts["windows_update.source"] : source;
   const [msg, setMsg] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const changed = Object.keys(drafts);
+  const now = (key: string) => (key in drafts ? drafts[key] : list.find((s) => s.key === key)?.value);
+  const place = (key: string) => placement(key, updateSource, now("windows_update.install"));
+  // A field the choice hides is neither checked nor saved: nobody could see what is wrong with it.
+  const changed = Object.keys(drafts).filter((k) => place(k) !== "hidden");
   const errors = useMemo(() => {
     const e: Record<string, string> = {};
     for (const s of list) {
-      if (!(s.key in drafts) || drafts[s.key] === null) continue;
+      if (!changed.includes(s.key) || drafts[s.key] === null) continue;
       if (s.secret && drafts[s.key] === "") continue;
       const m = check(s, drafts[s.key]);
       if (m) e[s.key] = m;
     }
     return e;
-  }, [drafts, list]);
+  }, [drafts, list, changed.join()]);
   const set = (s: Setting, v: unknown) => {
     const next = { ...drafts };
     if (!s.secret && JSON.stringify(v) === JSON.stringify(s.value)) delete next[s.key];
@@ -298,6 +303,34 @@ function CategoryCard({ cat, list, reload, refresh, source }: { cat: Category; l
   };
   const save = () => send(Object.fromEntries(changed.map((k) => [k, drafts[k]])));
   const Icon = ICONS[cat.icon] ?? SettingsIcon;
+  const advanced = list.filter((s) => place(s.key) === "advanced");
+  const row = (s: Setting) => {
+    const value = s.key in drafts ? drafts[s.key] : s.secret ? "" : s.value;
+    const unused = unusedBecause(s.key, updateSource);
+    return (
+      <div className="field setting" key={s.key}>
+        <label className="label" htmlFor={`set-${s.key}`}>
+          <span className="setting-title">{s.title}</span>
+          {s.description && <span className="small muted">{s.description}</span>}
+        </label>
+        <div className="field-body">
+          <Control s={s} value={value} onChange={(v) => set(s, v)} unused={!!unused} />
+          {unused && <span className="small muted">{unused}</span>}
+          {s.key === "locale.region" && s.can_edit && s.source !== "environment" && <BrowserRegion s={s} value={value} pick={(v) => set(s, v)} />}
+          {errors[s.key] && <span className="small bad">{errors[s.key]}</span>}
+          <span className="setting-meta">
+            <Badges s={s} />
+            {!s.secret && s.source !== "default" && <span className="small muted">{t("Default: {value}", { value: show(s.default) })}</span>}
+            {s.source === "database" && s.can_edit && !(s.key in drafts) && (
+              <button className="link" disabled={busy} onClick={() => send({ [s.key]: null })} title={t("Go back to the default")}>
+                <RotateCcw size={13} aria-hidden="true" /> {t("Reset")}
+              </button>
+            )}
+          </span>
+        </div>
+      </div>
+    );
+  };
   return (
     <Section
       title={cat.title}
@@ -316,33 +349,14 @@ function CategoryCard({ cat, list, reload, refresh, source }: { cat: Category; l
       }
     >
       <p className="muted">{cat.description}</p>
-      {list.map((s) => {
-        const value = s.key in drafts ? drafts[s.key] : s.secret ? "" : s.value;
-        const unused = unusedBecause(s.key, updateSource);
-        return (
-          <div className="field setting" key={s.key}>
-            <label className="label" htmlFor={`set-${s.key}`}>
-              <span className="setting-title">{s.title}</span>
-              {s.description && <span className="small muted">{s.description}</span>}
-            </label>
-            <div className="field-body">
-              <Control s={s} value={value} onChange={(v) => set(s, v)} unused={!!unused} />
-              {unused && <span className="small muted">{unused}</span>}
-              {s.key === "locale.region" && s.can_edit && s.source !== "environment" && <BrowserRegion s={s} value={value} pick={(v) => set(s, v)} />}
-              {errors[s.key] && <span className="small bad">{errors[s.key]}</span>}
-              <span className="setting-meta">
-                <Badges s={s} />
-                {!s.secret && s.source !== "default" && <span className="small muted">{t("Default: {value}", { value: show(s.default) })}</span>}
-                {s.source === "database" && s.can_edit && !(s.key in drafts) && (
-                  <button className="link" disabled={busy} onClick={() => send({ [s.key]: null })} title={t("Go back to the default")}>
-                    <RotateCcw size={13} aria-hidden="true" /> {t("Reset")}
-                  </button>
-                )}
-              </span>
-            </div>
-          </div>
-        );
-      })}
+      {list.filter((s) => place(s.key) === "shown").map(row)}
+      {advanced.length > 0 && (
+        // Opens by itself only for saved values, so it never closes while someone types.
+        <details open={advanced.some((s) => s.source !== "default") || undefined}>
+          <summary>{t("Advanced")}</summary>
+          {advanced.map(row)}
+        </details>
+      )}
       {msg && <Note tone={msg.tone}>{msg.text}</Note>}
     </Section>
   );
@@ -899,6 +913,13 @@ export function SettingsPage({ section, go, can = () => true }: { section?: stri
         return <UpgradeNotes canAcknowledge={can("setting.edit")} />;
       case "signing-keys":
         return <Keys />;
+      case "cert-authorities":
+        return (
+          <>
+            <CertHealth />
+            <CertAuthorities canManage={can("key.manage")} />
+          </>
+        );
       case "app-feeds":
         return <AppFeedsSettings go={go} />;
       case "agent-server-updates":
@@ -972,6 +993,13 @@ export function SettingsPage({ section, go, can = () => true }: { section?: stri
             {card}
             <StoragePanel canRun={canEdit} />
             {can("device.view") && <DeviceStoragePanel />}
+          </>
+        );
+      case "content":
+        return (
+          <>
+            {card}
+            {can("app.view") && <PassThroughPanel canStore={can("content.upload")} />}
           </>
         );
       case "cleanup":

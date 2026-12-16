@@ -26,8 +26,8 @@ Devices hold back large downloads on roaming or metered connections, and users c
 **User pause on demand:**
 
 - From the company portal (Windows and Linux tray, Android settings or app store screen): "Pause downloads and updates" for 1 hour, 1 day, 3 days or 7 days. Users can resume at any time.
-- The screen shows how long is left and what is waiting. A notification warns before the pause ends, then downloads resume with a random delay so devices don't all start at once.
-- Admins set per group whether users may pause, the longest pause allowed (7 days at most), and how many pauses are allowed per month. In kiosk mode it is hidden unless the kiosk profile allows it.
+- The screen shows how long is left and what is waiting. A notification warns before the pause ends, then downloads resume with a random delay so devices don't all start at once. Android (built 16 Dec 2026): an hour before the end, once per pause and not for a 1-hour pause, by trusted time (`core/DownloadRules.reminderAt`/`reminderDue`, the pause state's `reminded`; `DownloadGate.remindIfDue` from an alarm, each round and after boot).
+- Admins set per group whether users may pause, the longest pause allowed (7 days at most), and how many pauses are allowed per month. In kiosk mode it is hidden unless the kiosk profile allows it (built 16 Dec 2026 on `feature/kiosk-pause`: `user_pause.in_kiosk` decides in the store's menu and on the status screen while a kiosk holds the phone, `DownloadRules.pauseControl`; Resume stays; the reminder's tap opens only a screen the kiosk's buttons open, `DownloadRules.reminderOpens`, inside lock task).
 - "Force now" commands and critical updates can be set to override a user pause or to wait for it to end.
 
 **In the console:** paused devices show "paused by user until …" or "held back: roaming", with pending items listed. Compliance has a grace period while paused, so a short pause doesn't make a device non-compliant. Every pause and resume is in the device timeline.

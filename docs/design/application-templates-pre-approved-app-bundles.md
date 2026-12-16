@@ -9,7 +9,7 @@ Design of one part of MyDM (moved from `PLAN.md` on 4 Dec 2026). The order in wh
 
 | Template | Apps | Notes |
 | --- | --- | --- |
-| `development-oss` | VSCodium, IntelliJ IDEA Community, Eclipse (Java, C/C++), Notepad++ (Linux: Geany), LLVM/Clang, build essentials (Windows: MSYS2), CMake, Ninja, Git, Python, Java 21, Node.js, Go, Rust, WinMerge (Linux: Meld), ImHex (Debian/Ubuntu: Okteta), DBeaver, Podman, Wireshark | asked for: VS Code, IntelliJ, Eclipse, LLVM, build essentials, WinMerge and the Linux equivalents, a hex editor, Notepad++ |
+| `development-oss` | VSCodium, IntelliJ IDEA Community, Eclipse (Java, C/C++), Notepad++ (Linux: Geany), LLVM/Clang, build essentials (Windows: MSYS2), CMake, Ninja, Git, TortoiseGit (Linux: RabbitVCS), Python, Java 21, Node.js, Go, Rust, WinMerge (Linux: Meld), ImHex (Debian/Ubuntu: Okteta), DBeaver, Podman, Wireshark | asked for: VS Code, IntelliJ, Eclipse, LLVM, build essentials, WinMerge and the Linux equivalents, a hex editor, Notepad++, TortoiseGit and RabbitVCS (15 Dec 2026) |
 | `development-free` | the above with Visual Studio Code instead of VSCodium, plus HxD and Android Studio | |
 | `office-oss` | LibreOffice, WordCraft, GridCraft, DeckCraft, PdfCraft, ONLYOFFICE, SumatraPDF (Linux: Okular), PDFsam (Linux: PDF Arranger), Thunderbird, Firefox, KeePassXC, 7-Zip, Joplin | asked for: ArtCraft, LibreOffice |
 | `office-free` | the above plus Adobe Acrobat Reader and Google Chrome | |

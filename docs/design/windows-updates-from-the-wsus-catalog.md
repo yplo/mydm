@@ -65,6 +65,7 @@ Owner, 12 Dec 2026: the first-run wizard and the Settings page let an admin sele
 - **Before the signing keys exist** (the wizard runs first) and for groups made without the API, a round every minute publishes to groups that lack it. If an address goes missing later (for example `MDM_PUBLIC_URL`), groups keep what they have.
 - **An own WSUS server** holds its own approvals, of updates and drivers (owner, 13 Dec 2026: with it "the options to download catalog and approve should be disabled", "same goes for driver updates"). `mdm_db::settings::own_wsus` decides: the catalog schedule answers `NextRun::OwnWsus` (`own_wsus` in `GET /os-updates/catalog-sync`), staging's driver round does nothing, and `windows_update::refuse_with_own_wsus` answers `409` to a catalog download or upload, a new update or driver approval, an enabled approval rule and a driver added by hand. Revoking and rolling back stay allowed; settings keep their values for a later change. Updates listed in a policy's `windows.updates@1` are still installed by the agent.
 - **Driver updates** stay separate (`drivers.discovery`); the wizard asks for both.
+- **Settings page** (owner, 15 Dec 2026: "For builtin wsus, there shouldn't be any config items?"): `console/src/updateSource.ts` `placement` shows only the chosen source's fields; `mydm_url` and `block_microsoft` sit under Advanced, which opens by itself when one has a saved value. A hidden field's unsaved draft is neither checked nor saved.
 
 ## Distribution through the WSUS channel
 

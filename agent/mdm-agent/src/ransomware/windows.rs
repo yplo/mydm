@@ -44,9 +44,27 @@ extern "system" {
     fn NtSuspendProcess(process: HANDLE) -> i32;
     fn NtResumeProcess(process: HANDLE) -> i32;
 }
-#[link(name = "kernel32")]
-extern "system" {
-    fn IsProcessCritical(process: HANDLE, critical: *mut i32) -> i32;
+
+/// Whether Windows says ending this process would not stop the computer; `false` when it can't
+/// tell. Looked up at run time: `IsProcessCritical` came with Windows 8.1, and a direct import
+/// would keep the agent from starting at all on Windows 7 and 8 (where this protection is off).
+fn may_end(process: HANDLE) -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    type IsCritical = unsafe extern "system" fn(HANDLE, *mut i32) -> i32;
+    let name: Vec<u16> = "kernel32.dll\0".encode_utf16().collect();
+    // SAFETY: kernel32 is always loaded; the function has this signature wherever it exists; the
+    // process is open with query access and there is one out parameter.
+    unsafe {
+        let Some(f) = GetProcAddress(
+            GetModuleHandleW(name.as_ptr()),
+            c"IsProcessCritical".as_ptr().cast(),
+        ) else {
+            return false;
+        };
+        let is_critical: IsCritical = std::mem::transmute(f);
+        let mut critical = 0;
+        is_critical(process, &mut critical) != 0 && critical == 0
+    }
 }
 
 /// An open process or token, closed when dropped.
@@ -190,12 +208,9 @@ impl Host for Os {
                 }
                 continue;
             };
-            let mut critical = 0;
-            // SAFETY: an open process with the access these need; one out parameter. Ending a
-            // process Windows calls critical would stop the computer.
+            // SAFETY: an open process with the access these need.
             let ended = unsafe {
-                IsProcessCritical(h.0, &mut critical) != 0
-                    && critical == 0
+                may_end(h.0)
                     && (TerminateProcess(h.0, 1) != 0 || WaitForSingleObject(h.0, 0) == 0)
                     && WaitForSingleObject(h.0, 3000) == 0
             };
@@ -674,6 +689,15 @@ pub fn block(rt: &Runtime, sys: &dyn Sys) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ordinary_process_may_be_ended() {
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        // SAFETY: the pseudo handle of this process.
+        assert!(may_end(unsafe { GetCurrentProcess() }));
+        // What Windows can't judge is never ended.
+        assert!(!may_end(std::ptr::null_mut()));
+    }
 
     #[test]
     fn names_of_volumes_and_shares() {

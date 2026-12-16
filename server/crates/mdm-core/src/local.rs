@@ -941,6 +941,7 @@ pub fn setting_title(setting_type: &str) -> String {
         "windows.kiosk" => "Kiosk",
         "mdm.agent_protection" => "Agent protection",
         "desktop.ransomware_protection" => "Ransomware protection",
+        "windows.code_signing_trust" => "Trust in files MyDM signs",
         "mdm.agent_storage" => "Agent logs and storage budget",
         "mdm.device_setup" => "Automatic setup of what settings need",
         "mdm.content_sources" => "Content sources (branch edges)",

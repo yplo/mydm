@@ -425,8 +425,10 @@ posture, network), and the **Audit** page shows every admin and device action in
 
 - **While roaming** (default **Hold back downloads**): required apps and their updates wait until the phone is back on its home network.
 - **On a metered network** (default **Download items up to the size limit**, 50 MB): bigger items, and items whose size isn't known, wait for Wi-Fi or another unmetered network. **Hold back downloads** holds everything back; **Download as usual** turns the limit off.
-- **Pause by the user**: with **Allow pausing** on, the status screen shows **Pause downloads** (1 hour, 1 day, 3 days or 7 days, no longer than **Longest pause**) and **Resume downloads**. **Pauses per 30 days** limits how often (0: no limit).
+- **Pause by the user**: with **Allow pausing** on, the status screen shows **Pause downloads** (1 hour, 1 day, 3 days or 7 days, no longer than **Longest pause**) and **Resume downloads**. **Pauses per 30 days** limits how often (0: no limit). The App store offers the same in its top bar menu. In a kiosk the pause is offered only with **Also in kiosk mode** (`in_kiosk`) on, in the store and on the kiosk's Device settings screen alike; **Resume downloads** is always there while a pause runs. The reminder an hour before the end opens, when tapped in a kiosk, only a screen the kiosk's own buttons open (the store when the pause is offered there, else Device settings, else nothing): it stays inside the kiosk, and Back returns to it. A kiosk shows the reminder only when its status bar shows notifications.
 - **Critical items go anyway** (on by default): apps with **Critical** set under their package details install while roaming, on a metered network and during a pause.
+
+**Force one version now.** For a fix that can't wait, open the app under **Apps** and use **Force now** on a group (or **Force on every group**). The app's current version then installs while roaming, on a metered network and during a pause; connected phones are told to sync at once. Downloading over a roaming connection can cost money. The force ends by itself when the app moves to its next version; **End** stops it sooner. It works where a policy installs the app, not where the app is only offered in the store. If the group's rules have **Critical items go anyway** turned off, the app still waits and the page says so. An update also still waits for business hours where a policy sets them. On the command line: `mydmctl apps force-install <app id> --group <group id> --reason "…"`, and `--end` to stop it. Each use is in the audit log (`app.force_install`).
 
 Sync, commands, reports, inventory and push messages always go through. Apps the person installs from the app store themselves are not held back. Held apps report **pending** with the reason (`held_roaming`, `held_metered`, `held_user_pause until …`), which keeps compliance in its grace period; the setting itself reports compliant, with how many downloads it holds back. When something waits, the phone schedules a sync for when the network allows it (or the pause ends), after a random delay of up to 30 minutes so a fleet doesn't start at once.
 
@@ -438,11 +440,14 @@ The pause on the phone (`DownloadGate`, decisions in `core/DownloadRules`):
 stateDiagram-v2
     [*] --> Downloading
     Downloading --> Paused: Pause downloads (allowed, under the monthly limit)
+    Paused --> Reminded: an hour before the end (notification, once per pause)
     Paused --> Downloading: Resume downloads (event ended, who user)
+    Reminded --> Downloading: Resume downloads (event ended, who user)
+    Reminded --> Downloading: end time reached (event ended, who expired)
     Paused --> Downloading: end time reached (event ended, who expired)
 ```
 
-A clock moved back doesn't extend a pause (the phone keeps the latest time it saw); a clock moved forward ends it early. Not built yet: the reminder an hour before a pause ends, the pause in the kiosk's store (**Also in kiosk mode**), a **force now** install from the console, and holding back branding images.
+An hour before the pause ends the phone shows **Downloads resume soon** with the end time (later when the phone was off or asleep then, never after the end); tapping it opens the status screen, where **Resume downloads** is. It comes once per pause (`DownloadRules.reminderAt`, `reminderDue`, `reminded` in `core/DownloadRules`; shown by `DownloadGate.remindIfDue` from an alarm, every sync round and after a restart, by the agent's time), never for a 1-hour pause (the person chose it a moment ago) nor once a policy without **Downloads on roaming and metered networks** lets everything download, and disappears when the person resumes or the pause ends. A clock moved back doesn't extend a pause (the phone keeps the latest time it saw); a clock moved forward ends it early. Not built yet: holding back branding images over the metered limit.
 
 ## Not available yet
 

@@ -53,6 +53,7 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [Android kiosk mode and QR provisioning](android-kiosk-mode-and-qr-provisioning.md) | — |
 | [Android device owner spike](android-device-owner-spike.md) | Phase 0 spike: release with `clearDeviceOwnerApp`, `resetPasswordWithToken`, foreground service and job limits on Android 15 to 17 (13 Dec 2026) |
 | [Android kiosk launcher: Launcher3 fork spike](android-launcher3-spike.md) | Phase 0 spike, 14 Dec 2026: no Launcher3 builds outside AOSP; current Launcher3 is mostly Kotlin. The owner chose to fork Android 13's Launcher3 (14 Dec 2026) |
+| [Android kiosk launcher: the Launcher3 fork as the kiosk home screen](android-kiosk-launcher3.md) | Built 15 Dec 2026 (spec approved by the owner 14 Dec 2026): multi-app kiosks on the fork, allowed apps only, locked layout, fallback to the basic grid |
 | [Linux BPF LSM spike](linux-bpf-lsm-spike.md) | Phase 0 spike, 14 Dec 2026: works on Ubuntu 24.04 and Rocky 9 with Secure Boot on and off; off by default on Ubuntu |
 | [Google Android Management API (AMAPI) compatibility](google-android-management-api-amapi-compatibility.md) | — |
 | [Client agents](client-agents.md) | — |
@@ -94,5 +95,6 @@ One file per part of MyDM: what it does, how it works, its rules and decisions. 
 | [Multi-tenancy](multi-tenancy.md) | — |
 | [Security design](security-design.md) | [Quiet answers to unrecognised traffic](security-design.md#quiet-answers-to-unrecognised-traffic) |
 | [Key inventory and rotation](key-inventory-and-rotation.md) | — |
+| [Root CA rotation](root-ca-rotation.md) | Built 15 Dec 2026: cross-signed next root and a signed list of roots (contract §50) |
 | [Native Windows MDM: MS-MDE2 enrollment and MS-MDM (OMA-DM)](native-windows-mdm-ms-mde2-enrollment-and-ms-mdm-oma-dm.md) | — |
 | [Agent and server updates from the console](agent-and-server-updates-from-the-console.md) | — |

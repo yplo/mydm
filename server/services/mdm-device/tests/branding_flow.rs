@@ -4,7 +4,8 @@
 //! Branding images (PLAN.md, "Branding images"): policy authors upload images (and only images)
 //! for desktop.branding@1 / android.branding@1, the console reads them back, a policy may only
 //! reference images the content store holds, and devices download them like any content: only
-//! what the policies of their own group name.
+//! what the policies of their own group name (for a device without a group, those of the group
+//! kept for them).
 
 use axum::{
     body::Body,
@@ -482,6 +483,54 @@ async fn content_only_for_the_devices_group(opts: PgPoolOptions, connect: PgConn
     );
     // Uppercase hex is no way around it.
     assert_ne!(send(&device, get(&images[1], true)).await.0, StatusCode::OK);
+
+    // A device without a group downloads what the policies of the group kept for those name
+    // (`root_policies.ungrouped_group_id`, "Devices without a group"), as it is sent them.
+    let cred2 = enroll(&admin, &device, &groups[1]).await;
+    sqlx::query(
+        "UPDATE devices SET device_group_id = NULL WHERE id = (SELECT id FROM devices ORDER BY enrolled_at DESC LIMIT 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let get2 = |sha: &str| {
+        req(
+            Method::GET,
+            &format!("/device/v1/content/{sha}"),
+            &cred2,
+            None,
+        )
+    };
+    assert_eq!(
+        send(&device, get2(&images[1])).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (_, p, _) = send(
+        &admin,
+        req(
+            Method::POST,
+            "/api/v1/policies",
+            ADMIN,
+            Some(json!({"name": "MyDM roots"})),
+        ),
+    )
+    .await;
+    let roots: uuid::Uuid = v(&p)["id"].as_str().unwrap().parse().unwrap();
+    let ungrouped: uuid::Uuid = groups[1].parse().unwrap();
+    sqlx::query(
+        "INSERT INTO root_policies (tenant_id, policy_id, ungrouped_group_id) VALUES ($1, $2, $3)",
+    )
+    .bind(DEFAULT_TENANT_ID)
+    .bind(roots)
+    .bind(ungrouped)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(send(&device, get2(&images[1])).await.0, StatusCode::OK);
+    assert_eq!(
+        send(&device, get2(&images[0])).await.0,
+        StatusCode::NOT_FOUND
+    );
 
     // Once the policy is no longer assigned to its group, its file isn't served either.
     let gid = &groups[0];

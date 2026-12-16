@@ -14,8 +14,8 @@ set -eu
 cd "$(dirname "$0")/../.."
 NAME=mdm-labhost
 LABHOST_IP=${LABHOST_IP:-192.168.243.10}
-LAB_VMS=${LAB_VMS:-/e/VirtualMachines/mydm-lab}
-VMRUN=${VMRUN:-"/c/Program Files (x86)/VMware/VMware Workstation/vmrun.exe"}
+LAB_VMS=${LAB_VMS:-/f/VirtualMachines/mydm-lab}
+VMRUN=${VMRUN:-"/c/Program Files/VMware/VMware Workstation/vmrun.exe"}
 KEY=.lab/vm_ed25519
 [ -f "$KEY" ] || KEY=../mydm/.lab/vm_ed25519
 vmx=$(printf '%s' "$LAB_VMS/$NAME/$NAME.vmx" | sed 's|^/\([a-z]\)/|\1:/|' | tr '/' '\\')
@@ -36,9 +36,6 @@ create)
     sudo systemctl enable -q podman-restart.service &&
     sudo podman run -d --name mdm-db --restart always -p 127.0.0.1:5432:5432 -v mdm-db:/var/lib/postgresql/data \
       -e POSTGRES_USER=mdm -e POSTGRES_PASSWORD=mdm -e POSTGRES_DB=mdm docker.io/library/postgres:17 >/dev/null && podman --version'
-  # Show it in VMware Workstation's library (owner's rule): opening the .vmx once registers it.
-  WS=${WS:-"/c/Program Files (x86)/VMware/VMware Workstation/vmware.exe"}
-  [ -x "$WS" ] && ("$WS" "$vmx" >/dev/null 2>&1 &)
   echo "$NAME ready on $LABHOST_IP"
   ;;
 start)

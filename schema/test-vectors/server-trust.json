@@ -1,0 +1,133 @@
+{
+  "description": "server_trust@1 (docs/contracts/v1.md §50): accept the valid lists in order, each pins the hashes beside it; refuse every invalid one with nothing held, and every while_held one after `switched`. Keys as in envelopes.json. The certificates are stand-ins, not X.509.",
+  "invalid": {
+    "empty": {
+      "format": "envelope@1",
+      "kid": "policy-1-6a3803d5f059902a",
+      "payload": "eyJmb3JtYXQiOiJzZXJ2ZXJfdHJ1c3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwibGF0ZXIiOjEsInJvb3RzIjpbXSwidGVuYW50X2lkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAxIiwidmVyc2lvbiI6NX0",
+      "sig": "TSf2aur9bbmGyDQGWdKwQzvlz0iy_JpMZi2iCNJlmSnxY2yfVqj1F-k-_3EF1LY5EZon48SY-UA0Why1cJIfBA",
+      "type": "server_trust"
+    },
+    "no_usable_root": {
+      "format": "envelope@1",
+      "kid": "policy-1-6a3803d5f059902a",
+      "payload": "eyJmb3JtYXQiOiJzZXJ2ZXJfdHJ1c3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwibGF0ZXIiOjEsInJvb3RzIjpbeyJjZXJ0aWZpY2F0ZV9wZW0iOiItLS0tLUJFR0lOIENFUlRJRklDQVRFLS0tLS1cbmJtVjNJSEp2YjNRZ1kyVnlkR2xtYVdOaGRHVT1cbi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS1cbiIsImxhdGVyIjp0cnVlLCJzaGEyNTYiOiJlZjE4ZmFlMWMzMzJiYjY0ODQzNzBiZmI1ODJhNjI4NzU2YjgwYmZjNTNhN2RkNmQ2OGQ4M2Y4OTI2MDc3ZjBkIiwic3RhdHVzIjoicmV2b2tlZCJ9XSwidGVuYW50X2lkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAxIiwidmVyc2lvbiI6NX0",
+      "sig": "XUkVRCeedj6PSFJL9hg_0EIFKERqi64y9DPkqiLSxFJYqSpRLIA6s6lQS7xdsyPCJu2_XaeJLEY84jRYgUw_Bg",
+      "type": "server_trust"
+    },
+    "version_zero": {
+      "format": "envelope@1",
+      "kid": "policy-1-6a3803d5f059902a",
+      "payload": "eyJmb3JtYXQiOiJzZXJ2ZXJfdHJ1c3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwibGF0ZXIiOjEsInJvb3RzIjpbeyJjZXJ0aWZpY2F0ZV9wZW0iOiItLS0tLUJFR0lOIENFUlRJRklDQVRFLS0tLS1cbmJtVjNJSEp2YjNRZ1kyVnlkR2xtYVdOaGRHVT1cbi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS1cbiIsImxhdGVyIjp0cnVlLCJzaGEyNTYiOiJlZjE4ZmFlMWMzMzJiYjY0ODQzNzBiZmI1ODJhNjI4NzU2YjgwYmZjNTNhN2RkNmQ2OGQ4M2Y4OTI2MDc3ZjBkIiwic3RhdHVzIjoiYWN0aXZlIn1dLCJ0ZW5hbnRfaWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDEiLCJ2ZXJzaW9uIjowfQ",
+      "sig": "8nwx6V75iy2QUFotk-3ax3L1Hpl2QANwUUlNpwBmjjCjKE8x5s773EwTH4ydj5Bx41DPIdSXQdd0MMFRyhbHDQ",
+      "type": "server_trust"
+    },
+    "wrong_format": {
+      "format": "envelope@1",
+      "kid": "policy-1-6a3803d5f059902a",
+      "payload": "eyJmb3JtYXQiOiJzZXJ2ZXJfdHJ1c3RAMiIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwibGF0ZXIiOjEsInJvb3RzIjpbeyJjZXJ0aWZpY2F0ZV9wZW0iOiItLS0tLUJFR0lOIENFUlRJRklDQVRFLS0tLS1cbmJtVjNJSEp2YjNRZ1kyVnlkR2xtYVdOaGRHVT1cbi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS1cbiIsImxhdGVyIjp0cnVlLCJzaGEyNTYiOiJlZjE4ZmFlMWMzMzJiYjY0ODQzNzBiZmI1ODJhNjI4NzU2YjgwYmZjNTNhN2RkNmQ2OGQ4M2Y4OTI2MDc3ZjBkIiwic3RhdHVzIjoiYWN0aXZlIn1dLCJ0ZW5hbnRfaWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDEiLCJ2ZXJzaW9uIjo1fQ",
+      "sig": "vkaOhxm9DM-62bsAZe09IOGFrijIcvPpPXawyY3a-vStWg5cEelkewaencq5N8Px-e_nBs9hqxeg0OyS75-ODQ",
+      "type": "server_trust"
+    },
+    "wrong_hash": {
+      "format": "envelope@1",
+      "kid": "policy-1-6a3803d5f059902a",
+      "payload": "eyJmb3JtYXQiOiJzZXJ2ZXJfdHJ1c3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwibGF0ZXIiOjEsInJvb3RzIjpbeyJjZXJ0aWZpY2F0ZV9wZW0iOiItLS0tLUJFR0lOIENFUlRJRklDQVRFLS0tLS1cbmJtVjNJSEp2YjNRZ1kyVnlkR2xtYVdOaGRHVT1cbi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS1cbiIsImxhdGVyIjp0cnVlLCJzaGEyNTYiOiI5ZGMwZDVlMTcwYzJhZWZiNDAyYjdkMDEzYWU5ZTUyNzNmZmI0YjVkZDEwM2ZkMzUyZWI1ZTRjNThlMzBhMmNjIiwic3RhdHVzIjoiYWN0aXZlIn1dLCJ0ZW5hbnRfaWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDEiLCJ2ZXJzaW9uIjo1fQ",
+      "sig": "-XJk8KWD7sfItdhHo-6ubLYnB5-MzcaH5-vurYwokYr195P9gpiLoHSg1aXPGZvhj0HtJrDK1QNhlinIg9IxCw",
+      "type": "server_trust"
+    },
+    "wrong_role": {
+      "format": "envelope@1",
+      "kid": "command-1-b62e867fa2f33afe",
+      "payload": "eyJmb3JtYXQiOiJzZXJ2ZXJfdHJ1c3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwibGF0ZXIiOjEsInJvb3RzIjpbeyJjZXJ0aWZpY2F0ZV9wZW0iOiItLS0tLUJFR0lOIENFUlRJRklDQVRFLS0tLS1cbmJtVjNJSEp2YjNRZ1kyVnlkR2xtYVdOaGRHVT1cbi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS1cbiIsImxhdGVyIjp0cnVlLCJzaGEyNTYiOiJlZjE4ZmFlMWMzMzJiYjY0ODQzNzBiZmI1ODJhNjI4NzU2YjgwYmZjNTNhN2RkNmQ2OGQ4M2Y4OTI2MDc3ZjBkIiwic3RhdHVzIjoiYWN0aXZlIn1dLCJ0ZW5hbnRfaWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDEiLCJ2ZXJzaW9uIjo1fQ",
+      "sig": "wnO67vGVNEIaiawHpaCYh6Npg0cQwDM5uqDg9jWsTM9xrIXXhr7JPUgaBk0u4czMLuHEoHyQ04kM9aK3kr-lDw",
+      "type": "server_trust"
+    },
+    "wrong_tenant": {
+      "format": "envelope@1",
+      "kid": "policy-1-6a3803d5f059902a",
+      "payload": "eyJmb3JtYXQiOiJzZXJ2ZXJfdHJ1c3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwibGF0ZXIiOjEsInJvb3RzIjpbeyJjZXJ0aWZpY2F0ZV9wZW0iOiItLS0tLUJFR0lOIENFUlRJRklDQVRFLS0tLS1cbmJtVjNJSEp2YjNRZ1kyVnlkR2xtYVdOaGRHVT1cbi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS1cbiIsImxhdGVyIjp0cnVlLCJzaGEyNTYiOiJlZjE4ZmFlMWMzMzJiYjY0ODQzNzBiZmI1ODJhNjI4NzU2YjgwYmZjNTNhN2RkNmQ2OGQ4M2Y4OTI2MDc3ZjBkIiwic3RhdHVzIjoiYWN0aXZlIn1dLCJ0ZW5hbnRfaWQiOiIwMTkzYTViMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwZmYiLCJ2ZXJzaW9uIjo1fQ",
+      "sig": "LvPunKFOz9YsMNNAJ3CAuywLX9RD7EzlV9EUWnMlYeCwUlMwYT_i9ZsdlpPH-XEmL7vayH_leEwFBLHGEbOBDA",
+      "type": "server_trust"
+    }
+  },
+  "key_manifest": {
+    "format": "envelope@1",
+    "kid": "trust_root-1-34750f98bd59fcfc",
+    "payload": "eyJmb3JtYXQiOiJrZXlfbWFuaWZlc3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwia2V5cyI6W3siYWxnIjoiZWQyNTUxOSIsImtpZCI6InBvbGljeS0xLTZhMzgwM2Q1ZjA1OTkwMmEiLCJwdWJsaWNfa2V5IjoiZ1RsM0RxaDlGMTlXbzFSbXcweC16TXVOaXBHMDdqZWlYZllQVzRfSnM1USIsInJvbGUiOiJwb2xpY3kiLCJzdGF0dXMiOiJhY3RpdmUiLCJ2YWxpZF9mcm9tIjoiMjAyNi0xMS0wMVQwMDowMDowMFoiLCJ2YWxpZF91bnRpbCI6IjIwMjgtMTEtMDFUMDA6MDA6MDBaIn0seyJhbGciOiJlZDI1NTE5Iiwia2lkIjoiY29tbWFuZC0xLWI2MmU4NjdmYTJmMzNhZmUiLCJwdWJsaWNfa2V5IjoiN1Vrb3hpalJ3c2JxNlFNNGtGbVZZU2xaSnpwY1lfazJOc0ZHRkt5SE45RSIsInJvbGUiOiJjb21tYW5kIiwic3RhdHVzIjoiYWN0aXZlIiwidmFsaWRfZnJvbSI6IjIwMjYtMTEtMDFUMDA6MDA6MDBaIiwidmFsaWRfdW50aWwiOiIyMDI4LTExLTAxVDAwOjAwOjAwWiJ9XSwicmV2b2tlZCI6W10sInRlbmFudF9pZCI6IjAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMSIsInRydXN0X3Jvb3RzIjpbeyJhbGciOiJlZDI1NTE5Iiwia2lkIjoidHJ1c3Rfcm9vdC0xLTM0NzUwZjk4YmQ1OWZjZmMiLCJwdWJsaWNfa2V5IjoiaW9qajNYUUo4Wlg5VXRzdFBMcGRjc3BuQ2I4ZGxCSWI4M1NJQWJRUGIxdyIsInN0YXR1cyI6ImFjdGl2ZSJ9XSwidmVyc2lvbiI6MX0",
+    "sig": "cJwHoNPlDGomeFEOYOWEHVWRETJUwsNrWlmwyHA-rCdAS4CxrwJky37OKNZFOpVEV6CySWMATF3eCIKGbRRqAA",
+    "type": "key_manifest"
+  },
+  "tenant_id": "00000000-0000-0000-0000-000000000001",
+  "trust_roots": [
+    {
+      "alg": "ed25519",
+      "kid": "trust_root-1-34750f98bd59fcfc",
+      "public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+      "status": "active"
+    }
+  ],
+  "valid": [
+    {
+      "envelope": {
+        "format": "envelope@1",
+        "kid": "policy-1-6a3803d5f059902a",
+        "payload": "eyJmb3JtYXQiOiJzZXJ2ZXJfdHJ1c3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwibGF0ZXIiOjEsInJvb3RzIjpbeyJjZXJ0aWZpY2F0ZV9wZW0iOiItLS0tLUJFR0lOIENFUlRJRklDQVRFLS0tLS1cbmIyeGtJSEp2YjNRZy8vNGdZMlZ5ZEdsbWFXTmhkR1U9XG4tLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tXG4iLCJsYXRlciI6dHJ1ZSwic2hhMjU2IjoiOWRjMGQ1ZTE3MGMyYWVmYjQwMmI3ZDAxM2FlOWU1MjczZmZiNGI1ZGQxMDNmZDM1MmViNWU0YzU4ZTMwYTJjYyIsInN0YXR1cyI6ImFjdGl2ZSJ9LHsiY2VydGlmaWNhdGVfcGVtIjoiLS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tXG5ibVYzSUhKdmIzUWdZMlZ5ZEdsbWFXTmhkR1U9XG4tLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tXG4iLCJsYXRlciI6dHJ1ZSwic2hhMjU2IjoiZWYxOGZhZTFjMzMyYmI2NDg0MzcwYmZiNTgyYTYyODc1NmI4MGJmYzUzYTdkZDZkNjhkODNmODkyNjA3N2YwZCIsInN0YXR1cyI6Im5leHQifSx7ImNlcnRpZmljYXRlX3BlbSI6Ii0tLS0tQkVHSU4gQ0VSVElGSUNBVEUtLS0tLVxuZUE9PVxuLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLVxuIiwibGF0ZXIiOnRydWUsInNoYTI1NiI6IjJkNzExNjQyYjcyNmIwNDQwMTYyN2NhOWZiYWMzMmY1Yzg1MzBmYjE5MDNjYzRkYjAyMjU4NzE3OTIxYTQ4ODEiLCJzdGF0dXMiOiJub3Rfa25vd25feWV0In1dLCJ0ZW5hbnRfaWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDEiLCJ2ZXJzaW9uIjoyfQ",
+        "sig": "YikmO-wqDNb7Gsxdf_It0jESWy1KqM51w1_ci1qWhCseKr3ywGLC42LTqpEC_7rOwpiqHsLVZyShyrBinC2UDw",
+        "type": "server_trust"
+      },
+      "name": "announced",
+      "pins": [
+        "9dc0d5e170c2aefb402b7d013ae9e5273ffb4b5dd103fd352eb5e4c58e30a2cc",
+        "ef18fae1c332bb6484370bfb582a628756b80bfc53a7dd6d68d83f8926077f0d"
+      ],
+      "version": 2
+    },
+    {
+      "envelope": {
+        "format": "envelope@1",
+        "kid": "policy-1-6a3803d5f059902a",
+        "payload": "eyJmb3JtYXQiOiJzZXJ2ZXJfdHJ1c3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwibGF0ZXIiOjEsInJvb3RzIjpbeyJjZXJ0aWZpY2F0ZV9wZW0iOiItLS0tLUJFR0lOIENFUlRJRklDQVRFLS0tLS1cbmJtVjNJSEp2YjNRZ1kyVnlkR2xtYVdOaGRHVT1cbi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS1cbiIsImxhdGVyIjp0cnVlLCJzaGEyNTYiOiJlZjE4ZmFlMWMzMzJiYjY0ODQzNzBiZmI1ODJhNjI4NzU2YjgwYmZjNTNhN2RkNmQ2OGQ4M2Y4OTI2MDc3ZjBkIiwic3RhdHVzIjoiYWN0aXZlIn0seyJjZXJ0aWZpY2F0ZV9wZW0iOiItLS0tLUJFR0lOIENFUlRJRklDQVRFLS0tLS1cbmIyeGtJSEp2YjNRZy8vNGdZMlZ5ZEdsbWFXTmhkR1U9XG4tLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tXG4iLCJsYXRlciI6dHJ1ZSwic2hhMjU2IjoiOWRjMGQ1ZTE3MGMyYWVmYjQwMmI3ZDAxM2FlOWU1MjczZmZiNGI1ZGQxMDNmZDM1MmViNWU0YzU4ZTMwYTJjYyIsInN0YXR1cyI6InJldGlyaW5nIn1dLCJ0ZW5hbnRfaWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDEiLCJ2ZXJzaW9uIjozfQ",
+        "sig": "_eTq66osE941511F3ennmxTagQq-ooyUbP9rDEYcSORVnSpQ-np1Pd3Epfqbf4BtDBJwNjEsw09dKrIkiOwACg",
+        "type": "server_trust"
+      },
+      "name": "switched",
+      "pins": [
+        "ef18fae1c332bb6484370bfb582a628756b80bfc53a7dd6d68d83f8926077f0d",
+        "9dc0d5e170c2aefb402b7d013ae9e5273ffb4b5dd103fd352eb5e4c58e30a2cc"
+      ],
+      "version": 3
+    },
+    {
+      "envelope": {
+        "format": "envelope@1",
+        "kid": "policy-1-6a3803d5f059902a",
+        "payload": "eyJmb3JtYXQiOiJzZXJ2ZXJfdHJ1c3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwibGF0ZXIiOjEsInJvb3RzIjpbeyJjZXJ0aWZpY2F0ZV9wZW0iOiItLS0tLUJFR0lOIENFUlRJRklDQVRFLS0tLS1cbmJtVjNJSEp2YjNRZ1kyVnlkR2xtYVdOaGRHVT1cbi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS1cbiIsImxhdGVyIjp0cnVlLCJzaGEyNTYiOiJlZjE4ZmFlMWMzMzJiYjY0ODQzNzBiZmI1ODJhNjI4NzU2YjgwYmZjNTNhN2RkNmQ2OGQ4M2Y4OTI2MDc3ZjBkIiwic3RhdHVzIjoiYWN0aXZlIn1dLCJ0ZW5hbnRfaWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDEiLCJ2ZXJzaW9uIjo0fQ",
+        "sig": "PCUMs8fKA72RLb9cHOyVXvudcqBTNmOl-Qi_7R-LWeO-TVkn719uZIyOYLHolPQt9m-1DpUYdd66B8RQ2VoNDg",
+        "type": "server_trust"
+      },
+      "name": "retired",
+      "pins": [
+        "ef18fae1c332bb6484370bfb582a628756b80bfc53a7dd6d68d83f8926077f0d"
+      ],
+      "version": 4
+    }
+  ],
+  "verify_at": "2026-12-01T00:00:00Z",
+  "while_held": {
+    "conflict": {
+      "format": "envelope@1",
+      "kid": "policy-1-6a3803d5f059902a",
+      "payload": "eyJmb3JtYXQiOiJzZXJ2ZXJfdHJ1c3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwibGF0ZXIiOjEsInJvb3RzIjpbeyJjZXJ0aWZpY2F0ZV9wZW0iOiItLS0tLUJFR0lOIENFUlRJRklDQVRFLS0tLS1cbmIyeGtJSEp2YjNRZy8vNGdZMlZ5ZEdsbWFXTmhkR1U9XG4tLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tXG4iLCJsYXRlciI6dHJ1ZSwic2hhMjU2IjoiOWRjMGQ1ZTE3MGMyYWVmYjQwMmI3ZDAxM2FlOWU1MjczZmZiNGI1ZGQxMDNmZDM1MmViNWU0YzU4ZTMwYTJjYyIsInN0YXR1cyI6ImFjdGl2ZSJ9XSwidGVuYW50X2lkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAxIiwidmVyc2lvbiI6M30",
+      "sig": "gyZlOBzLjxSKB-yXvT0YrkQxqg4dvoKp0t4ZN289tQ7CEKTbrgpjtnOl-26P-3srkyJ8vomAeKRJeeA-0_NHBw",
+      "type": "server_trust"
+    },
+    "downgrade": {
+      "format": "envelope@1",
+      "kid": "policy-1-6a3803d5f059902a",
+      "payload": "eyJmb3JtYXQiOiJzZXJ2ZXJfdHJ1c3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwibGF0ZXIiOjEsInJvb3RzIjpbeyJjZXJ0aWZpY2F0ZV9wZW0iOiItLS0tLUJFR0lOIENFUlRJRklDQVRFLS0tLS1cbmIyeGtJSEp2YjNRZy8vNGdZMlZ5ZEdsbWFXTmhkR1U9XG4tLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tXG4iLCJsYXRlciI6dHJ1ZSwic2hhMjU2IjoiOWRjMGQ1ZTE3MGMyYWVmYjQwMmI3ZDAxM2FlOWU1MjczZmZiNGI1ZGQxMDNmZDM1MmViNWU0YzU4ZTMwYTJjYyIsInN0YXR1cyI6ImFjdGl2ZSJ9LHsiY2VydGlmaWNhdGVfcGVtIjoiLS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tXG5ibVYzSUhKdmIzUWdZMlZ5ZEdsbWFXTmhkR1U9XG4tLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tXG4iLCJsYXRlciI6dHJ1ZSwic2hhMjU2IjoiZWYxOGZhZTFjMzMyYmI2NDg0MzcwYmZiNTgyYTYyODc1NmI4MGJmYzUzYTdkZDZkNjhkODNmODkyNjA3N2YwZCIsInN0YXR1cyI6Im5leHQifSx7ImNlcnRpZmljYXRlX3BlbSI6Ii0tLS0tQkVHSU4gQ0VSVElGSUNBVEUtLS0tLVxuZUE9PVxuLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLVxuIiwibGF0ZXIiOnRydWUsInNoYTI1NiI6IjJkNzExNjQyYjcyNmIwNDQwMTYyN2NhOWZiYWMzMmY1Yzg1MzBmYjE5MDNjYzRkYjAyMjU4NzE3OTIxYTQ4ODEiLCJzdGF0dXMiOiJub3Rfa25vd25feWV0In1dLCJ0ZW5hbnRfaWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDEiLCJ2ZXJzaW9uIjoyfQ",
+      "sig": "YikmO-wqDNb7Gsxdf_It0jESWy1KqM51w1_ci1qWhCseKr3ywGLC42LTqpEC_7rOwpiqHsLVZyShyrBinC2UDw",
+      "type": "server_trust"
+    }
+  }
+}

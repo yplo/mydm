@@ -27,6 +27,10 @@ export interface KeySetupState {
   manifest_version: number | null;
   root_ca: string | null;
   authorities: CaState[];
+  /** The RSA 4096 root CA's SHA-256, when one is registered (servers from 16 Dec 2026 on). */
+  rsa_root_ca?: string | null;
+  /** The RSA intermediates (server_tls), for clients that only take RSA. */
+  rsa_authorities?: CaState[];
   pin: { sha256: string | null; source: "environment" | "database" | "none" | string; database: string | null; mismatch: boolean };
   kek: boolean;
 }
@@ -50,18 +54,22 @@ export interface Kit {
   server: { console_url?: string; tenant_id?: string; organization?: string };
   trust_roots: KeyFile[];
   root_ca?: RootCaFile | null;
+  /** The RSA 4096 root CA beside the ECDSA P-384 one (kits made from 16 Dec 2026 on). */
+  root_ca_rsa?: RootCaFile | null;
   release_keys?: KeyFile[];
-  fingerprints: { trust_root: string; root_ca_sha256: string };
+  fingerprints: { trust_root: string; root_ca_sha256: string; root_ca_rsa_sha256?: string };
 }
 
 /** The WebAssembly module (server/crates/mdm-ceremony/src/wasm.rs): JSON strings in and out. */
 export interface Ceremony {
   newTrustRoot(version: number, alg: string): string;
   newReleaseKey(version: number): string;
-  newRootCa(name: string, years: bigint): string;
+  /** `organization` and `country` (two letters) go in the root's O and C; MyDM and none if left out.
+   * `keyType`: `ecdsa-p384` (the default) or `rsa-4096`. */
+  newRootCa(name: string, years: bigint, organization?: string, country?: string, keyType?: string): string;
   signManifest(draft: string, roots: string): string;
   signIntermediate(rootCa: string, csrPem: string, years: bigint): string;
-  makeKit(madeAt: string, server: string, roots: string, rootCa: string, release: string): string;
+  makeKit(madeAt: string, server: string, roots: string, rootCa: string, release: string, rootCaRsa?: string | null): string;
   sealKit(kit: string, passphrase: string): Uint8Array;
   openKit(file: Uint8Array, passphrase: string): string;
   passphraseOk(p: string): boolean;
@@ -78,6 +86,8 @@ export const INTERMEDIATE_YEARS = 5n;
 
 export interface Choices {
   organization: string;
+  /** Two-letter country for the root CA's C (the Region setting); empty: none. */
+  region?: string;
   /** Intermediates to make: device_identity and server_tls by default, edge and staging on request. */
   intermediates: string[];
   /** An ML-DSA-65 trust root beside the Ed25519 one (contract §29). */
@@ -110,14 +120,18 @@ export function stage(s: KeySetupState): "fresh" | "needs-kit" | "done" {
 export function makeKeys(c: Ceremony, ch: Choices, madeAt: string, server: Kit["server"]): Kit {
   const roots: KeyFile[] = [JSON.parse(c.newTrustRoot(1, "ed25519"))];
   if (ch.pqRoot) roots.push(JSON.parse(c.newTrustRoot(1, "ml-dsa-65")));
-  const ca: RootCaFile = JSON.parse(c.newRootCa(`${ch.organization.trim() || "MyDM"} Root CA`, ROOT_CA_YEARS));
+  const org = ch.organization.trim();
+  const country = ch.region?.trim() || undefined;
+  // Two roots: ECDSA P-384 for agents and modern clients, RSA 4096 for clients that only take RSA.
+  const ca: RootCaFile = JSON.parse(c.newRootCa(`${org || "MyDM"} Root CA`, ROOT_CA_YEARS, org || undefined, country, "ecdsa-p384"));
+  const rsa: RootCaFile = JSON.parse(c.newRootCa(`${org || "MyDM"} Root CA (RSA)`, ROOT_CA_YEARS, org || undefined, country, "rsa-4096"));
   const release: KeyFile[] = ch.releaseKey ? [JSON.parse(c.newReleaseKey(1))] : [];
-  return JSON.parse(c.makeKit(madeAt, JSON.stringify(server), JSON.stringify(roots), JSON.stringify(ca), JSON.stringify(release)));
+  return JSON.parse(c.makeKit(madeAt, JSON.stringify(server), JSON.stringify(roots), JSON.stringify(ca), JSON.stringify(release), JSON.stringify(rsa)));
 }
 
 /** Whether two kits hold the same keys: the downloaded file must open to what the tab made. */
 export function sameKeys(a: Kit, b: Kit): boolean {
-  const ids = (k: Kit) => JSON.stringify([k.trust_roots.map((r) => [r.kid, r.seed]), k.root_ca?.sha256 ?? null, k.root_ca?.key ?? null, (k.release_keys ?? []).map((r) => [r.kid, r.seed])]);
+  const ids = (k: Kit) => JSON.stringify([k.trust_roots.map((r) => [r.kid, r.seed]), k.root_ca?.sha256 ?? null, k.root_ca?.key ?? null, k.root_ca_rsa?.sha256 ?? null, k.root_ca_rsa?.key ?? null, (k.release_keys ?? []).map((r) => [r.kid, r.seed])]);
   return ids(a) === ids(b);
 }
 
@@ -127,10 +141,11 @@ export function kitFits(k: Kit, s: KeySetupState): string | null {
   const root = s.trust_roots[0];
   if (root?.status === "active" && root.kid && !k.trust_roots.some((r) => r.kid === root.kid)) return "trust-root";
   if (s.root_ca && k.root_ca?.sha256.toLowerCase() !== s.root_ca.toLowerCase()) return "root-ca";
+  if (s.rsa_root_ca && k.root_ca_rsa?.sha256.toLowerCase() !== s.rsa_root_ca.toLowerCase()) return "root-ca";
   return null;
 }
 
-export type StepId = "trust-root" | "online-keys" | "release-key" | "manifest" | "root-ca" | `ca:${string}`;
+export type StepId = "trust-root" | "online-keys" | "release-key" | "manifest" | "root-ca" | "root-ca-rsa" | `ca:${string}`;
 
 /** One registration step and what it says while it runs. */
 export interface Step {
@@ -189,27 +204,37 @@ export function steps(api: Api, c: Ceremony, kit: Kit, ch: Choices, s: KeySetupS
   for (const role of ch.intermediates) {
     const have = s.authorities.find((a) => a.role === role);
     if (have?.status === "active" || !ca) continue;
-    out.push({
-      id: `ca:${role}`,
-      run: async () => {
-        // A request left pending by an interrupted run is signed rather than made again.
-        let id = have?.status === "pending" ? have.id : null;
-        let csr: string | null = null;
-        if (id) {
-          const pki = await api.get<{ authorities?: { id: string; csr_pem?: string | null }[] }>("/pki");
-          csr = pki.authorities?.find((a) => a.id === id)?.csr_pem ?? null;
-        }
-        if (!id || !csr) {
-          const made = await api.post<{ id: string; csr_pem: string }>("/pki/intermediates", { role });
-          id = made.id;
-          csr = made.csr_pem;
-        }
-        const cert = c.signIntermediate(JSON.stringify(ca), csr, INTERMEDIATE_YEARS);
-        await api.post(`/pki/intermediates/${id}/certificate`, { certificate_pem: cert });
-      },
-    });
+    out.push({ id: `ca:${role}`, run: () => intermediate(api, c, ca, role, "ecdsa-p384", have) });
+  }
+  // The RSA chain, when the kit has an RSA root (kits from before 16 Dec 2026 have none: the
+  // upgrade check offers to add it later).
+  const rsa = kit.root_ca_rsa;
+  if (rsa && !s.rsa_root_ca) out.push({ id: "root-ca-rsa", run: async () => void (await api.post("/pki/roots", { certificate_pem: rsa.certificate_pem })) });
+  if (rsa) {
+    for (const a of s.rsa_authorities ?? []) {
+      if (a.status === "active") continue;
+      out.push({ id: `ca:${a.role}:rsa`, run: () => intermediate(api, c, rsa, a.role, "rsa-4096", a) });
+    }
   }
   return out;
+}
+
+/** Makes (or picks up a pending) intermediate of `role` and signs it with `root`. */
+async function intermediate(api: Api, c: Ceremony, root: RootCaFile, role: string, keyType: string, have?: CaState): Promise<void> {
+  // A request left pending by an interrupted run is signed rather than made again.
+  let id = have?.status === "pending" ? have.id : null;
+  let csr: string | null = null;
+  if (id) {
+    const pki = await api.get<{ authorities?: { id: string; csr_pem?: string | null }[] }>("/pki");
+    csr = pki.authorities?.find((a) => a.id === id)?.csr_pem ?? null;
+  }
+  if (!id || !csr) {
+    const made = await api.post<{ id: string; csr_pem: string }>("/pki/intermediates", { role, key_type: keyType });
+    id = made.id;
+    csr = made.csr_pem;
+  }
+  const cert = c.signIntermediate(JSON.stringify(root), csr, INTERMEDIATE_YEARS);
+  await api.post(`/pki/intermediates/${id}/certificate`, { certificate_pem: cert });
 }
 
 /** The kit's file name: `mydm-recovery-kit-<organization>-<date>.age`. */

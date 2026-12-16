@@ -94,7 +94,7 @@
       "minLength": 1,
       "maxLength": 200,
       "title": "Installed name",
-      "description": "EXE only: the name under Apps and features (the DisplayName in the registry's Uninstall list) that shows the application is installed; its DisplayVersion is compared with Version."
+      "description": "EXE: the name under Apps and features (the DisplayName in the registry's Uninstall list) that shows the application is installed; its DisplayVersion is compared with Version. MSI: only needed for an MSI that registers no product and just runs another installer (Mozilla's Firefox MSI); the agent otherwise learns the name its first install adds."
     },
     "display_name_match": {
       "type": "string",

@@ -42,6 +42,7 @@ mod store;
 mod sync;
 mod time;
 pub mod tls;
+mod tsa;
 pub mod user_signin;
 pub mod user_sync;
 mod vault;
@@ -369,6 +370,11 @@ fn bootstrap() -> Router<AppState> {
         // Windows and Linux agent packages, by hash (the install scripts check it).
         .route("/mdm/agent/{sha256}", get(content::agent_package))
         .route("/pki/crl/{ca_id}", get(recover::crl))
+        .route(
+            "/pki/ca/{ca_id}",
+            get(recover::ca_certificate).layer(public()),
+        )
+        .route("/pki/tsa", post(tsa::stamp).layer(public()))
         .merge(boot::routes())
 }
 

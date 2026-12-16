@@ -23,7 +23,8 @@ use mdm_core::{
         SyncResponse,
     },
     envelope::{parse_payload, Envelope, KeyManifest, RootKey},
-    policy::{CommandStatus, SettingState},
+    keys::PayloadType,
+    policy::{CommandStatus, GroupMembership, SettingState, GROUP_MEMBERSHIP_FORMAT},
 };
 use mdm_db::{audit, commands, devices, keys, policies};
 use mdm_http::{ApiError, ApiResult};
@@ -86,14 +87,19 @@ pub async fn sync(
         .collect::<ApiResult<Vec<_>>>()?;
 
     let mut group_manifests = Vec::new();
+    let mut group_ids = Vec::new();
     let mut policy_envs = Vec::new();
     let device = devices::get(&st.pool, dev.tenant_id, dev.id)
         .await?
         .ok_or(ApiError::Unauthorized)?;
-    if let Some(group_id) = device.device_group_id {
+    // A device without a group gets the group kept for those (MyDM's roots).
+    if let Some(group_id) =
+        mdm_db::root_policy::policy_group(&st.pool, dev.tenant_id, device.device_group_id).await?
+    {
         if let Some(gm) = policies::latest_group_manifest(&st.pool, dev.tenant_id, group_id).await?
         {
             group_manifests.push(envelope(gm.envelope)?);
+            group_ids.push(group_id);
             for p in policies::assigned_envelopes(&st.pool, dev.tenant_id, group_id).await? {
                 policy_envs.push(envelope(p)?);
             }
@@ -125,12 +131,39 @@ pub async fn sync(
         mdm_db::envelope_signatures::attach(&st.pool, dev.tenant_id, envs).await?;
     }
 
+    // The list of trusted roots (contract §50), for agents that know it.
+    let mut server_trust = vec![];
+    if let Some(done) = q.st {
+        mdm_db::pki::report_server_trust(&mut conn, dev.id, done.max(0)).await?;
+        if let Some((version, env)) =
+            mdm_db::pki::latest_server_trust(&st.pool, dev.tenant_id).await?
+        {
+            if version > done {
+                server_trust.push(envelope(env)?);
+                mdm_db::envelope_signatures::attach(&st.pool, dev.tenant_id, &mut server_trust)
+                    .await?;
+            }
+        }
+    }
+
     // ETag over everything but the clock, so an unchanged state answers 304.
     let poll = crate::poll_secs(&st, dev.tenant_id).await?;
-    let mut etag_src = json!([key_manifests, group_manifests, policy_envs, command_envs]);
+    let mut etag_src = json!([
+        key_manifests,
+        group_manifests,
+        policy_envs,
+        command_envs,
+        group_ids
+    ]);
     if poll != DEFAULT_POLL_SECS {
         // A changed check-in interval must reach devices that hold everything else.
         etag_src.as_array_mut().expect("array").push(json!(poll));
+    }
+    if let Some(t) = &server_trust.first() {
+        etag_src
+            .as_array_mut()
+            .expect("array")
+            .push(json!({ "server_trust": t }));
     }
     let etag = format!(
         "\"{}\"",
@@ -147,14 +180,18 @@ pub async fn sync(
     {
         return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, etag_value)]).into_response());
     }
+    let group_membership = sign_membership(&st, &dev, group_ids).await?;
     let body = SyncResponse {
         server_time: Utc::now(),
         key_manifests,
         group_manifests,
+        // The whole set: agents drop the manifests of groups the device left (contract §7).
+        group_membership,
         policies: policy_envs,
         commands: command_envs,
         cursor: etag.trim_matches('"').to_string(),
         poll_interval_secs: poll,
+        server_trust: server_trust.pop(),
     };
     Ok(([(header::ETAG, etag_value)], Json(body)).into_response())
 }
@@ -531,7 +568,10 @@ pub async fn offered_releases(
     };
     // Rollout (PLAN.md, "Agent and server updates from the console"): only releases rolled out
     // to this device are listed. Withholding one only delays it; agents never go down.
-    let rule = rollout_rule(st, dev.tenant_id, dev.id, device.device_group_id).await?;
+    // A device without a group counts as a member of the group kept for those.
+    let group =
+        mdm_db::root_policy::policy_group(&st.pool, dev.tenant_id, device.device_group_id).await?;
+    let rule = rollout_rule(st, dev.tenant_id, dev.id, group).await?;
     let halted: std::collections::HashSet<String> =
         mdm_db::agent_updates::halted(&st.pool, dev.tenant_id)
             .await?
@@ -560,7 +600,7 @@ pub async fn offered_releases(
             })
             .collect();
     let slot = mdm_core::updates::Slot {
-        in_trial: trial_group.is_some() && device.device_group_id == trial_group,
+        in_trial: trial_group.is_some() && group == trial_group,
         bucket: mdm_core::updates::bucket(dev.id),
         extra_delay_hours: rule.delay_hours - v.int("agent_updates.delay_hours"),
     };
@@ -584,4 +624,40 @@ pub async fn offered_releases(
         fits,
         halted,
     })
+}
+
+/// Every group the device is in now, signed for it with the command key (`group_membership@1`,
+/// contract §7). Only on a full answer, never on a `304`, so a signature per changed state. `None`
+/// without the KEK or a command key: agents then keep every manifest they hold, as before 26.12.17.
+async fn sign_membership(
+    st: &AppState,
+    dev: &mdm_db::devices::DeviceIdentity,
+    group_ids: Vec<uuid::Uuid>,
+) -> ApiResult<Option<Envelope>> {
+    let Some(kek) = &st.kek else {
+        return Ok(None);
+    };
+    let mut conn = st.pool.acquire().await?;
+    let counter = mdm_db::group_membership::next_counter(&mut conn, dev.tenant_id).await?;
+    drop(conn);
+    let payload = GroupMembership {
+        format: GROUP_MEMBERSHIP_FORMAT.into(),
+        tenant_id: dev.tenant_id,
+        device_id: dev.id,
+        issued_at: Utc::now(),
+        counter,
+        group_ids,
+    };
+    let signer = mdm_signer::Signer::new(st.pool.clone(), kek.clone());
+    match signer
+        .sign(dev.tenant_id, PayloadType::GroupMembership, &payload)
+        .await
+    {
+        Ok(env) => Ok(Some(env)),
+        Err(mdm_signer::SignerError::Db(e)) => Err(ApiError::Db(e)),
+        Err(e) => {
+            tracing::warn!(error = %e, "sync: group list not signed; the device keeps the groups it holds");
+            Ok(None)
+        }
+    }
 }

@@ -287,16 +287,15 @@ public final class StatusActivity extends AgentActivity {
             long until = net.yplo.mydm.agent.backend.DownloadGate.pausedUntil(this);
             if (until > 0) {
                 LinearLayout row = Ui.keyValue(this, R.drawable.ic_schedule, getString(R.string.downloads_resume), "");
-                dl.addView(tappable(row, getString(R.string.downloads_resume), v -> {
-                    if (net.yplo.mydm.agent.backend.DownloadGate.resume(this)) SyncJobService.syncNow(this);
-                    render();
-                }));
+                dl.addView(tappable(row, getString(R.string.downloads_resume), v -> PausePicker.resume(this, this::render)));
             } else {
-                String why = net.yplo.mydm.agent.backend.DownloadGate.cannotPause(this, false);
-                if (why == null) {
+                // In a kiosk (its Device settings button) the pause is offered only with in_kiosk.
+                boolean kiosk = net.yplo.mydm.agent.backend.DownloadGate.inKiosk(this);
+                String c = net.yplo.mydm.agent.backend.DownloadGate.pauseControl(this, kiosk);
+                if (net.yplo.mydm.core.DownloadRules.CONTROL_PAUSE.equals(c)) {
                     LinearLayout row = Ui.keyValue(this, R.drawable.ic_schedule, getString(R.string.downloads_pause), getString(R.string.downloads_pause_hint));
-                    dl.addView(tappable(row, getString(R.string.downloads_pause), v -> pickPause()));
-                } else if ("monthly_limit".equals(why)) {
+                    dl.addView(tappable(row, getString(R.string.downloads_pause), v -> PausePicker.show(this, kiosk, this::render)));
+                } else if (net.yplo.mydm.core.DownloadRules.CONTROL_LIMIT.equals(c)) {
                     dl.addView(Ui.keyValue(this, R.drawable.ic_schedule, getString(R.string.downloads_pause), getString(R.string.downloads_pause_limit)));
                 }
             }
@@ -435,31 +434,6 @@ public final class StatusActivity extends AgentActivity {
         if (n == 0) return getString(R.string.downloads_normal);
         net.yplo.mydm.core.DownloadRules.Network nw = net.yplo.mydm.agent.backend.DownloadGate.network(this);
         return getString(nw.roaming ? R.string.downloads_waiting_roaming : R.string.downloads_waiting_metered, n);
-    }
-
-    /** Pause downloads for 1 hour, 1 day, 3 days or 7 days, as far as the setting's longest pause allows. */
-    private void pickPause() {
-        net.yplo.mydm.core.DownloadRules r = net.yplo.mydm.agent.backend.DownloadGate.currentRules(this);
-        if (r == null) return;
-        int[] labels = {R.string.pause_1_hour, R.string.pause_1_day, R.string.pause_3_days, R.string.pause_7_days};
-        long[] lengths = net.yplo.mydm.core.DownloadRules.PAUSE_LENGTHS_MS;
-        java.util.List<String> names = new java.util.ArrayList<>();
-        java.util.List<Long> offered = new java.util.ArrayList<>();
-        for (int i = 0; i < lengths.length; i++) {
-            if (lengths[i] <= r.maxDays * 86_400_000L) {
-                names.add(getString(labels[i]));
-                offered.add(lengths[i]);
-            }
-        }
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.downloads_pause)
-                .setItems(names.toArray(new String[0]), (d, which) -> {
-                    if (net.yplo.mydm.agent.backend.DownloadGate.pause(this, offered.get(which), false) > 0) {
-                        SyncJobService.syncNow(this); // reports the pause
-                    }
-                    render();
-                })
-                .show();
     }
 
     private void pickLanguage() {

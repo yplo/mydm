@@ -336,6 +336,10 @@ pub async fn sync(staging: &Staging, dir: &Path) -> Result<Value> {
 
     // Did the last bundle arrive although its answer was lost?
     let status = server.get("/status").await?;
+    // Used from the next exchange on.
+    if let Err(e) = mdm_edge::tls::learn_roots(&server.base, dir, &status["server_roots"]).await {
+        tracing::warn!(error = %format!("{e:#}"), "the server's root CAs were not updated");
+    }
     if let Some(n) = status["last_results_number"].as_u64() {
         if st.waiting.iter().any(|s| s.number <= n) {
             st.acknowledged(n);

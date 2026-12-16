@@ -108,3 +108,47 @@ async fn upgraded_installation_waits_for_an_admin(opts: PgPoolOptions, connect: 
             .unwrap();
     assert_eq!(n, 1);
 }
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn old_database_edges_are_shown_to_admins(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let st = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]);
+    mdm_api::upgrade::record_start(&st).await.unwrap();
+    let api = mdm_api::router(st);
+    // No old edge has started: nothing to do.
+    let (_, u) = call(&api, Method::GET, "/api/v1/upgrade").await;
+    assert_eq!(check(&u, "legacy_edge")["state"], "not_applicable", "{u}");
+
+    // The old edge (`MDM_ROLE=edge` without `MDM_SERVER_URL`) notes itself as mdm-device starts;
+    // a restart soon after writes nothing more.
+    let note = || {
+        mdm_db::tenant_scope::scope(
+            DEFAULT_TENANT_ID,
+            mdm_db::edges::note_legacy_edge(&pool, DEFAULT_TENANT_ID, "branch-1"),
+        )
+    };
+    assert!(note().await.unwrap());
+    assert!(!note().await.unwrap());
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = $1")
+        .bind(mdm_db::edges::LEGACY_EDGE_ACTION)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+
+    let (_, u) = call(&api, Method::GET, "/api/v1/upgrade").await;
+    let c = check(&u, "legacy_edge");
+    assert_eq!(c["state"], "needs_attention", "{u}");
+    let what = c["what"].as_str().unwrap();
+    assert_eq!(
+        what,
+        "MDM_ROLE=edge without MDM_SERVER_URL still runs on branch-1: this old edge uses the \
+         central database, which is deprecated and goes in a later release; set MDM_SERVER_URL \
+         and join it again as a new edge from Settings → Sites"
+    );
+    assert!(!what.contains("  "), "{what}");
+    assert_eq!(u["show"], true);
+}

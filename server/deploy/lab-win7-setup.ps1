@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 # SPDX-License-Identifier: LGPL-3.0-only
 # Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-# Lab only: boot-time setup of a Windows 7 SP1 lab VM (lab-win7-vm.sh), run by a SYSTEM scheduled
+# Lab only: boot-time setup of a Windows 7 SP1 or 8.1 lab VM (lab-win7-vm.sh), run by a SYSTEM scheduled
 # task at every start. Written for PowerShell 2.0 (what Windows 7 ships with).
 #
 # Windows 7 has no OpenSSH and current VMware Tools no longer support it, so the host reaches the
@@ -64,6 +64,33 @@ function Msu([string]$name) {
     }
 }
 
+# Windows 8.1 (lab-win7-vm.sh with WIN=8.1): the servicing stack, the 8.1 Update, then WMF 5.1;
+# .NET Framework 4.5.1 comes with it, so there is no .NET step.
+if ([Environment]::OSVersion.Version.Minor -eq 3) {
+    if ((Stage) -lt 1) {
+        certutil -f -addstore Root (Join-Path $Config 'codesign.cer') | Out-Null
+        certutil -f -addstore TrustedPublisher (Join-Path $Config 'codesign.cer') | Out-Null
+        Msu 'Windows8.1-KB2919442-x64'
+        SetStage 1
+        Report 'restarting after the servicing stack update'
+        shutdown.exe /r /t 5 /f
+        exit
+    }
+    if ((Stage) -lt 2) {
+        Msu 'Windows8.1-KB2919355-x64'
+        SetStage 2
+        Report 'restarting after the Windows 8.1 Update'
+        shutdown.exe /r /t 5 /f
+        exit
+    }
+    if ((Stage) -lt 3) {
+        Msu 'Win8.1AndW2K12R2-KB3191564-x64'
+        SetStage 3
+        Report 'restarting after WMF 5.1'
+        shutdown.exe /r /t 5 /f
+        exit
+    }
+}
 if ((Stage) -lt 1) {
     certutil -f -addstore Root (Join-Path $Config 'codesign.cer') | Out-Null
     certutil -f -addstore TrustedPublisher (Join-Path $Config 'codesign.cer') | Out-Null

@@ -4,7 +4,8 @@
 // Storage on the Settings page, under the storage budget settings
 // (docs/design/storage-limits-and-logging-controls.md; mdm-api/src/storage.rs: GET /api/v1/storage,
 // POST /api/v1/storage/check): the content volume, what the MDM holds against its budget, unused
-// files, the database's largest tables, a warning when the budget is reached and Check now.
+// files, the content store by category, the database's largest tables, a warning when the budget is
+// reached and Check now.
 // DeviceStoragePanel: what each agent holds on its device (GET /api/v1/storage/devices).
 
 import { useEffect, useState } from "react";
@@ -33,6 +34,41 @@ export interface StorageCheck {
   deleted_files: number;
   deleted_bytes: number;
   database?: { bytes: number; tables: { name: string; bytes: number }[] } | null;
+  /** The content store by category, largest first (absent from servers before 16 Dec 2026). */
+  categories?: { category: string; files: number; bytes: number }[];
+}
+
+/** A content category in words (mdm_db::cleanup::content_by_category). */
+export function categoryLabel(c: string): string {
+  switch (c) {
+    case "apps":
+      return t("Apps");
+    case "windows_updates":
+      return t("Windows updates");
+    case "update_catalogs":
+      return t("Windows update catalogs");
+    case "drivers":
+      return t("Drivers");
+    case "agent_packages":
+      return t("Agent packages");
+    case "boot_images":
+      return t("Boot images");
+    case "templates":
+      return t("Administrative Templates");
+    case "scripts":
+      return t("Scripts");
+    case "images":
+      return t("Web app icons");
+    case "other":
+      return t("Other files");
+    default:
+      return c;
+  }
+}
+
+/** A category's share of the content store, in whole percent. */
+export function categoryShare(bytes: number, total: number): number {
+  return total > 0 ? Math.round((bytes / total) * 100) : 0;
 }
 
 /** What the admin should be warned about, worst first; empty when storage looks healthy. */
@@ -145,6 +181,28 @@ export function StoragePanel({ canRun }: { canRun: boolean }) {
               {fmtDateTime(check.at)} <span className="mono">{check.actor}</span>
             </dd>
           </dl>
+          {check.categories && check.categories.length > 0 && (
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("Content by category")}</th>
+                  <th>{t("Files")}</th>
+                  <th>{t("Size")}</th>
+                  <th>{t("Share")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {check.categories.map((r) => (
+                  <tr key={r.category}>
+                    <td>{categoryLabel(r.category)}</td>
+                    <td>{r.files}</td>
+                    <td>{formatBytes(r.bytes)}</td>
+                    <td>{categoryShare(r.bytes, check.content_bytes)} %</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
           {check.database && check.database.tables.length > 0 && (
             <table>
               <thead>

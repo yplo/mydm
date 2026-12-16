@@ -38,7 +38,7 @@ Agents no longer trust single hard-coded signing keys. They trust one **tenant t
 
 | Key | Rotation | How devices keep working |
 | --- | --- | --- |
-| Root CA | Every 15 years, or on compromise; new root cross-signed by the old | Pin set (current + next) pushed in a signed `server_trust` policy before use |
+| Root CA | Every 15 years, or on compromise; new root cross-signed by the old | Signed list `server_trust@1` (current + next) in the sync answer before use ([as built](root-ca-rotation.md)) |
 | Intermediates (device identity, server TLS, network, code-signing) | Every 5 years, started 1 year before expiry | New intermediate cross-signed; old one stays known for recovery and CRLs until its last certificate expires |
 | Server TLS certificates (gateway, broker, edge, Headscale, DERP, RADIUS) | ACME, every 90 days | Chain to the pinned root; nothing to push |
 | Cluster node certificates | Yearly, automatic | Issued by the server TLS CA; nodes accept old and new during roll |
@@ -51,6 +51,8 @@ Agents no longer trust single hard-coded signing keys. They trust one **tenant t
 | Item | Rotation | Notes |
 | --- | --- | --- |
 | Key-encryption key for secrets at rest (escrowed keys, offline secrets, Wi-Fi passwords, IdP and webhook secrets) | Yearly; envelope encryption with versioned data keys, re-wrapped in the background | Unlocked at start-up by TPM-sealed key or operator passphrase; old versions kept until every item is re-wrapped |
+| Code-signing certificate for uploads (P-256, `signing_certs` purpose `code_signing`; [Code signing](code-signing.md)) | Every 2 years, by the server itself 30 days before the end, when the code-signing CA is replaced or the publisher name changes; on demand with `POST /api/v1/code-signing/renew` | Time-stamped signatures stay valid after it ends, so nothing is signed again. Devices get the new certificate in Trusted Publishers in the Settings policy; the old one stays there until it ends. A leaked key: renew with `revoke`, it goes on the CA's CRL, and the files it signed must be signed again |
+| Local time-stamping certificate (P-256, purpose `timestamping`, critical EKU timeStamping) | Every 5 years, by the server itself as above | Time stamps made with the old one stay valid; Windows checks them against the root |
 | WSUS publishing certificate | Every 2 years, from the code-signing CA | New certificate pushed to Trusted Publishers on every device first; then WSUS switches and published items are re-signed; old one removed after the overlap |
 | Mirror repo key (apt/dnf) | Every 2 years | New key published in a signed policy and installed on devices before the mirror switches; both keys trusted during overlap |
 | Per-device offline secret | Every 12 months and after every use of an offline code, sent over mTLS | Device keeps the previous secret for 7 days in case the console used it |

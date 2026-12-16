@@ -15,15 +15,15 @@
 # MEM (MB, 2048), DISK (20G), VM_IP (a fixed address on VMnet8, below .128; default DHCP) and KEY_PUB (the
 # SSH public key) can be set. FIRMWARE=efi boots the image with UEFI (cloud images have an EFI partition;
 # default BIOS), SECURE_BOOT=1 also turns on Secure Boot.
-# VMs live in $LAB_VMS (default E:\VirtualMachines\mydm-lab). Delete one with
+# VMs live in $LAB_VMS (default F:\VirtualMachines\mydm-lab). They are kept and reused; delete a broken one with
 #   vmrun stop <vmx> hard && vmrun deleteVM <vmx>
 set -eu
 name=${1:?usage: lab-vm.sh <name> <image> [ubuntu|rocky|freebsd]}
 image=${2:?usage: lab-vm.sh <name> <image> [ubuntu|rocky|freebsd]}
 flavour=${3:-ubuntu}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-LAB_VMS=${LAB_VMS:-/e/VirtualMachines/mydm-lab}
-VMRUN=${VMRUN:-"/c/Program Files (x86)/VMware/VMware Workstation/vmrun.exe"}
+LAB_VMS=${LAB_VMS:-/f/VirtualMachines/mydm-lab}
+VMRUN=${VMRUN:-"/c/Program Files/VMware/VMware Workstation/vmrun.exe"}
 KEY=${KEY_PUB:-"$ROOT/.lab/vm_ed25519.pub"}
 [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N "" -C mydm-lab-agent-tests -f "$ROOT/.lab/vm_ed25519"
 case "$flavour" in
@@ -149,6 +149,9 @@ fi
 win() { printf '%s' "$1" | sed 's|^/\([a-z]\)/|\1:/|' | tr '/' '\\'; }
 vmx=$(win "$dir/$name.vmx")
 "$VMRUN" -T ws start "$vmx" nogui
+# Show it in VMware Workstation's library (owner's rule): opening the .vmx once registers it.
+WS=${WS:-"/c/Program Files/VMware/VMware Workstation/vmware.exe"}
+[ -x "$WS" ] && ("$WS" "$vmx" >/dev/null 2>&1 &)
 echo "started $vmx; waiting for an IP (cloud-init installs VMware Tools first)…"
 ip=$(timeout 900 "$VMRUN" -T ws getGuestIPAddress "$vmx" -wait 2>/dev/null || true)
 echo "ip: ${ip:-unknown}"

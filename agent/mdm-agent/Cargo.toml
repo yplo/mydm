@@ -65,6 +65,7 @@ axum.workspace = true
 ed25519-dalek.workspace = true
 mdm-api.workspace = true
 mdm-device.workspace = true
+mdm-http.workspace = true
 mdm-db.workspace = true
 mdm-signer.workspace = true
 mdm-pki.workspace = true

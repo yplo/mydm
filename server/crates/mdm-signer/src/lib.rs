@@ -413,7 +413,8 @@ impl Signer {
         let sql = match role {
             KeyRole::Policy => {
                 "SELECT envelope FROM policy_versions WHERE tenant_id = $1
-                 UNION ALL SELECT envelope FROM group_manifests WHERE tenant_id = $1"
+                 UNION ALL SELECT envelope FROM group_manifests WHERE tenant_id = $1
+                 UNION ALL SELECT envelope FROM server_trust_versions WHERE tenant_id = $1"
             }
             KeyRole::Command => {
                 "SELECT envelope FROM device_commands WHERE tenant_id = $1

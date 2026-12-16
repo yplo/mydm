@@ -10,9 +10,11 @@ import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * One HTTPS sync round (docs/contracts/v1.md §5-7): fetch, verify every envelope against the trust
@@ -84,6 +86,11 @@ public final class SyncEngine {
         public final Map<String, Long> seenCommands = new HashMap<>();
         public String mergedSha256;
         public long pollIntervalSecs = 300;
+        /** The newest signed list of the server's root CAs (contract §50), and the version this device is done with. */
+        public ServerTrust serverTrust;
+        public long serverTrustDone;
+        /** Counter of the last signed group list taken (group_membership@1, contract §7); null before the first. */
+        public Long membershipCounter;
 
         public JSONObject toJson() {
             JSONObject o = new JSONObject();
@@ -96,6 +103,9 @@ public final class SyncEngine {
             o.put("seen_commands", new JSONObject(seenCommands));
             if (mergedSha256 != null) o.put("merged_sha256", mergedSha256);
             o.put("poll_interval_secs", pollIntervalSecs);
+            if (serverTrust != null) o.put("server_trust", serverTrust.toJson());
+            o.put("server_trust_done", serverTrustDone);
+            if (membershipCounter != null) o.put("membership_counter", membershipCounter.longValue());
             return o;
         }
 
@@ -114,6 +124,9 @@ public final class SyncEngine {
             if (c != null) for (Iterator<String> it = c.keys(); it.hasNext(); ) { String k = it.next(); s.seenCommands.put(k, c.getLong(k)); }
             s.mergedSha256 = o.optString("merged_sha256", null);
             s.pollIntervalSecs = o.optLong("poll_interval_secs", 300);
+            s.serverTrust = ServerTrust.fromJson(o.optJSONObject("server_trust"));
+            s.serverTrustDone = o.optLong("server_trust_done", 0);
+            if (o.has("membership_counter")) s.membershipCounter = o.getLong("membership_counter");
             return s;
         }
     }
@@ -168,7 +181,7 @@ public final class SyncEngine {
 
     private Outcome sync(State st, Instant now, String path, String etag) throws IOException {
         Outcome out = new Outcome();
-        Response r = http.get(path + "?km=" + st.trust.manifestVersion(), etag);
+        Response r = http.get(path + "?km=" + st.trust.manifestVersion() + "&st=" + st.serverTrustDone, etag);
         if (r.status == 401 || r.status == 403) throw new Unauthorized(r.status);
         Busy busy = Busy.of(r);
         if (busy != null) throw busy;
@@ -189,6 +202,17 @@ public final class SyncEngine {
             }
         }
 
+        // The server's root CAs, when they are being replaced (contract §50). The agent follows.
+        JSONObject roots = body.optJSONObject("server_trust");
+        if (roots != null) {
+            try {
+                ServerTrust t = ServerTrust.accept(st.trust, st.serverTrust, Envelope.fromJson(roots), now);
+                if (t != null) st.serverTrust = t;
+            } catch (VerifyException ex) {
+                out.problems.add("server_trust: " + ex.getMessage());
+            }
+        }
+
         // 2. Group manifests: verified, same tenant, revision never goes back.
         for (JSONObject e : objects(body.optJSONArray("group_manifests"))) {
             try {
@@ -204,6 +228,33 @@ public final class SyncEngine {
                 st.groupManifests.put(gid, gm);
             } catch (VerifyException | RuntimeException ex) {
                 out.problems.add("group_manifest: " + ex.getMessage());
+            }
+        }
+        // The server names every group the device is in now, signed for this device (contract
+        // §7): manifests of groups the device left go, and with them those groups' policies. Their
+        // revisions stay, so an old manifest of such a group is still refused. Without a list
+        // (older server, the recovery path), or with one that fails to verify, names another
+        // device or tenant, or isn't newer than the last one taken, everything held stays.
+        JSONObject membership = body.optJSONObject("group_membership");
+        if (membership != null) {
+            try {
+                Envelope env = Envelope.fromJson(membership);
+                if (!"group_membership".equals(env.type)) throw new VerifyException(VerifyException.Code.WRONG_ROLE, env.type);
+                JSONObject m = st.trust.open(env, now);
+                if (!"group_membership@1".equals(m.optString("format"))) throw new VerifyException(VerifyException.Code.PAYLOAD, "unknown format " + m.optString("format"));
+                if (!st.trust.tenantId.equals(m.optString("tenant_id"))) throw new VerifyException(VerifyException.Code.WRONG_TENANT, "group list");
+                if (!st.deviceId.equals(m.optString("device_id"))) throw new VerifyException(VerifyException.Code.WRONG_TARGET, "the group list is for another device");
+                long counter = m.getLong("counter");
+                if (st.membershipCounter != null && counter <= st.membershipCounter) {
+                    throw new VerifyException(VerifyException.Code.DOWNGRADE, "group list counter " + counter + " is not newer than " + st.membershipCounter);
+                }
+                Set<String> keep = new HashSet<>();
+                JSONArray ids = m.getJSONArray("group_ids");
+                for (int i = 0; i < ids.length(); i++) keep.add(ids.getString(i));
+                st.membershipCounter = counter;
+                st.groupManifests.keySet().retainAll(keep);
+            } catch (VerifyException | RuntimeException ex) {
+                out.problems.add("group_membership: " + ex.getMessage());
             }
         }
 

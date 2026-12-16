@@ -12,7 +12,7 @@ Proxmox VE does it: a virtio channel for the QEMU guest agent and a serial port 
 The server (mdm-api 18896, mdm-device 18897, database mdm_vmguest_lab) runs in one container on the
 Podman machine's network, QEMU in another one that gets /dev/kvm and nothing else of the host. The
 machines are Ubuntu 24.04 (BIOS) and Rocky 10 (UEFI) cloud images from
-E:/VirtualMachines/mydm-lab/images (IMAGES overrides), used through a copy. Run `build` through
+F:/VirtualMachines/mydm-lab/images (IMAGES overrides), used through a copy. Run `build` through
 scripts/with-build-lock.ps1. Checks on each:
 
 1. the cloud image's own serial console is taken out, so the port is silent as after a normal
@@ -40,7 +40,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 LAB = os.path.join(ROOT, ".lab-vmguest")
-IMAGES = os.environ.get("IMAGES", "E:/VirtualMachines/mydm-lab/images")
+IMAGES = os.environ.get("IMAGES", "F:/VirtualMachines/mydm-lab/images")
 API = "http://127.0.0.1:18896"
 DB = "mdm_vmguest_lab"
 CT = "mydm-vmguest"

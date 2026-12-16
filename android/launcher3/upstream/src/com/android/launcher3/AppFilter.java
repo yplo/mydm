@@ -13,8 +13,11 @@ import java.util.stream.Collectors;
 public class AppFilter {
 
     private final Set<ComponentName> mFilteredComponents;
+    // Changed by MyDM contributors, 14 Dec 2026: the kiosk shows only the policy's apps.
+    private final Context mContext;
 
     public AppFilter(Context context) {
+        mContext = context.getApplicationContext(); // Changed by MyDM contributors, 14 Dec 2026: kiosk
         mFilteredComponents = Arrays.stream(
                 context.getResources().getStringArray(R.array.filtered_components))
                 .map(ComponentName::unflattenFromString)
@@ -22,6 +25,8 @@ public class AppFilter {
     }
 
     public boolean shouldShowApp(ComponentName app) {
-        return !mFilteredComponents.contains(app);
+        // Changed by MyDM contributors, 14 Dec 2026: only the kiosk policy's apps show.
+        return !mFilteredComponents.contains(app)
+                && net.yplo.mydm.launcher.KioskApps.allowed(mContext, app);
     }
 }

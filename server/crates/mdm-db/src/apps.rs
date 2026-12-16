@@ -395,12 +395,14 @@ pub async fn current_desktop_packages(
     .fetch_all(pool)
     .await?;
     let mut map: std::collections::BTreeMap<String, String> = rows.into_iter().collect();
-    // Flavours the server has no package for yet but the publisher's index lists (a new
+    // Packages the publisher's index lists but the server hasn't stored yet, where they are newer
+    // than the stored one (a server update brings a new index) or the flavour has none (a new
     // architecture): the script names the hash, and the first download fetches it
     // (PLAN.md, "Agent and server updates from the console").
-    for (flavour, _, sha256) in crate::agent_updates::uncached_new_flavours(pool, tenant_id).await?
+    for (flavour, _, sha256) in
+        crate::agent_updates::uncached_newer_packages(pool, tenant_id).await?
     {
-        map.entry(flavour).or_insert(sha256);
+        map.insert(flavour, sha256);
     }
     Ok(map)
 }

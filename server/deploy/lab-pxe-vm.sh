@@ -2,11 +2,14 @@
 # SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 # SPDX-License-Identifier: LGPL-3.0-only
 # Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-# Lab: an empty VMware VM that boots from the network (UEFI PXE on VMnet8), for network-install
+# Lab: an empty VMware VM that boots from the network (PXE on VMnet8), for network-install
 # tests. The MAC is fixed so lab-pxe-dhcp.ps1's VMware DHCP entry points it at the MDM's TFTP.
 #
 #   sh server/deploy/lab-pxe-vm.sh mdm-pxe-ubuntu 00:50:56:3a:10:01 ubuntu-64 6144
 #   sh server/deploy/lab-pxe-vm.sh mdm-pxe-win    00:50:56:3a:10:02 windows11-64 8192
+#
+# FIRMWARE=bios makes a BIOS VM, which lab-pxe-dhcp.ps1's default boot file is for. The default, efi,
+# needs `lab-pxe-dhcp.ps1 -BootFile netboot.xyz.efi`: with the wrong one the VM never reaches the menu.
 #
 # Creates the VM only; start it with vmrun once no other lab VM runs (one at a time).
 set -eu
@@ -15,8 +18,10 @@ mac=${2:?mac}
 guest=${3:?guestOS}
 mem=${4:-6144}
 disk=${5:-64}
-LAB_VMS=${LAB_VMS:-/e/VirtualMachines/mydm-lab}
-VDM=${VDM:-"/c/Program Files (x86)/VMware/VMware Workstation/vmware-vdiskmanager.exe"}
+FIRMWARE=${FIRMWARE:-efi}
+case "$FIRMWARE" in efi | bios) ;; *) echo "FIRMWARE is efi or bios" >&2; exit 1 ;; esac
+LAB_VMS=${LAB_VMS:-/f/VirtualMachines/mydm-lab}
+VDM=${VDM:-"/c/Program Files/VMware/VMware Workstation/vmware-vdiskmanager.exe"}
 dir="$LAB_VMS/$name"
 [ -e "$dir/$name.vmx" ] && { echo "exists: $dir/$name.vmx" >&2; exit 1; }
 mkdir -p "$dir"
@@ -31,7 +36,7 @@ config.version = "8"
 virtualHW.version = "21"
 displayName = "$name"
 guestOS = "$guest"
-firmware = "efi"
+firmware = "$FIRMWARE"
 uefi.secureBoot.enabled = "FALSE"
 memsize = "$mem"
 mainMem.useNamedFile = "FALSE"
@@ -55,6 +60,6 @@ uuid.action = "create"
 msg.autoAnswer = "TRUE"
 EOF
 # Show it in VMware Workstation's library (owner's rule): opening the .vmx once registers it.
-WS=${WS:-"/c/Program Files (x86)/VMware/VMware Workstation/vmware.exe"}
+WS=${WS:-"/c/Program Files/VMware/VMware Workstation/vmware.exe"}
 [ -x "$WS" ] && ("$WS" "$(win "$dir/$name.vmx")" >/dev/null 2>&1 &)
 echo "created $dir/$name.vmx (MAC $mac, ${mem} MB, ${disk} GB thin disk)"

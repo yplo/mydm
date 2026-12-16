@@ -47,10 +47,21 @@ public final class AgentApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        // Crashes of the kiosk home screen, for its fallback to the basic grid.
+        net.yplo.mydm.agent.backend.KioskHomeGuard.install(this);
+        try {
+            net.yplo.mydm.agent.backend.HomeScreens.restore(this);
+        } catch (RuntimeException e) {
+            android.util.Log.w("mydm", "home app not checked: " + e);
+        }
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, getString(R.string.channel_name), NotificationManager.IMPORTANCE_DEFAULT));
         net.yplo.mydm.agent.ui.InstallNotifications.createChannel(this);
         allowNotifications(this);
+        // Android tells only running apps about a shutdown, never a receiver in the manifest; the push
+        // service keeps this process running. Before enrollment the receiver does nothing.
+        registerProtected(new net.yplo.mydm.agent.location.LocationReceiver(),
+                new android.content.IntentFilter(android.content.Intent.ACTION_SHUTDOWN));
         if (AgentStore.get(this).isEnrolled()) {
             SyncJobService.schedulePeriodic(this);
             startPush(this);
@@ -67,8 +78,13 @@ public final class AgentApp extends Application {
                     net.yplo.mydm.agent.sync.NoticeJobService.checkSoon(c);
                 }
             };
-            if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, RECEIVER_NOT_EXPORTED);
-            else registerReceiver(r, f);
+            registerProtected(r, f);
         }
+    }
+
+    /** A receiver for the system's own broadcasts only. */
+    private void registerProtected(android.content.BroadcastReceiver r, android.content.IntentFilter f) {
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, RECEIVER_NOT_EXPORTED);
+        else registerReceiver(r, f);
     }
 }

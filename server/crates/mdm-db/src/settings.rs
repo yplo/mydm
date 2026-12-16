@@ -178,6 +178,7 @@ pub const CATEGORIES: &[Category] = &[
     Category { id: "scripts", title: "Scripts", description: "Running commands and scripts on devices: approvals, limits and how long output is kept.", icon: "terminal" },
     Category { id: "admin_access", title: "Temporary admin rights", description: "How device users' requests for temporary admin rights are decided and limited.", icon: "shield-check" },
     Category { id: "signing", title: "Signing and certificates", description: "Default lifetimes for new online signing keys and device certificates. Existing keys and certificates keep theirs.", icon: "key-round" },
+    Category { id: "code_signing", title: "Code signing", description: "Windows programs (EXE) and installers (MSI) uploaded to the app catalog without a signature are signed with a certificate from the code-signing CA under the MyDM root, and time-stamped, so Windows shows your organization as their publisher and installs them under rules that require signed software. Needs the code-signing CA (Certificate authorities). Files that are signed already are never changed.", icon: "key-round" },
     Category { id: "enrollment", title: "Enrollment and devices", description: "Defaults for new enrollment tokens and commands, how often devices check in, and upload limits.", icon: "smartphone" },
     Category { id: "android_groups", title: "Android groups by mode", description: "The device group an Android phone joins by its management mode when its QR code or link names no group.", icon: "smartphone" },
     Category { id: "branding", title: "Branding", description: "Name, colour and sign-in message of the console.", icon: "palette" },
@@ -247,6 +248,15 @@ pub const REGIONS: &[(&str, &str)] = &[
     ("TW", "Taiwan"),
     ("GB", "United Kingdom"),
     ("US", "United States"),
+];
+
+const CODESIGN_TIMESTAMP: &[(&str, &str)] = &[
+    ("local", "MyDM's own time-stamping authority"),
+    (
+        "url",
+        "The server below (MyDM's own if it can't be reached)",
+    ),
+    ("off", "Off"),
 ];
 
 const PASS_THROUGH: &[(&str, &str)] = &[
@@ -450,11 +460,20 @@ pub const REGISTRY: &[Def] = &[
     // Signing and certificates
     def("signing.policy_key_days", "signing", "Policy key lifetime", "Default lifetime of a new online policy signing key.", int(30, 3650, "days"), Default::Int(730), Edit::Owner),
     def("signing.command_key_days", "signing", "Command key lifetime", "Default lifetime of a new online command signing key.", int(30, 3650, "days"), Default::Int(365), Edit::Owner),
+    def("pki.ca_warn_days", "signing", "Warn before a certificate authority ends", "Everyone who can see the keys (permission key.view) gets a warning on every page once the root CA or an intermediate in use ends within this time. Replacing a root takes devices time to learn the next one, so warn early.", int(7, 1095, "days"), Default::Int(180), Edit::Admin),
+    def("pki.cert_warn_days", "signing", "Certificates ending soon", "Certificate health counts device, edge and staging certificates that end within this time as ending soon. Agents renew theirs at 70 % of the lifetime, so these are mostly devices that have been offline long.", int(1, 365, "days"), Default::Int(30), Edit::Admin),
+    def("codesign.sign_unsigned", "code_signing", "Sign unsigned uploads", "An uploaded EXE or MSI without an Authenticode signature is signed, and the catalog uses the signed copy. The upload as it came is kept beside it. Off: uploads are used as they are.", Kind::Boolean, Default::Bool(true), Edit::Admin),
+    def("codesign.publisher", "code_signing", "Publisher name", "The name Windows shows as the verified publisher of files MyDM signs. Empty: the organization name under Branding, else MyDM. A change issues a new certificate at the next signature; files signed before keep their name.", Kind::Text { max: 48 }, Default::Str(""), Edit::Admin),
+    def("codesign.timestamp", "code_signing", "Time stamps", "A time stamp keeps a signature valid after the signing certificate ends. MyDM: the server's own time-stamping authority (works offline; devices trust it through the MyDM root). Server below: a public time-stamping server, with MyDM's own as the fallback when it can't be reached. Off: signatures end with the certificate (two years).", Kind::Choice(CODESIGN_TIMESTAMP), Default::Str("local"), Edit::Admin),
+    def("codesign.timestamp_url", "code_signing", "Time-stamping server", "RFC 3161 address used when Time stamps is set to a server, for example http://timestamp.digicert.com or http://timestamp.sectigo.com. The request goes through the outbound proxy under Internet access, if one is set.", Kind::Url, Default::Str(""), Edit::Admin),
+    def("codesign.tsa_public", "code_signing", "Time stamps for other tools", "Answer RFC 3161 time-stamp requests at /pki/tsa on the device address, so your own build tools can time-stamp with MyDM (signtool sign /tr <address>/pki/tsa /td sha256, osslsigncode -ts). Anyone who reaches that address can get time stamps.", Kind::Boolean, Default::Bool(false), Edit::Admin),
+    def("codesign.trust_on_devices", "code_signing", "Trust on Windows devices", "Windows devices get the MyDM root in Trusted Root Certification Authorities, the code-signing CA in Intermediate Certification Authorities and the code-signing certificate in Trusted Publishers (setting type windows.code_signing_trust@1, in each group's Settings policy), so files MyDM signs are trusted without a prompt about an unknown publisher.", Kind::Boolean, Default::Bool(true), Edit::Admin),
     def("devices.cert_days", "signing", "Device certificate lifetime", "Lifetime of device certificates issued at enrollment and renewal. Agents renew at 70 %.", int(30, 1095, "days"), Default::Int(365), Edit::Owner),
     // Enrollment and devices
     def("offline_codes.max_per_hour", "enrollment", "Offline codes per device per hour", "How many offline unlock or unenroll codes the console makes for one device, and for one admin, within an hour. Every code is audited.", int(1, 1000, "codes"), Default::Int(10), Edit::Owner),
     def("time.max_per_device_hour", "enrollment", "Signed time requests per device per hour", "How many signed timestamps one device may ask for within an hour. Agents ask when their clock looks impossible, when a certificate looks expired or not yet valid, and once a day (docs/contracts/v1.md §33).", int(1, 60, "requests"), Default::Int(6), Edit::Admin),
     def("install_plans.max_per_device_hour", "enrollment", "Install plan checks per device per hour", "How many install plans one device may ask the server to approve within an hour. Devices whose policy has the Install plan check setting ask before installing new versions (docs/contracts/v1.md §38); above this they get no answer and act as when the server is unreachable.", int(1, 120, "requests"), Default::Int(12), Edit::Admin),
+    def("devices.not_seen_days", "enrollment", "Not seen for", "The home page counts a device as not seen when its last contact is longer ago than this. Nothing happens to such devices; it only shows which may be switched off, lost or broken.", int(1, 365, "days"), Default::Int(7), Edit::Admin),
     def("enrollment.token_hours", "enrollment", "Enrollment token lifetime", "Default lifetime of a new enrollment token or QR code. One-line commands show the token, so they last an hour unless the admin picks longer.", int(1, 720, "hours"), Default::Int(24), Edit::Admin),
     def("enrollment.token_max_uses", "enrollment", "Enrollment token uses", "Default number of devices one token may enroll.", int(1, 10000, "devices"), Default::Int(1), Edit::Admin),
     def("enrollment.android_group.fully_managed", "android_groups", "Group for company Android phones", "Device group (ID) a fully managed Android phone joins when its QR code names no group. Empty: no group. Settings → Enrollment → Create a group per mode fills it.", Kind::Text { max: 36 }, Default::Str(""), Edit::Admin),
@@ -568,7 +587,7 @@ pub const REGISTRY: &[Def] = &[
     def("scan.virustotal_per_minute", "scan", "VirusTotal requests per minute", "4 on a free key. Lookups over the limit wait for the next round.", int(1, 1000, "requests"), Default::Int(4), Edit::Admin),
     def("scan.require_result", "scan", "Wait for every scanner", "Automatic approval waits until every configured scanner answered; approving an unscanned version by hand needs a reason.", Kind::Boolean, Default::Bool(true), Edit::Admin),
     def("scan.private_clamav_only", "scan", "ClamAV alone for private feeds", "A private package VirusTotal doesn't know is accepted on ClamAV's clean result instead of waiting for review.", Kind::Boolean, Default::Bool(false), Edit::Admin),
-    planned(def("scan.max_age_hours", "scan", "Rescan before approval after", "Scan again before automatic approval when the last scan is older, so signatures that arrived during the quarantine count.", int(1, 720, "hours"), Default::Int(24), Edit::Admin), "rescans before automatic approval"),
+    def("scan.max_age_hours", "scan", "Rescan before approval after", "Scan again before automatic approval when the last scan is older, so signatures that arrived during the quarantine count. Automatic approval waits for the new result.", int(1, 720, "hours"), Default::Int(24), Edit::Admin),
     def("web_apps.http_hosts", "web_apps", "Hosts allowed over plain http", "Comma-separated host names (e.g. wiki.corp.lan) whose web apps may start at an http:// address. Every other web app must use https://. Empty: https:// only.", Kind::Text { max: 2000 }, Default::Str(""), Edit::Owner),
     def("web_apps.detect_icons", "web_apps", "Find icons on the sites", "When a web app is added, or its start address changes, staging reads its site once and takes the icon the site offers. Only public https:// sites; an uploaded icon is never replaced. Off: web apps show a drawn icon until one is uploaded.", Kind::Boolean, Default::Bool(true), Edit::Admin),
     def("app_control.observation_days", "app_control", "Keep training data for", "What devices reported running (per program and day) is kept this long for suggestions and the replay check.", int(7, 730, "days"), Default::Int(90), Edit::Admin),

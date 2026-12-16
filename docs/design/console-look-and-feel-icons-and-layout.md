@@ -26,7 +26,12 @@ no dependency on anything outside the MDM (offline sites get the same console).
 **Layout:**
 
 - Dashboard home: device counts by platform and compliance, devices not seen for a while,
-  certificates and keys expiring, pending approvals, recent failed commands.
+  certificates and keys expiring, pending approvals, recent failed commands. Built 16 Dec 2026
+  (`feature/fleet-dashboard`): `#/dashboard` is the home page (`console/src/dashboard.tsx`), from one
+  read-only call `GET /api/v1/dashboard` (`mdm-api/src/dashboard.rs`, `device.view`, the caller's
+  device groups only) with the device counts and the compliance profile rates; devices not seen for
+  the setting `devices.not_seen_days`. Certificates and keys, approvals and failed commands are not
+  on it yet.
 - Lists with filters as chips, saved views, column chooser, CSV export, and bulk actions with a
   confirmation that names the count.
 - Device page in tabs (overview, settings and compliance, apps, inventory, commands, history) with

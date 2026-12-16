@@ -32,7 +32,7 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     };
     let names: Vec<String> = names.split(',').map(|s| s.trim().to_string()).collect();
-    let (chain, key) = loop {
+    let first = loop {
         match mdm_device::tls::issue_from_ca(&st, &names).await {
             Ok(v) => break v,
             Err(e) => {
@@ -44,7 +44,7 @@ async fn main() -> anyhow::Result<()> {
             }
         }
     };
-    let cfg = Arc::new(mdm_device::tls::server_config(chain, key)?);
+    let cfg = mdm_device::tls::keep_issued(&st, names, first)?;
     let reg: Registry = Arc::new(RwLock::new(HashMap::new()));
     tokio::spawn({
         let (pool, reg) = (pool.clone(), reg.clone());
@@ -61,12 +61,13 @@ async fn main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("binding {listen}"))?;
     tracing::info!(%listen, "mdm-broker listening (MQTT over TLS)");
-    let acceptor = tokio_rustls::TlsAcceptor::from(cfg);
     loop {
         tokio::select! {
             accepted = listener.accept() => {
                 let (tcp, peer) = accepted?;
-                let (acceptor, pool, reg) = (acceptor.clone(), pool.clone(), reg.clone());
+                // The latest certificate: it is replaced while the broker runs.
+                let acceptor = tokio_rustls::TlsAcceptor::from(cfg.borrow().clone());
+                let (pool, reg) = (pool.clone(), reg.clone());
                 tokio::spawn(async move {
                     let tls = match acceptor.accept(tcp).await {
                         Ok(t) => t,

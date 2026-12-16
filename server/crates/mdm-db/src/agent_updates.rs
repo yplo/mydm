@@ -357,23 +357,29 @@ pub async fn mark_cached(
     Ok(())
 }
 
-/// Newest listed (not yet stored) package per flavour that has no current agent release, so the
-/// install scripts can name it and the first device that asks gets it fetched.
-pub async fn uncached_new_flavours(
+/// Newest listed (not yet stored) package per flavour that is newer than the flavour's current
+/// agent release, or whose flavour has none, so the install scripts can name it and the first
+/// device that asks gets it fetched. A package whose download failed for good never replaces a
+/// stored release: an install script must not name a package nobody can get.
+pub async fn uncached_newer_packages(
     pool: &PgPool,
     tenant_id: Uuid,
 ) -> sqlx::Result<Vec<(String, String, String)>> {
-    let rows: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT p.flavour, p.version, p.sha256 FROM agent_source_packages p
-          WHERE p.tenant_id = $1 AND p.state <> 'cached'
-            AND NOT EXISTS (SELECT 1 FROM agent_releases r WHERE r.tenant_id = p.tenant_id
-                              AND r.flavour = p.flavour AND r.is_current)",
+    let rows: Vec<(String, String, String, bool, Option<String>)> = sqlx::query_as(
+        "SELECT p.flavour, p.version, p.sha256, p.state = 'failed', r.version
+           FROM agent_source_packages p
+           LEFT JOIN agent_releases r ON r.tenant_id = p.tenant_id AND r.flavour = p.flavour
+                                     AND r.is_current
+          WHERE p.tenant_id = $1 AND p.state <> 'cached'",
     )
     .bind(tenant_id)
     .fetch_all(pool)
     .await?;
     let mut best: std::collections::BTreeMap<String, (String, String)> = Default::default();
-    for (f, v, s) in rows {
+    for (f, v, s, failed, current) in rows {
+        if current.is_some_and(|c| failed || !is_newer(&v, &c)) {
+            continue;
+        }
         match best.get(&f) {
             Some((bv, _)) if !is_newer(&v, bv) => {}
             _ => {

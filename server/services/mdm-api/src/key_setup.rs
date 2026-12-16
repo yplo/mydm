@@ -60,7 +60,12 @@ pub struct KeySetup {
     /// The newest published key manifest's version.
     pub manifest_version: Option<i64>,
     pub root_ca: Option<String>,
+    /// SHA-256 of the RSA chain's root in use, when there is one.
+    pub rsa_root_ca: Option<String>,
+    /// ECDSA chain (the one agents use).
     pub authorities: Vec<CaState>,
+    /// RSA chain: its server TLS CA, for clients that take only RSA. Never required.
+    pub rsa_authorities: Vec<CaState>,
     pub pin: Pin,
     /// Keys and certificates can be made (`MDM_KEK` is set).
     pub kek: bool,
@@ -103,8 +108,11 @@ pub async fn state(st: &AppState) -> ApiResult<KeySetup> {
     drop(conn);
 
     let cas = pki::list(&st.pool, st.tenant_id).await?;
-    let ca_state = |role: &str, required: bool| {
-        let mine: Vec<_> = cas.iter().filter(|c| c.role == role).collect();
+    let ca_state = |role: &str, required: bool, family: &str| {
+        let mine: Vec<_> = cas
+            .iter()
+            .filter(|c| c.role == role && c.key_family == family)
+            .collect();
         let pick = mine
             .iter()
             .find(|c| c.status == "active")
@@ -118,10 +126,15 @@ pub async fn state(st: &AppState) -> ApiResult<KeySetup> {
     };
     let authorities: Vec<CaState> = REQUIRED_CAS
         .iter()
-        .map(|r| ca_state(r, true))
-        .chain(OPTIONAL_CAS.iter().map(|r| ca_state(r, false)))
+        .map(|r| ca_state(r, true, pki::ECDSA))
+        .chain(OPTIONAL_CAS.iter().map(|r| ca_state(r, false, pki::ECDSA)))
         .collect();
-    let database = pki::root_pin(&st.pool, st.tenant_id).await?;
+    let rsa_authorities = vec![ca_state("server_tls", false, "rsa")];
+    let rsa_root_ca = cas
+        .iter()
+        .find(|c| c.role == "root" && c.key_family == "rsa" && c.status == "active")
+        .and_then(|c| c.cert_sha256.clone());
+    let database = mdm_http::tls::root_pin(&st.pool, st.tenant_id).await?;
     let env = st.install.as_ref().and_then(|i| i.ca_sha256.clone());
     let pin = Pin {
         mismatch: matches!((&env, &database), (Some(e), Some(d)) if !e.eq_ignore_ascii_case(d)),
@@ -149,7 +162,9 @@ pub async fn state(st: &AppState) -> ApiResult<KeySetup> {
         keys: keys_now,
         manifest_version,
         root_ca: database,
+        rsa_root_ca,
         authorities,
+        rsa_authorities,
         pin,
         kek: st.signer.is_some(),
     })

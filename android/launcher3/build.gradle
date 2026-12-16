@@ -3,7 +3,8 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // The kiosk launcher: a fork of AOSP Launcher3 from android-13.0.0_r1 (Apache-2.0, upstream/ and
 // NOTICE.txt), kept at that release (docs/design/android-launcher3-spike.md, "Decision"). Built as a
-// library the agent app includes; Quickstep, Recents and widgets are left out. Java only.
+// library the agent app includes; Quickstep, Recents and widgets are left out. Java only. Our own kiosk
+// code is in src/ (docs/design/android-kiosk-launcher3.md).
 plugins {
     id "com.android.library"
     id "com.google.protobuf"
@@ -29,6 +30,8 @@ android {
                 "upstream/src", "upstream/src_plugins", "upstream/src_build_config",
                 "upstream/src_shortcuts_overrides", "upstream/src_ui_overrides",
                 "upstream/plugin_core/src",
+                // MyDM's own kiosk code (net.yplo.mydm.launcher), outside upstream/.
+                "src",
             ]
             res.srcDirs = ["upstream/res"]
             proto.srcDirs = ["upstream/protos", "upstream/protos_overrides"]
@@ -42,6 +45,8 @@ android {
 
 dependencies {
     implementation project(":launcher3-icons")
+    // The kiosk home screen's decisions, shared with the agent (core KioskHome).
+    implementation project(":core")
     implementation "androidx.core:core:1.13.1"
     implementation "androidx.dynamicanimation:dynamicanimation:1.0.0"
     implementation "androidx.recyclerview:recyclerview:1.3.2"

@@ -15,7 +15,7 @@ On first setup the MDM generates its own root CA and intermediate CAs, and every
 | Network CA | Wi-Fi and wired 802.1X client certificates for devices and users | 5 years | On the server, encrypted |
 | Staging CA (`staging`) | Client certificates of paired remote staging machines (mTLS to `/staging/v1`; owner's decision 5 Dec 2026) | 5 years | On the server, encrypted |
 | Edge CA (`edge`) | Client certificates of branch-site edges (mTLS to `/edge/v1`; owner's decision 5 Dec 2026, so edges and devices never share an issuer) | 5 years | On the server, encrypted |
-| Code-signing CA (optional) | The WSUS publishing certificate for locally published updates, when the WSUS channel is used | 5 years | On the server, encrypted |
+| Code-signing CA (`code_signing`, optional) | The code-signing certificate that signs uploaded EXEs and MSIs that came unsigned, and the local RFC 3161 time-stamping certificate ([Code signing](code-signing.md), built 16 Dec 2026); later also the WSUS publishing certificate | 5 years | On the server, encrypted |
 
 The Ed25519 keys that sign policies, commands and releases stay separate from this hierarchy, so a leaked TLS key still can't forge a policy (see Key inventory and rotation).
 
@@ -38,7 +38,7 @@ The Ed25519 keys that sign policies, commands and releases stay separate from th
 - **Server certificates** renew automatically through ACME, every 90 days.
 - **Device certificates** last 1 year and renew automatically at 70% of their lifetime over mTLS; retired devices are revoked at once.
 - **Revocation:** CRLs are published at a URL on the MDM and checked by the API, the MQTT broker and RADIUS. OCSP is optional.
-- **Rotation:** a new intermediate or root is pushed to devices in a signed policy before it is used (the pin set in Certificate pinning holds old and new). A root change needs the offline root key and two admins.
+- **Rotation** (as built: [Root CA rotation](root-ca-rotation.md)): a new intermediate or root is pushed to devices in a signed policy before it is used (the pin set in Certificate pinning holds old and new). A root change needs the offline root key and two admins.
 - **Corporate PKI option:** instead of a self-made root, the MDM's intermediates can be signed by your corporate root, so existing devices already trust them.
 - **Console:** a PKI page shows the hierarchy, expiry dates, issued and revoked certificates, and lets admins download the root for devices the MDM doesn't manage.
 - **Database:** `cert_authorities` (role, certificate, encrypted key reference, not\_after, parent) alongside `issued_certs`.

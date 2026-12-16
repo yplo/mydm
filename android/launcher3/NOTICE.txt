@@ -14,9 +14,12 @@ which says so in a comment beside the change:
   launcher3/upstream/src/com/android/launcher3/Utilities.java and
   launcher3/upstream/src/com/android/launcher3/widget/WidgetCell.java  (14 Dec 2026: the icon
       library's R class, for non-transitive R classes)
-
-Used under the Apache License, Version 2.0:
-
+  launcher3/upstream/src/com/android/launcher3/AppFilter.java,
+  launcher3/upstream/src/com/android/launcher3/model/LoaderTask.java,
+  launcher3/upstream/src/com/android/launcher3/touch/ItemLongClickListener.java and
+  launcher3/upstream/src/com/android/launcher3/Launcher.java  (14 Dec 2026: the kiosk home screen
+      shows only the policy's apps in its order, its layout can't be changed, and the agent can
+      reload or close it; MyDM's code for this is in launcher3/src/)
 
 Used under the Apache License, Version 2.0:
 

@@ -74,6 +74,9 @@ pub struct Check {
     pub deleted_files: usize,
     pub deleted_bytes: i64,
     pub database: Option<Database>,
+    /// The content store by category, largest first (`mdm_db::cleanup::content_by_category`);
+    /// together they add up to `content_files` and `content_bytes`.
+    pub categories: Vec<mdm_db::cleanup::CategoryUse>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -123,6 +126,7 @@ pub async fn check(
     let cfg = config(&s);
     let (content_files, content_bytes) =
         mdm_db::cleanup::content_totals(&st.pool, st.tenant_id).await?;
+    let categories = mdm_db::cleanup::content_by_category(&st.pool, st.tenant_id).await?;
     let database = match mdm_db::cleanup::database_sizes(&st.pool, TABLES).await {
         Ok((bytes, tables)) => Some(Database {
             bytes,
@@ -166,6 +170,7 @@ pub async fn check(
         deleted_files: 0,
         deleted_bytes: 0,
         database,
+        categories,
     };
     let Some(store) = st.content.as_ref() else {
         remember(&out);

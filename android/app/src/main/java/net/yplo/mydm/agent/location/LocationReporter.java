@@ -144,10 +144,7 @@ public final class LocationReporter {
         boolean lost = LostMode.active(store.lostMode());
         long every = lost ? LostMode.REPORT_EVERY_MS : s.intervalMinutes * 60_000L;
         long now = SystemClock.elapsedRealtime();
-        long at = st.optLong("alarm_at", 0);
-        // Keep an alarm already due within the interval (each policy apply calls this; moving it
-        // out every time would starve the schedule). After a restart the stored time is far ahead.
-        if (!(at > now && at <= now + every)) {
+        if (!Location.alarmStands(st, now, every)) {
             // Inexact and allowed while idle: Doze may stretch it, never skip it.
             am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, now + every, tick);
             st.put("alarm_at", now + every);
@@ -195,13 +192,16 @@ public final class LocationReporter {
                     JSONObject st = store.locationState();
                     long last = st.optLong("network_ms", 0);
                     long now = SystemClock.elapsedRealtime();
-                    if (active(store) != null && (now - last >= NETWORK_EVERY_MS || now < last)) {
+                    android.net.Network net = ctx.getSystemService(ConnectivityManager.class).getActiveNetwork();
+                    long handle = net == null ? 0 : net.getNetworkHandle();
+                    if (active(store) != null && Location.networkChanged(st, handle) && (now - last >= NETWORK_EVERY_MS || now < last)) {
                         st.put("network_ms", now);
+                        Location.networkReported(st, handle);
                         store.saveLocationState(st);
                         report(ctx, "network_change", null, false);
                     }
                     send(ctx);
-                    break;
+                    return; // never arm() here: it registers the callback again, which answers at once
                 }
                 case Intent.ACTION_SHUTDOWN: {
                     Location.Setting s = active(store);
@@ -212,6 +212,7 @@ public final class LocationReporter {
                     break;
                 }
                 default: // ACTION_TICK
+                    alarmGone(store);
                     tick(ctx, null);
             }
         } catch (Exception e) {
@@ -225,7 +226,14 @@ public final class LocationReporter {
         AgentStore store = AgentStore.get(ctx);
         if (active(store) != null) report(ctx, "boot", null, false);
         send(ctx);
+        alarmGone(store);
         arm(ctx);
+    }
+
+    /** The alarm went off, or a restart dropped it: the next {@link #arm} sets a new one. */
+    private static synchronized void alarmGone(AgentStore store) {
+        JSONObject st = store.locationState();
+        if (st.remove("alarm_at") != null) store.saveLocationState(st);
     }
 
     /** The alarm, a movement fix, and the lost-mode wipe deadline. */

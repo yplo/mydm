@@ -345,7 +345,7 @@ The X.509 and Ed25519 hierarchies stay apart; edges and staging never hold polic
 - Agents without `mdm.content_sources@1` keep downloading from the server; nothing they hold changes.
 - A newer agent talking to an older server never sees the setting and uses the server.
 - Edges and staging speak versioned APIs (`/edge/v1`, `/staging/v1`, `bundle_format`); a server serves the previous majors as rule 1 says.
-- Today's `MDM_ROLE=edge` with a database URL keeps working for one release with a deprecation warning, then is removed (the new edge needs no database).
+- Today's `MDM_ROLE=edge` with a database URL keeps working for one release with a deprecation warning, then is removed (the new edge needs no database). The warning (16 Dec 2026): the supervisor and `mdm-device` log it at start, and `mdm-device` writes the audit entry `edge.legacy_running` (`mdm_db::edges::note_legacy_edge`, at its start and daily while it runs, at most once per host and 12 hours) to the central database it is connected to; the upgrade check `legacy_edge` (`mdm-api/src/upgrade.rs`) names the hosts seen within 7 days, so Owners and Admins see it in the upgrade wizard and its banner.
 
 ## Console and command line
 

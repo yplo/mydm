@@ -8,7 +8,6 @@ import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.os.Build;
 import android.os.UserManager;
 import android.telecom.TelecomManager;
@@ -126,18 +125,16 @@ public final class LostModeManager {
             if (Build.VERSION.SDK_INT >= 28) dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE);
             for (String r : restrictions()) dpm.addUserRestriction(admin, r);
             dpm.setStatusBarDisabled(admin, true);
-            IntentFilter home = new IntentFilter(Intent.ACTION_MAIN);
-            home.addCategory(Intent.CATEGORY_HOME);
-            home.addCategory(Intent.CATEGORY_DEFAULT);
-            dpm.addPersistentPreferredActivity(admin, home, new ComponentName(ctx, LostModeActivity.class));
             grantLocation(dpm, admin, pkg);
             if (Build.VERSION.SDK_INT >= 30) dpm.setLocationEnabled(admin, true);
         } catch (RuntimeException e) {
             Log.w(TAG, "lost mode not fully enforced", e);
         }
         LocationReporter.arm(ctx);
-        ctx.startActivity(new Intent(ctx, LostModeActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
+        // Outside the block above: the screen comes up even when something in it failed.
+        boolean switched = HomeScreens.show(ctx, HomeScreens.lost(ctx));
+        HomeScreens.open(ctx, HomeScreens.lost(ctx), new Intent(ctx, LostModeActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP), switched);
     }
 
     static void grantLocation(DevicePolicyManager dpm, ComponentName admin, String pkg) {
@@ -167,7 +164,8 @@ public final class LostModeManager {
         String pkg = ctx.getPackageName();
         if (dpm.isDeviceOwnerApp(pkg)) {
             try {
-                dpm.clearPackagePersistentPreferredActivities(admin, pkg);
+                // The kiosk or sign-in screen that lost mode covered is home again, else the launcher.
+                HomeScreens.restore(ctx);
                 dpm.setStatusBarDisabled(admin, false);
                 for (String r : restrictions()) {
                     if (!was.optBoolean("had_" + r, false)) dpm.clearUserRestriction(admin, r);

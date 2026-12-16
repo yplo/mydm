@@ -23,6 +23,9 @@ pub struct Policy {
     /// Set on a platform's built-in default policy (`default_policies`): editable, not deletable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_platform: Option<String>,
+    /// MyDM's roots policy (`root_policies`): kept by the server on every group, read-only.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub root_policy: bool,
     /// Set when the policy was deleted (archived); its versions stay readable.
     pub deleted_at: Option<DateTime<Utc>>,
     /// The unpublished draft, when there is one: `updated_by`, `updated_at`, `base_version`
@@ -35,6 +38,7 @@ const POLICY_COLS: &str = "p.id, p.name, p.description, p.created_by, p.created_
     (SELECT MAX(version) FROM policy_versions v WHERE v.tenant_id = p.tenant_id AND v.policy_id = p.id) AS latest_version,
     (SELECT m.device_group_id FROM settings_managed_policies m WHERE m.tenant_id = p.tenant_id AND m.policy_id = p.id) AS managed_group_id,
     (SELECT dp.platform FROM default_policies dp WHERE dp.tenant_id = p.tenant_id AND dp.policy_id = p.id) AS default_platform,
+    EXISTS (SELECT 1 FROM root_policies rp WHERE rp.tenant_id = p.tenant_id AND rp.policy_id = p.id) AS root_policy,
     (SELECT jsonb_build_object('updated_by', d.updated_by, 'updated_at', d.updated_at, 'base_version', d.base_version)
        FROM policy_drafts d WHERE d.tenant_id = p.tenant_id AND d.policy_id = p.id) AS draft";
 
@@ -185,6 +189,22 @@ pub struct Assignment {
     pub payload_sha256: String,
 }
 
+/// Holds the group's row until the transaction ends. Take it before reading a group's assignments
+/// to change them, so two writers can't each start from the old list and the later one drop
+/// what the earlier one assigned (`replace_assignments` takes it too).
+pub async fn lock_group(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    group_id: Uuid,
+) -> sqlx::Result<()> {
+    sqlx::query("SELECT id FROM device_groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE")
+        .bind(tenant_id)
+        .bind(group_id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Replace a group's assignments and return the next manifest revision.
 /// Locks the group so concurrent edits serialise.
 pub async fn replace_assignments(
@@ -193,11 +213,7 @@ pub async fn replace_assignments(
     group_id: Uuid,
     items: &[(Uuid, i64, i32)],
 ) -> sqlx::Result<i64> {
-    sqlx::query("SELECT id FROM device_groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE")
-        .bind(tenant_id)
-        .bind(group_id)
-        .execute(&mut *conn)
-        .await?;
+    lock_group(&mut *conn, tenant_id, group_id).await?;
     sqlx::query("DELETE FROM group_policy_assignments WHERE tenant_id = $1 AND group_id = $2")
         .bind(tenant_id)
         .bind(group_id)

@@ -207,6 +207,21 @@ screen and starts the kiosk. Navigation, status bar, power menu and Settings fol
 Back does nothing. The kiosk comes back locked after a restart. With **Keep the screen on while
 charging** the screen stays on while plugged in.
 
+With **Kiosk type** `multi_app` the home screen is a locked Pixel-style launcher (MyDM's fork of
+Android 13's Launcher3, inside the agent app): only the allowed apps, in the order of the list, page
+by page, also under All apps. Long presses do nothing, so nobody can move, remove or add icons,
+widgets or wallpapers, and the bottom row stays empty. The bar at the top shows the **Home screen
+title** and, when `mdm.agent_ui@1` turns them on, buttons for **Device settings** and the **App
+store**; tapping the left part of the bar seven times quickly opens the offline unlock screen. A new
+list reaches the home screen at once. If that home screen stops three times within ten minutes, the
+agent switches to the basic grid below and says so in the setting's detail ("basic kiosk screen in
+use"); a new kiosk policy or an agent update tries the launcher again. `single_app` kiosks are
+unchanged.
+
+![Android multi-app kiosk home screen](images/android-kiosk-home.png)
+
+The basic grid, used after the launcher stopped:
+
 ![Android kiosk home screen](images/android-kiosk.png)
 
 On Android with [user sign-in](WINDOWS-LINUX.md#signing-in-with-a-mydm-account) (`android.user_signin@1`), the kiosk waits

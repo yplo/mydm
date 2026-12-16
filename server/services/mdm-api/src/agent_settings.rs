@@ -11,7 +11,8 @@
 //! policy an admin writes with its own `mdm.agent_config@1` at a higher priority still wins.
 //!
 //! The same policy carries `windows.update_source@1` when the Settings page chooses a Windows
-//! Update server ([`crate::windows_update`]).
+//! Update server ([`crate::windows_update`]), and `windows.code_signing_trust@1` once MyDM has a
+//! code-signing certificate ([`crate::codesign::device_trust`]).
 
 use crate::{policy, rbac, AppState};
 use axum::{
@@ -46,12 +47,19 @@ async fn group_name(st: &AppState, group_id: Uuid) -> ApiResult<String> {
 }
 
 /// What a group's managed policy holds, as stored beside it: the `mdm.agent_config@1` value alone,
-/// or with the Windows Update server next to it.
-fn content(agent: Value, update_source: Option<&Value>) -> Value {
-    match update_source {
-        Some(u) => json!({"agent_config": agent, "update_source": u}),
-        None => agent,
+/// or with the Windows Update server and the code-signing trust next to it.
+fn content(agent: Value, update_source: Option<&Value>, trust: Option<&Value>) -> Value {
+    if update_source.is_none() && trust.is_none() {
+        return agent;
     }
+    let mut v = json!({"agent_config": agent});
+    if let Some(u) = update_source {
+        v["update_source"] = u.clone();
+    }
+    if let Some(t) = trust {
+        v["code_signing_trust"] = t.clone();
+    }
+    v
 }
 
 /// The Windows Update server to deliver. With the choice incomplete (its address went missing),
@@ -74,7 +82,8 @@ pub async fn behind(st: &AppState, group_id: Uuid, values: &reg::Values) -> ApiR
     let mut conn = st.pool.acquire().await?;
     let stored = reg::managed_policy(&mut conn, st.tenant_id, group_id).await?;
     let source = update_source(st, values, stored.as_ref());
-    Ok(stored.map(|m| m.value) != Some(content(agent, source.as_ref())))
+    let trust = crate::codesign::device_trust(st, values).await?;
+    Ok(stored.map(|m| m.value) != Some(content(agent, source.as_ref(), trust.as_ref())))
 }
 
 /// Bring one group's managed policy in line with the resolved values: create it the first time
@@ -88,8 +97,9 @@ pub async fn sync_group(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult
     let existing = reg::managed_policy(&mut conn, st.tenant_id, group_id).await?;
     drop(conn);
     let source = update_source(st, &values, existing.as_ref());
-    let value = content(agent.clone(), source.as_ref());
-    if existing.is_none() && !changed && source.is_none() {
+    let trust = crate::codesign::device_trust(st, &values).await?;
+    let value = content(agent.clone(), source.as_ref(), trust.as_ref());
+    if existing.is_none() && !changed && source.is_none() && trust.is_none() {
         return Ok(()); // nothing differs from the defaults: nothing new for the group or its devices
     }
     if st.signer.is_none() {
@@ -117,6 +127,13 @@ pub async fn sync_group(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult
             items.push(json!({
                 "type": crate::windows_update::SETTING_TYPE,
                 "value": u,
+                "platforms": ["windows"],
+            }));
+        }
+        if let Some(t) = &trust {
+            items.push(json!({
+                "type": crate::codesign::TRUST_SETTING_TYPE,
+                "value": t,
                 "platforms": ["windows"],
             }));
         }
@@ -161,7 +178,7 @@ async fn create_managed(st: &AppState, group_id: Uuid, actor: &str) -> ApiResult
         return Ok(m.policy_id); // made meanwhile by another request
     }
     let description =
-        "Kept by the Settings page (agent timing, Windows Update server). Change the values there.";
+        "Kept by the Settings page (agent timing, Windows Update server, code signing). Change the values there.";
     let mut candidate = policy_name(&name);
     let mut n = 1;
     let p = loop {

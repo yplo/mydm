@@ -64,6 +64,7 @@ What MyDM does today: everything below is built and on `main`. What is planned, 
 - [Security](#security)
   - [Signing and key rotation](#signing-and-key-rotation)
   - [Certificates and mutual TLS](#certificates-and-mutual-tls)
+  - [Code signing](#code-signing)
   - [Wrong device clocks](#wrong-device-clocks)
   - [Credential vault](#credential-vault)
   - [Remote password reset](#remote-password-reset)
@@ -624,7 +625,7 @@ Runs on the server: works the same for devices of every operating system.
 
 ### Application templates
 
-Ready-made sets of free apps applied to a device group in one step: development (VS Code or VSCodium, IntelliJ IDEA, Eclipse, LLVM, build tools, WinMerge, hex editors, Notepad++ and their Linux equivalents), office (LibreOffice and the ArtCraft apps), graphics and design, audio and video, entertainment, games (Steam, Epic, Ubisoft, EA, GOG, Heroic), engineering and CAD, IT and administration, science, and local AI (Ollama, llama.cpp, Jan, GPT4All, ComfyUI, Unsloth, LM Studio), each as an open-source and, where it differs, a free-of-charge set. Every app is linked to its official page. Applying tracks each app from your own feeds with automatic approval, links copies already installed and offers the apps in the group's App Store once their first version has passed the quarantine; an urgent patch can be released at once. Runtime templates (Visual C++, .NET with .NET Framework, ASP.NET Core) install the latest runtime on every device of the group instead, each release the version made for it, down to Windows 7. [Guide](docs/APP-STORE.md#application-templates)
+Ready-made sets of free apps applied to a device group in one step: development (VS Code or VSCodium, IntelliJ IDEA, Eclipse, LLVM, build tools, TortoiseGit, WinMerge, hex editors, Notepad++ and their Linux equivalents), office (LibreOffice and the ArtCraft apps), graphics and design, audio and video, entertainment, games (Steam, Epic, Ubisoft, EA, GOG, Heroic), engineering and CAD, IT and administration, science, and local AI (Ollama, llama.cpp, Jan, GPT4All, ComfyUI, Unsloth, LM Studio), each as an open-source and, where it differs, a free-of-charge set. Every app is linked to its official page. Applying tracks each app from your own feeds with automatic approval, links copies already installed and offers the apps in the group's App Store once their first version has passed the quarantine; an urgent patch can be released at once. Runtime templates (Visual C++, .NET with .NET Framework, ASP.NET Core) install the latest runtime on every device of the group instead, each release the version made for it, down to Windows 7. [Guide](docs/APP-STORE.md#application-templates)
 
 <!-- os:application-templates:begin -->
 Runs on the server: works the same for devices of every operating system.
@@ -722,7 +723,7 @@ Per policy, and so per device group, admins choose when devices may install app,
 
 ### Roaming, metered networks and pauses
 
-Phones hold back app installs and updates while they are roaming, and on a metered network everything over a size limit (50 MB per item by default) waits for Wi-Fi. Sync, commands, reports and push messages always go through, so the phone stays reachable. Admins can let people pause downloads from the status screen for 1 hour up to 7 days, a few times a month; apps marked critical go anyway. The device page shows what waits and why ("Paused by the user until …", "Held back: roaming"), the device list filters on it and the timeline shows each pause. Android only so far. Design: [docs/design/roaming-metered-networks-and-user-pause.md](docs/design/roaming-metered-networks-and-user-pause.md); contract §45.
+Phones hold back app installs and updates while they are roaming, and on a metered network everything over a size limit (50 MB per item by default) waits for Wi-Fi. Sync, commands, reports and push messages always go through, so the phone stays reachable. Admins can let people pause downloads from the status screen for 1 hour up to 7 days, a few times a month; apps marked critical go anyway, and **Force now** on an app's page does that for its current version on the groups you pick. The device page shows what waits and why ("Paused by the user until …", "Held back: roaming"), the device list filters on it and the timeline shows each pause. Android only so far. Design: [docs/design/roaming-metered-networks-and-user-pause.md](docs/design/roaming-metered-networks-and-user-pause.md); contract §45.
 
 <!-- os:roaming-metered-networks-and-pauses:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
@@ -742,7 +743,7 @@ Runs on the server: works the same for devices of every operating system.
 
 ### Storage budget
 
-Every hour the server checks the content store against a storage budget (by default what it holds plus 80% of the free space, keeping at least 2 GB free). The Settings page shows usage, unused files and the database's largest tables; when the budget is reached it warns, or, if allowed, deletes unused files oldest first until usage is back under the stop mark. Files in use are never deleted.
+Every hour the server checks the content store against a storage budget (by default what it holds plus 80% of the free space, keeping at least 2 GB free). The Settings page shows usage, how much each kind of content takes (apps, Windows updates and their catalogs, drivers, agent packages, boot images and more), unused files and the database's largest tables; when the budget is reached it warns, or, if allowed, deletes unused files oldest first until usage is back under the stop mark. Files in use are never deleted.
 
 <!-- os:storage-budget:begin -->
 Runs on the server: works the same for devices of every operating system.
@@ -764,13 +765,25 @@ Offline trust root, signed key manifests, role-limited policy, command and relea
 
 ### Certificates and mutual TLS
 
-Built-in X.509 CA: device certificates from device-made CSRs, mutual TLS, CRLs and a recovery path for expired certificates.
+Built-in X.509 CA: device certificates from device-made CSRs, mutual TLS, CRLs and a recovery path for expired certificates. The root CA can be replaced without losing a device: the next root is announced in a signed list, cross-signed by the old one, and devices that were away through the whole change still find the server. Guide: [Certificate authorities](docs/WEB-ADMIN.md#certificate-authorities).
 
 <!-- os:certificates-and-mutual-tls:begin -->
 | Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
 | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 <!-- os:certificates-and-mutual-tls:end -->
+
+### Code signing
+
+Unsigned Windows EXE and MSI packages uploaded to the console are signed with Authenticode by a code-signing certificate under the MyDM root, and time-stamped by the server's own time-stamping authority, so it works offline; a public time-stamping service can be used instead. Windows devices trust the MyDM publisher through their managed settings. Already-signed files are left alone. Guide: [Code signing](docs/WEB-ADMIN.md#code-signing).
+
+<!-- os:code-signing:begin -->
+| Windows 10/11 | Windows 7–8.1 | Debian, Ubuntu | RHEL, Fedora | SUSE | Alpine | Yocto | FreeBSD | Android |
+| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| ✓ | ✓ | — | — | — | — | — | — | — |
+
+**Guide:** [The web admin console](docs/WEB-ADMIN.md) · **Setting types:** `windows.code_signing_trust@1`
+<!-- os:code-signing:end -->
 
 ### Wrong device clocks
 

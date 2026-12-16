@@ -4,7 +4,7 @@
 // When the Settings page warns about storage (storagePanel.tsx).
 
 import { describe, expect, it } from "vitest";
-import { budgetPercent, deviceStorageState, storageWarnings, type DeviceStorage, type StorageCheck } from "./storagePanel";
+import { budgetPercent, categoryLabel, categoryShare, deviceStorageState, storageWarnings, type DeviceStorage, type StorageCheck } from "./storagePanel";
 
 const GB = 1 << 30;
 const base: StorageCheck = {
@@ -54,5 +54,19 @@ describe("deviceStorageState", () => {
     expect(deviceStorageState(d).value).toBe("compliant");
     expect(deviceStorageState({ ...d, still_over: true }).value).toBe("stale");
     expect(deviceStorageState({ ...d, still_over: true, low_space: true }).value).toBe("error");
+  });
+});
+
+describe("storage by category", () => {
+  it("names every category the server sends, and keeps an unknown one as it is", () => {
+    for (const c of ["apps", "windows_updates", "update_catalogs", "drivers", "agent_packages", "boot_images", "templates", "scripts", "images", "other"]) {
+      expect(categoryLabel(c)).not.toBe(c);
+    }
+    expect(categoryLabel("something_new")).toBe("something_new");
+  });
+
+  it("gives each category's share of the store", () => {
+    expect(categoryShare(3, 4)).toBe(75);
+    expect(categoryShare(0, 0)).toBe(0);
   });
 });

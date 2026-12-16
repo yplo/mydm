@@ -31,7 +31,7 @@
         </OSImage>
       </ImageInstall>
       <UserData>
-        <AcceptEula>true</AcceptEula>
+        <AcceptEula>true</AcceptEula>@PRODUCTKEY@
       </UserData>
     </component>
   </settings>
@@ -64,7 +64,7 @@
         <ProtectYourPC>3</ProtectYourPC>
         <SkipMachineOOBE>true</SkipMachineOOBE>
         <SkipUserOOBE>true</SkipUserOOBE>
-        <NetworkLocation>Work</NetworkLocation>
+        <NetworkLocation>Work</NetworkLocation>@OOBE81@
       </OOBE>
       <UserAccounts>
         <LocalAccounts>

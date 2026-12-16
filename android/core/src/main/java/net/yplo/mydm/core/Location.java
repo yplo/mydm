@@ -195,6 +195,30 @@ public final class Location {
         return null;
     }
 
+    /**
+     * Whether the phone is on another network than at the last network report. Android tells a new
+     * listener about the network that is already there, so without this every registration would
+     * look like a change. {@code handle} is the active network's, 0 for none.
+     */
+    public static boolean networkChanged(JSONObject state, long handle) {
+        return handle != 0 && handle != state.optLong("network_id", 0);
+    }
+
+    /** Note the network a {@code network_change} report was made on. */
+    public static void networkReported(JSONObject state, long handle) {
+        state.put("network_id", handle);
+    }
+
+    /**
+     * Whether the alarm set for {@code alarm_at} still stands (elapsed time). Android delivers it
+     * late, so one that is overdue by less than an interval is kept: setting it again at each
+     * policy apply or fix would put it off for ever. The alarm itself and a boot clear the time.
+     */
+    public static boolean alarmStands(JSONObject state, long nowMs, long everyMs) {
+        long at = state.optLong("alarm_at", 0);
+        return at > 0 && at > nowMs - everyMs && at <= nowMs + everyMs;
+    }
+
     /** Note a report made now; NaN coordinates keep the last known position. */
     public static void reported(JSONObject state, long nowMs, double lat, double lon) {
         state.put("last_ms", nowMs);

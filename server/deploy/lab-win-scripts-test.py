@@ -45,7 +45,7 @@ API = "http://127.0.0.1:18890"
 DEV_PORT = 18891
 DB = "mdm_scripts_lab"
 CT = "mydm-scripts-lab"
-VMRUN = r"C:\Program Files (x86)\VMware\VMware Workstation\vmrun.exe"
+VMRUN = r"C:\Program Files\VMware\VMware Workstation\vmrun.exe"
 D = r"C:\ProgramData\MDM-scripts-lab"
 EXE = D + r"\mdm-agent.exe"
 TASK = "MyDMScriptsLab"
@@ -55,7 +55,7 @@ WL = r"HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
 TARGET = os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "server", "target"))
 
 p = argparse.ArgumentParser()
-p.add_argument("--vmx", default=r"E:\VirtualMachines\mydm-lab\mdm-win11\mdm-win11.vmx")
+p.add_argument("--vmx", default=r"F:\VirtualMachines\mydm-lab\mdm-win11\mdm-win11.vmx")
 p.add_argument("--agent", default=os.path.join(TARGET, "release", "mdm-agent.exe"))
 p.add_argument("--key", default=None)
 p.add_argument("--password-file", default=None)

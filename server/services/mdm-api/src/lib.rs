@@ -26,6 +26,7 @@ pub mod app_dependencies;
 pub mod app_details;
 pub mod app_discovery;
 pub mod app_family;
+pub mod app_force;
 pub mod app_templates;
 pub mod app_updates;
 pub mod apps;
@@ -37,8 +38,10 @@ mod boot_folder;
 pub mod branding;
 mod break_glass;
 pub mod cleanup;
+pub mod codesign;
 pub mod compliance;
 pub mod compliance_actions;
+pub mod dashboard;
 pub mod default_policies;
 pub mod demo_traces;
 pub mod deployments;
@@ -74,6 +77,7 @@ pub mod saml;
 pub mod scripts;
 pub mod security_tools;
 pub mod self_update;
+pub mod server_trust;
 pub mod services;
 pub mod setting_support;
 pub mod settings;
@@ -276,14 +280,14 @@ impl AppState {
     }
 
     /// The root CA hash devices pin (one-liners, QR codes, staging setup files): `MDM_CA_SHA256`
-    /// when set, else the tenant's active root from the database
+    /// when set, else the root that signed the server TLS CA, from the database
     /// (docs/design/key-setup-and-upgrade-wizards.md, "Server changes"). Read at each use: the
     /// callers are rare and the root may have been registered a moment ago.
     pub async fn ca_pin(&self) -> sqlx::Result<Option<String>> {
         if let Some(p) = self.install.as_ref().and_then(|i| i.ca_sha256.clone()) {
             return Ok(Some(p));
         }
-        mdm_db::pki::root_pin(&self.pool, self.tenant_id).await
+        mdm_http::tls::root_pin(&self.pool, self.tenant_id).await
     }
 
     /// Enable `POST /api/v1/enrollment/one-liners`. Validated here, once.
@@ -848,6 +852,7 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/store-icons/packs/{set}", get(branding::store_icon_pack))
         .route("/content/pass-through", get(pass_through::status))
         .route("/content/{sha256}/store", post(pass_through::store))
+        .route("/content/{sha256}/sign", post(codesign::sign_existing))
         .route("/apps", get(apps::list_apps))
         .route(
             "/app-feeds",
@@ -991,6 +996,11 @@ fn v1(state: AppState) -> Router<AppState> {
             post(app_block::block_app).delete(app_block::unblock_app),
         )
         .route(
+            "/apps/{id}/force-install",
+            get(app_force::show).post(app_force::force_install),
+        )
+        .route("/apps/{id}/force-install/end", post(app_force::end_force))
+        .route(
             "/apps/{id}/approve",
             post(app_approve::approve_app).delete(app_approve::unapprove_app),
         )
@@ -1004,9 +1014,14 @@ fn v1(state: AppState) -> Router<AppState> {
             "/compliance/import",
             post(compliance::import).layer(DefaultBodyLimit::max(compliance::MAX_IMPORT_BODY)),
         )
+        .route("/dashboard", get(dashboard::get))
         .route("/compliance/summary", get(compliance::summary))
         .route("/compliance/results", get(compliance::results))
         .route("/compliance/failing-rules", get(compliance::failing_rules))
+        .route(
+            "/compliance/failing-rules/devices",
+            get(compliance::failing_devices),
+        )
         .route(
             "/compliance/baselines/import",
             post(baselines::import).layer(DefaultBodyLimit::max(baselines::MAX_IMPORT_BODY)),
@@ -1249,8 +1264,17 @@ fn v1(state: AppState) -> Router<AppState> {
         .route("/me/factors/{id}", delete(accounts::delete_factor))
         .route("/me/factors/{id}/confirm", post(accounts::confirm_factor))
         .route("/pki", get(pki::overview))
+        .route("/pki/health", get(pki::health))
+        .route("/code-signing", get(codesign::status))
+        .route("/code-signing/renew", post(codesign::renew))
         .route("/pki/roots", post(pki::add_root))
+        .route("/pki/roots/{id}/activate", post(pki::activate_root))
+        .route("/pki/roots/{id}/retire", post(pki::retire_root))
         .route("/pki/intermediates", post(pki::new_intermediate))
+        .route(
+            "/pki/intermediates/{id}/withdraw",
+            post(pki::withdraw_intermediate),
+        )
         .route(
             "/pki/intermediates/{id}/certificate",
             post(pki::upload_intermediate),

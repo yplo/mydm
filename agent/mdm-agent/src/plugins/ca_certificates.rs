@@ -24,14 +24,26 @@ use std::path::Path;
 
 pub struct CaCertificates;
 
+/// `windows.code_signing_trust@1` (docs/design/code-signing.md): what Windows needs to trust files
+/// MyDM signs: the MyDM root (Trusted Root), the code-signing CA (Intermediate) and the
+/// code-signing certificate itself (Trusted Publishers, so Windows and PowerShell's AllSigned
+/// treat its signatures as from a trusted publisher). The server sends it in each group's Settings
+/// policy; its own setting type, so an admin's `desktop.ca_certificates@1` never replaces it.
+pub struct CodeSigningTrust;
+
 struct Cert {
     name: String,
     der: Vec<u8>,
-    /// `Root` or `CA` (Windows store names).
+    /// `Root`, `CA` or `TrustedPublisher` (Windows store names).
     store: &'static str,
 }
 
 fn parse(value: &Value) -> Result<Vec<Cert>, String> {
+    parse_with(value, false)
+}
+
+/// `publishers`: certificates for the Trusted Publishers store are allowed (they are not CAs).
+fn parse_with(value: &Value, publishers: bool) -> Result<Vec<Cert>, String> {
     let mut out = vec![];
     for c in value["certificates"].as_array().into_iter().flatten() {
         let name = c["name"].as_str().unwrap_or_default().to_string();
@@ -54,14 +66,20 @@ fn parse(value: &Value) -> Result<Vec<Cert>, String> {
             .map_err(|e| format!("{name}: not base64 ({e})"))?;
         let (_, x) = x509_parser::parse_x509_certificate(&der)
             .map_err(|e| format!("{name}: not an X.509 certificate ({e})"))?;
-        if !x.is_ca() {
-            return Err(format!("{name}: not a CA certificate (basic constraints)"));
-        }
         let store = match c["store"].as_str() {
             None | Some("root") => "Root",
             Some("intermediate") => "CA",
+            Some("trusted_publisher") if publishers => "TrustedPublisher",
             Some(s) => return Err(format!("{name}: unknown store {s:?}")),
         };
+        if store != "TrustedPublisher" && !x.is_ca() {
+            return Err(format!("{name}: not a CA certificate (basic constraints)"));
+        }
+        if store == "TrustedPublisher" && x.is_ca() {
+            return Err(format!(
+                "{name}: a trusted publisher is a signing certificate, not a CA"
+            ));
+        }
         out.push(Cert { name, der, store });
     }
     if out.is_empty() {
@@ -321,6 +339,37 @@ impl Plugin for CaCertificates {
     }
 }
 
+impl Plugin for CodeSigningTrust {
+    fn name(&self) -> &'static str {
+        "windows.code_signing_trust"
+    }
+    fn majors(&self) -> &'static [u32] {
+        &[1]
+    }
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Windows]
+    }
+    fn apply(&self, sys: &dyn Sys, _id: &str, value: &Value, prev: Option<&Value>) -> Applied {
+        match parse_with(value, true) {
+            Ok(certs) => apply_windows(sys, &certs, prev),
+            Err(e) => Applied::failed(e, prev.cloned()),
+        }
+    }
+    fn remove(&self, sys: &dyn Sys, record: &Value) -> Result<(), String> {
+        let errors: Vec<String> = record["certs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|h| remove_one(sys, h).err())
+            .collect();
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -437,6 +486,48 @@ mod tests {
         let sys = FakeSys::new(Platform::Linux);
         let r = CaCertificates.apply(&sys, "corp", &value(&[&ca_der("A", true)]), None);
         assert_eq!(r.state, SettingState::Unsupported);
+    }
+
+    #[test]
+    fn code_signing_trust_puts_each_certificate_in_its_store() {
+        let sys = FakeSys::new(Platform::Windows);
+        let (root, ca, leaf) = (
+            ca_der("Root", true),
+            ca_der("CS CA", true),
+            ca_der("Signer", false),
+        );
+        let enc = |d: &[u8]| base64::engine::general_purpose::STANDARD.encode(d);
+        let v = json!({"certificates": [
+            {"name": "MyDM root", "x509": enc(&root), "store": "root"},
+            {"name": "MyDM Code Signing CA", "x509": enc(&ca), "store": "intermediate"},
+            {"name": "Publisher", "x509": enc(&leaf), "store": "trusted_publisher"},
+        ]});
+        sys.answer("certutil -store", 1, "");
+        let r = CodeSigningTrust.apply(&sys, "codesign", &v, None);
+        assert_eq!(r.state, SettingState::Applied, "{:?}", r.detail);
+        let ran = sys.ran();
+        for (store, d) in [("Root", &root), ("CA", &ca), ("TrustedPublisher", &leaf)] {
+            assert!(
+                ran.iter().any(
+                    |c| c.starts_with(&format!("certutil -f -addstore {store} "))
+                        && c.contains(&thumb(d))
+                ),
+                "{store}: {ran:?}"
+            );
+        }
+        CodeSigningTrust.remove(&sys, &r.record.unwrap()).unwrap();
+        assert!(!CodeSigningTrust.platforms().contains(&Platform::Linux));
+        // A CA as a publisher, or a publisher in the general setting type, is refused.
+        let bad = json!({"certificates": [{"name": "x", "x509": enc(&ca), "store": "trusted_publisher"}]});
+        assert_eq!(
+            CodeSigningTrust.apply(&sys, "c", &bad, None).state,
+            SettingState::Failed
+        );
+        let bad = json!({"certificates": [{"name": "x", "x509": enc(&leaf), "store": "trusted_publisher"}]});
+        assert_eq!(
+            CaCertificates.apply(&sys, "c", &bad, None).state,
+            SettingState::Failed
+        );
     }
 
     #[test]

@@ -120,14 +120,18 @@ device users take a username or ID.
 | Administrators | `admins list`, `create <name> --role admin`, `reset <id> --password/--disabled true` |
 | Roles | `roles list`, `show <key>`, `create <name> [--copy helpdesk] [--add …] [--remove …]`, `edit <key> --add …/--remove …`, `delete <key>`, `history <key>`; `permissions` lists every permission. Give a custom role with `--role custom:<key>` |
 | API tokens | `tokens list`, `create <name> --role helpdesk [--group …] [--ttl-days …]`, `revoke` |
+| Single sign-on to web apps | `sso status`, `templates`, `apps list`, `apps get <app>` (ID, client ID or name; its secrets without their values), `apps create <name> --client-type confidential --auth-method client_secret_basic --redirect-uri https://… [--template …] [--group …] [--scope …] [--json …]` (a new client secret is printed once), `apps update <app> [--paused true] [--group …] …` (options not given keep their value), `apps add-secret <app>` (the next secret, printed once), `apps revoke-secret <app> <secret ID> --yes`, `apps revoke-tokens <app> --yes`, `apps delete <app> --yes`, `sessions [--user …]`, `end-session <id> --yes`, `signout <user> --yes`, `keys list`, `keys next <RS256\|ES256>`, `keys activate <kid>`, `keys retire <kid> --yes`, `keys emergency <alg> --yes` (ends every SSO session and token) ([guide](WEB-ADMIN.md#single-sign-on-for-web-apps)) |
+| SAML sign-in to the console | `saml show`, `saml set --metadata-url https://… \| --metadata-file idp.xml [--role-mapping GROUP=ROLE …] [--role-mappings-json @file] [--sp-entity-id …] [--acs-url …] [--groups-attribute …] [--subject-mode sub\|entra_oid] [--certificate-file next.pem] [--clear-certificates]` (options not given keep their saved value; pasted metadata isn't returned by the server, so give `--metadata-file` again), `saml refresh`, `saml keys list`, `keys next`, `keys activate <kid>`, `keys retire <kid> --yes` (Owner) |
 | Admin rights | `admin-access list`, `approve`, `deny`, `revoke`, `grant <device> --account … --minutes 30` |
 | Server settings | `settings list [--category …]`, `get <key>`, `set key=value …`, `reset <key>`, `history`, `export`, `import <file>`, `requests` |
 | Waiting reports | `ingest show` (device reports that arrived while the server was busy: how many wait, since when, and the ones that could not be applied), `ingest retry <id>` |
-| Storage | `storage show` (content store against its budget, unused files, the database's largest tables), `storage check` (check now; deletes unused files when `storage.mode` is `prune`), `storage devices [--group G] [--limit N]` (what each agent holds on its device as it last reported it, low space and over budget first) |
+| Storage | `storage show` (content store against its budget, use per category, unused files, the database's largest tables), `storage check` (check now; deletes unused files when `storage.mode` is `prune`), `storage devices [--group G] [--limit N]` (what each agent holds on its device as it last reported it, low space and over budget first) |
+| Pass-through downloads | `pass-through show` (whether new files are passed through and why, how many live only at their source), `pass-through changed` (those whose source changed or failed, with their feed by name), `pass-through store <file>… \| --all` (keep a copy in the content store again; a file by its SHA-256, the start of it, or its file name) |
 | Emergency account | `break-glass show` (its password's age and the sign-ins with it), `break-glass confirm <id> --reason "…"` (signed in with your own Owner account, not a token). It is made and its password replaced only in the console |
+| Certificate authorities | `pki list` (and how many devices know the newest list of roots), `pki health` (when each CA ends, issued certificates ending soon or ended; warns before a CA in use ends), `add-root <file or ->` (the line `keytool ca-root-next` printed), `activate-root <id> [--confirm-missing n]`, `retire-root <id> [--compromised --confirm-missing n] --yes`, `new-intermediate <role> [--out file.csr]`, `upload-intermediate <id> <file>` ([replacing the root](WEB-ADMIN.md#certificate-authorities)) |
 | Banned clients | `bans list [--limit n]`, `bans unban <address>` (addresses banned for failed sign-ins or enrollments, or probing) |
-| Compliance and audit | `compliance summary`, `results`, `failing-rules`; `compliance import-baseline <zip>` (a Microsoft security baseline into a policy: preview, `--gpo`, `--release`, `--out`, `--create-policy`); `compliance frameworks [framework] [--release] [--device] [--all]` (devices passing, failing and not reporting per framework, failing controls); `compliance evidence -f report.zip [--group ID] [--profile ID] [--framework cis]` (a signed evidence report for auditors) and `compliance verify-evidence report.zip --root <kid>:<public key>` (checks one offline, needs no server or sign-in); `compliance actions`, `run-actions`, `plan <group> [-d plan.json | --remove]`, `quarantine <device> [--vlan] [--reason]`, `release <device>`, `nac-lookup --mac|--cert-sha256|--serial` (compliance actions and network quarantine); `audit [--limit n]` (warns if the hash chain is broken) |
-| Offline keys | `keytool root-new`, `manifest-show`, `manifest-sign`, `release-key-new`, `release-sign` (from package files or `--from-index`), `index-key-new`, `index-make`, `index-sign`, `ca-root-new`, `ca-sign-intermediate` (see below) |
+| Compliance and audit | `compliance summary`, `results`, `failing-rules [--profile] [--group] [--platform]` (rules failing on the most devices; devices that report nothing are counted apart), `failing-devices <rule> [--profile] [--group] [--platform]` (the devices behind a rule and what each found); `compliance import-baseline <zip>` (a Microsoft security baseline into a policy: preview, `--gpo`, `--release`, `--out`, `--create-policy`); `compliance frameworks [framework] [--release] [--device] [--all]` (devices passing, failing and not reporting per framework, failing controls); `compliance evidence -f report.zip [--group ID] [--profile ID] [--framework cis]` (a signed evidence report for auditors) and `compliance verify-evidence report.zip --root <kid>:<public key>` (checks one offline, needs no server or sign-in); `compliance actions`, `run-actions`, `plan <group> [-d plan.json | --remove]`, `quarantine <device> [--vlan] [--reason]`, `release <device>`, `nac-lookup --mac|--cert-sha256|--serial` (compliance actions and network quarantine); `audit [--limit n]` (warns if the hash chain is broken) |
+| Offline keys | `keytool root-new`, `manifest-show`, `manifest-sign`, `release-key-new`, `release-sign` (from package files or `--from-index`), `index-key-new`, `index-make`, `index-sign`, `ca-root-new`, `ca-root-next` (the next root, signed by the one in use), `ca-sign-intermediate` (see below) |
 | About and licence | `about` (version, copyright, licence, link to the source), `notices` (the NOTICE file: copyright, LGPL-3.0-only and the attribution terms); no sign-in needed |
 | Anything else | `mydmctl api <METHOD> <path> [-d JSON or @file] [-q key=value]`, e.g. `mydmctl api GET security-tools/gaps` |
 
@@ -212,6 +216,7 @@ mydmctl apps rework-packages <source id> 1.0-1   # apt and dnf: work out its pac
 mydmctl apps untrack <source id>                # no new versions; nothing is uninstalled
 mydmctl apps scans <source id> 1.2.0
 mydmctl apps rescan <source id> 1.1.0 1.2.0   # again, with the current signatures
+mydmctl apps force-install <app id> --group <group id>   # Android: install now, also while roaming; `--end` stops it
 mydmctl apps urgent <source id> 1.2.1 --reason "fixes an exploited flaw"   # approve and roll out now
 mydmctl app-templates list                     # ready-made sets of free apps
 mydmctl app-templates apply development-oss --group Developers --dry-run
@@ -246,6 +251,23 @@ Upload an app and use the setting it returns:
 
 ```sh
 mydmctl -o json apps upload-desktop 7z2409-x64.msi | jq .setting
+```
+
+Add a web app that signs people in with MyDM, and roll its client secret later:
+
+```sh
+mydmctl sso apps create Grafana --template grafana --client-type confidential \n  --auth-method client_secret_basic --redirect-uri https://grafana.example.com/login/generic_oauth \n  --group Office
+mydmctl sso apps add-secret Grafana        # give the new secret to Grafana, then:
+mydmctl sso apps get Grafana               # the old secret's ID
+mydmctl sso apps revoke-secret Grafana <old secret ID> --yes
+```
+
+Sign in to the console with SAML (Entra ID, AD FS, Keycloak):
+
+```sh
+mydmctl saml set --metadata-url https://idp.example.com/metadata --role-mapping it-admins=admin
+mydmctl saml set --metadata-url https://idp.example.com/metadata --email-attribute mail
+mydmctl saml keys next && mydmctl saml keys list
 ```
 
 A script with an API token (read-only role):

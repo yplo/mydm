@@ -9,7 +9,7 @@ import android.content.Intent;
 
 import net.yplo.mydm.agent.AgentStore;
 
-/** After boot or an agent update: lost mode back on screen, the periodic job and location alarm re-armed, one check-in. */
+/** After boot or an agent update: lost mode back on screen, the periodic job, location alarm and download pause reminder re-armed, one check-in. */
 public final class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -18,6 +18,8 @@ public final class BootReceiver extends BroadcastReceiver {
             net.yplo.mydm.agent.backend.LostModeManager.enforce(context);
             SyncJobService.schedulePeriodic(context);
             SyncJobService.syncNow(context);
+            // Alarms don't survive a reboot: the download pause reminder's is set again.
+            net.yplo.mydm.agent.backend.DownloadGate.remindIfDue(context);
             PendingResult done = goAsync();
             Context app = context.getApplicationContext();
             new Thread(() -> {

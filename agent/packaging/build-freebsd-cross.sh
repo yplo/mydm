@@ -28,6 +28,52 @@ if [ -n "$need" ]; then
   apt-get update -qq && apt-get install -y -qq $need >/dev/null
 fi
 
+# Download $1 to $2 over PARTS connections. The archive sends each connection only some 25 KB/s, so
+# one connection needs two hours for the 200 MB base system, longer than a CI job may run. Each
+# part goes on where it stopped, also in a later run; the caller checks the SHA-256 of the whole.
+PARTS=16
+fetch_parts() {
+  size=$(curl -fsSIL --retry 5 --retry-delay 5 --retry-all-errors "$1" | tr -d '\r' |
+    awk 'tolower($1) == "content-length:" { n = $2 } END { print n }')
+  [ "${size:-0}" -gt 0 ] || { echo "no size for $1" >&2; return 1; }
+  chunk=$(((size + PARTS - 1) / PARTS))
+  pids=""
+  i=0
+  while [ "$i" -lt "$PARTS" ]; do
+    fetch_part "$1" "$2.$i" $((i * chunk)) "$chunk" "$size" &
+    pids="$pids $!"
+    i=$((i + 1))
+  done
+  ok=1
+  for pid in $pids; do wait "$pid" || ok=0; done
+  [ "$ok" = 1 ] || { echo "download of $1 not complete" >&2; return 1; }
+  i=0
+  : > "$2"
+  while [ "$i" -lt "$PARTS" ]; do
+    cat "$2.$i" >> "$2"
+    rm -f "$2.$i"
+    i=$((i + 1))
+  done
+}
+
+# One part: url, file, first byte, length of a part, size of the whole.
+fetch_part() {
+  want=$4
+  [ $(($3 + want)) -le "$5" ] || want=$(($5 - $3))
+  tries=0
+  while :; do
+    have=$(stat -c %s "$2" 2>/dev/null || echo 0)
+    [ "$have" -lt "$want" ] || break
+    [ "$tries" -lt 20 ] || return 1
+    [ "$tries" = 0 ] || sleep 5
+    tries=$((tries + 1))
+    # A server that ignores the range would send the whole file: --max-filesize stops that.
+    curl -fsSL --connect-timeout 30 --speed-limit 1000 --speed-time 60 --max-filesize "$want" \
+      -r "$(($3 + have))-$(($3 + want - 1))" "$1" >> "$2" || true
+  done
+  [ "$have" = "$want" ]
+}
+
 VERSION=${MDM_AGENT_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$SRC/server/Cargo.toml" | head -1)}
 mkdir -p "$OUT" "$SYSROOT_DIR"
 for a in $ARCHES; do
@@ -38,9 +84,7 @@ for a in $ARCHES; do
   esac
   txz="$SYSROOT_DIR/base-$RELEASE-$a.txz"
   if ! echo "$sum  $txz" | sha256sum -c --status 2>/dev/null; then
-    # The archive can be slow: an interrupted download goes on where it stopped.
-    curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -C - -o "$txz.part" \
-      "https://archive.freebsd.org/old-releases/$dir/$RELEASE-RELEASE/base.txz"
+    fetch_parts "https://archive.freebsd.org/old-releases/$dir/$RELEASE-RELEASE/base.txz" "$txz.part"
     echo "$sum  $txz.part" | sha256sum -c --quiet || { rm -f "$txz.part"; exit 1; }
     mv "$txz.part" "$txz"
   fi

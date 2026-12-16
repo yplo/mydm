@@ -556,12 +556,10 @@ pub async fn run_pending(st: &AppState) -> anyhow::Result<bool> {
             .as_deref()
             == Some(PENDING)
     {
-        // After the wizard (it runs only while nothing exists yet) and once signing keys exist.
+        // Once a policy signing key is active. The defaults don't count for `setup::is_fresh`, so
+        // the first-run wizard still opens on a new installation that has them.
         // (Without MDM_KEK nothing can be signed until a restart with it: no point waiting.)
-        let wizard_done = setup::outcome(&mut conn, st.tenant_id, crate::wizard::STEP)
-            .await?
-            .is_some();
-        if !wizard_done || !crate::default_policies::policy_key_ready(st).await? {
+        if !crate::default_policies::policy_key_ready(st).await? {
             waiting = true;
         } else {
             match crate::default_policies::ensure(st).await {

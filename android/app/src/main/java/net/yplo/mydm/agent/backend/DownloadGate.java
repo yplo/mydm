@@ -3,10 +3,13 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 package net.yplo.mydm.agent.backend;
 
+import android.app.AlarmManager;
+import android.app.PendingIntent;
 import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -18,6 +21,7 @@ import com.github.openjson.JSONObject;
 
 import net.yplo.mydm.agent.AgentStore;
 import net.yplo.mydm.agent.sync.SyncJobService;
+import net.yplo.mydm.agent.ui.Notifications;
 import net.yplo.mydm.core.DownloadRules;
 import net.yplo.mydm.core.PolicyMerge;
 
@@ -83,6 +87,10 @@ public final class DownloadGate {
         savePause(ctx, pause);
         DownloadRules rules = DownloadRules.from(setting(settings));
         rememberRules(ctx, rules == null ? null : setting(settings));
+        // The reminder an hour before the pause ends, if its alarm was missed (reboot, Doze), and
+        // its alarm set again or cancelled, under this round's rules. The pause is saved above
+        // and not again in this round, so its mark of a shown reminder stays.
+        remindIfDue(ctx);
         return new DownloadGate(rules, network(ctx), pause, now);
     }
 
@@ -211,6 +219,19 @@ public final class DownloadGate {
     }
 
     /**
+     * What a screen offers for the pause (see {@link DownloadRules#pauseControl}): {@code fromKiosk}
+     * when it is open while a kiosk holds the phone ({@link #inKiosk}).
+     */
+    public static String pauseControl(Context ctx, boolean fromKiosk) {
+        return DownloadRules.pauseControl(currentRules(ctx), pauseState(ctx), System.currentTimeMillis(), fromKiosk);
+    }
+
+    /** Whether a kiosk holds the phone now (not suspended by an offline code). */
+    public static boolean inKiosk(Context ctx) {
+        return DownloadRules.kioskActive(AgentStore.get(ctx).backendState().optJSONObject("kiosk"));
+    }
+
+    /**
      * The person paused downloads for {@code lengthMs} (one of {@link DownloadRules#PAUSE_LENGTHS_MS},
      * capped by the setting). Returns the end, or 0 when a pause isn't allowed now.
      */
@@ -223,6 +244,7 @@ public final class DownloadGate {
         savePause(ctx, p);
         AgentStore.get(ctx).queueEvent("download_pause_started", Instant.ofEpochMilli(now),
                 new JSONObject().put("who", "user").put("until", Instant.ofEpochMilli(until).toString()));
+        armReminder(ctx, r, p, net.yplo.mydm.agent.net.HttpClient.nowMs());
         return until;
     }
 
@@ -231,8 +253,59 @@ public final class DownloadGate {
         JSONObject p = pauseState(ctx);
         if (!DownloadRules.resume(p)) return false;
         savePause(ctx, p);
+        armReminder(ctx, currentRules(ctx), p, net.yplo.mydm.agent.net.HttpClient.nowMs());
+        Notifications.cancelPauseEnding(ctx);
         AgentStore.get(ctx).queueEvent("download_pause_ended", Instant.now(), new JSONObject().put("who", "user"));
         return true;
+    }
+
+    // ---- the reminder an hour before the pause ends (contract §45) ----
+
+    /**
+     * Show the "downloads resume soon" notification when it is due (once per pause), and set the
+     * alarm for it otherwise. Called by the alarm, at boot and at the start of every round, so a
+     * reboot or a missed alarm only delays it until the next round. True when it was shown now.
+     *
+     * <p>It runs outside a round too, where the clock hasn't been checked against the server: so
+     * it reads the agent's time ({@link net.yplo.mydm.agent.net.HttpClient#nowMs}) and never saves
+     * it as the pause's latest seen time, which a fast clock would otherwise move ahead for good
+     * and end pauses early. Only the round's {@link #load} records the time it saw.
+     */
+    public static synchronized boolean remindIfDue(Context ctx) {
+        JSONObject p = pauseState(ctx);
+        DownloadRules r = currentRules(ctx);
+        long now = net.yplo.mydm.agent.net.HttpClient.nowMs();
+        boolean due = DownloadRules.reminderDue(r, p, now);
+        if (due) {
+            Notifications.pauseEnding(ctx, DownloadRules.pausedUntil(p, now));
+            DownloadRules.reminded(p);
+            savePause(ctx, p);
+        }
+        armReminder(ctx, r, p, now);
+        return due;
+    }
+
+    /** Set the reminder's alarm for the running pause, or cancel it when there is none to show. */
+    private static void armReminder(Context ctx, DownloadRules r, JSONObject pause, long now) {
+        AlarmManager am = ctx.getSystemService(AlarmManager.class);
+        if (am == null) return;
+        PendingIntent pi = PendingIntent.getBroadcast(ctx, RETRY_JOB_ID,
+                new Intent(ctx, PauseReminderReceiver.class),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        long at = DownloadRules.reminderAt(r, pause, now);
+        if (at <= 0) {
+            am.cancel(pi);
+            return;
+        }
+        // The alarm runs on the system clock; `now` is the agent's time (the system clock plus
+        // the offset found against the server's signed time).
+        long systemAt = Math.max(at, now) - (now - System.currentTimeMillis());
+        try {
+            // Inexact and allowed while idle: Doze may delay it a little, never skip it.
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, systemAt, pi);
+        } catch (RuntimeException ignored) {
+            // Too many alarms: the next round shows it.
+        }
     }
 
     /** Items the last round held back, for the status screen. */

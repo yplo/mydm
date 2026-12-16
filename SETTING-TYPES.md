@@ -43,6 +43,7 @@ Every setting a policy can carry, and where the agents carry it out. Taken from 
 | **Network** |  |  |  |  |  |  |  |  |  |  |
 | `desktop.firewall@1` firewall | ✓ | — | ✓ | ✓ | ✓ | ✓ | ◐ | — | — | Windows Defender Firewall; Linux: an nftables table per setting (needs `nft`) |
 | `desktop.ca_certificates@1` trusted CA certificates | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ✓ | — | Linux: `update-ca-certificates` or `update-ca-trust`; FreeBSD: `certctl rehash` |
+| `windows.code_signing_trust@1` code-signing trust | ✓ | ✓ | — | — | — | — | — | — | — | Sent by the server in each group's managed settings: MyDM root, CAs and code-signing certificates into the Root, CA and TrustedPublisher stores (`certutil`) |
 | `desktop.network@1` Wi-Fi and wired 802.1X | ◐ | ◐ | ◐ | ◐ | ◐ | ◐ | ◐ | — | — | Windows: open, WPA2 and WPA3 personal Wi-Fi only; enterprise Wi-Fi and wired 802.1X `unsupported`. Linux: needs NetworkManager (Ubuntu Server doesn't have it) |
 | `android.wifi@1` Wi-Fi network | — | — | — | — | — | — | — | — | ◐ | Needs device owner |
 | `android.ca_certificate@1` trusted CA certificate | — | — | — | — | — | — | — | — | ✓ |  |

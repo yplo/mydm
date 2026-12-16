@@ -13,6 +13,8 @@ use uuid::Uuid;
 pub struct ClientDevice {
     pub tenant_id: Uuid,
     pub device_id: Uuid,
+    /// The device's group, or for a device without one the group kept for those
+    /// (`root_policy::policy_group`): the group whose policies and approvals it gets.
     pub device_group_id: Option<Uuid>,
 }
 
@@ -24,7 +26,11 @@ pub async fn device_for_client(
     client_id: &str,
 ) -> sqlx::Result<Option<ClientDevice>> {
     sqlx::query_as(
-        "SELECT d.tenant_id, d.id AS device_id, d.device_group_id
+        "SELECT d.tenant_id, d.id AS device_id,
+                COALESCE(d.device_group_id,
+                         (SELECT r.ungrouped_group_id FROM root_policies r
+                            JOIN device_groups g ON g.id = r.ungrouped_group_id AND g.deleted_at IS NULL
+                           WHERE r.tenant_id = d.tenant_id)) AS device_group_id
            FROM device_inventory i JOIN devices d ON d.id = i.device_id
           WHERE i.section = 'os' AND lower(i.data ->> 'windows_update_client_id') = lower($1)
             AND d.platform = 'windows' AND d.status = 'active'

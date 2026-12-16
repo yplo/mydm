@@ -1228,3 +1228,449 @@ async fn pairs_and_syncs_an_air_gapped_staging_machine(
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The root CA replaced from the command line (docs/design/root-ca-rotation.md): offline steps with
+/// `keytool`, the rest over the API. The files with private keys are refused.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn replaces_the_root_ca(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let server = serve(mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]).with_kek(kek),
+    ))
+    .await;
+    let dir = std::env::temp_dir().join(format!("mdmctl-pki-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |n: &str| dir.join(n).display().to_string();
+    let lab = Lab {
+        server,
+        config: dir.join("config.json"),
+    };
+    let (key1, key2) = (file("root-1.json"), file("root-2.json"));
+    let add = ["-o", "json", "pki", "add-root", "-"];
+
+    let line = lab
+        .run(None, &["keytool", "ca-root-new", "--out", &key1], None)
+        .await
+        .ok()
+        .stdout;
+    let secret = lab
+        .run(Some(ADMIN), &["pki", "add-root", &key1], None)
+        .await;
+    assert_ne!(secret.code, 0);
+    assert!(secret.stderr.contains("private key"), "{}", secret.stderr);
+    let one = lab.run(Some(ADMIN), &add, Some(&line)).await.ok().json();
+    assert_eq!(one["status"], "active");
+
+    let line = lab
+        .run(
+            None,
+            &["keytool", "ca-root-next", "--key", &key1, "--out", &key2],
+            None,
+        )
+        .await
+        .ok()
+        .stdout;
+    let two = lab.run(Some(ADMIN), &add, Some(&line)).await.ok().json();
+    assert_eq!(two["status"], "next");
+    let (id1, id2) = (one["id"].as_str().unwrap(), two["id"].as_str().unwrap());
+    lab.admin(&["pki", "activate-root", id2]).await;
+
+    // An intermediate signed offline by the new root.
+    let (csr, cert) = (file("tls.csr"), file("tls.pem"));
+    let made = lab
+        .admin(&["pki", "new-intermediate", "server_tls", "--out", &csr])
+        .await;
+    let ca = made.stderr.trim().rsplit(' ').next().unwrap().to_string();
+    lab.run(
+        None,
+        &[
+            "keytool",
+            "ca-sign-intermediate",
+            "--key",
+            &key2,
+            "--csr",
+            &csr,
+            "--out",
+            &cert,
+        ],
+        None,
+    )
+    .await
+    .ok();
+    lab.admin(&["pki", "upload-intermediate", &ca, &cert]).await;
+
+    let asked = lab
+        .run(Some(ADMIN), &["pki", "retire-root", id1], None)
+        .await;
+    assert_ne!(asked.code, 0, "needs --yes");
+    lab.admin(&["pki", "retire-root", id1, "--yes"]).await;
+    let v = lab.admin(&["-o", "json", "pki", "list"]).await;
+    let v = v.json();
+    let list = v["authorities"].as_array().or(v.as_array()).unwrap();
+    let status = |id: &str| list.iter().find(|c| c["id"] == id).unwrap()["status"].clone();
+    assert_eq!(
+        (status(id1), status(id2)),
+        (json!("retired"), json!("active"))
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// `mydmctl sso` and `mydmctl saml` (docs/design/identity-sso-and-sign-in-security.md, steps 6
+/// and 10): an SSO web app with its client secret shown once, an update that keeps what isn't
+/// given, a second secret, signing keys; the SAML provider saved from a metadata file, changed
+/// without losing its role mappings, and MyDM's SAML keys rolled.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn manages_sso_apps_and_saml(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let server = serve(mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()]).with_kek(kek),
+    ))
+    .await;
+    let dir = std::env::temp_dir().join(format!("mdmctl-sso-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let lab = Lab {
+        server,
+        config: dir.join("config.json"),
+    };
+    lab.admin(&["api", "POST", "device-groups", "-d", r#"{"name":"Office"}"#])
+        .await;
+
+    // An app: its client secret is printed once, below the app.
+    let t = lab
+        .admin(&[
+            "sso",
+            "apps",
+            "create",
+            "Grafana",
+            "--client-type",
+            "confidential",
+            "--auth-method",
+            "client_secret_basic",
+            "--redirect-uri",
+            "https://grafana.example/login/generic_oauth",
+            "--group",
+            "Office",
+        ])
+        .await;
+    assert!(
+        t.stdout.contains("Client secret (shown once"),
+        "{}",
+        t.stdout
+    );
+    assert!(t.stdout.contains("mdmsso"), "{}", t.stdout);
+    let apps = lab
+        .admin(&["-o", "json", "sso", "apps", "list"])
+        .await
+        .json();
+    let app = &apps["items"][0];
+    assert_eq!(app["name"], "Grafana");
+    assert_eq!(app["allowed_groups"].as_array().unwrap().len(), 1);
+    let client_id = app["client_id"].as_str().unwrap().to_string();
+    // Required options are asked for before anything is sent.
+    let r = lab
+        .run(Some(ADMIN), &["sso", "apps", "create", "Wiki"], None)
+        .await;
+    assert_ne!(r.code, 0);
+    assert!(r.stderr.contains("--client-type"), "{}", r.stderr);
+
+    // An update by client ID changes only what is given.
+    let a = lab
+        .admin(&[
+            "-o",
+            "json",
+            "sso",
+            "apps",
+            "update",
+            &client_id,
+            "--description",
+            "Dashboards",
+            "--paused",
+            "true",
+        ])
+        .await
+        .json();
+    assert_eq!(a["description"], "Dashboards");
+    assert_eq!(a["paused"], true);
+    assert_eq!(
+        a["redirect_uris"],
+        json!(["https://grafana.example/login/generic_oauth"])
+    );
+    assert_eq!(a["allowed_groups"], app["allowed_groups"]);
+    assert!(a.get("client_secret").is_none());
+
+    // A second secret, then revoking the first; a third is refused while two are valid.
+    let a = lab
+        .admin(&["-o", "json", "sso", "apps", "add-secret", "Grafana"])
+        .await
+        .json();
+    assert!(a["client_secret"].as_str().unwrap().starts_with("mdmsso"));
+    let r = lab
+        .run(Some(ADMIN), &["sso", "apps", "add-secret", "Grafana"], None)
+        .await;
+    assert_ne!(r.code, 0);
+    let got = lab
+        .admin(&["-o", "json", "sso", "apps", "get", "Grafana"])
+        .await
+        .json();
+    let oldest = got["secrets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .min_by_key(|s| s["created_at"].as_str().unwrap().to_string())
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    lab.admin(&["sso", "apps", "revoke-secret", "Grafana", &oldest, "--yes"])
+        .await;
+    // Destructive commands want --yes when there's no terminal.
+    let r = lab
+        .run(Some(ADMIN), &["sso", "apps", "delete", "Grafana"], None)
+        .await;
+    assert_ne!(r.code, 0);
+    assert!(r.stderr.contains("--yes"), "{}", r.stderr);
+    lab.admin(&["sso", "apps", "revoke-tokens", "Grafana", "--yes"])
+        .await;
+    let s = lab.admin(&["-o", "json", "sso", "status"]).await.json();
+    assert!(s.get("templates").is_none() && s["mode"].is_string(), "{s}");
+    let t = lab.admin(&["sso", "templates"]).await;
+    assert!(t.stdout.contains("confidential"), "{}", t.stdout);
+    lab.admin(&["sso", "sessions"]).await;
+    let k = lab
+        .admin(&["-o", "json", "sso", "keys", "list"])
+        .await
+        .json();
+    assert!(!k["items"].as_array().unwrap().is_empty(), "{k}");
+    let n = lab
+        .admin(&["-o", "json", "sso", "keys", "next", "ES256"])
+        .await
+        .json();
+    assert!(n["kid"].is_string(), "{n}");
+    lab.admin(&["sso", "apps", "delete", "Grafana", "--yes"])
+        .await;
+    let apps = lab
+        .admin(&["-o", "json", "sso", "apps", "list"])
+        .await
+        .json();
+    assert_eq!(apps["items"], json!([]));
+
+    // SAML: the first save needs the metadata.
+    let r = lab.run(Some(ADMIN), &["saml", "set"], None).await;
+    assert_ne!(r.code, 0);
+    assert!(r.stderr.contains("--metadata-url"), "{}", r.stderr);
+    let idp =
+        mdm_saml::test_idp::TestIdp::new("https://idp.lan/realms/mydm", "https://idp.lan/sso");
+    let md = dir.join("idp-metadata.xml");
+    std::fs::write(&md, idp.metadata()).unwrap();
+    let md = md.display().to_string();
+    let saved = lab
+        .admin(&[
+            "-o",
+            "json",
+            "saml",
+            "set",
+            "--metadata-file",
+            &md,
+            "--sp-entity-id",
+            "https://mdm.example/api/v1/saml/metadata",
+            "--acs-url",
+            "https://mdm.example/api/v1/saml/acs",
+            "--role-mapping",
+            "it-admins=admin",
+        ])
+        .await
+        .json();
+    assert_eq!(saved["provider"]["issuer"], "https://idp.lan/realms/mydm");
+    // Pasted metadata isn't returned, so a change has to give it again …
+    let r = lab
+        .run(
+            Some(ADMIN),
+            &["saml", "set", "--email-attribute", "mail"],
+            None,
+        )
+        .await;
+    assert_ne!(r.code, 0);
+    assert!(r.stderr.contains("--metadata-file"), "{}", r.stderr);
+    // … and keeps the rest.
+    let saved = lab
+        .admin(&[
+            "-o",
+            "json",
+            "saml",
+            "set",
+            "--metadata-file",
+            &md,
+            "--email-attribute",
+            "mail",
+        ])
+        .await
+        .json();
+    let p = &saved["provider"];
+    assert_eq!(p["email_attribute"], "mail");
+    assert_eq!(p["acs_url"], "https://mdm.example/api/v1/saml/acs");
+    assert_eq!(
+        p["role_mappings"],
+        json!([{"group": "it-admins", "role": "admin"}])
+    );
+    let shown = lab.admin(&["-o", "json", "saml", "show"]).await.json();
+    assert_eq!(shown["provider"]["email_attribute"], "mail");
+    // MyDM's own keys: one active, a next one made and switched to.
+    let keys = lab
+        .admin(&["-o", "json", "saml", "keys", "list"])
+        .await
+        .json();
+    assert_eq!(keys["items"].as_array().unwrap().len(), 1, "{keys}");
+    let next = lab
+        .admin(&["-o", "json", "saml", "keys", "next"])
+        .await
+        .json();
+    let kid = next["kid"].as_str().unwrap().to_string();
+    let after = lab
+        .admin(&["-o", "json", "saml", "keys", "activate", &kid])
+        .await
+        .json();
+    let status = |kid: &str| {
+        after["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|k| k["kid"] == json!(kid))
+            .map(|k| k["status"].clone())
+    };
+    assert_eq!(status(&kid), Some(json!("active")), "{after}");
+    // A pasted provider can't be read again from an address.
+    let r = lab.run(Some(ADMIN), &["saml", "refresh"], None).await;
+    assert_ne!(r.code, 0);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Pass-through downloads: the state, the files whose source changed (feed by name), and Store by
+/// file name, by hash prefix and for all of them.
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn stores_pass_through_files_again(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let api = serve(mdm_api::router(mdm_api::AppState::new(
+        pool.clone(),
+        DEFAULT_TENANT_ID,
+        &[ADMIN.to_string()],
+    )))
+    .await;
+    let config = std::env::temp_dir().join(format!("mdmctl-test-{}.json", uuid::Uuid::new_v4()));
+    let lab = Lab {
+        server: api,
+        config: config.clone(),
+    };
+    let f = lab
+        .admin(&[
+            "-o",
+            "json",
+            "api",
+            "POST",
+            "app-feeds",
+            "-d",
+            &json!({"name": "Mirror", "kind": "nuget_v2", "url": "https://mirror.example.com/api/v2/"})
+                .to_string(),
+        ])
+        .await
+        .json();
+    let feed = f["id"].as_str().unwrap();
+    let (a, b, c) = ("a1".repeat(32), "b2".repeat(32), "c3".repeat(32));
+    for (sha, name, status) in [
+        (&a, Some("app-setup.exe"), Some("changed")),
+        (&b, None, Some("failed")),
+        (&c, Some("fine.msi"), None),
+    ] {
+        sqlx::query(
+            "INSERT INTO content_blobs (tenant_id, sha256, size, media_type, filename, created_by,
+                    location, upstream_kind, upstream_url, upstream_feed_id, upstream_status,
+                    upstream_error, upstream_checked_at)
+             VALUES ($1, $2, 1024, 'application/octet-stream', $3, 'test', 'upstream', 'feed',
+                     'https://mirror.example.com/files/x', $4::uuid, $5, $6, now())",
+        )
+        .bind(DEFAULT_TENANT_ID)
+        .bind(sha)
+        .bind(name)
+        .bind(feed)
+        .bind(status)
+        .bind(status.map(|_| "sha256 mismatch"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let s = lab
+        .admin(&["-o", "json", "pass-through", "show"])
+        .await
+        .json();
+    assert_eq!(
+        (
+            s["upstream"].as_i64(),
+            s["changed"].as_i64(),
+            s["active"].as_bool()
+        ),
+        (Some(3), Some(2), Some(false)),
+        "{s}"
+    );
+    assert!(s.get("problems").is_none(), "{s}");
+    let list = lab
+        .admin(&["-o", "json", "pass-through", "changed"])
+        .await
+        .json();
+    let rows = list.as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{list}");
+    assert!(rows.iter().all(|r| r["source"] == "Mirror"), "{list}");
+    let t = lab.admin(&["pass-through", "changed"]).await.ok();
+    assert!(
+        t.stdout.contains("app-setup.exe") && !t.stdout.contains("fine.msi"),
+        "{}",
+        t.stdout
+    );
+
+    // By file name and by the start of the hash.
+    let r = lab
+        .admin(&["-o", "json", "pass-through", "store", "app-setup.exe"])
+        .await
+        .json();
+    assert_eq!(r[0]["sha256"], json!(a), "{r}");
+    // Unknown names fail before anything is sent.
+    let bad = lab
+        .run(Some(ADMIN), &["pass-through", "store", "other.msi"], None)
+        .await;
+    assert_ne!(bad.code, 0);
+    assert!(bad.stderr.contains("no changed file"), "{}", bad.stderr);
+    // --all takes only what isn't requested yet.
+    let r = lab
+        .admin(&["-o", "json", "pass-through", "store", "--all"])
+        .await
+        .json();
+    assert_eq!(r.as_array().unwrap().len(), 1, "{r}");
+    assert_eq!(r[0]["sha256"], json!(b), "{r}");
+    let requested: Vec<String> = sqlx::query_scalar(
+        "SELECT sha256 FROM content_blobs WHERE store_requested ORDER BY sha256",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(requested, vec![a.clone(), b.clone()]);
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'content.store_requested'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audited, 2);
+    let _ = std::fs::remove_file(&config);
+}

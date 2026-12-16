@@ -349,10 +349,21 @@ async fn serve_beside_the_server() -> anyhow::Result<()> {
     serve(std::sync::Arc::new(staging)).await
 }
 
+/// How many `PgListener`s [`serve`] opens: web app icons, the Windows update catalog, agent packages
+/// and package searches.
+const LISTENERS: u32 = 4;
+
 /// The rounds, until the process is told to stop.
 async fn serve(staging: std::sync::Arc<Staging>) -> anyhow::Result<()> {
     // How often to look for due feeds (each feed has its own poll interval).
     let tick = number("MDM_STAGING_TICK_SECS", 300)?.max(10);
+    // Every listener keeps its connection for as long as staging runs, so they get a pool of their
+    // own: out of the working pool they would leave the rounds too few. One per listener below.
+    let listeners = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(LISTENERS)
+        .connect_with((*staging.pool.connect_options()).clone())
+        .await
+        .context("connecting the listeners")?;
     // Pass-through downloads: the fetch endpoint mdm-device asks for upstream files (PLAN.md,
     // "Pass-through downloads"). Loopback only; the supervisor sets the address and a per-start key.
     if let Some(listen) = env("MDM_STAGING_FETCH_LISTEN") {
@@ -403,7 +414,7 @@ async fn serve(staging: std::sync::Arc<Staging>) -> anyhow::Result<()> {
     // Icons of web apps: woken when one is added, every minute for retries.
     {
         let staging = staging.clone();
-        let mut listener = sqlx::postgres::PgListener::connect_with(&staging.pool).await?;
+        let mut listener = sqlx::postgres::PgListener::connect_with(&listeners).await?;
         listener.listen(mdm_db::web_apps::LOOKUP_CHANNEL).await?;
         tokio::spawn(async move {
             let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
@@ -425,7 +436,7 @@ async fn serve(staging: std::sync::Arc<Staging>) -> anyhow::Result<()> {
     // button; every minute for the schedule.
     {
         let staging = staging.clone();
-        let mut listener = sqlx::postgres::PgListener::connect_with(&staging.pool).await?;
+        let mut listener = sqlx::postgres::PgListener::connect_with(&listeners).await?;
         listener.listen(mdm_db::os_catalog::CHANNEL).await?;
         tokio::spawn(async move {
             match mdm_db::os_catalog::requeue_interrupted(&staging.pool, staging.tenant_id).await {
@@ -455,7 +466,7 @@ async fn serve(staging: std::sync::Arc<Staging>) -> anyhow::Result<()> {
     // every preset feed after a start takes many minutes).
     {
         let staging = staging.clone();
-        let mut listener = sqlx::postgres::PgListener::connect_with(&staging.pool).await?;
+        let mut listener = sqlx::postgres::PgListener::connect_with(&listeners).await?;
         listener
             .listen(mdm_db::agent_updates::FETCH_CHANNEL)
             .await?;
@@ -494,7 +505,7 @@ async fn serve(staging: std::sync::Arc<Staging>) -> anyhow::Result<()> {
     let mut interval = tokio::time::interval(std::time::Duration::from_secs(tick));
     // Package searches from the console wake staging at once (NOTIFY mdm_feed_lookup); the tick
     // picks up any that arrived while the listener was down.
-    let mut listener = sqlx::postgres::PgListener::connect_with(&staging.pool).await?;
+    let mut listener = sqlx::postgres::PgListener::connect_with(&listeners).await?;
     listener.listen("mdm_feed_lookup").await?;
     loop {
         tokio::select! {

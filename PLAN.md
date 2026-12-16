@@ -74,7 +74,7 @@ Build the server foundation every later phase relies on. Cross-cutting pieces (t
 
 **Done when:** a test client enrolls, pulls a signed policy, gets a command over MQTT and by polling with the broker stopped, renews an expired certificate through the recovery path; a Read-only token can't publish; a backup restores into a scratch database.
 
-Progress: 7 of 12 work items done; see [`TODO.md`](TODO.md#phase-1--core-platform-weeks-48).
+Progress: 8 of 12 work items done; see [`TODO.md`](TODO.md#phase-1--core-platform-weeks-48).
 
 ### Phase 2 — Admin console MVP (weeks 9–10)
 
@@ -103,7 +103,7 @@ Finish everything the Android MVP needs, then pilot it.
 
 **Done when:** a required app installs silently with no internet; a forced update reaches selected phones within one sync; a kiosk survives reboot; lost mode reports location; a replaced phone gets its predecessor's configuration.
 
-Progress: 4 of 11 work items done; see [`TODO.md`](TODO.md#phase-4--android-kiosk-location-and-app-distribution-weeks-1619-then-android-pilot-weeks-2021).
+Progress: 5 of 12 work items done; see [`TODO.md`](TODO.md#phase-4--android-kiosk-location-and-app-distribution-weeks-1619-then-android-pilot-weeks-2021).
 
 ### Phase 5 — Windows and Linux agent (weeks 22–26)
 
@@ -124,7 +124,7 @@ Add the deeper security controls for desktops once the base agent is stable.
 
 **Done when:** a CIS Level 1 profile in audit mode scores both VMs, enforce mode raises the score, a blocked USB stick is refused and logged, and an unlisted program is blocked on Ubuntu with eBPF and with the fanotify fallback.
 
-Progress: 3 of 8 work items done; see [`TODO.md`](TODO.md#phase-6--compliance-engine-usb-control-and-linux-ebpf-weeks-2729).
+Progress: 5 of 10 work items done; see [`TODO.md`](TODO.md#phase-6--compliance-engine-usb-control-and-linux-ebpf-weeks-2729).
 
 ### Phase 7 — Updates, app feeds, mirrors and desktop UIs (weeks 30–34)
 
@@ -227,7 +227,7 @@ Replace the C `guacd` and the Go Headscale with Rust services inside the MDM (PL
 
 **Done when:** a Windows 11 VM (attended, through a UAC prompt) and a Linux VM (VNC and SSH) are helped over the Rust engine with recordings playing back; Tailscale clients on Windows, Linux and the emulator join `mdm-mesh`, reach each other directly and through the Rust relay, and the mesh route works; no `guacd` in the image.
 
-Progress: 2 of 10 work items done; see [`TODO.md`](TODO.md#phase-17--rust-engines-for-remote-assistance-and-the-mesh-about-812-weeks-after-phase-16).
+Progress: 4 of 11 work items done; see [`TODO.md`](TODO.md#phase-17--rust-engines-for-remote-assistance-and-the-mesh-about-812-weeks-after-phase-16).
 
 ### Phase 18 — FreeBSD agent (about 3–4 weeks; after phase 5)
 
@@ -266,7 +266,7 @@ Because AI does the building, the schedule is limited by review, device testing 
 | USB, location, clocks | VMware USB passthrough of test sticks; emulator GPS simulation; VM and emulator clock changes | Scripts attach and detach USB devices, replay GPS tracks and move clocks past certificate expiry |
 | Cluster and file shares | Three server VMs plus a witness; a Samba/NFS file server VM for user profile shares | Fault injection by stopping VMs and cutting virtual networks |
 
-The lab runs on one PC shared by several threads: lab VMs in `E:\VirtualMachines\mydm-lab`, one VM, emulator or heavy build at a time, one Podman machine for every container. How to set it up and the rules: [`docs/LAB-SETUP.md`](docs/LAB-SETUP.md) and `AGENTS.md` §5.
+The lab runs on one PC shared by several threads: lab VMs in `F:\VirtualMachines\mydm-lab`, one VM, emulator or heavy build at a time, one Podman machine for every container. How to set it up and the rules: [`docs/LAB-SETUP.md`](docs/LAB-SETUP.md) and `AGENTS.md` §5.
 
 **What the emulator and VMs can't prove** (checked on real hardware in the Android pilot and phase 8):
 

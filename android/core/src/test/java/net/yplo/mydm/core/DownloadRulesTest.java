@@ -100,6 +100,91 @@ public class DownloadRulesTest {
     }
 
     @Test
+    public void reminderAnHourBeforeThePauseEnds() {
+        DownloadRules r = rules("{\"user_pause\":{\"allowed\":true}}");
+        JSONObject st = new JSONObject();
+        assertEquals(0, DownloadRules.reminderAt(r, st, T0));
+        assertFalse(DownloadRules.reminderDue(r, st, T0));
+        long until = DownloadRules.startPause(r, st, D, T0);
+        assertEquals(until - H, DownloadRules.reminderAt(r, st, T0));
+        assertFalse(DownloadRules.reminderDue(r, st, until - H - 1));
+        assertTrue(DownloadRules.reminderDue(r, st, until - H));
+        assertTrue(DownloadRules.reminderDue(r, st, until - 1));
+        // Shown once per pause.
+        DownloadRules.reminded(st);
+        assertFalse(DownloadRules.reminderDue(r, st, until - 1));
+        assertEquals(0, DownloadRules.reminderAt(r, st, until - 1));
+        // Over: nothing to remind of.
+        DownloadRules.expire(st, until);
+        assertFalse(DownloadRules.reminderDue(r, st, until + 1));
+        // A new pause gets its own reminder.
+        long next = DownloadRules.startPause(r, st, 3 * D, until + H);
+        assertEquals(next - H, DownloadRules.reminderAt(r, st, until + H));
+        assertTrue(DownloadRules.reminderDue(r, st, next - 30 * 60_000L));
+    }
+
+    @Test
+    public void noReminderForAnHourPauseOrAfterResume() {
+        DownloadRules r = rules("{\"user_pause\":{\"allowed\":true}}");
+        JSONObject st = new JSONObject();
+        // The person chose an hour a moment ago: no reminder right away.
+        DownloadRules.startPause(r, st, H, T0);
+        assertEquals(0, DownloadRules.reminderAt(r, st, T0));
+        assertFalse(DownloadRules.reminderDue(r, st, T0 + 30 * 60_000L));
+        assertTrue(DownloadRules.resume(st));
+        DownloadRules.startPause(r, st, D, T0 + 2 * H);
+        assertTrue(DownloadRules.resume(st));
+        assertEquals(0, DownloadRules.reminderAt(r, st, T0 + 2 * H));
+        assertFalse(DownloadRules.reminderDue(r, st, T0 + 2 * H + D - 1));
+        // Nothing to mark without a pause.
+        DownloadRules.reminded(st);
+        assertFalse(st.has("reminded"));
+    }
+
+    @Test
+    public void reminderFollowsTheTrustedTime() {
+        DownloadRules r = rules("{\"user_pause\":{\"allowed\":true}}");
+        JSONObject st = new JSONObject();
+        long until = DownloadRules.startPause(r, st, D, T0);
+        // The clock went back after the reminder time was seen: still due, by the latest time seen.
+        DownloadRules.observe(st, until - 30 * 60_000L);
+        assertTrue(DownloadRules.reminderDue(r, st, T0 + H));
+        // A clock moved past the end: the pause is over, no reminder.
+        JSONObject late = new JSONObject();
+        long u2 = DownloadRules.startPause(r, late, D, T0);
+        assertFalse(DownloadRules.reminderDue(r, late, u2 + H));
+    }
+
+    @Test
+    public void reminderOnlyWhileThePauseHoldsSomethingBack() {
+        DownloadRules r = rules("{\"user_pause\":{\"allowed\":true}}");
+        JSONObject st = new JSONObject();
+        long until = DownloadRules.startPause(r, st, D, T0);
+        // The setting dropped: everything goes, so there is nothing to resume.
+        assertEquals(DownloadRules.GO, DownloadRules.decide(null, net(false, false), st, until - H, false, 1));
+        assertEquals(0, DownloadRules.reminderAt(null, st, until - H));
+        assertFalse(DownloadRules.reminderDue(null, st, until - 1));
+        // Pausing turned off: the running pause still holds downloads until its end, so it is reminded.
+        DownloadRules off = rules("{\"user_pause\":{\"allowed\":false}}");
+        assertEquals(DownloadRules.HELD_USER_PAUSE, DownloadRules.decide(off, net(false, false), st, until - H, false, 1));
+        assertTrue(DownloadRules.reminderDue(off, st, until - H));
+    }
+
+    @Test
+    public void askingForTheReminderNeverMovesTheSeenTime() {
+        DownloadRules r = rules("{\"user_pause\":{\"allowed\":true}}");
+        JSONObject st = new JSONObject();
+        long until = DownloadRules.startPause(r, st, D, T0);
+        long seen = st.optLong("seen");
+        // A fast clock at the alarm: due, but the pause isn't cut short by it.
+        assertFalse(DownloadRules.reminderDue(r, st, until + 5 * D));
+        DownloadRules.reminderAt(r, st, until - H);
+        DownloadRules.reminderDue(r, st, until - H);
+        assertEquals(seen, st.optLong("seen"));
+        assertTrue(DownloadRules.pausedUntil(st, T0 + H) > 0);
+    }
+
+    @Test
     public void pauseLimits() {
         DownloadRules off = rules("{\"user_pause\":{\"allowed\":false}}");
         assertEquals("not_allowed", DownloadRules.cannotPause(off, new JSONObject(), T0, false));
@@ -134,5 +219,66 @@ public class DownloadRulesTest {
         assertEquals(31, r.perMonth);
         assertEquals("pause", rules("{\"roaming\":\"sometimes\"}").roaming);
         assertEquals("limit", rules("{\"metered\":\"sometimes\"}").metered);
+    }
+
+    @Test
+    public void theKioskOffersThePauseOnlyWithInKiosk() {
+        DownloadRules no = rules("{\"user_pause\":{\"allowed\":true,\"in_kiosk\":false}}");
+        DownloadRules yes = rules("{\"user_pause\":{\"allowed\":true,\"in_kiosk\":true}}");
+        JSONObject st = new JSONObject();
+        assertNull(DownloadRules.pauseControl(null, st, T0, false));
+        assertEquals(DownloadRules.CONTROL_PAUSE, DownloadRules.pauseControl(no, st, T0, false));
+        assertNull(DownloadRules.pauseControl(no, st, T0, true));
+        assertEquals(DownloadRules.CONTROL_PAUSE, DownloadRules.pauseControl(yes, st, T0, true));
+        // A running pause can always be ended, in a kiosk too.
+        DownloadRules.startPause(no, st, D, T0);
+        assertEquals(DownloadRules.CONTROL_RESUME, DownloadRules.pauseControl(no, st, T0 + H, true));
+        DownloadRules.resume(st);
+        // The month's pauses used up: said so, never offered.
+        DownloadRules once = rules("{\"user_pause\":{\"allowed\":true,\"per_month\":1,\"in_kiosk\":true}}");
+        assertEquals(DownloadRules.CONTROL_LIMIT, DownloadRules.pauseControl(once, st, T0 + 2 * H, true));
+        assertNull(DownloadRules.pauseControl(rules("{\"user_pause\":{\"allowed\":false}}"), new JSONObject(), T0, false));
+    }
+
+    @Test
+    public void aSuspendedKioskIsNoKiosk() {
+        assertFalse(DownloadRules.kioskActive(null));
+        assertTrue(DownloadRules.kioskActive(new JSONObject("{\"mode\":\"multi_app\"}")));
+        assertFalse(DownloadRules.kioskActive(new JSONObject("{\"mode\":\"multi_app\",\"suspended\":true}")));
+    }
+
+    @Test
+    public void theReminderOpensOnlyWhatTheKioskShows() {
+        DownloadRules no = rules("{\"user_pause\":{\"allowed\":true,\"in_kiosk\":false}}");
+        DownloadRules yes = rules("{\"user_pause\":{\"allowed\":true,\"in_kiosk\":true}}");
+        assertEquals(DownloadRules.OPEN_STATUS, DownloadRules.reminderOpens(no, false, false, false));
+        assertEquals(DownloadRules.OPEN_STORE, DownloadRules.reminderOpens(yes, true, true, true));
+        assertEquals(DownloadRules.OPEN_STATUS, DownloadRules.reminderOpens(yes, true, false, true));
+        assertEquals(DownloadRules.OPEN_STATUS, DownloadRules.reminderOpens(no, true, true, true));
+        assertEquals(DownloadRules.OPEN_NOTHING, DownloadRules.reminderOpens(no, true, true, false));
+        assertEquals(DownloadRules.OPEN_NOTHING, DownloadRules.reminderOpens(yes, true, false, false));
+        // The setting gone while a pause runs: the kiosk's buttons still decide.
+        assertEquals(DownloadRules.OPEN_NOTHING, DownloadRules.reminderOpens(null, true, true, false));
+    }
+
+    @Test
+    public void theKioskHomeDecidesWhichButtonsThereAre() {
+        DownloadRules yes = rules("{\"user_pause\":{\"allowed\":true,\"in_kiosk\":true}}");
+        DownloadRules no = rules("{\"user_pause\":{\"allowed\":true,\"in_kiosk\":false}}");
+        JSONObject ui = new JSONObject();
+        JSONObject fork = new JSONObject("{\"mode\":\"multi_app\",\"home\":\"fork\"}");
+        JSONObject basic = new JSONObject("{\"mode\":\"multi_app\",\"home\":\"basic\"}");
+        JSONObject single = new JSONObject("{\"mode\":\"single_app\",\"home\":\"basic\"}");
+        assertEquals(DownloadRules.OPEN_STATUS, DownloadRules.reminderOpens(no, null, ui));
+        assertEquals(DownloadRules.OPEN_STATUS, DownloadRules.reminderOpens(no, new JSONObject("{\"suspended\":true}"), ui));
+        assertEquals(DownloadRules.OPEN_STORE, DownloadRules.reminderOpens(yes, fork, ui));
+        assertEquals(DownloadRules.OPEN_STATUS, DownloadRules.reminderOpens(no, fork, ui));
+        assertEquals(DownloadRules.OPEN_STATUS, DownloadRules.reminderOpens(yes, fork, new JSONObject("{\"show_app_store\":false}")));
+        assertEquals(DownloadRules.OPEN_NOTHING, DownloadRules.reminderOpens(no, fork, new JSONObject("{\"show_settings\":\"off\"}")));
+        // The basic grid has an App store button and no Device settings.
+        assertEquals(DownloadRules.OPEN_STORE, DownloadRules.reminderOpens(yes, basic, ui));
+        assertEquals(DownloadRules.OPEN_NOTHING, DownloadRules.reminderOpens(no, basic, ui));
+        // One app on screen and no buttons: the reminder only tells.
+        assertEquals(DownloadRules.OPEN_NOTHING, DownloadRules.reminderOpens(yes, single, ui));
     }
 }

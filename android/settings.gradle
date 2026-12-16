@@ -5,7 +5,16 @@ pluginManagement {
     repositories {
         google()
         mavenCentral()
-        gradlePluginPortal()
+    }
+    // No gradlePluginPortal(): the protobuf plugin itself is on Maven Central, only the marker that
+    // finds it by its ID is not, and CI failed whenever the portal didn't answer. A new plugin that is
+    // on the portal alone needs a line here, or the portal back.
+    resolutionStrategy {
+        eachPlugin {
+            if (requested.id.id == "com.google.protobuf") {
+                useModule("com.google.protobuf:protobuf-gradle-plugin:${requested.version}")
+            }
+        }
     }
 }
 dependencyResolutionManagement {

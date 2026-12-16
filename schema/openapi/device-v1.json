@@ -1864,6 +1864,15 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "name": "st",
+      "in": "query",
+      "required": false,
+      "description": "Version of the list of trusted roots the agent is done with (0: none); agents that don't know the list leave it out (contract §50).",
+      "schema": {
+       "type": "integer"
+      }
      }
     ],
     "responses": {
@@ -3518,6 +3527,17 @@
        "$ref": "#/components/schemas/core.envelope.Envelope"
       }
      },
+     "group_membership": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.envelope.Envelope"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Every group the device is in now, signed for this device (`group_membership@1`, contract §7, 26.12.17): the agent drops the manifests it holds for any other group, so a device moved out of a group stops applying its policies."
+     },
      "policies": {
       "type": "array",
       "items": {
@@ -3538,6 +3558,17 @@
      "poll_interval_secs": {
       "type": "integer",
       "minimum": 0
+     },
+     "server_trust": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/core.envelope.Envelope"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "A newer list of trusted roots (`server_trust@1`, contract §50), only for agents that sent `st`."
      }
     },
     "required": [
@@ -4777,6 +4808,7 @@
        "key_manifest",
        "policy_version",
        "group_manifest",
+       "group_membership",
        "agent_config",
        "server_trust",
        "mesh_acl",

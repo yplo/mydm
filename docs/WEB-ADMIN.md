@@ -14,6 +14,7 @@ public admin API (`/api/v1`), so anything it does can also be scripted.
   - [Signing in silently on managed devices](#signing-in-silently-on-managed-devices)
 - [Pages](#pages)
   - [On a phone or tablet](#on-a-phone-or-tablet)
+  - [Home page](#home-page)
   - [Devices](#devices)
   - [Device users](#device-users)
   - [Compliance](#compliance)
@@ -33,6 +34,8 @@ public admin API (`/api/v1`), so anything it does can also be scripted.
   - [App control](#app-control)
   - [Package browser](#package-browser)
   - [Keys](#keys)
+  - [Certificate authorities](#certificate-authorities)
+  - [Code signing](#code-signing)
   - [Access](#access)
   - [Roles](#roles)
   - [API documentation](#api-documentation)
@@ -397,6 +400,18 @@ On a tablet or in a narrow window tables stay tables; one that is too wide scrol
 | --- | --- | --- | --- |
 | ![The menu on a phone](images/console-phone-menu.png) | ![The device list on a phone](images/console-phone-devices.png) | ![The app catalog on a phone](images/console-phone-apps.png) | ![Adding an app to a policy on a phone](images/console-phone-add-to-policy.png) |
 
+### Home page
+
+The console opens on **Devices → Overview** (`#/dashboard`): how many devices there are, how many
+are compliant or not by their last policy report, how many report nothing yet (never counted as not
+compliant), how many weren't seen for a while (**Settings → Enrollment and devices → Not seen for**,
+default 7 days) and how many were never seen since they enrolled: pending enrollments and devices
+that never synced, which is normal right after an enrollment and not a fault. Below, the devices by platform and
+by their last report, and each compliance profile's rate per platform and per device group; Windows,
+Linux and FreeBSD devices that report no profile result are named apart. Everything counts only the
+devices in your device groups, and the page needs the permission to view devices. The trend over
+time is not there yet.
+
 ### Devices
 
 The figures at the top count all devices, the compliant and non-compliant ones, and those not seen
@@ -533,6 +548,13 @@ test profiles (an older release, or the last release for an older OS) and device
 are counted apart, never as non-compliant.
 
 ![Compliance](images/console-compliance.png)
+
+**Compliance → Failing rules** lists the rules failing on the most devices across all profiles, with
+each rule's title, the devices failing it and the share of the devices that report its profile.
+Narrow it to one profile, device group or platform. Click a rule for the devices behind it, with the
+value each found; click a device to open it. Devices that report no compliance results are named in
+a note above the list and are never counted as failing. **Export** saves the list (with the scope
+and the devices not reporting) as an Excel file, and **Export devices** a rule's devices.
 
 The device page has a **Compliance** section with each profile's state, score, passes and failures;
 click one for every rule's result and the value found.
@@ -1012,8 +1034,28 @@ them, or assign other policies with a higher priority to the default group: what
 MyDM never publishes over it. **Delete policy** is not offered for them, so they aren't lost by
 accident.
 
-They are made once signing keys exist: on a new installation right after the first-run setup, on
+They are made once signing keys exist: on a new installation as soon as its keys are set up, on
 an upgraded one at the first start of the new release (see [Upgrading](UPGRADING.md)).
+
+#### MyDM roots on every device
+
+The built-in policy **MyDM roots** puts MyDM's root certificates, every root in use of both key
+families, into the trust store of Windows and Linux devices (`desktop.ca_certificates@1`, the
+machine's root store) and Android devices (`android.ca_certificate@1`, the user CA store), so
+browsers, Wi-Fi and VPN clients trust MyDM's servers. MyDM keeps it current: when a root is
+registered, switched to or retired, it publishes a new version, and devices add or remove the root
+at their next sync.
+
+It is assigned to every device group, the default groups and your own, at priority −1000, below
+any policy you assign, and stays assigned when you change a group's policies. Devices without a
+group (enrolled before the default groups existed) get it through the built-in group **Devices
+without a group**: they stay without a group, but receive that group's policies. Assign more
+policies there to reach them too, or move them into a group. For those devices the group counts
+wherever a device's group decides what it gets: the policies and the app, image and script files
+they name, Windows update approvals for the group, sign-in settings, readiness, and the trial group
+of agent and Windows update rollouts. They are not listed as the group's members, and admins whose
+role is limited to some groups don't see them. The policy can't be edited or
+deleted, and the group can't be deleted. FreeBSD has no trust store setting yet.
 
 ### Admin Templates
 
@@ -1430,13 +1472,16 @@ was published with; publish it again with the newer one to scan devices against 
 | **MyDM's built-in WSUS function** | Windows Update asks MyDM and is offered only approved updates. Until you approve some, PCs get none, so [import the catalog](#the-windows-update-catalog) and approve updates first | In MyDM |
 | **Your own WSUS server** | Windows Update asks the server whose address you give, e.g. `https://wsus.example:8531` | On your WSUS server, for updates and drivers. MyDM only points PCs at it |
 
-The same section sets how updates install (automatically at an hour, or when the user agrees) and whether
-PCs may still ask Microsoft. The choice reaches every device group in its `Settings: <group>` policy at
+The section shows only what fits the choice: nothing more with **Not managed**, the server's address with
+your own WSUS server, and for both servers how updates install (automatically at an hour, or when the user
+agrees). MyDM's function needs no address. Under **Advanced** you can give it another one and stop PCs
+asking Microsoft. Hidden fields keep their saved values. The choice reaches every device group in its `Settings: <group>` policy at
 the next sync; only Windows devices use it. To give one group another server, or to try it on a few PCs
 first, leave the server choice as it is and add **Windows Update from the MDM (WSUS channel)** to a policy
 of that group: a policy's own setting wins over this choice.
 
-With MyDM's function, PCs use the address they enroll with (`MDM_PUBLIC_URL`) unless you give another.
+With MyDM's function, PCs use the address they enroll with (`MDM_PUBLIC_URL`) unless you give another
+under **Advanced**, e.g. when Windows Update must reach MyDM on another name or port.
 Over https, Windows itself must trust the certificate. If it comes from MyDM's own CA, add its root to a
 **Trusted certificates** setting first.
 
@@ -1445,7 +1490,7 @@ Over https, Windows itself must trust the certificate. If it comes from MyDM's o
 
 With **your own WSUS server**, that server holds the approvals of Windows updates and drivers, so MyDM
 does none of it: it doesn't download the catalog, and it doesn't look up, download or approve updates
-or drivers. Those buttons are greyed out with a note, and the server refuses them too. On the Settings page, every setting the chosen server doesn't use is greyed out with the reason (the catalog and driver settings with your own WSUS server; your WSUS server's address with MyDM's function; MyDM's address and **Block Microsoft's update servers** with your own WSUS server), and keeps its value. Revoking an
+or drivers. Those buttons are greyed out with a note, and the server refuses them too. On the Settings page, the catalog and driver settings are then greyed out with the reason, and keep their values. Revoking an
 approval made earlier and rolling an update or driver back still work. Choosing MyDM's function again
 turns everything back on with the settings it had.
 
@@ -1527,6 +1572,160 @@ be revoked together with a replacement: create a next key, publish a manifest th
 
 ![Signing keys](images/console-keys.png)
 
+### Certificate authorities
+
+**Settings → Keys and secrets → Certificate authorities** lists the root CAs and the intermediates
+they signed. Devices trust the server through the root CA, whose key stays offline. Replace the root
+before it ends (15 years), when its key may have leaked, or as a drill. Devices stay connected
+throughout, also those that are switched off during the whole change.
+
+```mermaid
+stateDiagram-v2
+  [*] --> active: first root registered
+  [*] --> next: later root registered
+  next --> active: Switch to it
+  next --> retired: Give up
+  active --> retiring: another root is switched to
+  retiring --> retired: Retire
+  retiring --> revoked: Its key leaked
+```
+
+1. On the offline machine run `mydmctl keytool ca-root-next --key root-ca.json --out root-ca-2.json`.
+   Roots made by Key setup are in the recovery kit: `mydmctl keytool kit-open` writes `root-ca.json`.
+   Keep the new file offline like the old one.
+2. **Register a root** and paste the line the command printed. Devices learn the new root at their
+   next sync, and the page counts how many know it.
+3. **Switch to it** once they do. If some don't, the page says how many and asks you to confirm.
+   Phones and PCs enrolled from now on pin the new root; copied install commands keep working.
+4. Create each intermediate again (**New intermediate**), sign its request offline with
+   `mydmctl keytool ca-sign-intermediate --key root-ca-2.json --csr … --out …`, and upload the
+   certificate. The server changes its own certificate within a minute.
+5. **Retire** the old root. The button works once no intermediate in use is signed by it.
+
+**Its key leaked** retires the old root and also stops sending it to devices that were away. Devices
+that know only that root must then be enrolled again; the page shows how many that may be.
+
+- Agents older than this feature count as not reporting. They stay connected through the old root's
+  signature on the new one, until the old root ends.
+- On a personal phone with a work profile, MyDM's part outside the work profile keeps the old root
+  and reaches the server the same way.
+- A branch edge whose certificate came from an old **edge** intermediate renews it by itself. Create
+  the new intermediate before you retire the old root.
+- With **two admins** required in Settings, somebody else than the admin who registered a root has to
+  switch to it.
+
+**Certificate health**, at the top of the same page, shows when each root and intermediate ends,
+with the days left, and how many device, edge and staging certificates are valid, end soon or have
+ended. Only each holder's newest certificate counts, and retired devices and revoked certificates are
+left out. Agents renew their certificate at 70 % of its lifetime, so one that ends soon or has ended
+is usually a device that has been offline for a long time. Server certificates made from the server
+TLS CA aren't stored: each service renews its own once two thirds of its 47 days have passed (16
+days before it ends). The **Key** column tells ECDSA and RSA authorities apart.
+
+Once the root or an intermediate in use ends within **Settings → Signing keys and certificates → Signing and certificates → Warn
+before a certificate authority ends** (default 180 days), everyone who can see the keys gets a
+warning on every page, which **Later** hides until the next sign-in. Start a replacement then:
+devices need time to learn the next root. **Certificates ending soon** (default 30 days) sets what
+counts as ending soon for the issued certificates. `mydmctl pki health` shows the same.
+
+**What the certificates say.** A root made by **Key setup** names the **Organization** setting as O
+and the **Region** setting as C (`mydmctl keytool ca-root-new --organization … --country …` offline;
+default O=MyDM). A new intermediate takes the same two settings, each else the root's, and the
+certificates it issues (devices, edges, staging machines, the server's own) copy the organization and
+country of their intermediate, so the whole chain names one organization. When the settings change,
+the upgrade check **Certificate authorities name your organization** asks you to create the
+intermediates again. Those certificates also carry where to fetch their
+issuer's certificate (`/pki/ca/<id>`, Authority Information Access) and its revocation list
+(`/pki/crl/<id>`, CRL Distribution Points), both public on the device API. The addresses start with
+`MDM_PKI_URL`, else `MDM_PUBLIC_URL`; with neither set the certificates carry no addresses. Windows
+and browsers use them to complete a chain and to check revocation. Roots and intermediates carry no
+such addresses: the root is offline and publishes no revocation list.
+
+**Key types.** Roots and intermediates are ECDSA P-384 (servers set up before 26.12.17 have P-256,
+which keeps working). The server TLS chain can have an RSA 4096 twin, with its own root, for clients
+that take only RSA; the server sends the RSA chain only to them. **Key setup** makes both on a new
+server. On an older one, make an RSA root offline with
+`mydmctl keytool ca-root-new --key-type rsa-4096`, register it under **Register a root**, then create
+a **Server TLS** intermediate with key **RSA 4096** and sign it with that root. The **Key** column
+shows each CA's type, and the upgrade check **Certificate authorities use ECDSA P-384 and RSA 4096**
+lists what is left. Every root in use goes into the trust store of every Windows, Linux and Android
+device through the built-in **MyDM roots** policy (see
+[MyDM roots on every device](#mydm-roots-on-every-device)), which gets a new version by itself
+whenever a root is added, switched to or retired.
+
+**Withdrawing a certificate authority.** Nothing that devices or the server depend on can be
+withdrawn without a replacement, so no device is locked out by accident:
+
+- A **pending** intermediate (request not yet signed): **Cancel** discards it.
+- An ECDSA intermediate **in use**: create a new one with **New intermediate** and sign it; that
+  retires the old one. Certificates it issued keep working until they are renewed or end.
+- The RSA server intermediate in use: **Withdraw**. Clients that take only RSA can no longer reach
+  the server; everything else uses the ECDSA chain.
+- A **retired** intermediate whose key may be in other hands: **Its key leaked** revokes it and every
+  certificate it issued (they go on its revocation list). The console says how many devices hold
+  such a certificate and asks you to confirm that number: those devices lose their connection and
+  must be enrolled again. This stops the certificates the intermediate issued from being accepted
+  by the server. It does **not** stop someone with a leaked **server TLS** key from posing as the
+  server: agents check that the server's certificate chains to the root, but don't fetch revocation
+  lists. After a server TLS key leaks, also replace the root (the rotation steps above) and retire
+  the old one as **Its key leaked**; devices then stop trusting anything under it.
+- Roots: an ECDSA root is retired after switching to its successor (see the rotation steps above).
+  The RSA root, which agents don't rely on, can be withdrawn once its intermediates are; devices
+  drop it from their trust store with the next version of the **MyDM roots** policy.
+
+### Code signing
+
+MyDM signs Windows programs (EXE) and installers (MSI) that you upload to the app catalog without a
+signature, so Windows shows your organization as their verified publisher, installs them without a
+warning about an unknown publisher, and lets them through rules that require signed software
+(AppLocker or App Control publisher rules, PowerShell's AllSigned). Files that are signed already,
+by their maker, are never changed. Design: [Code signing](design/code-signing.md).
+
+**Set it up once:**
+
+1. **Settings → Keys and secrets → Certificate authorities → New intermediate**, **Used for**
+   *Code signing*. Download its certificate request, sign it on the offline machine with
+   `mydmctl keytool ca-sign-intermediate --key root-ca.json --csr code_signing.csr.pem --out
+   code_signing.pem`, and upload the certificate.
+2. Optionally **Settings → Keys and secrets → Code signing**: the **Publisher name** Windows shows
+   (empty: your Organization under Branding), and where time stamps come from.
+
+That's all. At the first upload of an unsigned EXE or MSI the server makes its code-signing
+certificate and its time-stamping certificate under the code-signing CA, signs the file and
+time-stamps it. The upload's result shows **Signature: Signed by MyDM as …**, and the value to add
+to a policy points at the signed copy (the file as uploaded stays in the content store). Uploading
+the same file again gives the same signed copy. A file uploaded before the CA existed can be signed
+with `POST /api/v1/content/<sha256>/sign`; then point the policy at the new SHA-256, or upload the
+file again.
+
+**Time stamps** keep a signature valid after the signing certificate ends (after two years; it is
+renewed by itself 30 days before):
+
+- **MyDM's own time-stamping authority** (default): works without the internet. Windows trusts it
+  through the MyDM root.
+- **A time-stamping server**: e.g. `http://timestamp.digicert.com`, through the outbound proxy.
+  When it can't be reached, MyDM's own is used.
+- **Off**: signatures end with the certificate.
+
+With **Time stamps for other tools** on, MyDM answers RFC 3161 requests at `/pki/tsa` on the device
+address, so your own builds can time-stamp with it:
+`signtool sign /fd sha256 /tr http://mdm.example:8081/pki/tsa /td sha256 app.exe`, or
+`osslsigncode sign … -ts http://mdm.example:8081/pki/tsa`.
+
+**Trust on Windows devices** (on by default): every device group's Settings policy gets the setting
+**Trust files MyDM signs** (`windows.code_signing_trust@1`): the MyDM root goes into Trusted Root
+Certification Authorities, the code-signing CA into Intermediate Certification Authorities and the
+code-signing certificate into Trusted Publishers. Devices outside MyDM can be given the same three
+certificates by hand (**Certificate authorities** shows them for download). Turn it off where
+Windows shouldn't trust the MyDM root.
+
+**Renew or revoke:** `POST /api/v1/code-signing/renew` with `{"purpose": "code_signing"}` (or
+`timestamping`) issues a new certificate now; files signed before stay valid. Add `"revoke": true`
+only when the key may have leaked: the old certificate goes on the code-signing CA's revocation
+list, Windows devices stop trusting what it signed, and those files must be signed again.
+`GET /api/v1/code-signing` lists the certificates. Every signature (`content.sign`) and every new,
+retired or revoked certificate (`pki.signing_cert.*`) is in the audit log.
+
 ### Access
 
 **Settings → Console and access**: console accounts, API tokens and single sign-on, each its own
@@ -1607,6 +1806,14 @@ sections your role may see; a section a newer server adds appears under **Other*
 ![Settings: the tree and a section](images/console-settings.png)
 
 ![Finding a setting, step by step](images/console-settings-find.gif)
+
+**Pass-through downloads** sit under **Storage and cleanup → Content storage**, below its settings: whether new feed
+packages and driver files are fetched from their source instead of kept (and, when it switched itself on, the free
+space that did it), how many files live only at their source, and **Changed upstream**: the files whose source no
+longer matches or can't be reached, with their feed, what happened and when. **Store** asks staging to fetch such a
+file again and keep it once its hash matches (it needs the right to upload content; audited as
+`content.store_requested`). Devices report the settings that need it `pending` until then. The same from the
+command line: `mydmctl pass-through` ([ADMIN-CLI](ADMIN-CLI.md)).
 
 The pages that used to have their own place in the navigation now open in Settings, and their old
 addresses still work: `#/access` (Console accounts), `#/keys` (Signing keys), `#/updates` (Agent

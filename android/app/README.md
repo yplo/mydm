@@ -41,12 +41,15 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `backend/ChromeBookmarks.java` | Puts the person's synced bookmarks into Chrome as its read-only managed bookmarks (docs/design/user-settings-sync.md, "Bookmarks on Android"), through Chrome's managed configuration key `ManagedBookmarks` (a JSON string), set by the agent … |
 | `backend/DownloadGate.java` | Roaming, metered networks and the user's pause on Android (`mdm.download_rules@1`; docs/contracts/v1.md §45). |
 | `backend/DpcBackend.java` | Offline mode: the agent is device owner (or profile owner) and applies AMAPI-shaped settings with DevicePolicyManager (PLAN.md, "Google Android Management API (AMAPI) compatibility"). |
+| `backend/HomeScreens.java` | The agent's home apps: lost mode, the sign-in screen and the two kiosk screens. |
 | `backend/InstallResultReceiver.java` | Result of a silent install or uninstall. |
 | `backend/InstallSource.java` | Where an installed app came from (docs/design/app-provenance-tracing.md, "Step 1"): this agent, Google Play or something else, as Android recorded it, and the catalog app a held setting names for what this agent installed. |
+| `backend/KioskHomeGuard.java` | The agent's side of the kiosk home screen (docs/design/android-kiosk-launcher3.md): writes the configuration the Launcher3 fork reads, switches the fork's activity on and off, and falls back to the basic grid (`KioskActivity`) after … |
 | `backend/KioskManager.java` | `android.kiosk@1` in offline mode (PLAN.md, "Android kiosk mode and QR provisioning"). |
 | `backend/LostModeManager.java` | Lost mode on the phone (docs/contracts/v1.md §42.2). |
 | `backend/NetworkSettings.java` | `android.wifi@1` (ONC NetworkConfiguration, as in AMAPI openNetworkConfiguration) and `android.ca_certificate@1` in offline mode. |
 | `backend/OfflineCodes.java` | Offline codes on Android without the date and time (docs/contracts/v1.md §27): the kiosk pause and the lockout after wrong codes are counted on the time since boot (`OfflineTimer`), which a wrong or corrected clock never moves. |
+| `backend/PauseReminderReceiver.java` | The alarm an hour before the person's download pause ends (`mdm.download_rules@1`, contract §45): shows the reminder when `net.yplo.mydm.core.DownloadRules#reminderDue` says so, otherwise sets the alarm again (the clock moved, or the pause … |
 | `backend/PlanGate.java` | Install plans on Android (`mdm.install_plan@1`, docs/contracts/v1.md §38): before the first new APK version of a round is installed, the agent asks the server once about every app the policy names that needs installing (installed version … |
 | `backend/PlayApps.java` | `android.play_app@1` in offline mode (PLAN.md, "App catalog import from Google Play and F-Droid"): an app the device gets from the Google Play Store, never from the MDM. |
 | `backend/PolicyBackend.java` | Where settings and commands are carried out (PLAN.md, "One app, two backends"). |
@@ -71,23 +74,26 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `provisioning/WorkProfileSetup.java` | Work profiles on personal phones (docs/design/android-management-modes.md, "Build spec: work profiles"): whether this copy of the app may start Android's work profile setup, the request that starts it, and the steps the copy inside the new … |
 | `push/MqttLite.java` | The few MQTT 3.1.1 packets the agent needs (PLAN.md, "Messaging and push (MQTT)"): CONNECT, SUBSCRIBE, PUBLISH in (QoS 0/1, acknowledged), PUBLISH out (acks), PINGREQ. |
 | `push/PushService.java` | Keeps the MQTT connection in a foreground service (PLAN.md: "the agent keeps the MQTT connection in a foreground service with a 5–15 minute keep-alive"). |
-| `sync/BootReceiver.java` | After boot or an agent update: lost mode back on screen, the periodic job and location alarm re-armed, one check-in. |
+| `sync/BootReceiver.java` | After boot or an agent update: lost mode back on screen, the periodic job, location alarm and download pause reminder re-armed, one check-in. |
 | `sync/BreakglassVault.java` | Break-glass codes in the credential vault (docs/contracts/v1.md §27.3), one per action the held `mdm.offline_codes@1` lists, as accounts `breakglass:<action>`. |
 | `sync/ClockGuard.java` | Wrong clocks on Android (docs/contracts/v1.md §33; rules in `SignedTime`): before each round the clock is checked against the build date and the last-known-good time (the last verified signed time, moved on by the time since boot); while … |
 | `sync/Inventory.java` | Inventory for Android (PLAN.md, "Device inventory and change history"): hardware, OS, apps, security posture, network and MDM facts. |
 | `sync/NoticeJobService.java` | The personal side's periodic look at its work profile (docs/design/android-work-profile-follow-ups.md, part 1): Android sends profile broadcasts only to apps that run, so this job checks quiet mode and the profile's presence every few … |
 | `sync/ResetTokenVault.java` | The Android passcode reset token in the credential vault (PLAN.md, "Credential vault": "the passcode reset token follows the same versioning"; docs/contracts/v1.md §13). |
+| `sync/ServerRoots.java` | Follows the server's root CA when it is replaced (docs/contracts/v1.md §50): the pins of a verified list are added at once, and the others dropped only after the server was reached with the listed ones alone, so a mistake on the server … |
 | `sync/SyncJobService.java` | HTTPS polling as a scheduled job (PLAN.md, "HTTPS fallback polling"). |
 | `sync/SyncNowReceiver.java` | "Sync now" from the shell, for lab scripts: `adb shell am broadcast -n net.yplo.mydm.agent/.sync.SyncNowReceiver`. |
 | `ui/AgentActivity.java` | Base of the agent's screens: Material 3 (AppCompat, which Material Components need), dynamic colour from the wallpaper on Android 12+ where the device offers it (the brand colours otherwise), and the top app bar wired up. |
 | `ui/IconPacks.java` | The built-in icon sets, shipped as packages in the APK's assets (`icon-packs/<set>.mdmicons`, copied from `ui/assets/icon-packs` by the build; owner, 5 Dec 2026), read once per set and decoded per icon with a small memory cache. |
 | `ui/InstallNotifications.java` | App installs as a notification with a progress bar (PLAN.md, "Progress and notifications on devices"): downloading with sizes from Android's own `Formatter`, then checking and installing with an indeterminate bar, and a short result for … |
-| `ui/KioskActivity.java` | Kiosk home screen (PLAN.md, "Kiosk launcher app"; basic launcher of the month-1 MVP, replaced by the Launcher3 fork in phase 4). |
+| `ui/KioskActivity.java` | Kiosk home screen of single-app kiosks, and the basic grid of multi-app kiosks whose Launcher3 home screen kept crashing (docs/design/android-kiosk-launcher3.md, "Fallback to the basic grid"). |
+| `ui/KioskTopBar.java` | The title bar of the kiosk home screen (docs/design/android-kiosk-launcher3.md, "Top bar"), shown by the Launcher3 fork in place of its search bar (`res/layout/search_container_workspace.xml`). |
 | `ui/Labels.java` | Plain-language names for setting types and states, the same words as the Windows and Linux tray (mdm_core::local::setting_title, mdm-ui-core text.rs), in the agent's language (res/values*). |
 | `ui/Lang.java` | The agent's language (PLAN.md, "Languages and translations"): the system language unless the user picks another under Language on the status screen. |
 | `ui/LostModeActivity.java` | The lost-mode screen (docs/contracts/v1.md §42.2): the message from IT, the phone number with a call button, and nothing else. |
-| `ui/Notifications.java` | Native notifications for admin messages (PLAN.md, "Progress and notifications on devices"). |
+| `ui/Notifications.java` | Native notifications for admin messages (PLAN.md, "Progress and notifications on devices") and the agent's own reminders. |
 | `ui/PasswordChange.java` | Changing the person's own passwords from the status screen (docs/contracts/v1.md §19, 5 Dec 2026): the screen lock goes to Android's own screen (`#screenLock`), and the MyDM password of the person who signed in with `android.user_signin@1` … |
+| `ui/PausePicker.java` | The person's download pause (contract §45.3), shared by the status screen and the store: pick 1 hour, 1 day, 3 days or 7 days, as far as the setting's longest pause allows. |
 | `ui/SigninActivity.java` | Sign in with a MyDM account (`android.user_signin@1`; PLAN.md, "User sign-in on enrolled devices and kiosk hardening"). |
 | `ui/StatusActivity.java` | The agent's home screen (PLAN.md, "Optional settings view and app store"): whether the device meets the organization's policy, when it last synced, each setting's state, and this device's details, with "Sync now" and "App store" when the … |
 | `ui/StoreActivity.java` | The app store (PLAN.md, "App lifecycle and internal app store": full-screen store): every app the merged policy makes AVAILABLE, installed or not, with a search box, state filters with counts, categories (`mdm.category`) and a list that … |

@@ -162,6 +162,8 @@ pub async fn enroll_with(
         server,
         ca_sha256: a.ca_sha256,
         root_cas: roots,
+        server_trust: None,
+        server_trust_done: 0,
         device_id: e.device_id,
         tenant_id: e.tenant_id,
         credential: e.device_credential,
@@ -171,6 +173,7 @@ pub async fn enroll_with(
         etag: None,
         group_revisions: Default::default(),
         group_manifests: Default::default(),
+        membership_counter: None,
         policies: Default::default(),
         seen_commands: Default::default(),
         merged_sha256: None,
@@ -302,7 +305,11 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     }
     let client = net::client_for(&st, key.as_deref())?;
 
-    let path = format!("/device/v1/sync?km={}", st.trust.manifest_version());
+    let path = format!(
+        "/device/v1/sync?km={}&st={}",
+        st.trust.manifest_version(),
+        st.server_trust_done
+    );
     let resp = match client.get(&path, st.etag.as_deref()).await {
         Ok(r) => r,
         Err(e) => {
@@ -333,10 +340,12 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
             server_time: now,
             key_manifests: vec![],
             group_manifests: vec![],
+            group_membership: None,
             policies: vec![],
             commands: vec![],
             cursor: String::new(),
             poll_interval_secs: st.poll_interval_secs as u32,
+            server_trust: None,
         }
     } else {
         let etag = resp.etag.clone();
@@ -346,6 +355,15 @@ async fn round_locked(store: &Store, sys: &dyn Sys, plugins: &[Box<dyn Plugin>])
     };
     let o = sync::apply(&mut st, &r, sys.platform(), now);
     out.problems = o.problems.clone();
+    // The server's root CA is being replaced (contract §50).
+    if let Some(Err(e)) = r
+        .server_trust
+        .as_ref()
+        .map(|env| crate::server_trust::take(&mut st, env, now))
+    {
+        out.problems.push(e);
+    }
+    crate::server_trust::finish(&mut st, key.as_deref()).await;
 
     // Commands.
     let mut acks: Vec<CommandResult> = o.acks;

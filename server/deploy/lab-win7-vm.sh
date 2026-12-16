@@ -19,15 +19,20 @@
 # Setup and both restarts take 30-45 minutes. Find the VM's address in
 # C:\ProgramData\VMware\vmnetdhcp.leases by its MAC, or wait for "ready" in the shell's log.
 #
-# Remove it afterwards: vmrun stop <vmx> hard; vmrun deleteVM <vmx>; rm -rf the VM folder.
+# Keep it for the next run; remove a broken one: vmrun stop <vmx> hard; vmrun deleteVM <vmx>; rm -rf the VM folder.
 set -eu
 name=${1:?usage: lab-win7-vm.sh <name> <iso> <prerequisites folder>}
 iso=${2:?usage: lab-win7-vm.sh <name> <iso> <prerequisites folder>}
 pre=${3:?usage: lab-win7-vm.sh <name> <iso> <prerequisites folder>}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 MAIN=${MAIN:-$ROOT}
-LAB_VMS=${LAB_VMS:-/e/VirtualMachines/mydm-lab}
-VMW="/c/Program Files (x86)/VMware/VMware Workstation"
+LAB_VMS=${LAB_VMS:-/f/VirtualMachines/mydm-lab}
+VMW=${VMW:-"/c/Program Files/VMware/VMware Workstation"}
+[ -x "$VMW/vmrun.exe" ] || VMW="/c/Program Files (x86)/VMware/VMware Workstation"
+# WIN=8.1: Windows 8.1 (Microsoft's x64 DVD; installed with the public KMS client key of 8.1 Pro and
+# left unactivated). Its prerequisites folder holds Windows8.1-KB2919442-x64.msu,
+# Windows8.1-KB2919355-x64.msu and Win8.1AndW2K12R2-KB3191564-x64.msu (WMF 5.1).
+WIN=${WIN:-7}
 dir="$LAB_VMS/$name"
 [ -e "$dir/$name.vmx" ] && { echo "exists: $dir/$name.vmx" >&2; exit 1; }
 [ -f "$MAIN/.lab/codesign.cer" ] || { echo "run agent/packaging/lab-codesign.sh first" >&2; exit 1; }
@@ -35,7 +40,16 @@ dir="$LAB_VMS/$name"
 [ -f "$MAIN/.lab/win7-shell.token" ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$MAIN/.lab/win7-shell.token"
 pass=$(cat "$MAIN/.lab/win-lab.pass")
 mkdir -p "$dir/config/prereq"
-for f in windows6.1-kb4490628-x64.msu windows6.1-kb4474419-v3-x64.msu ndp48-x86-x64-allos-enu.exe Win7AndW2K8R2-KB3191566-x64.msu; do
+if [ "$WIN" = 8.1 ]; then
+  prereqs="Windows8.1-KB2919442-x64.msu Windows8.1-KB2919355-x64.msu Win8.1AndW2K12R2-KB3191564-x64.msu"
+  guest=windows8-64 key='<ProductKey><Key>GCRJD-8NW9H-F2CDX-CCM8D-9D6T9</Key><WillShowUI>OnError</WillShowUI></ProductKey>'
+  oobe='<HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideLocalAccountScreen>true</HideLocalAccountScreen>'
+  sel='<Key>/IMAGE/NAME</Key><Value>Windows 8.1 Pro</Value>'
+else
+  prereqs="windows6.1-kb4490628-x64.msu windows6.1-kb4474419-v3-x64.msu ndp48-x86-x64-allos-enu.exe Win7AndW2K8R2-KB3191566-x64.msu"
+  guest=windows7-64 key= oobe= sel="<Key>/IMAGE/INDEX</Key><Value>${INDEX:-4}</Value>"
+fi
+for f in $prereqs; do
   src=$(find "$pre" -name "$f" | head -1)
   [ -n "$src" ] || { echo "missing $f in $pre" >&2; exit 1; }
   cp "$src" "$dir/config/prereq/"
@@ -43,7 +57,7 @@ done
 cp "$MAIN/.lab/codesign.cer" "$dir/config/codesign.cer"
 cp "$MAIN/.lab/win7-shell.token" "$dir/config/shell.token"
 cp "$ROOT/server/deploy/lab-win7-setup.ps1" "$dir/config/setup.ps1"
-sed -e "s/@NAME@/$name/g" -e "s/@PASS@/$pass/g" -e "s/@INDEX@/${INDEX:-4}/g" "$ROOT/server/deploy/lab-win7-autounattend.xml" > "$dir/config/autounattend.xml"
+sed -e "s/@NAME@/$name/g" -e "s/@PASS@/$pass/g" -e "s|<Key>/IMAGE/INDEX</Key><Value>@INDEX@</Value>|$sel|" -e "s|@PRODUCTKEY@|$key|" -e "s|@OOBE81@|$oobe|" "$ROOT/server/deploy/lab-win7-autounattend.xml" > "$dir/config/autounattend.xml"
 
 in_wsl() { printf '/mnt%s' "$1"; }
 MSYS_NO_PATHCONV=1 wsl.exe -d podman-machine-default -u root -- podman run --rm -v "$(in_wsl "$dir"):/vm" \
@@ -60,7 +74,7 @@ cat > "$dir/$name.vmx" <<EOF
 config.version = "8"
 virtualHW.version = "21"
 displayName = "$name"
-guestOS = "windows7-64"
+guestOS = "$guest"
 firmware = "bios"
 memsize = "3072"
 numvcpus = "2"
@@ -90,4 +104,4 @@ vmx=$(win "$dir/$name.vmx")
 "$VMW/vmrun.exe" -T ws start "$vmx" nogui
 # Show it in Workstation's library (AGENTS.md: register every lab VM).
 "$VMW/vmware.exe" "$vmx" >/dev/null 2>&1 &
-echo "started $vmx: unattended Windows 7 setup, then prerequisites (30-45 minutes)"
+echo "started $vmx: unattended Windows $WIN setup, then prerequisites (30-45 minutes)"

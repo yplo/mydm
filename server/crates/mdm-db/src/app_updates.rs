@@ -314,7 +314,7 @@ pub async fn track_again(
     let id: Option<Uuid> = sqlx::query_scalar(
         "UPDATE app_sources SET untracked_at = NULL, untracked_by = NULL, package_id = $4, approval = $5,
             quarantine_days = $6, min_watch_hours = $7, include_prerelease = $8, prefs = $9,
-            baseline_done = false, last_poll_at = NULL, last_error = NULL
+            baseline_done = false, last_poll_at = NULL, last_error = NULL, next_poll_at = NULL
           WHERE tenant_id = $1 AND app_id = $2 AND feed_id = $3 AND untracked_at IS NOT NULL
           RETURNING id",
     )
@@ -481,7 +481,9 @@ pub async fn source_by_app(
     .await
 }
 
-/// Tracked apps whose feed is enabled and due for a poll.
+/// Tracked apps whose feed is enabled and due for a poll: never polled, past the wait a feed
+/// asked for (`next_poll_at`, see [`mark_polled`]), or, without such a wait, past the feed's
+/// `poll_minutes`.
 pub async fn due_sources(
     pool: &PgPool,
     tenant_id: Uuid,
@@ -489,7 +491,9 @@ pub async fn due_sources(
 ) -> sqlx::Result<Vec<Source>> {
     sqlx::query_as(&format!(
         "{SRC_SELECT} WHERE s.tenant_id = $1 AND s.untracked_at IS NULL AND f.enabled
-           AND (s.last_poll_at IS NULL OR s.last_poll_at + make_interval(mins => f.poll_minutes) <= $2)
+           AND (s.last_poll_at IS NULL
+                OR (s.next_poll_at IS NOT NULL AND s.next_poll_at <= $2)
+                OR (s.next_poll_at IS NULL AND s.last_poll_at + make_interval(mins => f.poll_minutes) <= $2))
          ORDER BY s.last_poll_at NULLS FIRST"
     ))
     .bind(tenant_id)
@@ -498,6 +502,15 @@ pub async fn due_sources(
     .await
 }
 
+/// Shortest wait a feed can ask for before the next check, so a feed answering
+/// `Retry-After: 0` can't make staging poll it on every tick. Below GitHub's usual wait without
+/// a token (52 s), so that wait is kept as asked.
+pub const RETRY_MIN_SECS: i64 = 30;
+
+/// Record a poll. `retry_after` is the wait in seconds a rate-limited feed asked for: the app is
+/// then checked again after that wait, bounded to at least [`RETRY_MIN_SECS`] and at most the
+/// feed's `poll_minutes` (a feed can't pause an app for longer than its normal schedule).
+/// `None` clears it, so the app goes back to its schedule.
 pub async fn mark_polled(
     conn: &mut PgConnection,
     tenant_id: Uuid,
@@ -505,16 +518,23 @@ pub async fn mark_polled(
     now: DateTime<Utc>,
     error: Option<&str>,
     baseline_done: bool,
+    retry_after: Option<u64>,
 ) -> sqlx::Result<()> {
     sqlx::query(
-        "UPDATE app_sources SET last_poll_at = $3, last_error = $4, baseline_done = baseline_done OR $5
-          WHERE tenant_id = $1 AND id = $2",
+        "UPDATE app_sources s SET last_poll_at = $3, last_error = $4, baseline_done = s.baseline_done OR $5,
+            next_poll_at = CASE WHEN $6::bigint IS NULL THEN NULL
+                ELSE $3 + make_interval(secs => LEAST(GREATEST($6::bigint, $7::bigint),
+                                                      f.poll_minutes::bigint * 60)::double precision) END
+          FROM app_feeds f
+          WHERE s.tenant_id = $1 AND s.id = $2 AND f.tenant_id = s.tenant_id AND f.id = s.feed_id",
     )
     .bind(tenant_id)
     .bind(id)
     .bind(now)
     .bind(error)
     .bind(baseline_done)
+    .bind(retry_after.map(|s| s.min(i64::MAX as u64) as i64))
+    .bind(RETRY_MIN_SECS)
     .execute(conn)
     .await?;
     Ok(())

@@ -129,7 +129,7 @@ pub const USAGE: &str = "usage: mydmctl keytool root-new --version N [--alg ed25
        mydmctl keytool index-key-new --kid index-1 --out FILE | index-make --version X.Y.Z --dir DIR --base-url URL --serial N [--prev OLD-INDEX] [--keep 5] [--image REPO --digest sha256:HEX] [--min-from X.Y.Z] [--days 120] --out agent-index.json
        mydmctl keytool index-sign (--key FILE | --key-env VAR) --in agent-index.json [--out agent-index.json.sig]
        mydmctl keytool backup-key-new --kid backup-1 --out FILE
-       mydmctl keytool ca-root-new --out ROOT-CA.json [--name NAME] [--years 15] | ca-sign-intermediate --key ROOT-CA.json --csr CSR.pem --out CERT.pem [--years 5]
+       mydmctl keytool ca-root-new --out ROOT-CA.json [--name NAME] [--organization ORG] [--country CC] [--key-type ecdsa-p384|rsa-4096] [--years 15] | ca-root-next --key OLD-ROOT-CA.json --out NEW-ROOT-CA.json [--years 15] | ca-sign-intermediate --key ROOT-CA.json --csr CSR.pem --out CERT.pem [--years 5]
        mydmctl keytool kit-open --in RECOVERY-KIT.age --out DIR   (passphrase on standard input, or MYDMCTL_KIT_PASSPHRASE)";
 
 /// Wrong usage: the command line was not understood (`mydmctl keytool` and `mdm-keytool` exit 2).
@@ -166,6 +166,7 @@ pub fn run(args: &[String]) -> Result<()> {
         Some("index-make") => index_make(&args),
         Some("index-sign") => index_sign(&args),
         Some("ca-root-new") => ca_root_new(&args),
+        Some("ca-root-next") => ca_root_next(&args),
         Some("ca-sign-intermediate") => ca_sign_intermediate(&args),
         Some("kit-open") => kit_open(&args),
         _ => Err(Usage.into()),
@@ -914,7 +915,21 @@ fn ca_root_new(args: &[String]) -> Result<()> {
     let years: i64 = arg(args, "--years")
         .unwrap_or_else(|| "15".into())
         .parse()?;
-    let (cert, key) = mdm_pki::new_root(&name, years)?;
+    // O of the root and, through the Organization setting, of its intermediates.
+    let (org, country) = (arg(args, "--organization"), arg(args, "--country"));
+    if country.is_some() && mdm_pki::country_code(country.as_deref()).is_none() {
+        anyhow::bail!("--country takes a two-letter code, e.g. SG");
+    }
+    let org = mdm_pki::Org {
+        name: org.as_deref(),
+        country: country.as_deref(),
+    };
+    let key_type = match arg(args, "--key-type") {
+        None => mdm_pki::KeyType::EcdsaP384,
+        Some(k) => mdm_pki::KeyType::parse(&k)
+            .ok_or_else(|| anyhow::anyhow!("--key-type is ecdsa-p384, rsa-4096 or ecdsa-p256"))?,
+    };
+    let (cert, key) = mdm_pki::new_root_for(&name, org, key_type, years)?;
     let f = RootCaFile {
         certificate_pem: mdm_pki::der_to_pem(&cert),
         sha256: mdm_pki::sha256_hex(&cert),
@@ -925,6 +940,39 @@ fn ca_root_new(args: &[String]) -> Result<()> {
     println!(
         "{}",
         serde_json::json!({"certificate_pem": f.certificate_pem, "sha256": f.sha256})
+    );
+    Ok(())
+}
+
+/// The next root of a rotation, cross-signed by the one in `--key` (docs/design/root-ca-rotation.md).
+fn ca_root_next(args: &[String]) -> Result<()> {
+    let old: RootCaFile = serde_json::from_slice(&std::fs::read(need(args, "--key")?)?)?;
+    let out = PathBuf::from(need(args, "--out")?);
+    if out.exists() {
+        bail!("{} exists; refusing to overwrite a root key", out.display());
+    }
+    let years: i64 = arg(args, "--years")
+        .unwrap_or_else(|| "15".into())
+        .parse()?;
+    let next = mdm_pki::next_root(
+        &mdm_pki::pem_to_der(&old.certificate_pem)?,
+        &unb64(&old.key).context("bad key in root file")?,
+        years,
+    )?;
+    let f = RootCaFile {
+        certificate_pem: mdm_pki::der_to_pem(&next.cert),
+        sha256: mdm_pki::sha256_hex(&next.cert),
+        key: b64(&next.key),
+    };
+    std::fs::write(&out, serde_json::to_vec_pretty(&f)?)?;
+    // Public halves only: the body of POST /api/v1/pki/roots.
+    println!(
+        "{}",
+        serde_json::json!({
+            "certificate_pem": f.certificate_pem,
+            "cross_certificate_pem": mdm_pki::der_to_pem(&next.cross),
+            "sha256": f.sha256,
+        })
     );
     Ok(())
 }

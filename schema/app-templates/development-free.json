@@ -179,6 +179,24 @@
       }
     },
     {
+      "key": "tortoisegit",
+      "name": "TortoiseGit (Linux: RabbitVCS)",
+      "homepage": "https://tortoisegit.org/",
+      "homepage_linux": "https://github.com/rabbitvcs/rabbitvcs",
+      "licence": "GPL-2.0-or-later",
+      "licence_kind": "open_source",
+      "group": "Compilers and build tools",
+      "windows": {
+        "winget": "TortoiseGit.TortoiseGit"
+      },
+      "linux": {
+        "apt": [
+          "rabbitvcs-nautilus"
+        ]
+      },
+      "note": "Git in the file manager. TortoiseGit needs Git for Windows; RabbitVCS is the equivalent for GNOME's Files (Xfce: rabbitvcs-thunar). Debian and Ubuntu only: Fedora no longer packages RabbitVCS and EPEL has none."
+    },
+    {
       "key": "python",
       "name": "Python 3",
       "homepage": "https://www.python.org/",

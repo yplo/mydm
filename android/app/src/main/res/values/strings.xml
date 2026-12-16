@@ -33,6 +33,7 @@
     <string name="sync_now">Sync now</string>
     <string name="syncing">Syncing…</string>
     <string name="app_store">App store</string>
+    <string name="kiosk_device_settings">Device settings</string>
     <string name="section_settings">Settings from your organization</string>
     <string name="section_device">This device</string>
     <string name="role_fully_managed">Fully managed</string>
@@ -316,6 +317,8 @@
     <string name="downloads_waiting_metered">%1$d waiting for Wi-Fi or another unmetered network</string>
     <string name="downloads_pause">Pause downloads</string>
     <string name="downloads_resume">Resume downloads</string>
+    <string name="download_pause_ending_title">Downloads resume soon</string>
+    <string name="download_pause_ending_body">Your download pause ends at %1$s. App installs and updates that waited will start then.</string>
     <string name="downloads_pause_hint">App installs and updates wait. Your organization\'s critical updates may still download.</string>
     <string name="pause_1_hour">1 hour</string>
     <string name="pause_1_day">1 day</string>

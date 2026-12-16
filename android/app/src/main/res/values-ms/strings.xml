@@ -19,6 +19,7 @@
     <string name="sync_now">Segerakkan sekarang</string>
     <string name="syncing">Menyegerakkan…</string>
     <string name="app_store">Gedung aplikasi</string>
+    <string name="kiosk_device_settings">Tetapan peranti</string>
     <string name="section_settings">Tetapan daripada organisasi anda</string>
     <string name="section_device">Peranti ini</string>
     <string name="role_fully_managed">Diurus sepenuhnya</string>
@@ -280,6 +281,8 @@
     <string name="downloads_waiting_metered">%1$d menunggu Wi-Fi atau rangkaian tidak bermeter lain</string>
     <string name="downloads_pause">Jeda muat turun</string>
     <string name="downloads_resume">Sambung semula muat turun</string>
+    <string name="download_pause_ending_title">Muat turun bersambung tidak lama lagi</string>
+    <string name="download_pause_ending_body">Jeda muat turun anda tamat pada %1$s. Pemasangan dan kemas kini apl yang menunggu akan bermula ketika itu.</string>
     <string name="downloads_pause_hint">Pemasangan dan kemas kini aplikasi akan menunggu. Kemas kini kritikal organisasi anda mungkin masih dimuat turun.</string>
     <string name="pause_1_hour">1 jam</string>
     <string name="pause_1_day">1 hari</string>

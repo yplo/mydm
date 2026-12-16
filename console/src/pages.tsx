@@ -102,6 +102,12 @@ import { PolicyApps, PolicyGroups } from "./policyApps";
 import { OTHER, SettingPicker } from "./settingPicker";
 import { PolicyReadiness } from "./readinessView";
 import { appCategoryKey, appCategoryLabel, categoryCounts, ofCategory } from "./packageCategories";
+
+/** The note on MyDM's roots policy (`root_policy`). */
+const ROOT_POLICY_NOTE = () =>
+  t(
+    "MyDM's root certificates for the trust stores of Windows, Linux and Android devices. MyDM keeps this policy current with the certificate authorities and assigns it to every device group, below any other policy; devices without a group get it too. It can't be edited or deleted.",
+  );
 // ---- small helpers ----
 
 export function useLoad<T>(path: string | null, deps: unknown[] = []): [T | null, string | null, () => void] {
@@ -1689,7 +1695,8 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
                 <>
                   <span className="tag">{detail.latest_version ? t("latest v{version}", { version: String(detail.latest_version) }) : t("not published")}</span>
                   {detail.default_platform && <span className="tag">{t("built-in default")}</span>}
-                  {!detail.managed_group_id && !detail.default_platform && !detail.deleted_at && (
+                  {detail.root_policy && <span className="tag">{t("built-in")}</span>}
+                  {!detail.managed_group_id && !detail.default_platform && !detail.root_policy && !detail.deleted_at && (
                     <button className="danger" onClick={removePolicy}>
                       <Trash2 aria-hidden="true" />
                       {t("Delete policy")}
@@ -1702,6 +1709,7 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
               {detail.default_platform && (
                 <Note>{t("The built-in default policy for {platform}: devices enrolled without a group get it through their platform's default group. You can edit and extend it, but not delete it.", { platform: detail.default_platform })}</Note>
               )}
+              {detail.root_policy && <Note>{ROOT_POLICY_NOTE()}</Note>}
               <PolicyInfo id={id} name={detail.name} description={detail.description} platforms={policyPlatforms} onSaved={reload} />
             </Section>
           </div>
@@ -1792,7 +1800,9 @@ export function PolicyEditor({ id, canPublish = true }: { id: string; canPublish
                   {t("Also list settings none of my devices can run")}
                 </label>
               )}
-              {detail.managed_group_id ? (
+              {detail.root_policy ? (
+                <Note>{ROOT_POLICY_NOTE()}</Note>
+              ) : detail.managed_group_id ? (
                 <Note>
                   {tj("This policy is kept by the Settings page (Devices: agent timing) for its device group. Change the values on {settings}; each change publishes a new signed version here.", {
                     settings: <a href="#/settings">{t("Settings")}</a>,
@@ -2087,11 +2097,38 @@ export function Enrollment() {
 
 // ---- apps ----
 
+/** What the server did about an uploaded EXE's or MSI's Authenticode signature. */
+export interface SignOutcome {
+  status: "signed" | "already_signed" | "not_signed" | "not_applicable";
+  sha256: string;
+  source_sha256?: string;
+  signer?: string;
+  timestamp?: string;
+  reason?: string;
+}
+
+export function signatureText(s: SignOutcome): string {
+  switch (s.status) {
+    case "signed": {
+      const by = s.signer?.match(/CN=([^,]+)/)?.[1] ?? s.signer ?? "";
+      if (s.timestamp === "local") return t("Signed by MyDM as {publisher}, time-stamped by MyDM. The setting uses the signed copy.", { publisher: by });
+      if (s.timestamp === "url") return t("Signed by MyDM as {publisher}, time-stamped by the time-stamping server. The setting uses the signed copy.", { publisher: by });
+      return t("Signed by MyDM as {publisher}, without a time stamp. The setting uses the signed copy.", { publisher: by });
+    }
+    case "already_signed":
+      return t("Signed by its publisher; left as it is.");
+    case "not_signed":
+      return t("Not signed: {reason}", { reason: s.reason ?? "" });
+    default:
+      return "";
+  }
+}
+
 /** Desktop packages (MSI, EXE, .deb, .rpm): the server reads the product code or package name and
  * version, and returns a ready desktop.applications@1 value. */
 function DesktopPackages() {
   const [msg, setMsg] = useState<Flash>(null);
-  const [res, setRes] = useState<{ info: PkgInfo; setting: Record<string, unknown> } | null>(null);
+  const [res, setRes] = useState<{ info: PkgInfo; setting: Record<string, unknown>; signature?: SignOutcome } | null>(null);
   const [allUsers, setAllUsers] = useState(true);
   const [noShortcuts, setNoShortcuts] = useState(false);
   const upload = async (file: File | undefined) => {
@@ -2100,7 +2137,7 @@ function DesktopPackages() {
     setRes(null);
     try {
       const q = `?scope=${allUsers ? "machine" : "package"}&remove_desktop_shortcuts=${noShortcuts}`;
-      const r = await api.upload<{ info: PkgInfo; setting: Record<string, unknown> }>(`/apps/desktop${q}`, file, { "X-Filename": file.name });
+      const r = await api.upload<{ info: PkgInfo; setting: Record<string, unknown>; signature?: SignOutcome }>(`/apps/desktop${q}`, file, { "X-Filename": file.name });
       setRes(r);
       setMsg(t("Uploaded {name}.", { name: file.name }));
     } catch (e) {
@@ -2146,6 +2183,7 @@ function DesktopPackages() {
               {res.info.package_name && <tr><th>{t("Package name")}</th><td className="mono">{res.info.package_name}</td></tr>}
               {res.info.manufacturer && <tr><th>{t("Publisher")}</th><td>{res.info.manufacturer}</td></tr>}
               {res.info.architecture && <tr><th>{t("Architecture")}</th><td>{res.info.architecture}</td></tr>}
+              {res.signature && res.signature.status !== "not_applicable" && <tr><th>{t("Signature")}</th><td>{signatureText(res.signature)}</td></tr>}
             </tbody>
           </table>
           {res.info.format === "exe" && !res.info.installer && (

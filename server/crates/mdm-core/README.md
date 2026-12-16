@@ -88,6 +88,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `secrets.rs` | High-entropy bearer secrets (enrollment tokens, interim device credentials). |
 | `security_tools.rs` | Security tools inventory (PLAN.md, Device inventory and change history: "Security tools"): the anti-malware, EDR, SIEM/log agents, vulnerability scanners and NAC clients a device runs, whether each is running, and how fresh its signatures … |
 | `serial_console.rs` | `desktop.serial_console@1`: boot menu, kernel messages and a sign-in prompt on a serial port, for consoles such as Proxmox VE's `qm terminal` (docs/contracts/v1.md §49.5, docs/design/virtual-machine-guests.md). |
+| `server_trust.rs` | The signed list of root CAs a device trusts its server by (`server_trust@1`, docs/contracts/v1.md §50; docs/design/root-ca-rotation.md). |
 | `services.rs` | Windows service hardening (PLAN.md, Windows service hardening; docs/contracts/v1.md §26): the setting `windows.service@1` (one setting per service, id = the service's short name in lower case), the agent's own protection setting … |
 | `signed_time.rs` | Signed server time and wrong device clocks (`timestamp@1`, docs/contracts/v1.md §33; docs/design/expired-certificates-and-reconnecting.md, "Wrong device clocks"). |
 | `signin.rs` | Codes and loopback addresses of the sign-in broker (contract §34; docs/design/identity-sso-and-sign-in-security.md, "One web sign-in for every device flow"), shared by the server, which makes and reads the codes, and the agents, which show … |

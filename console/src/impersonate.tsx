@@ -41,7 +41,7 @@ export function SignInAs({ user, onCancel }: { user: { id: string; username: str
         try {
           const s = await api.post<{ token: string }>(`/users/${user.id}/impersonate`, { reason: reason.trim() || undefined });
           actWith(s.token);
-          restart("#/devices");
+          restart("#/dashboard");
         } catch (x) {
           setMsg(fail(x));
         }

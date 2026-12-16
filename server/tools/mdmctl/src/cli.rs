@@ -4,6 +4,8 @@
 //! Command definitions and what each one sends. Every command maps to one or a few `/api/v1`
 //! calls; anything not covered here is reachable through `mydmctl api`.
 
+mod pass_through;
+mod sso;
 mod staging;
 
 use crate::client::{ApiError, Client};
@@ -78,6 +80,9 @@ enum Cmd {
     /// Remote staging machines: pairing, work and results bundles, regular sync of a transfer folder.
     #[command(subcommand)]
     Staging(staging::StagingCmd),
+    /// Pass-through downloads: whether they are on, files whose source changed, Store.
+    #[command(subcommand)]
+    PassThrough(pass_through::PassThroughCmd),
     /// Location sites: places device locations are matched to by Wi-Fi or subnet (contract §42).
     #[command(subcommand, name = "location-sites")]
     LocationSites(LocationSitesCmd),
@@ -117,6 +122,13 @@ enum Cmd {
     /// API tokens for scripts and integrations.
     #[command(subcommand, alias = "token")]
     Tokens(TokensCmd),
+    /// Single sign-on to web apps with MyDM as the identity provider: apps, client secrets,
+    /// sessions, signing keys.
+    #[command(subcommand)]
+    Sso(sso::SsoCmd),
+    /// The console's SAML identity provider and MyDM's SAML signing keys (Owner).
+    #[command(subcommand)]
+    Saml(sso::SamlCmd),
     /// Requests for temporary admin rights on Windows and Linux devices.
     #[command(subcommand)]
     AdminAccess(AdminAccessCmd),
@@ -143,6 +155,10 @@ enum Cmd {
     /// It is made, and its password shown, only in the console.
     #[command(subcommand, name = "break-glass")]
     BreakGlass(BreakGlassCmd),
+    /// Certificate authorities: the root CAs and their replacement, and the intermediates
+    /// (docs/design/root-ca-rotation.md). Root keys stay offline (`keytool ca-root-next`).
+    #[command(subcommand)]
+    Pki(PkiCmd),
     /// Hardware OTP tokens for the second factor at the sign-in: import seed files (PSKC or CSV),
     /// assign by serial number, unassign, retire (docs/contracts/v1.md §35.8).
     #[command(subcommand, name = "signin-tokens")]
@@ -920,6 +936,22 @@ enum AppsCmd {
     Unblock {
         /// Catalog app ID.
         app: String,
+    },
+    /// Force an Android app's install now: phones whose policy requires it install this version
+    /// also while roaming, on a metered network or during the person's pause. Ends by itself with
+    /// the app's next version.
+    ForceInstall {
+        /// Catalog app ID.
+        app: String,
+        /// Only this device group (ID; may be repeated). Default: every group whose policy has the app.
+        #[arg(long = "group")]
+        groups: Vec<String>,
+        /// Why (kept in the audit log).
+        #[arg(long)]
+        reason: Option<String>,
+        /// End the force instead: the download rules count again.
+        #[arg(long)]
+        end: bool,
     },
     /// Approve a catalog app on the allow lists of its platform, as MyDM installs it (apps you add
     /// are approved by themselves on lists with the Catalog rule).
@@ -1842,6 +1874,85 @@ enum BreakGlassCmd {
 }
 
 #[derive(Subcommand)]
+enum PkiCmd {
+    /// The certificate authorities, and how many devices know the newest list of roots.
+    List,
+    /// When each certificate authority ends, and how many device, edge and staging certificates
+    /// end soon or have ended; warns when a CA in use ends within the warning time.
+    Health,
+    /// Register a root: the line `keytool ca-root-next` (or `ca-root-new`) printed.
+    AddRoot {
+        /// File with that line, or with the certificate alone (PEM); `-` reads standard input.
+        file: String,
+    },
+    /// Switch to the next root. Refused while devices don't know it, unless you confirm how many.
+    ActivateRoot {
+        id: String,
+        /// Go ahead although this many devices don't know the root yet.
+        #[arg(long)]
+        confirm_missing: Option<i64>,
+    },
+    /// Retire a replaced root, or give up the next one.
+    RetireRoot {
+        id: String,
+        /// Its key may be in other hands: devices that know only this root are shut out.
+        #[arg(long)]
+        compromised: bool,
+        #[arg(long)]
+        confirm_missing: Option<i64>,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Create an intermediate and write its certificate request, to be signed offline
+    /// (`keytool ca-sign-intermediate`).
+    NewIntermediate {
+        /// device_identity, server_tls, edge, staging or network.
+        role: String,
+        /// File for the certificate request (default: standard output).
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+    /// Upload an intermediate's certificate signed offline; it is in use from then on.
+    UploadIntermediate { id: String, file: String },
+}
+
+/// A text file, or standard input for `-`.
+fn read_text(file: &str) -> Result<String> {
+    if file == "-" {
+        let mut s = String::new();
+        std::io::stdin().read_to_string(&mut s)?;
+        return Ok(s);
+    }
+    std::fs::read_to_string(file).with_context(|| format!("cannot read {file}"))
+}
+
+/// The body that registers a root, from the line `keytool` printed or a certificate alone. A file
+/// with the private key is refused: it must not leave the offline machine.
+fn root_body(text: &str) -> Result<Value> {
+    let refuse =
+        "that is the private key file: keep it offline and send only the line the command printed";
+    if text.contains("PRIVATE KEY") {
+        bail!(refuse);
+    }
+    if text.trim_start().starts_with("-----BEGIN CERTIFICATE-----") {
+        return Ok(json!({ "certificate_pem": text }));
+    }
+    let v: Value =
+        serde_json::from_str(text).context("neither a certificate nor keytool's line")?;
+    if v.get("key").is_some() {
+        bail!(refuse);
+    }
+    let cert = v["certificate_pem"]
+        .as_str()
+        .context("no certificate_pem in the file")?;
+    let mut b = json!({ "certificate_pem": cert });
+    if let Some(c) = v["cross_certificate_pem"].as_str() {
+        b["cross_certificate_pem"] = json!(c);
+    }
+    Ok(b)
+}
+
+#[derive(Subcommand)]
 enum BansCmd {
     /// Banned addresses first, then those with strikes on record.
     List {
@@ -2463,6 +2574,37 @@ enum SettingsCmd {
     },
 }
 
+/// Which devices the failing-rule report looks at.
+#[derive(clap::Args)]
+struct FailingScope {
+    /// One compliance profile (default all).
+    #[arg(long)]
+    profile: Option<String>,
+    /// Devices of one group (name or ID).
+    #[arg(long)]
+    group: Option<String>,
+    /// Devices of one platform: windows, linux, freebsd or android.
+    #[arg(long)]
+    platform: Option<String>,
+    #[arg(long)]
+    limit: Option<i64>,
+}
+
+impl FailingScope {
+    async fn query(self, c: &Client) -> Result<Vec<(String, String)>> {
+        let group = match &self.group {
+            Some(g) => Some(group_id(c, g).await?),
+            None => None,
+        };
+        Ok(params(&[
+            ("profile_id", self.profile),
+            ("group_id", group),
+            ("platform", self.platform),
+            ("limit", self.limit.map(|n| n.to_string())),
+        ]))
+    }
+}
+
 #[derive(Subcommand)]
 enum ComplianceCmd {
     Summary,
@@ -2470,7 +2612,18 @@ enum ComplianceCmd {
         #[arg(long)]
         device: Option<String>,
     },
-    FailingRules,
+    /// Rules failing on the most devices across the fleet; devices that report no compliance
+    /// results are counted as not reporting, never as failing.
+    FailingRules {
+        #[command(flatten)]
+        scope: FailingScope,
+    },
+    /// The devices whose latest result of a rule is a failure, with the value each found.
+    FailingDevices {
+        rule_id: String,
+        #[command(flatten)]
+        scope: FailingScope,
+    },
     /// Turn a Microsoft security baseline (Security Compliance Toolkit zip, or a zipped GPO
     /// backup) into a policy: preview by default, `--create-policy` publishes it (unassigned).
     ImportBaseline {
@@ -2680,6 +2833,7 @@ pub async fn run(cli: Cli) -> Result<()> {
         Cmd::Groups(c) => groups(&ctx, c).await,
         Cmd::Sites(c) => sites(&ctx, c).await,
         Cmd::Staging(c) => staging::run(&ctx, c).await,
+        Cmd::PassThrough(c) => pass_through::run(&ctx, c).await,
         Cmd::LocationSites(c) => location_sites(&ctx, c).await,
         Cmd::Ransomware(c) => ransomware(&ctx, c).await,
         Cmd::Policies(c) => policies(&ctx, c).await,
@@ -2692,6 +2846,8 @@ pub async fn run(cli: Cli) -> Result<()> {
         Cmd::UserSync(c) => user_sync(&ctx, c).await,
         Cmd::Admins(c) => admins(&ctx, c).await,
         Cmd::Roles(c) => roles(&ctx, c).await,
+        Cmd::Sso(c) => sso::sso(&ctx, c).await,
+        Cmd::Saml(c) => sso::saml(&ctx, c).await,
         Cmd::Permissions => {
             let v = ctx.client()?.get("permissions", &[]).await?;
             ctx.out
@@ -3030,6 +3186,116 @@ pub async fn run(cli: Cli) -> Result<()> {
                     )
                     .await?;
                     eprintln!("confirmed");
+                }
+            }
+            Ok(())
+        }
+        Cmd::Pki(p) => {
+            let c = ctx.client()?;
+            match p {
+                PkiCmd::List => {
+                    let v = c.get("pki", &[]).await?;
+                    let r = &v["rotation"];
+                    if let Some(n) = r["trust_version"].as_i64() {
+                        let d = &r["devices"];
+                        eprintln!(
+                            "list of roots {n}: {} devices know it, {} not yet, {} don't report it",
+                            d["current"], d["behind"], d["not_reported"]
+                        );
+                    }
+                    ctx.out.list(
+                        &v,
+                        Some("authorities"),
+                        &["id", "role", "status", "cert_sha256", "not_after"],
+                    );
+                }
+                PkiCmd::Health => {
+                    let v = c.get("pki/health", &[]).await?;
+                    for i in v["issued"].as_array().into_iter().flatten() {
+                        eprintln!(
+                            "{} certificates: {} valid, {} end within {} days, {} ended",
+                            i["kind"].as_str().unwrap_or("?"),
+                            i["valid"],
+                            i["ending_soon"],
+                            v["cert_warn_days"],
+                            i["ended"]
+                        );
+                    }
+                    ctx.out.list(
+                        &v,
+                        Some("authorities"),
+                        &["role", "status", "not_after", "days_left", "state", "warn"],
+                    );
+                    let warn = v["authorities"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|c| c["warn"] == json!(true)));
+                    if warn {
+                        eprintln!(
+                            "warning: a certificate authority in use ends within {} days; replace it",
+                            v["ca_warn_days"]
+                        );
+                    }
+                }
+                PkiCmd::AddRoot { file } => {
+                    let v = c.post("pki/roots", &root_body(&read_text(&file)?)?).await?;
+                    ctx.out.object(&v);
+                }
+                PkiCmd::ActivateRoot {
+                    id,
+                    confirm_missing,
+                } => {
+                    let v = c
+                        .post(
+                            &format!("pki/roots/{}/activate", seg(&id)),
+                            &json!({ "confirm_missing": confirm_missing }),
+                        )
+                        .await?;
+                    ctx.out.object(&v);
+                    eprintln!("create and sign each intermediate again, then retire the old root");
+                }
+                PkiCmd::RetireRoot {
+                    id,
+                    compromised,
+                    confirm_missing,
+                    yes,
+                } => {
+                    confirm(
+                        yes,
+                        &format!("Retire root {id}: devices stop trusting it"),
+                        "retire",
+                    )?;
+                    let v = c
+                        .post(
+                            &format!("pki/roots/{}/retire", seg(&id)),
+                            &json!({ "compromised": compromised, "confirm_missing": confirm_missing }),
+                        )
+                        .await?;
+                    ctx.out.object(&v);
+                }
+                PkiCmd::NewIntermediate { role, out } => {
+                    let v = c
+                        .post("pki/intermediates", &json!({ "role": role }))
+                        .await?;
+                    let csr = v["csr_pem"].as_str().context("no certificate request")?;
+                    match out {
+                        Some(f) => std::fs::write(&f, csr)
+                            .with_context(|| format!("cannot write {}", f.display()))?,
+                        None => print!("{csr}"),
+                    }
+                    eprintln!("intermediate {}", v["id"].as_str().unwrap_or("?"));
+                }
+                PkiCmd::UploadIntermediate { id, file } => {
+                    let pem = read_text(&file)?;
+                    if pem.contains("PRIVATE KEY") {
+                        bail!("that file holds a private key: upload only the certificate");
+                    }
+                    let v = c
+                        .post(
+                            &format!("pki/intermediates/{}/certificate", seg(&id)),
+                            &json!({ "certificate_pem": pem }),
+                        )
+                        .await?;
+                    ctx.out.object(&v);
                 }
             }
             Ok(())
@@ -5033,6 +5299,24 @@ async fn apps(ctx: &Ctx, cmd: AppsCmd) -> Result<()> {
         }
         AppsCmd::Unblock { app } => {
             let v = c.delete(&format!("apps/{}/block", seg(&app))).await?;
+            ctx.out.object(&v);
+        }
+        AppsCmd::ForceInstall {
+            app,
+            groups,
+            reason,
+            end,
+        } => {
+            let mut body = json!({ "reason": reason });
+            if !groups.is_empty() {
+                body["group_ids"] = json!(groups);
+            }
+            let path = format!(
+                "apps/{}/force-install{}",
+                seg(&app),
+                if end { "/end" } else { "" }
+            );
+            let v = c.post(&path, &body).await?;
             ctx.out.object(&v);
         }
         AppsCmd::Allow { app, list } => {
@@ -7093,9 +7377,38 @@ async fn compliance(ctx: &Ctx, cmd: ComplianceCmd) -> Result<()> {
                 .await?;
             ctx.out.list(&v, None, &[]);
         }
-        ComplianceCmd::FailingRules => {
-            let v = c.get("compliance/failing-rules", &[]).await?;
-            ctx.out.list(&v, None, &[]);
+        ComplianceCmd::FailingRules { scope } => {
+            let q = scope.query(&c).await?;
+            let v = c.get("compliance/failing-rules", &q).await?;
+            for n in v["not_reporting"].as_array().into_iter().flatten() {
+                eprintln!(
+                    "{} {} devices report no compliance results (not counted as failing)",
+                    n["devices"],
+                    n["platform"].as_str().unwrap_or("?")
+                );
+            }
+            ctx.out.list(
+                &v,
+                Some("items"),
+                &["profile_id", "rule_id", "title", "devices", "reporting"],
+            );
+        }
+        ComplianceCmd::FailingDevices { rule_id, scope } => {
+            let mut q = scope.query(&c).await?;
+            q.push(("rule_id".into(), rule_id));
+            let v = c.get("compliance/failing-rules/devices", &q).await?;
+            ctx.out.list(
+                &v,
+                Some("items"),
+                &[
+                    "hostname",
+                    "platform",
+                    "group_name",
+                    "profile_id",
+                    "actual",
+                    "checked_at",
+                ],
+            );
         }
         ComplianceCmd::ImportBaseline {
             file,

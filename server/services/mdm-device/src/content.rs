@@ -200,10 +200,14 @@ pub(crate) async fn may_download(
         return Ok(true);
     }
     let mut envelopes = Vec::new();
-    if let Some(group_id) = devices::get(&st.pool, tenant_id, device_id)
-        .await?
-        .and_then(|d| d.device_group_id)
-    {
+    // A device without a group gets the group kept for those (MyDM's roots and what admins add).
+    let group = match devices::get(&st.pool, tenant_id, device_id).await? {
+        Some(d) => {
+            mdm_db::root_policy::policy_group(&st.pool, tenant_id, d.device_group_id).await?
+        }
+        None => None,
+    };
+    if let Some(group_id) = group {
         if policies::latest_group_manifest(&st.pool, tenant_id, group_id)
             .await?
             .is_some()

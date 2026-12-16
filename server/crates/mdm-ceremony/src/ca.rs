@@ -3,20 +3,21 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 //! The offline root CA and the signing of intermediate CAs, as `mydmctl keytool ca-root-new` and
 //! `ca-sign-intermediate` do them (`mdm_pki::new_root`, `mdm_pki::sign_intermediate`), but with a
-//! pure-Rust P-256 key (`p256`), so the browser needs no C code. The certificates carry the same
+//! pure-Rust key (`p256`, `p384`, `rsa`), so the browser needs no C code. The certificates carry the same
 //! extensions (tests compare them with `mdm-pki`'s), and the key file is `keytool`'s `RootCaFile`.
 //!
 //! The certificate request is checked here, not by rcgen (its check needs `ring`): an ECDSA P-256
-//! request signed by its own key, whose subject has only the names an intermediate request from
+//! or P-384 or RSA request signed by its own key, whose subject has only the names an intermediate request from
 //! `mdm_pki::new_intermediate_csr` carries. Only that subject and key reach the certificate; every
 //! extension comes from here.
 
 use anyhow::{bail, Context, Result};
-use p256::ecdsa::{signature::Signer, signature::Verifier, DerSignature, SigningKey, VerifyingKey};
+use p256::ecdsa::signature::{Signer, Verifier};
 use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey};
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, Issuer, KeyUsagePurpose,
     PublicKeyData, SerialNumber, SignatureAlgorithm, PKCS_ECDSA_P256_SHA256,
+    PKCS_ECDSA_P384_SHA384, PKCS_RSA_SHA256,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -39,48 +40,136 @@ impl RootCaFile {
     }
 }
 
-/// A P-256 key for rcgen.
-struct P256 {
-    sk: SigningKey,
-    point: Vec<u8>,
+/// Key types a root CA made here can have, as `mdm_pki::KeyType` names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyType {
+    EcdsaP256,
+    EcdsaP384,
+    Rsa4096,
 }
 
-impl P256 {
-    fn new(sk: SigningKey) -> Self {
+impl KeyType {
+    pub fn parse(s: &str) -> Option<KeyType> {
+        match s {
+            "ecdsa-p256" => Some(KeyType::EcdsaP256),
+            "ecdsa-p384" => Some(KeyType::EcdsaP384),
+            "rsa-4096" => Some(KeyType::Rsa4096),
+            _ => None,
+        }
+    }
+}
+
+/// A CA key for rcgen: P-256, P-384 or RSA (PKCS#1 v1.5 with SHA-256). One at a time, briefly.
+#[allow(clippy::large_enum_variant)]
+enum CaKey {
+    P256(p256::ecdsa::SigningKey, Vec<u8>),
+    P384(p384::ecdsa::SigningKey, Vec<u8>),
+    Rsa(rsa::pkcs1v15::SigningKey<Sha256>, Vec<u8>),
+}
+
+impl CaKey {
+    fn generate(t: KeyType) -> Result<CaKey> {
+        let rng = &mut rand::rngs::OsRng;
+        Ok(match t {
+            KeyType::EcdsaP256 => Self::from_p256(p256::ecdsa::SigningKey::random(rng)),
+            KeyType::EcdsaP384 => Self::from_p384(p384::ecdsa::SigningKey::random(rng)),
+            KeyType::Rsa4096 => {
+                Self::from_rsa(rsa::RsaPrivateKey::new(rng, 4096).context("making the RSA key")?)?
+            }
+        })
+    }
+    fn from_p256(sk: p256::ecdsa::SigningKey) -> CaKey {
         let point = sk
             .verifying_key()
             .to_encoded_point(false)
             .as_bytes()
             .to_vec();
-        Self { sk, point }
+        CaKey::P256(sk, point)
+    }
+    fn from_p384(sk: p384::ecdsa::SigningKey) -> CaKey {
+        let point = sk
+            .verifying_key()
+            .to_encoded_point(false)
+            .as_bytes()
+            .to_vec();
+        CaKey::P384(sk, point)
+    }
+    fn from_rsa(k: rsa::RsaPrivateKey) -> Result<CaKey> {
+        use rsa::pkcs1::EncodeRsaPublicKey;
+        let public = k
+            .to_public_key()
+            .to_pkcs1_der()
+            .context("encoding the RSA key")?;
+        Ok(CaKey::Rsa(
+            rsa::pkcs1v15::SigningKey::<Sha256>::new(k),
+            public.as_bytes().to_vec(),
+        ))
+    }
+    /// The key of a root CA file (PKCS#8), whatever its type.
+    fn from_pkcs8(der: &[u8]) -> Result<CaKey> {
+        if let Ok(k) = p256::ecdsa::SigningKey::from_pkcs8_der(der) {
+            return Ok(Self::from_p256(k));
+        }
+        if let Ok(k) = p384::ecdsa::SigningKey::from_pkcs8_der(der) {
+            return Ok(Self::from_p384(k));
+        }
+        Self::from_rsa(
+            rsa::RsaPrivateKey::from_pkcs8_der(der).context("bad key in the root CA file")?,
+        )
+    }
+    fn to_pkcs8(&self) -> Result<Vec<u8>> {
+        Ok(match self {
+            CaKey::P256(k, _) => k.to_pkcs8_der()?.as_bytes().to_vec(),
+            CaKey::P384(k, _) => k.to_pkcs8_der()?.as_bytes().to_vec(),
+            CaKey::Rsa(k, _) => {
+                let k: &rsa::RsaPrivateKey = k.as_ref();
+                k.to_pkcs8_der()?.as_bytes().to_vec()
+            }
+        })
     }
 }
 
-impl PublicKeyData for P256 {
+impl PublicKeyData for CaKey {
     fn der_bytes(&self) -> &[u8] {
-        &self.point
+        match self {
+            CaKey::P256(_, b) | CaKey::P384(_, b) | CaKey::Rsa(_, b) => b,
+        }
     }
     fn algorithm(&self) -> &'static SignatureAlgorithm {
-        &PKCS_ECDSA_P256_SHA256
+        match self {
+            CaKey::P256(..) => &PKCS_ECDSA_P256_SHA256,
+            CaKey::P384(..) => &PKCS_ECDSA_P384_SHA384,
+            CaKey::Rsa(..) => &PKCS_RSA_SHA256,
+        }
     }
 }
 
-impl rcgen::SigningKey for P256 {
+impl rcgen::SigningKey for CaKey {
     fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, rcgen::Error> {
-        let sig: DerSignature = self.sk.sign(msg);
-        Ok(sig.as_bytes().to_vec())
+        use rsa::signature::SignatureEncoding;
+        Ok(match self {
+            CaKey::P256(k, _) => {
+                let sig: p256::ecdsa::DerSignature = k.sign(msg);
+                sig.as_bytes().to_vec()
+            }
+            CaKey::P384(k, _) => {
+                let sig: p384::ecdsa::DerSignature = k.sign(msg);
+                sig.as_bytes().to_vec()
+            }
+            CaKey::Rsa(k, _) => k.sign(msg).to_vec(),
+        })
     }
 }
 
-/// The public key of a checked request.
-struct Point(Vec<u8>);
+/// The public key of a checked request: its bytes and its kind.
+struct Point(Vec<u8>, &'static SignatureAlgorithm);
 
 impl PublicKeyData for Point {
     fn der_bytes(&self) -> &[u8] {
         &self.0
     }
     fn algorithm(&self) -> &'static SignatureAlgorithm {
-        &PKCS_ECDSA_P256_SHA256
+        self.1
     }
 }
 
@@ -150,12 +239,37 @@ fn sha256_hex(der: &[u8]) -> String {
 
 /// A new root CA, as `keytool ca-root-new --name <name> --years <years>`.
 pub fn new_root(name: &str, years: i64) -> Result<RootCaFile> {
-    let sk = SigningKey::random(&mut rand::rngs::OsRng);
-    let key = P256::new(sk);
+    new_root_for(name, None, None, KeyType::EcdsaP384, years)
+}
+
+/// A new root CA with `organization` as its O and `country` (two letters) as its C, as `keytool
+/// ca-root-new --organization <org> --country <cc>`.
+pub fn new_root_for(
+    name: &str,
+    organization: Option<&str>,
+    country: Option<&str>,
+    key: KeyType,
+    years: i64,
+) -> Result<RootCaFile> {
+    let key = CaKey::generate(key)?;
     let mut p = CertificateParams::default();
     let mut dn = DistinguishedName::new();
     dn.push(DnType::CommonName, name);
-    dn.push(DnType::OrganizationName, "MyDM");
+    dn.push(
+        DnType::OrganizationName,
+        // Same rule as `mdm_pki::organization_or_default` (mdm-pki needs ring, so not here).
+        match organization.map(str::trim).filter(|o| !o.is_empty()) {
+            Some(o) => o.chars().take(64).collect::<String>(),
+            None => "MyDM".into(),
+        },
+    );
+    // Same rule as `mdm_pki::country_code`: a two-letter code, else no C.
+    if let Some(c) = country
+        .map(|c| c.trim().to_ascii_uppercase())
+        .filter(|c| c.len() == 2 && c.bytes().all(|b| b.is_ascii_uppercase()))
+    {
+        dn.push(DnType::CountryName, c);
+    }
     p.distinguished_name = dn;
     p.is_ca = IsCa::Ca(BasicConstraints::Constrained(1));
     p.key_usages = vec![
@@ -168,42 +282,74 @@ pub fn new_root(name: &str, years: i64) -> Result<RootCaFile> {
     p.serial_number = Some(serial());
     p.use_authority_key_identifier_extension = true;
     let cert = p.self_signed(&key)?;
-    let pkcs8 = key.sk.to_pkcs8_der().context("encoding the key")?;
+    let pkcs8 = key.to_pkcs8().context("encoding the key")?;
     Ok(RootCaFile {
         certificate_pem: pem("CERTIFICATE", cert.der()),
         sha256: sha256_hex(cert.der()),
-        key: crate::b64(pkcs8.as_bytes()),
+        key: crate::b64(&pkcs8),
     })
 }
 
 /// Checks a certificate request and returns its subject and public key.
-fn check_request(csr_der: &[u8]) -> Result<(DistinguishedName, Vec<u8>)> {
+fn check_request(csr_der: &[u8]) -> Result<(DistinguishedName, Point)> {
+    use x509_parser::oid_registry as o;
     use x509_parser::prelude::FromDer;
     let (_, csr) = x509_parser::certification_request::X509CertificationRequest::from_der(csr_der)
         .map_err(|_| anyhow::anyhow!("not a certificate request"))?;
-    if csr.signature_algorithm.algorithm != x509_parser::oid_registry::OID_SIG_ECDSA_WITH_SHA256 {
-        bail!("the request must be signed with ECDSA and SHA-256");
-    }
     let info = &csr.certification_request_info;
     let spki = &info.subject_pki;
-    if spki.algorithm.algorithm != x509_parser::oid_registry::OID_KEY_TYPE_EC_PUBLIC_KEY
-        || spki
-            .algorithm
-            .parameters
-            .as_ref()
-            .and_then(|p| p.as_oid().ok())
-            != Some(x509_parser::oid_registry::OID_EC_P256)
+    let curve = spki
+        .algorithm
+        .parameters
+        .as_ref()
+        .and_then(|p| p.as_oid().ok());
+    let key = spki.subject_public_key.data.to_vec();
+    let sig_alg = &csr.signature_algorithm.algorithm;
+    let sig = &csr.signature_value.data;
+    let bad_sig = || anyhow::anyhow!("the request's signature doesn't match its key");
+    let alg = if spki.algorithm.algorithm == o::OID_KEY_TYPE_EC_PUBLIC_KEY
+        && curve == Some(o::OID_EC_P256)
     {
-        bail!("the request's key must be ECDSA P-256");
-    }
-    let point = spki.subject_public_key.data.to_vec();
-    let vk =
-        VerifyingKey::from_sec1_bytes(&point).context("the request's key is not a P-256 point")?;
-    let sig = p256::ecdsa::Signature::from_der(&csr.signature_value.data)
-        .context("the request's signature is not DER")?;
-    vk.verify(info.raw, &sig)
-        .map_err(|_| anyhow::anyhow!("the request's signature doesn't match its key"))?;
-    Ok((names(&info.subject, "the request")?, point))
+        if *sig_alg != o::OID_SIG_ECDSA_WITH_SHA256 {
+            bail!("a P-256 request must be signed with ECDSA and SHA-256");
+        }
+        let vk = p256::ecdsa::VerifyingKey::from_sec1_bytes(&key)
+            .context("the request's key is not a P-256 point")?;
+        let s =
+            p256::ecdsa::Signature::from_der(sig).context("the request's signature is not DER")?;
+        vk.verify(info.raw, &s).map_err(|_| bad_sig())?;
+        &PKCS_ECDSA_P256_SHA256
+    } else if spki.algorithm.algorithm == o::OID_KEY_TYPE_EC_PUBLIC_KEY
+        && curve == Some(o::OID_NIST_EC_P384)
+    {
+        if *sig_alg != o::OID_SIG_ECDSA_WITH_SHA384 {
+            bail!("a P-384 request must be signed with ECDSA and SHA-384");
+        }
+        let vk = p384::ecdsa::VerifyingKey::from_sec1_bytes(&key)
+            .context("the request's key is not a P-384 point")?;
+        let s =
+            p384::ecdsa::Signature::from_der(sig).context("the request's signature is not DER")?;
+        vk.verify(info.raw, &s).map_err(|_| bad_sig())?;
+        &PKCS_ECDSA_P384_SHA384
+    } else if spki.algorithm.algorithm == o::OID_PKCS1_RSAENCRYPTION {
+        use rsa::pkcs1::DecodeRsaPublicKey;
+        use rsa::traits::PublicKeyParts;
+        if *sig_alg != o::OID_PKCS1_SHA256WITHRSA {
+            bail!("an RSA request must be signed with SHA-256");
+        }
+        let pk = rsa::RsaPublicKey::from_pkcs1_der(&key)
+            .context("the request's RSA key can't be read")?;
+        if pk.size() * 8 < 4096 {
+            bail!("the request's RSA key must have at least 4096 bits");
+        }
+        let vk = rsa::pkcs1v15::VerifyingKey::<Sha256>::new(pk);
+        let s = rsa::pkcs1v15::Signature::try_from(sig.as_ref()).map_err(|_| bad_sig())?;
+        vk.verify(info.raw, &s).map_err(|_| bad_sig())?;
+        &PKCS_RSA_SHA256
+    } else {
+        bail!("the request's key must be ECDSA P-256 or P-384, or RSA");
+    };
+    Ok((names(&info.subject, "the request")?, Point(key, alg)))
 }
 
 /// A subject as rcgen names, with only the kinds MyDM's certificates use.
@@ -222,6 +368,7 @@ fn names(subject: &x509_parser::x509::X509Name<'_>, what: &str) -> Result<Distin
                 o if *o == x509_parser::oid_registry::OID_X509_ORGANIZATIONAL_UNIT => {
                     DnType::OrganizationalUnitName
                 }
+                o if *o == x509_parser::oid_registry::OID_X509_COUNTRY_NAME => DnType::CountryName,
                 o => bail!("{what} has an unexpected name in its subject ({o})"),
             };
             dn.push(ty, v);
@@ -238,8 +385,7 @@ pub fn sign_intermediate(root: &RootCaFile, csr_pem: &str, years: i64) -> Result
         bail!("the root CA file is inconsistent");
     }
     let pkcs8 = crate::unb64(&root.key).context("bad key in the root CA file")?;
-    let sk = SigningKey::from_pkcs8_der(&pkcs8).context("bad key in the root CA file")?;
-    let key = P256::new(sk);
+    let key = CaKey::from_pkcs8(&pkcs8)?;
     // The issuer from the root's own certificate: its subject and key identifier (rcgen's reader
     // of certificates needs `ring`, so x509-parser reads it here).
     let (_, root_cert) = x509_parser::parse_x509_certificate(&root_der)
@@ -275,7 +421,7 @@ pub fn sign_intermediate(root: &RootCaFile, csr_pem: &str, years: i64) -> Result
     p.not_after = OffsetDateTime::now_utc() + Duration::days(365 * years);
     p.serial_number = Some(serial());
     p.use_authority_key_identifier_extension = true;
-    let cert = p.signed_by(&Point(point), &issuer)?;
+    let cert = p.signed_by(&point, &issuer)?;
     // The issuer name must be the root's subject byte for byte, or chains won't build.
     let (_, made) = x509_parser::parse_x509_certificate(cert.der())
         .map_err(|_| anyhow::anyhow!("the new certificate can't be read"))?;
@@ -302,6 +448,38 @@ mod tests {
         let (ring_der, _) = mdm_pki::new_root("Example Root CA", 20).unwrap();
         let theirs = mdm_pki::inspect(&ring_der).unwrap();
         assert_eq!(info.subject, theirs.subject);
+        // With an organization, both name it the same way.
+        let ours = new_root_for(
+            "Example Root CA",
+            Some(" Example Corp "),
+            Some("sg"),
+            KeyType::EcdsaP384,
+            20,
+        )
+        .unwrap();
+        let org = mdm_pki::Org {
+            name: Some("Example Corp"),
+            country: Some("SG"),
+        };
+        let (ring_org, _) =
+            mdm_pki::new_root_for("Example Root CA", org, mdm_pki::KeyType::EcdsaP384, 20).unwrap();
+        assert_eq!(
+            mdm_pki::inspect(&pem_to_der(&ours.certificate_pem).unwrap())
+                .unwrap()
+                .subject,
+            mdm_pki::inspect(&ring_org).unwrap().subject
+        );
+        // The browser signs an intermediate with C in both names.
+        let (_, csr) = mdm_pki::new_intermediate_csr_for(
+            mdm_pki::CaRole::Edge,
+            "t",
+            org,
+            mdm_pki::KeyType::EcdsaP384,
+        )
+        .unwrap();
+        let int = sign_intermediate(&ours, &pem("CERTIFICATE REQUEST", &csr), 5).unwrap();
+        let int = pem_to_der(&int).unwrap();
+        assert_eq!(mdm_pki::subject_org(&int).unwrap().1.as_deref(), Some("SG"));
         // keytool (ring) signs with a key the browser made.
         let key = crate::unb64(&root.key).unwrap();
         let (_, csr) = mdm_pki::new_intermediate_csr(mdm_pki::CaRole::ServerTls, "t").unwrap();
@@ -348,5 +526,43 @@ mod tests {
         let mut wrong = root.clone();
         wrong.sha256 = "00".repeat(32);
         assert!(sign_intermediate(&wrong, &pem("CERTIFICATE REQUEST", &csr), 5).is_err());
+    }
+
+    /// RSA 4096 and P-384 roots made here sign RSA and ECDSA intermediates that `mdm-pki` reads.
+    #[test]
+    fn rsa_and_p384_roots() {
+        for (ours, theirs) in [
+            (KeyType::Rsa4096, mdm_pki::KeyType::Rsa4096),
+            (KeyType::EcdsaP384, mdm_pki::KeyType::EcdsaP384),
+            (KeyType::EcdsaP256, mdm_pki::KeyType::EcdsaP256),
+        ] {
+            let root = new_root_for("R", Some("Example Corp"), None, ours, 20).unwrap();
+            let der = pem_to_der(&root.certificate_pem).unwrap();
+            assert_eq!(mdm_pki::KeyType::of_cert(&der).unwrap(), Some(theirs));
+            for k in [
+                mdm_pki::KeyType::Rsa4096,
+                mdm_pki::KeyType::EcdsaP384,
+                mdm_pki::KeyType::EcdsaP256,
+            ] {
+                let (_, csr) = mdm_pki::new_intermediate_csr_for(
+                    mdm_pki::CaRole::ServerTls,
+                    "t",
+                    mdm_pki::Org::default(),
+                    k,
+                )
+                .unwrap();
+                let int = sign_intermediate(&root, &pem("CERTIFICATE REQUEST", &csr), 5).unwrap();
+                let int = pem_to_der(&int).unwrap();
+                assert!(mdm_pki::signed_by(&int, &der));
+                assert_eq!(mdm_pki::KeyType::of_cert(&int).unwrap(), Some(k));
+            }
+            // keytool (ring) signs with the key made here too.
+            let key = crate::unb64(&root.key).unwrap();
+            let (_, csr) = mdm_pki::new_intermediate_csr(mdm_pki::CaRole::Edge, "t").unwrap();
+            assert!(mdm_pki::signed_by(
+                &mdm_pki::sign_intermediate(&der, &key, &csr, 5).unwrap(),
+                &der
+            ));
+        }
     }
 }

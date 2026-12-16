@@ -211,6 +211,24 @@ pub const CHECKS: &[Check] = &[
         link: "#/settings/accounts",
     },
     Check {
+        id: "ca_names",
+        since: "26.12.17",
+        title: "Certificate authorities name your organization",
+        link: "#/settings/cert-authorities",
+    },
+    Check {
+        id: "ca_key_types",
+        since: "26.12.17",
+        title: "Certificate authorities use ECDSA P-384 and RSA 4096",
+        link: "#/settings/cert-authorities",
+    },
+    Check {
+        id: "legacy_edge",
+        since: "26.12.17",
+        title: "Edges on the central database",
+        link: "#/settings/sites",
+    },
+    Check {
         id: "settings_locked_stale",
         since: "26.12.2",
         title: "Settings fixed by environment variables",
@@ -252,6 +270,92 @@ async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
                 Outcome::Ok
             }
         }
+        "ca_names" => {
+            // Intermediates in use whose subject lacks the Organization or Region setting: make them
+            // again (New intermediate, signed offline) to roll the new names out.
+            let v = st.settings.get(&st.pool, st.tenant_id).await?;
+            let (org, region) = (v.str("branding.organization"), v.str("locale.region"));
+            let want = mdm_pki::Org {
+                name: Some(org.as_str()),
+                country: Some(region.as_str()),
+            };
+            let cas: Vec<_> = mdm_db::pki::list(&st.pool, st.tenant_id)
+                .await?
+                .into_iter()
+                .filter(|c| c.role != "root" && c.status == "active")
+                .collect();
+            let stale: Vec<String> = cas
+                .iter()
+                .filter(|c| {
+                    let der = mdm_pki::pem_to_der(c.cert_pem.as_deref().unwrap_or_default());
+                    !der.and_then(|d| mdm_pki::names_org(&d, want))
+                        .unwrap_or(true)
+                })
+                .map(|c| c.role.clone())
+                .collect();
+            if cas.is_empty() || (org.trim().is_empty() && region.trim().is_empty()) {
+                Outcome::NotApplicable
+            } else if stale.is_empty() {
+                Outcome::Ok
+            } else {
+                needs(format!(
+                    "these intermediates don't name the organization and region in Settings yet: {}. Create each again with New intermediate and sign it offline; devices and the server move to the new one by themselves",
+                    stale.join(", ")
+                ))
+            }
+        }
+        "ca_key_types" => {
+            // Servers set up before 26.12.17 have one ECDSA P-256 chain. New ones make P-384 and an
+            // RSA 4096 chain beside it, for clients that only take RSA.
+            let cas = mdm_db::pki::list(&st.pool, st.tenant_id).await?;
+            let key = |c: &mdm_db::pki::Ca| {
+                mdm_pki::pem_to_der(c.cert_pem.as_deref().unwrap_or_default())
+                    .ok()
+                    .and_then(|d| mdm_pki::KeyType::of_cert(&d).ok().flatten())
+            };
+            let in_use = |c: &&mdm_db::pki::Ca| c.status == "active";
+            let ec_root = cas
+                .iter()
+                .filter(in_use)
+                .find(|c| c.role == "root" && c.key_family == mdm_db::pki::ECDSA);
+            let Some(ec_root) = ec_root else {
+                return Ok(Outcome::NotApplicable);
+            };
+            let rotating = cas.iter().any(|c| {
+                c.role == "root" && c.key_family == mdm_db::pki::ECDSA && c.status == "next"
+            });
+            let mut todo: Vec<String> = Vec::new();
+            if key(ec_root) == Some(mdm_pki::KeyType::EcdsaP256) && !rotating {
+                todo.push("the root CA is ECDSA P-256: make its successor with `mydmctl keytool ca-root-next` (P-384) and add it under Roots".into());
+            }
+            let old: Vec<&str> = cas
+                .iter()
+                .filter(in_use)
+                .filter(|c| c.role != "root" && key(c) == Some(mdm_pki::KeyType::EcdsaP256))
+                .map(|c| c.role.as_str())
+                .collect();
+            if !old.is_empty() {
+                todo.push(format!(
+                    "these intermediates are ECDSA P-256: {}. Create each again with New intermediate (P-384) and sign it offline",
+                    old.join(", ")
+                ));
+            }
+            let rsa_root = cas
+                .iter()
+                .filter(in_use)
+                .any(|c| c.role == "root" && c.key_family == "rsa");
+            if !rsa_root {
+                todo.push("there is no RSA 4096 root: make one with `mydmctl keytool ca-root-new --key-type rsa-4096`, add it under Roots, then make a server_tls intermediate with key type RSA 4096".into());
+            }
+            if todo.is_empty() {
+                Outcome::Ok
+            } else {
+                needs(format!(
+                    "{}. Until then everything keeps working as it is",
+                    todo.join("; ")
+                ))
+            }
+        }
         "staging_intermediate" => {
             let paired = mdm_db::staging_machines::list(&st.pool, st.tenant_id)
                 .await?
@@ -276,6 +380,20 @@ async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
                 Outcome::Ok
             } else {
                 needs("no emergency Owner account: make one and lock its sheet away")
+            }
+        }
+        "legacy_edge" => {
+            // Seen within a week: the old edge notes itself at its start and daily while it runs.
+            let seen = mdm_db::edges::legacy_edges_seen(&st.pool, st.tenant_id, 7).await?;
+            if seen.is_empty() {
+                Outcome::NotApplicable
+            } else {
+                let hosts: Vec<&str> = seen.iter().map(|(h, _)| h.as_str()).collect();
+                needs(format!(
+                    "MDM_ROLE=edge without MDM_SERVER_URL still runs on {}: {}",
+                    hosts.join(", "),
+                    mdm_db::edges::LEGACY_EDGE_WARNING
+                ))
             }
         }
         "settings_locked_stale" => {

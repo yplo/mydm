@@ -7,8 +7,14 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\with-build-lock.ps1 cargo test -j2 -p mdm-core
 #
-# MDM_BUILD_LOCK names another lock file.
-$lock = if ($env:MDM_BUILD_LOCK) { $env:MDM_BUILD_LOCK } else { 'E:\Development\.mydm-build.lock' }
+# The lock file is .mydm-build.lock in the folder that holds the main checkout, so every worktree
+# uses the same one whatever letter the drive has. MDM_BUILD_LOCK names another lock file.
+$lock = $env:MDM_BUILD_LOCK
+if (-not $lock) {
+    $git = git -C $PSScriptRoot rev-parse --path-format=absolute --git-common-dir
+    if (-not $git) { Write-Output 'no git checkout around this script: set MDM_BUILD_LOCK'; exit 2 }
+    $lock = Join-Path (Split-Path (Split-Path $git)) '.mydm-build.lock'
+}
 if ($args.Count -eq 0) { Write-Output 'usage: with-build-lock.ps1 <command> [arguments]'; exit 2 }
 $handle = $null
 while (-not $handle) {

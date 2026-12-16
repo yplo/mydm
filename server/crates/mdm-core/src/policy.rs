@@ -105,6 +105,22 @@ pub struct GroupManifest {
     pub policies: Vec<PolicyRef>,
 }
 
+/// `format` of a [`GroupMembership`].
+pub const GROUP_MEMBERSHIP_FORMAT: &str = "group_membership@1";
+
+/// Payload of a `group_membership` envelope (contract §7): every group one device is in now,
+/// signed per full sync answer with the command key. `counter` only moves forward per tenant, so
+/// an agent takes a list only when its counter is above the last one it took.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupMembership {
+    pub format: String,
+    pub tenant_id: Uuid,
+    pub device_id: Uuid,
+    pub issued_at: DateTime<Utc>,
+    pub counter: i64,
+    pub group_ids: Vec<Uuid>,
+}
+
 /// A kept setting and where it came from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MergedSetting {

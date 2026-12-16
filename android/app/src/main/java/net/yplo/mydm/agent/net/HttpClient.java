@@ -27,7 +27,8 @@ import javax.net.ssl.X509TrustManager;
 
 /**
  * HTTPS to the MDM server. When the enrollment carried a {@code ca_sha256} pin, TLS trusts only a
- * chain containing a certificate with that SHA-256 (first contact is pinned, never trust on first
+ * chain containing a certificate with that SHA-256 (several, separated by commas, while the
+ * server's root CA is being replaced: contract §50) (first contact is pinned, never trust on first
  * use; ARCHITECTURE.md §7.1). Interim: the device credential is a bearer token until mTLS lands.
  */
 public final class HttpClient implements SyncEngine.Http {
@@ -321,13 +322,13 @@ public final class HttpClient implements SyncEngine.Http {
         return new SyncEngine.Response(status, body, etag, retryAfter);
     }
 
-    /** Accepts a chain only if one of its certificates hashes to the pin. */
+    /** Accepts a chain only if one of its certificates hashes to a pin. */
     static final class PinnedTrust implements X509TrustManager {
-        private final String pin;
+        private final java.util.List<String> pins;
         private final boolean ignoreDates;
 
         PinnedTrust(String pin, boolean ignoreDates) {
-            this.pin = pin;
+            this.pins = net.yplo.mydm.core.ServerTrust.parsePins(pin);
             this.ignoreDates = ignoreDates;
         }
 
@@ -343,7 +344,7 @@ public final class HttpClient implements SyncEngine.Http {
             // that merely includes a copy of the CA certificate can't pass.
             for (int i = 0; i < chain.length; i++) {
                 if (!ignoreDates) chain[i].checkValidity(new java.util.Date(nowMs()));
-                if (B64.sha256Hex(chain[i].getEncoded()).equals(pin)) {
+                if (pins.contains(B64.sha256Hex(chain[i].getEncoded()))) {
                     try {
                         chain[i].verify(chain[i].getPublicKey()); // the pinned root is self-signed
                     } catch (java.security.GeneralSecurityException e) {

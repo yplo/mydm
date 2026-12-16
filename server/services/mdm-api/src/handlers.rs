@@ -53,6 +53,12 @@ pub async fn delete_group(
             "this is a platform's default group, which devices enrolled without a group join; it can't be deleted".into(),
         ));
     }
+    if mdm_db::root_policy::is_ungrouped_group(&mut tx, st.tenant_id, id).await? {
+        return Err(ApiError::Conflict(
+            "devices without a group get this group's policies (MyDM's roots); it can't be deleted"
+                .into(),
+        ));
+    }
     let done = match groups::archive(&mut tx, st.tenant_id, id, &actor).await? {
         Ok(d) => d,
         Err(groups::ArchiveRefused::NotFound) => return Err(ApiError::NotFound),

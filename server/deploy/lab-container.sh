@@ -24,7 +24,7 @@ IMAGE=${IMAGE:-localhost/mydm/mdm:lab}
 NAME=${NAME:-mydm-lab}
 MACHINE=${MACHINE:-podman-machine-default}
 
-# E:/Development/mydm/.lab -> /mnt/e/Development/mydm/.lab
+# F:/Development/mydm/.lab -> /mnt/f/Development/mydm/.lab
 wslpath_of() {
   p=$(cd "$1" && pwd -W 2>/dev/null || pwd)
   printf '%s' "$p" | sed -E 's#^([A-Za-z]):#/mnt/\L\1#'

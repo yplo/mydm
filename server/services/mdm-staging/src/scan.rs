@@ -62,12 +62,7 @@ impl RateLimit {
 /// private when the feed has a credential, is a lab feed, or its host is an intranet name or a
 /// non-public address.
 pub fn feed_is_private(feed: &db::Feed) -> bool {
-    match feed.visibility.as_deref() {
-        Some("public") => return false,
-        Some("private") => return true,
-        _ => {}
-    }
-    mdm_feeds::scan::looks_private(&feed.url, feed.has_credential)
+    mdm_feeds::scan::is_private(feed.visibility.as_deref(), &feed.url, feed.has_credential)
 }
 
 /// What the results mean for the version: review notes, and a rejection reason under `block`.
@@ -254,6 +249,20 @@ impl Staging {
         }
         let cfg = self.scan_config().await?;
         if cfg.clamd.is_none() && cfg.vt.is_none() {
+            // The requests wait for a scanner, and so does automatic approval: say so on the open
+            // versions, so an admin sees why they don't move (the note goes with a clean scan).
+            let mut tx = self.pool.begin().await?;
+            for r in &todo {
+                mdm_db::scans::add_review_notes(
+                    &mut tx,
+                    self.tenant_id,
+                    r.source_id,
+                    &r.version,
+                    &[mdm_db::scans::NO_SCANNER_NOTE.to_string()],
+                )
+                .await?;
+            }
+            tx.commit().await?;
             return Ok(0);
         }
         let mut done = 0;
@@ -262,17 +271,70 @@ impl Staging {
                 Some(f) => feed_is_private(&f),
                 None => true,
             };
-            let mut tx = self.pool.begin().await?;
-            let Some(path) = self.store.path(&r.sha256).filter(|p| p.exists()) else {
+            // The stored file, or for a pass-through package (kept only at its source) a
+            // temporary copy fetched and checked like the first time, deleted after the scan
+            // (docs/design/offline-content.md, "What still needs the file").
+            let stored = self.store.path(&r.sha256).filter(|p| p.exists());
+            let mut temp = None;
+            let unusable = if stored.is_some() {
+                None
+            } else {
+                match mdm_db::pass_through::upstream(&self.pool, self.tenant_id, &r.sha256).await? {
+                    Some(u) => match self.fetch_upstream(&u).await? {
+                        Ok(spooled) => {
+                            temp = Some(spooled);
+                            None
+                        }
+                        Err(crate::pass_through::Unfetched::Failed(why)) => Some(format!(
+                            "malware rescan not possible: the package could not be fetched from its source ({why}); approve by hand with a reason, or rescan once it can be"
+                        )),
+                        Err(crate::pass_through::Unfetched::Changed(why)) => Some(format!(
+                            "malware rescan not possible: the package at its source changed ({why}); it is not the file that was checked"
+                        )),
+                    },
+                    None => Some(format!(
+                        "malware rescan not possible: the package file {} is not in the content store; convert it again or decide by hand",
+                        r.sha256
+                    )),
+                }
+            };
+            if let Some(note) = unusable {
+                // Nothing to scan: an open version can't get a fresh result, so it goes to an
+                // admin instead of being asked for again on every engine pass.
+                let mut tx = self.pool.begin().await?;
+                if mdm_db::scans::hold_for_review(
+                    &mut tx,
+                    self.tenant_id,
+                    r.source_id,
+                    &r.version,
+                    std::slice::from_ref(&note),
+                )
+                .await?
+                {
+                    mdm_db::audit::append(
+                        &mut tx,
+                        self.tenant_id,
+                        crate::ACTOR,
+                        "app_update.needs_review",
+                        &format!("app_source:{}", r.source_id),
+                        serde_json::json!({"version": r.version, "review": [note]}),
+                    )
+                    .await?;
+                }
                 mdm_db::scans::rescan_done(&mut tx, self.tenant_id, r.source_id, &r.version)
                     .await?;
                 tx.commit().await?;
                 continue;
+            }
+            let path = match (&stored, &temp) {
+                (Some(p), _) => p.clone(),
+                (None, Some(t)) => t.path().to_path_buf(),
+                (None, None) => unreachable!("an unusable file is handled above"),
             };
-            drop(tx);
             let results = self
                 .scan_package(&cfg, &path, &r.sha256, private, None)
                 .await;
+            drop(temp);
             let mode = r.scan_mode.clone().unwrap_or_else(|| cfg.mode.clone());
             let applied = ScanConfig {
                 mode: mode.clone(),
@@ -355,6 +417,16 @@ impl Staging {
                         )
                         .await?;
                     }
+                } else if out.notes.is_empty() {
+                    // Every scanner answered clean: notes of earlier scans that hadn't answered
+                    // (pending, failed, no scanner) are no longer true.
+                    mdm_db::scans::drop_unfinished_notes(
+                        &mut tx,
+                        self.tenant_id,
+                        r.source_id,
+                        &r.version,
+                    )
+                    .await?;
                 } else {
                     mdm_db::scans::add_review_notes(
                         &mut tx,

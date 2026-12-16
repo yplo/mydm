@@ -53,6 +53,7 @@ pub mod scripts;
 pub mod secrets;
 pub mod security_tools;
 pub mod serial_console;
+pub mod server_trust;
 pub mod services;
 pub mod signed_time;
 pub mod signin;

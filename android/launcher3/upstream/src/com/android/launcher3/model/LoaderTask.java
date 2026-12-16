@@ -369,6 +369,9 @@ public class LoaderTask implements Runnable {
         Log.d(TAG, "loadWorkspace: loading default favorites");
         LauncherSettings.Settings.call(contentResolver,
                 LauncherSettings.Settings.METHOD_LOAD_DEFAULT_FAVORITES);
+        // Changed by MyDM contributors, 14 Dec 2026: the kiosk's workspace is the policy's apps in
+        // order, written again at every load in place of the default layout.
+        net.yplo.mydm.launcher.KioskLayout.write(context, mApp.getInvariantDeviceProfile());
 
         synchronized (mBgDataModel) {
             mBgDataModel.clear();

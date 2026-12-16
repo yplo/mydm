@@ -39,6 +39,9 @@ pub struct Fingerprints {
     /// The root CA certificate's SHA-256 (the pin devices check).
     #[serde(default)]
     pub root_ca_sha256: String,
+    /// The RSA root CA's SHA-256, when the kit has one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub root_ca_rsa_sha256: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -51,6 +54,9 @@ pub struct Kit {
     pub trust_roots: Vec<KeyFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_ca: Option<RootCaFile>,
+    /// The RSA 4096 root CA beside the ECDSA one (kits made from 16 Dec 2026 on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_ca_rsa: Option<RootCaFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub release_keys: Vec<KeyFile>,
     #[serde(default)]
@@ -76,6 +82,7 @@ impl Kit {
                 .as_ref()
                 .map(|r| r.sha256.clone())
                 .unwrap_or_default(),
+            root_ca_rsa_sha256: String::new(),
         };
         Kit {
             format: FORMAT.into(),
@@ -83,9 +90,18 @@ impl Kit {
             server,
             trust_roots,
             root_ca,
+            root_ca_rsa: None,
             release_keys,
             fingerprints,
         }
+    }
+
+    /// The same with an RSA root CA beside the ECDSA one.
+    pub fn with_rsa_root(mut self, root: Option<RootCaFile>) -> Self {
+        self.fingerprints.root_ca_rsa_sha256 =
+            root.as_ref().map(|r| r.sha256.clone()).unwrap_or_default();
+        self.root_ca_rsa = root;
+        self
     }
 }
 

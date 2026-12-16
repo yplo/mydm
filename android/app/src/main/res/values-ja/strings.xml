@@ -19,6 +19,7 @@
     <string name="sync_now">今すぐ同期</string>
     <string name="syncing">同期中…</string>
     <string name="app_store">アプリストア</string>
+    <string name="kiosk_device_settings">デバイスの設定</string>
     <string name="section_settings">組織からの設定</string>
     <string name="section_device">このデバイス</string>
     <string name="role_fully_managed">完全管理</string>
@@ -280,6 +281,8 @@
     <string name="downloads_waiting_metered">%1$d 件が Wi-Fi などの従量制でないネットワークを待機中</string>
     <string name="downloads_pause">ダウンロードを一時停止</string>
     <string name="downloads_resume">ダウンロードを再開</string>
+    <string name="download_pause_ending_title">まもなくダウンロードが再開されます</string>
+    <string name="download_pause_ending_body">ダウンロードの一時停止は %1$s に終了します。待機中のアプリのインストールと更新はその時点で開始されます。</string>
     <string name="downloads_pause_hint">アプリのインストールと更新は待機します。組織の重要な更新はダウンロードされる場合があります。</string>
     <string name="pause_1_hour">1 時間</string>
     <string name="pause_1_day">1 日</string>

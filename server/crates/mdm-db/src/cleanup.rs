@@ -330,6 +330,72 @@ pub async fn ran_on(pool: &PgPool, tenant_id: Uuid, day: chrono::NaiveDate) -> s
     .await
 }
 
+/// What one kind of content takes in the content store (docs/design/storage-limits-and-logging-controls.md,
+/// "Storage page"): `apps` (app installers and the packages that go with them, app icons),
+/// `windows_updates` (Windows update files), `update_catalogs` (Windows update catalogs),
+/// `drivers`, `agent_packages`, `boot_images`, `templates` (imported Administrative Templates),
+/// `scripts` (script library bodies), `images` (web app icon sets and their source pictures) and
+/// `other` (uploads only a policy names, such as branding images, and files nothing names). Read
+/// only.
+///
+/// Columns named `…sha256` that are left out on purpose, because they hash something that isn't
+/// a content-store file or only mention one another table owns: certificates
+/// (`issued_certs`, `cert_authorities`, `device_sso_certificates`, `app_versions.signing_cert_sha256`),
+/// policies and envelopes (`policy_versions`, `envelope_signatures`, `signed_agent_releases`,
+/// `merged_policy_sha256`), device reports (`device_inventory`, `inventory_section_versions`,
+/// `device_compliance`, `edge_reports`, `ransomware_incidents`, `file_lookups`), feed indexes,
+/// backups (their own folder) and staging bundles and uploads (their own tables), and
+/// `script_runs.sha256` (the script version's body, counted there).
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct CategoryUse {
+    pub category: String,
+    pub files: i64,
+    pub bytes: i64,
+}
+
+/// The content store by category. A file several things name counts once, under the first of
+/// them in the order above; whether a file is in use is not decided here (that stays
+/// `cleanup::in_use`, and the check's `unused_*` totals).
+pub async fn content_by_category(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<CategoryUse>> {
+    sqlx::query_as(
+        "WITH named(sha, category, rank) AS (
+            SELECT sha256, 'apps', 1 FROM app_upstream_versions WHERE tenant_id = $1
+            UNION ALL SELECT lower(p #>> '{}'), 'apps', 1
+              FROM app_upstream_versions v,
+                   jsonb_path_query(v.setting, '$.mdm.package_sets[*].packages[*].sha256') p
+             WHERE v.tenant_id = $1
+            UNION ALL SELECT sha256, 'apps', 1 FROM app_versions WHERE tenant_id = $1
+            UNION ALL SELECT icon_sha256, 'apps', 1 FROM apps WHERE tenant_id = $1
+            UNION ALL SELECT content_sha256, 'windows_updates', 2 FROM os_update_files WHERE tenant_id = $1
+            UNION ALL SELECT sha256, 'update_catalogs', 3 FROM os_update_catalogs WHERE tenant_id = $1
+            UNION ALL SELECT catalog_sha256, 'update_catalogs', 3 FROM os_updates WHERE tenant_id = $1
+            UNION ALL SELECT download_sha256, 'update_catalogs', 3 FROM os_catalog_sync WHERE tenant_id = $1
+            UNION ALL SELECT imported_sha256, 'update_catalogs', 3 FROM os_catalog_sync WHERE tenant_id = $1
+            UNION ALL SELECT file_sha256, 'drivers', 4 FROM driver_updates WHERE tenant_id = $1
+            UNION ALL SELECT sha256, 'agent_packages', 5 FROM agent_releases WHERE tenant_id = $1
+            UNION ALL SELECT sha256, 'agent_packages', 5 FROM agent_source_packages WHERE tenant_id = $1
+            UNION ALL SELECT sha256, 'boot_images', 6 FROM boot_images WHERE tenant_id = $1
+            UNION ALL SELECT sha256, 'boot_images', 6 FROM boot_image_downloads WHERE tenant_id = $1
+            UNION ALL SELECT image_sha256, 'boot_images', 6 FROM boot_sessions WHERE tenant_id = $1
+            UNION ALL SELECT sha256, 'templates', 7 FROM admx_templates WHERE tenant_id = $1
+            UNION ALL SELECT sha256, 'scripts', 8 FROM script_versions WHERE tenant_id = $1
+            UNION ALL SELECT i->>'sha256', 'images', 9
+              FROM web_apps w, jsonb_array_elements(w.icons) i WHERE w.tenant_id = $1
+            UNION ALL SELECT icon_source_sha256, 'images', 9 FROM web_apps WHERE tenant_id = $1),
+         owner AS (
+            SELECT DISTINCT ON (sha) sha, category FROM named
+             WHERE sha IS NOT NULL ORDER BY sha, rank)
+         SELECT coalesce(f.category, 'other') AS category, count(*) AS files,
+                coalesce(sum(b.size), 0)::bigint AS bytes
+           FROM content_blobs b LEFT JOIN owner f ON f.sha = b.sha256
+          WHERE b.tenant_id = $1
+          GROUP BY 1 ORDER BY 3 DESC, 1",
+    )
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await
+}
+
 /// Files in the content store and their total size (docs/design/storage-limits-and-logging-controls.md).
 pub async fn content_totals(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<(i64, i64)> {
     sqlx::query_as(

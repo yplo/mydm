@@ -636,6 +636,12 @@ pub(crate) async fn refuse_managed(
                 .into(),
         ));
     }
+    if mdm_db::root_policy::is_root_policy(tx, st.tenant_id, id).await? {
+        return Err(ApiError::Conflict(
+            "this is MyDM's roots policy: the server keeps it current with the certificate authorities and assigns it to every group"
+                .into(),
+        ));
+    }
     if mdm_db::trace_learning::is_training_policy(tx, st.tenant_id, id).await? {
         return Err(ApiError::Conflict(
             "this policy is kept by app control (training group); change the app list's rule"
@@ -685,6 +691,8 @@ pub async fn check_settings(
     crate::app_control::expand(st, id, &mut settings).await?;
     crate::updates::stamp_approvals(st, id, &mut settings).await?;
     crate::app_details::stamp(st, &mut settings).await?;
+    // After the version code is filled in from the stored file.
+    crate::app_force::settle(&mut settings);
     crate::app_arch::stamp(st, &mut settings).await?;
     crate::store_requests::stamp(st, &mut settings).await?;
     crate::web_apps::stamp(st, &mut settings).await?;
@@ -1043,7 +1051,9 @@ pub async fn sign_group_assignments(
     actor: &str,
 ) -> ApiResult<SignedAssignments> {
     let signer = signer(st)?;
-    let revision = policies::replace_assignments(&mut *tx, st.tenant_id, group_id, items).await?;
+    // Every group carries MyDM's roots (default_policies::sync_roots).
+    let items = crate::default_policies::with_roots(&mut *tx, st.tenant_id, items).await?;
+    let revision = policies::replace_assignments(&mut *tx, st.tenant_id, group_id, &items).await?;
     let refs: Vec<PolicyRef> = policies::assignments(&mut *tx, st.tenant_id, group_id)
         .await?
         .into_iter()

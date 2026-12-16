@@ -36,14 +36,16 @@
                build-msi.sh drops these lines when there is no tray exe. -->
           <Component Id="Tray" Guid="C7E2905B-1D4F-4A3C-B8E6-3F9A0D5C7B12" Win64="$(var.Win64)">
             <File Id="TrayExe" Name="mydm-tray.exe" Source="$(var.Tray)" KeyPath="yes">
+              <!-- Target, not Advertise="no": wixl ignores that attribute and makes advertised
+                   shortcuts, which show a blank page as their icon. -->
               <!-- "MyDM" in the Start menu: the device status dialog (also when the tray is hidden). -->
               <Shortcut Id="TrayStartMenu" Directory="ProgramMenuFolder" Name="MyDM"
                         Description="This device's management status, settings and app store"
-                        Arguments="--details" WorkingDirectory="INSTALLDIR" Advertise="no" />
+                        Arguments="--details" WorkingDirectory="INSTALLDIR" Target="[#TrayExe]" />
               <!-- "MyDM App Store": the WinUI 3 store where installed, else the web store. -->
               <Shortcut Id="StoreStartMenu" Directory="ProgramMenuFolder" Name="MyDM App Store"
                         Description="Install the apps your organization offers"
-                        Arguments="--store" WorkingDirectory="INSTALLDIR" Advertise="no" />
+                        Arguments="--store" WorkingDirectory="INSTALLDIR" Target="[#TrayExe]" />
             </File>
             <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run"
                            Name="MyDM Tray" Type="string" Value="&quot;[INSTALLDIR]mydm-tray.exe&quot;" />

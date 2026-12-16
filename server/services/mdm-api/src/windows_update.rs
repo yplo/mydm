@@ -102,7 +102,10 @@ pub async fn changed(st: &AppState, actor: &str) {
 /// signing keys exist, and its groups (like a demo server's) aren't made through the API.
 pub async fn round(st: &AppState) -> ApiResult<usize> {
     let values = reg::load(&st.pool, st.tenant_id).await?;
-    if !matches!(from_settings(st, &values), Ok(Some(_))) {
+    // Also publishes the code-signing trust when it changed (a root was switched to).
+    if !matches!(from_settings(st, &values), Ok(Some(_)))
+        && crate::codesign::device_trust(st, &values).await?.is_none()
+    {
         return Ok(0);
     }
     let mut done = 0;

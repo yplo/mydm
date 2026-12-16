@@ -20,6 +20,32 @@ async fn main() -> anyhow::Result<()> {
         .context("connecting to PostgreSQL")?;
     // Safe to run from several services: sqlx serialises migrations with a lock.
     mdm_db::migrate(&pool).await.context("running migrations")?;
+    // The old database-connected edge (`MDM_ROLE=edge` without `MDM_SERVER_URL`, deprecated): say
+    // so in the log and note it in the central audit log, at the start and then every day while it
+    // runs, so the upgrade wizard keeps showing admins it still runs
+    // (docs/design/network-edge-and-staging-sites.md, "Migration").
+    if std::env::var("MDM_ROLE").is_ok_and(|r| r.trim() == "edge") {
+        tracing::warn!("{}", mdm_db::edges::LEGACY_EDGE_WARNING);
+        let host = std::env::var("HOSTNAME")
+            .ok()
+            .filter(|h| !h.trim().is_empty())
+            .unwrap_or_else(|| listen.clone());
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            let tenant = mdm_core::DEFAULT_TENANT_ID;
+            loop {
+                let noted = mdm_db::tenant_scope::scope(
+                    tenant,
+                    mdm_db::edges::note_legacy_edge(&pool, tenant, &host),
+                )
+                .await;
+                if let Err(e) = noted {
+                    tracing::warn!(error = %e, "could not note the old edge in the audit log");
+                }
+                tokio::time::sleep(mdm_db::edges::LEGACY_EDGE_NOTE_EVERY).await;
+            }
+        });
+    }
 
     let listener = tokio::net::TcpListener::bind(&listen)
         .await
@@ -157,13 +183,13 @@ async fn main() -> anyhow::Result<()> {
             // Without certificate files the listener waits for the server TLS CA, which the
             // console's key setup makes after the first start (docs/design/key-setup-and-upgrade-
             // wizards.md, "Server changes"): no restart needed once it exists.
-            let (chain, key) = match files {
-                Some(v) => v,
+            let (issued, (chain, key)) = match files {
+                Some(v) => (false, v),
                 None => {
                     let mut warned = false;
                     loop {
                         match mdm_device::tls::issue_from_ca(&st, &names).await {
-                            Ok(v) => break v,
+                            Ok(v) => break (true, v),
                             Err(e) => {
                                 if !warned {
                                     tracing::warn!(error = %e, "no server certificate yet; the HTTPS device API waits for the server TLS CA");
@@ -176,7 +202,14 @@ async fn main() -> anyhow::Result<()> {
                     }
                 }
             };
-            let cfg = match mdm_device::tls::server_config(chain, key) {
+            // One from the CA is replaced while the service runs (docs/design/root-ca-rotation.md).
+            let cfg = if issued {
+                mdm_device::tls::keep_issued(&st, names, (chain, key))
+            } else {
+                mdm_device::tls::server_config(chain, key)
+                    .map(|c| tokio::sync::watch::channel(std::sync::Arc::new(c)).1)
+            };
+            let cfg = match cfg {
                 Ok(c) => c,
                 Err(e) => {
                     tracing::error!(error = %e, "TLS listener not started");
@@ -184,7 +217,7 @@ async fn main() -> anyhow::Result<()> {
                 }
             };
             tracing::info!(listen = %tls_listen, "mdm-device listening (TLS, client certificates optional)");
-            if let Err(e) = mdm_device::tls::serve(tls_listener, cfg, app).await {
+            if let Err(e) = mdm_device::tls::serve_changing(tls_listener, cfg, app).await {
                 tracing::error!(error = %e, "TLS listener stopped");
             }
         });

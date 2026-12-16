@@ -7,7 +7,6 @@ import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 
 import com.github.openjson.JSONObject;
 
@@ -55,12 +54,9 @@ public final class SigninManager {
             dpm.setLockTaskPackages(admin, new String[] {ctx.getPackageName()});
             dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE);
         }
-        IntentFilter home = new IntentFilter(Intent.ACTION_MAIN);
-        home.addCategory(Intent.CATEGORY_HOME);
-        home.addCategory(Intent.CATEGORY_DEFAULT);
-        dpm.addPersistentPreferredActivity(admin, home, new ComponentName(ctx, SigninActivity.class));
-        ctx.startActivity(new Intent(ctx, SigninActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
+        boolean switched = HomeScreens.show(ctx, HomeScreens.signin(ctx));
+        HomeScreens.open(ctx, HomeScreens.signin(ctx), new Intent(ctx, SigninActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP), switched);
         return new PolicyBackend.Result("pending", changed ? "sign-in screen shown; waiting for the first person to sign in" : "waiting for the first person to sign in");
     }
 
@@ -71,7 +67,7 @@ public final class SigninManager {
         try {
             // With a kiosk, the kiosk keeps (or takes) the home role and the lock task list.
             if (!kioskOn) {
-                dpm.clearPackagePersistentPreferredActivities(admin, ctx.getPackageName());
+                HomeScreens.show(ctx, null);
                 dpm.setLockTaskPackages(admin, new String[0]);
             }
         } catch (RuntimeException ignored) {

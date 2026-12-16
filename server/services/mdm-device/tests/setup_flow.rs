@@ -81,6 +81,13 @@ async fn setting(pool: &PgPool, key: &str) -> Option<Value> {
         .unwrap()
 }
 
+/// Policy versions and policies other than the built-in default ones (mdm_api::default_policies),
+/// which every installation gets once its keys exist.
+const NOT_DEFAULT_VERSIONS: &str =
+    "policy_versions v WHERE NOT EXISTS (SELECT 1 FROM default_policies d WHERE d.policy_id = v.policy_id)";
+const NOT_DEFAULT_POLICIES: &str =
+    "policies p WHERE NOT EXISTS (SELECT 1 FROM default_policies d WHERE d.policy_id = p.id)";
+
 async fn count(pool: &PgPool, table: &str) -> i64 {
     sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
         .fetch_one(pool)
@@ -485,6 +492,7 @@ async fn demo_policies_follow_the_signing_keys(opts: PgPoolOptions, connect: PgC
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT g.name, p.name FROM group_policy_assignments a
          JOIN device_groups g ON g.id = a.group_id JOIN policies p ON p.id = a.policy_id
+         WHERE NOT EXISTS (SELECT 1 FROM default_policies d WHERE d.device_group_id = g.id)
          ORDER BY g.name",
     )
     .fetch_all(&pool)
@@ -542,18 +550,18 @@ async fn demo_policies_follow_the_signing_keys(opts: PgPoolOptions, connect: PgC
     // hand-written policies.
     let templates: std::collections::BTreeSet<&str> = wanted.iter().map(|w| w.1).collect();
     assert_eq!(
-        count(&pool, "policy_versions").await,
+        count(&pool, NOT_DEFAULT_VERSIONS).await,
         (templates.len() + 1 + custom.len()) as i64
     );
     // Run again: nothing more (only the boot profiles still wait for installation media).
     assert!(run_pending(&st).await.unwrap());
     assert_eq!(
-        count(&pool, "policy_versions").await,
+        count(&pool, NOT_DEFAULT_VERSIONS).await,
         (templates.len() + 1 + custom.len()) as i64
     );
     // The demo's policies, the theme and the two sample-app policies ("Apps: …" per group).
     assert_eq!(
-        count(&pool, "policies").await,
+        count(&pool, NOT_DEFAULT_POLICIES).await,
         templates.len() as i64 + 1 + 2
     );
     let _ = std::fs::remove_dir_all(&dir);

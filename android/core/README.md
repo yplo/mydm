@@ -44,6 +44,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `InstallPlan.java` | Install plans and short-lived approvals (docs/contracts/v1.md §38), the Java twin of `mdm_core::install_plan`: `#namedItems` says which installable items a merged policy names (the same rule as the server's check), `#verify` checks a … |
 | `Jcs.java` | RFC 8785 JSON canonicalization (docs/contracts/v1.md §2). |
 | `KeyRole.java` | Signing-key roles and which payload types each may sign (mirrors mdm_core::keys). |
+| `KioskHome.java` | The multi-app kiosk's home screen decisions (docs/design/android-kiosk-launcher3.md), shared by the agent, which writes the home screen's configuration, and the Launcher3 fork, which reads it: which apps show, where each goes, and when the … |
 | `Location.java` | Location reports (docs/contracts/v1.md §42): the `mdm.location@1` setting, the report JSON sent to `POST /device/v1/locations`, the offline queue and when the next report is due. |
 | `LostMode.java` | Lost mode on the phone (docs/contracts/v1.md §42.2). |
 | `ManagedBookmarks.java` | A person's synced bookmarks as Chrome's managed bookmarks on Android (docs/design/user-settings-sync.md, "Bookmarks on Android"): a read-only folder, filled from the opened `browser.bookmarks@1` items, in Chrome's `ManagedBookmarks` format … |
@@ -53,6 +54,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `PostQuantum.java` | ML-DSA-65 (FIPS 204), the post-quantum half of dual signatures (docs/contracts/v1.md §29): pure ML-DSA with an empty context string, as `mdm_core::pq` signs. |
 | `Provenance.java` | Where the apps on this device came from (inventory section `app_provenance`, contract §24, docs/design/app-provenance-tracing.md; the Rust agent's twin is provenance.rs). |
 | `SecurityTools.java` | Security tools inventory for Android (PLAN.md, Device inventory and change history: security tools), the twin of `mdm_core::security_tools`: matches installed packages against the shared catalog `schema/inventory/security-tools.json` … |
+| `ServerTrust.java` | The signed list of root CAs a device trusts its server by (`server_trust@1`, docs/contracts/v1.md §50), the Java twin of `mdm_core::server_trust`. |
 | `SignedTime.java` | Signed server time and wrong device clocks (docs/contracts/v1.md §33), the Java twin of `mdm_core::signed_time`: the `timestamp` envelope is checked at the payload's own time, for this device and nonce, never before the last-known-good … |
 | `Storage.java` | Storage budget and pruning plan, the Java twin of `mdm_core::storage` (docs/design/storage-limits-and-logging-controls.md, "Storage budget" and "Agent storage job"). |
 | `StoreIcons.java` | The App Store's category kinds (owner, 5 Dec 2026), mirroring `mdm_core::store_icons`: a store category (free text) maps to one of twenty kinds by its words, anything else to `apps`. |

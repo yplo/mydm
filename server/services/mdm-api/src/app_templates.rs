@@ -1092,6 +1092,10 @@ mod tests {
             linux_name(&app("LibreOffice"), "libreoffice"),
             "LibreOffice"
         );
+        assert_eq!(
+            linux_name(&app("TortoiseGit (Linux: RabbitVCS)"), "rabbitvcs-nautilus"),
+            "RabbitVCS"
+        );
         // The apt app is named for Debian and Ubuntu; dnf has the app itself.
         let imhex = app("ImHex (Debian, Ubuntu: Okteta)");
         assert_eq!(linux_name(&imhex, "okteta"), "Okteta");
@@ -1117,6 +1121,21 @@ mod tests {
             "VideoLAN.VLC",
             "VLC media player",
             Some("VideoLAN")
+        ));
+        // TortoiseGit carries its version in its name, and is not Git itself.
+        let tortoise = app("TortoiseGit (Linux: RabbitVCS)");
+        let tortoise_installed = "TortoiseGit 2.19.1.0 (64 bit)";
+        assert!(windows_match(
+            &tortoise,
+            "TortoiseGit.TortoiseGit",
+            tortoise_installed,
+            Some("TortoiseGit")
+        ));
+        assert!(!windows_match(
+            &app("Git"),
+            "Git.Git",
+            tortoise_installed,
+            Some("TortoiseGit")
         ));
         // A different product that shares a word is not the app.
         let code = app("Visual Studio Code");

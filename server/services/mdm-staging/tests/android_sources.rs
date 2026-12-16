@@ -408,6 +408,287 @@ async fn fdroid_feed_browse_track_convert_and_roll_out(pool: PgPool) {
         .settings
         .iter()
         .any(|s| s.setting_type == "android.play_app@1"));
+
+    // Force now (contract §45.2). The app is only offered here: nothing to force, nothing published.
+    let force = format!("/api/v1/apps/{app_id}/force-install");
+    let (s, v) = admin(&app, Method::POST, &force, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["items"][0]["outcome"], "not_installed", "{v}");
+    assert_eq!(v["items"][0]["policy_version"], 2);
+
+    // Required on two groups, whose download rules hold critical items back on one of them.
+    let mut settings = serde_json::to_value(&pol.settings).unwrap();
+    let hello = settings
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|s| s["type"] == "android.applications@1")
+        .unwrap();
+    hello["value"]["installType"] = json!("FORCE_INSTALLED");
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/policies/{pid}/versions"),
+        Some(json!({ "settings": settings })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (_, g2) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Tablets"})),
+    )
+    .await;
+    let gid2 = g2["id"].as_str().unwrap().to_string();
+    let (_, r) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/policies",
+        Some(json!({"name": "Rules"})),
+    )
+    .await;
+    let rules = r["id"].as_str().unwrap().to_string();
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/policies/{rules}/versions"),
+        Some(
+            json!({"settings": [{"type": "mdm.download_rules@1", "id": "default",
+                                  "value": {"critical_overrides_pause": false}}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    for (g, list) in [
+        (&gid, json!([{"policy_id": pid, "version": 3}])),
+        (
+            &gid2,
+            json!([{"policy_id": pid, "version": 3}, {"policy_id": rules, "version": 1}]),
+        ),
+    ] {
+        let (s, v) = admin(
+            &app,
+            Method::PUT,
+            &format!("/api/v1/device-groups/{g}/policies"),
+            Some(json!({ "assignments": list })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+
+    // On one group: it alone gets the new policy version.
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        &force,
+        Some(json!({"group_ids": [gid], "reason": "security fix"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["items"].as_array().unwrap().len(), 1, "{v}");
+    let item = &v["items"][0];
+    assert_eq!(item["outcome"], "forced");
+    assert_eq!(item["version_code"], 3);
+    assert_eq!(item["policy_version"], 4);
+    assert_eq!(item["rules_hold_critical"], false);
+    let on = |g: String| {
+        let app = app.clone();
+        let pid = pid.clone();
+        async move {
+            let (_, a) = admin(
+                &app,
+                Method::GET,
+                &format!("/api/v1/device-groups/{g}/policies"),
+                None,
+            )
+            .await;
+            let ver = a["assignments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|x| x["policy_id"] == pid.as_str())
+                .unwrap()["version"]
+                .as_i64()
+                .unwrap();
+            let (_, pv) = admin(
+                &app,
+                Method::GET,
+                &format!("/api/v1/policies/{pid}/versions/{ver}"),
+                None,
+            )
+            .await;
+            let mdm = pv["policy"]["settings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["type"] == "android.applications@1")
+                .unwrap()["value"]["mdm"]
+                .clone();
+            (ver, mdm)
+        }
+    };
+    let (ver, mdm) = on(gid.clone()).await;
+    assert_eq!(ver, 4);
+    assert_eq!(mdm["critical"], true, "{mdm}");
+    assert_eq!(mdm["forced_version"], 3, "{mdm}");
+    let (ver, mdm) = on(gid2.clone()).await;
+    assert_eq!(ver, 3);
+    assert!(mdm.get("critical").is_none(), "{mdm}");
+
+    // On every group: the first stays, the other's rules make critical items wait, and it says so.
+    let (s, v) = admin(&app, Method::POST, &force, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let of = |g: &str| {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["group_id"] == g)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(of(&gid)["outcome"], "unchanged", "{v}");
+    assert_eq!(of(&gid2)["outcome"], "forced", "{v}");
+    assert_eq!(of(&gid2)["rules_hold_critical"], true, "{v}");
+
+    let (s, v) = admin(&app, Method::GET, &force, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["items"].as_array().unwrap().len(), 2, "{v}");
+    assert!(v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["outcome"] == "forced"));
+
+    // The engine leaves the same version forced; ending it takes both fields out again.
+    mdm_api::app_updates::run_engine(&state, Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(on(gid.clone()).await.1["critical"], true);
+    let (s, v) = admin(&app, Method::POST, &format!("{force}/end"), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["outcome"] == "ended"));
+    let (_, v) = admin(&app, Method::GET, &force, None).await;
+    assert_eq!(v["items"][0]["outcome"], "ready", "{v}");
+    let (_, mdm) = on(gid.clone()).await;
+    assert!(mdm.get("critical").is_none() && mdm.get("forced_version").is_none());
+
+    // Publishing by hand ends a force as a rollout does: when Critical is taken away, and when the
+    // item gets another version, whatever version code the request still carries.
+    let (s, v) = admin(&app, Method::POST, &force, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (ver, mdm) = on(gid.clone()).await;
+    assert_eq!(mdm["forced_version"], 3, "{mdm}");
+    let (_, pv) = admin(
+        &app,
+        Method::GET,
+        &format!("/api/v1/policies/{pid}/versions/{ver}"),
+        None,
+    )
+    .await;
+    let forced = pv["policy"]["settings"].clone();
+    let other = "ab".repeat(32);
+    for q in [
+        "INSERT INTO content_blobs
+         SELECT (jsonb_populate_record(b, jsonb_build_object('sha256', $2::text))).*
+           FROM content_blobs b WHERE b.sha256 = $1 AND $3::text IS NOT NULL",
+        // An APK an admin uploaded by hand: the feed's own versions have no row here.
+        "INSERT INTO app_versions (tenant_id, app_id, version_code, sha256, size, created_by)
+         SELECT b.tenant_id, a.id, 4, $2, b.size, 'test'
+           FROM content_blobs b, apps a
+          WHERE b.sha256 = $1 AND a.tenant_id = b.tenant_id AND a.id::text = $3",
+    ] {
+        let done = sqlx::query(q)
+            .bind(&sha)
+            .bind(&other)
+            .bind(&app_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(done.rows_affected(), 1);
+    }
+    let publish = |change: fn(&mut Value, &str)| {
+        let (app, pid, mut settings) = (app.clone(), pid.clone(), forced.clone());
+        let item = settings
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|s| s["type"] == "android.applications@1")
+            .unwrap();
+        change(&mut item["value"]["mdm"], &other);
+        async move {
+            let versions = format!("/api/v1/policies/{pid}/versions");
+            let (s, v) = admin(
+                &app,
+                Method::POST,
+                &versions,
+                Some(json!({ "settings": settings })),
+            )
+            .await;
+            assert_eq!(s, StatusCode::CREATED, "{v}");
+            let (_, pv) = admin(
+                &app,
+                Method::GET,
+                &format!("{versions}/{}", v["version"]),
+                None,
+            )
+            .await;
+            pv["policy"]["settings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["type"] == "android.applications@1")
+                .unwrap()["value"]["mdm"]
+                .clone()
+        }
+    };
+    let mdm = publish(|_, _| {}).await;
+    assert_eq!(mdm["critical"], true, "nothing changed: {mdm}");
+    assert_eq!(mdm["forced_version"], 3, "{mdm}");
+    let mdm = publish(|m, _| m["critical"] = json!(false)).await;
+    assert_eq!(mdm["critical"], false, "{mdm}");
+    assert!(mdm.get("forced_version").is_none(), "{mdm}");
+    let mdm = publish(|m, sha| m["sha256"] = json!(sha)).await;
+    assert_eq!(mdm["versionCode"], 4, "{mdm}");
+    assert!(
+        mdm.get("critical").is_none() && mdm.get("forced_version").is_none(),
+        "{mdm}"
+    );
+
+    // A group without the app is refused by name; so is an app no policy has.
+    let (_, g3) = admin(
+        &app,
+        Method::POST,
+        "/api/v1/device-groups",
+        Some(json!({"name": "Empty"})),
+    )
+    .await;
+    let (s, v) = admin(
+        &app,
+        Method::POST,
+        &force,
+        Some(json!({"group_ids": [gid, g3["id"]]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v.to_string().contains("Empty"), "{v}");
+    let (s, _) = admin(
+        &app,
+        Method::POST,
+        &format!("/api/v1/apps/{}/force-install", uuid::Uuid::new_v4()),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (_, audit) = admin(&app, Method::GET, "/api/v1/audit?limit=100", None).await;
+    let audit = audit.to_string();
+    assert!(audit.contains("\"app.force_install\"") && audit.contains("security fix"));
+    assert!(audit.contains("app.force_install_ended"));
     let _ = std::fs::remove_dir_all(&content);
 }
 

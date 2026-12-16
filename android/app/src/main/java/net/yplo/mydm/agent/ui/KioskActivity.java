@@ -25,10 +25,11 @@ import com.google.android.material.appbar.MaterialToolbar;
 
 import net.yplo.mydm.agent.AgentStore;
 import net.yplo.mydm.agent.R;
+import net.yplo.mydm.agent.backend.KioskHomeGuard;
 
 /**
- * Kiosk home screen (PLAN.md, "Kiosk launcher app"; basic launcher of the month-1 MVP, replaced by
- * the Launcher3 fork in phase 4). Runs in lock task. Single-app mode starts the one app and starts
+ * Kiosk home screen of single-app kiosks, and the basic grid of multi-app kiosks whose Launcher3
+ * home screen kept crashing (docs/design/android-kiosk-launcher3.md, "Fallback to the basic grid"). Runs in lock task. Single-app mode starts the one app and starts
  * it again whenever the kiosk comes back to the front; multi-app mode shows only the allowed apps.
  * Seven quick taps on the left of the top bar open the offline unlock screen.
  */
@@ -66,7 +67,9 @@ public final class KioskActivity extends AgentActivity {
     protected void onResume() {
         super.onResume();
         JSONObject k = config();
-        if (k == null || k.optBoolean("suspended", false)) {
+        // The Launcher3 fork is the home screen of a multi-app kiosk (backend/KioskHomeGuard): the
+        // basic grid is only used when it is switched off.
+        if (k == null || k.optBoolean("suspended", false) || KioskHomeGuard.forkOn(this)) {
             leave();
             return;
         }

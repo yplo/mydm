@@ -10,7 +10,7 @@
 # sources/install.wim (Desktop Experience is "Windows Server 2025 SERVERSTANDARD", or 2022; the
 # "Standard Evaluation (Desktop Experience)" label Setup shows is not the name, and a wrong name
 # stalls Setup before it touches the disk), KEY to empty (evaluations need none) and GUEST_OS, e.g.
-#   IMAGE="Windows Server 2025 SERVERSTANDARD" KEY= GUEST_OS=windows2022srvNext-64 LAB_VMS=/e/LabVMs \
+#   IMAGE="Windows Server 2025 SERVERSTANDARD" KEY= GUEST_OS=windows2022srvNext-64 LAB_VMS=/f/LabVMs \
 #     sh server/deploy/lab-win-vm.sh mdm-srv2025 <ISO>
 #
 # BIOS firmware (so setup starts from the DVD without a key press), TPM/Secure Boot checks bypassed
@@ -23,8 +23,8 @@ set -eu
 name=${1:?usage: lab-win-vm.sh <name> <iso>}
 iso=${2:?usage: lab-win-vm.sh <name> <iso>}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-LAB_VMS=${LAB_VMS:-/e/VirtualMachines/mydm-lab}
-VMW="/c/Program Files (x86)/VMware/VMware Workstation"
+LAB_VMS=${LAB_VMS:-/f/VirtualMachines/mydm-lab}
+VMW="/c/Program Files/VMware/VMware Workstation"
 dir="$LAB_VMS/$name"
 [ -e "$dir/$name.vmx" ] && { echo "exists: $dir/$name.vmx" >&2; exit 1; }
 [ -f "$ROOT/.lab/vm_ed25519.pub" ] || ssh-keygen -q -t ed25519 -N "" -C mydm-lab-agent-tests -f "$ROOT/.lab/vm_ed25519"
@@ -89,4 +89,6 @@ bios.bootOrder = "hdd,cdrom"
 EOF
 vmx=$(win "$dir/$name.vmx")
 "$VMW/vmrun.exe" -T ws start "$vmx" nogui
+# Show it in VMware Workstation's library (owner's rule): opening the .vmx once registers it.
+("$VMW/vmware.exe" "$vmx" >/dev/null 2>&1 &)
 echo "started $vmx: unattended Windows setup running (15-30 minutes)"

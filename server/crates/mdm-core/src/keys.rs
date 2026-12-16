@@ -42,6 +42,8 @@ pub enum PayloadType {
     KeyManifest,
     PolicyVersion,
     GroupManifest,
+    /// The groups a device is in now, signed for that device (`group_membership@1`, contract §7).
+    GroupMembership,
     AgentConfig,
     ServerTrust,
     MeshAcl,
@@ -94,6 +96,7 @@ impl KeyRole {
                         | P::Timestamp
                         | P::Discovery
                         | P::ComplianceEvidence
+                        | P::GroupMembership
                 )
                 | (
                     KeyRole::Release,
@@ -190,6 +193,8 @@ mod tests {
     fn roles_are_separated() {
         assert!(KeyRole::Command.covers(PayloadType::Command));
         assert!(KeyRole::Command.covers(PayloadType::Discovery));
+        assert!(KeyRole::Command.covers(PayloadType::GroupMembership));
+        assert!(!KeyRole::Policy.covers(PayloadType::GroupMembership));
         assert!(KeyRole::Command.covers(PayloadType::ComplianceEvidence));
         assert!(!KeyRole::Policy.covers(PayloadType::ComplianceEvidence));
         assert!(!KeyRole::Command.covers(PayloadType::PolicyVersion));

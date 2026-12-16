@@ -42,5 +42,6 @@
   "{when}: new catalog imported, {n} updates.": "{when}: new catalogue imported, {n} updates.",
   "Organization name for the root CA": "Organisation name for the root CA",
   "Devices can enroll now: see {link}.": "Devices can enrol now: see {link}.",
-  "Next, after you sign in: Key setup makes the signing keys and certificates in your browser (the private keys never reach the server), then you can enroll your first devices.": "Next, after you sign in: Key setup makes the signing keys and certificates in your browser (the private keys never reach the server), then you can enrol your first devices."
+  "Next, after you sign in: Key setup makes the signing keys and certificates in your browser (the private keys never reach the server), then you can enroll your first devices.": "Next, after you sign in: Key setup makes the signing keys and certificates in your browser (the private keys never reach the server), then you can enrol your first devices.",
+  "Windows update catalogs": "Windows update catalogues"
 }

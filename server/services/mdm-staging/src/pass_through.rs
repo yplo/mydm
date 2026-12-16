@@ -98,39 +98,66 @@ impl Staging {
         }
     }
 
-    /// Download an upstream blob into the content store (Store, or space is back). Kept only
-    /// when size and SHA-256 match; otherwise marked `changed`.
-    pub async fn store_upstream(&self, u: &pt::Upstream) -> anyhow::Result<()> {
+    /// Download an upstream blob into a temporary file (deleted when the result is dropped),
+    /// through its feed's client (network rules, proxy, credential), and check size and SHA-256.
+    /// A failed download or a file that no longer matches is recorded on the blob (`failed`,
+    /// `changed`) for the console and returned as [`Unfetched`]; never use such a file.
+    pub async fn fetch_upstream(
+        &self,
+        u: &pt::Upstream,
+    ) -> anyhow::Result<Result<fetch::Spooled, Unfetched>> {
         let url = u.upstream_url.clone().unwrap_or_default();
-        let c = self.upstream_client(u).await?;
+        let c = match self.upstream_client(u).await {
+            Ok(c) => c,
+            Err(e) => return Ok(Err(Unfetched::Failed(format!("{e:#}")))),
+        };
         let spooled =
             match fetch::download_to(&c, &url, u.size as u64, self.store.tmp_path()?).await {
                 Ok(s) => s,
                 Err(e) => {
                     let changed = matches!(e, mdm_feeds::FeedError::TooLarge(_));
+                    let why = e.to_string();
                     pt::set_status(
                         &self.pool,
                         self.tenant_id,
                         &u.sha256,
                         Some(if changed { "changed" } else { "failed" }),
-                        Some(&e.to_string()),
+                        Some(&why),
                     )
                     .await?;
-                    return Err(e.into());
+                    return Ok(Err(if changed {
+                        Unfetched::Changed(why)
+                    } else {
+                        Unfetched::Failed(why)
+                    }));
                 }
             };
         if spooled.size != u.size as u64 || spooled.digest("sha256") != Some(u.sha256.as_str()) {
             drop(spooled);
+            let why = "the upstream file no longer matches the checked one";
             pt::set_status(
                 &self.pool,
                 self.tenant_id,
                 &u.sha256,
                 Some("changed"),
-                Some("the upstream file no longer matches the checked one"),
+                Some(why),
             )
             .await?;
-            anyhow::bail!("upstream file changed");
+            return Ok(Err(Unfetched::Changed(why.into())));
         }
+        // It matches at its source again: no longer listed as changed or failed.
+        pt::set_status(&self.pool, self.tenant_id, &u.sha256, None, None).await?;
+        Ok(Ok(spooled))
+    }
+
+    /// Download an upstream blob into the content store (Store, or space is back). Kept only
+    /// when size and SHA-256 match; otherwise marked `changed`.
+    pub async fn store_upstream(&self, u: &pt::Upstream) -> anyhow::Result<()> {
+        let spooled = match self.fetch_upstream(u).await? {
+            Ok(s) => s,
+            Err(Unfetched::Changed(_)) => anyhow::bail!("upstream file changed"),
+            Err(Unfetched::Failed(why)) => anyhow::bail!("upstream file not fetched: {why}"),
+        };
         self.store
             .adopt(&spooled.keep(), self.max_bytes)
             .await
@@ -164,6 +191,15 @@ impl Staging {
         }
         Ok(n)
     }
+}
+
+/// Why an upstream file could not be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unfetched {
+    /// The download failed (unreachable, refused, the feed is gone).
+    Failed(String),
+    /// The file at its source is not the one staging checked (size or SHA-256).
+    Changed(String),
 }
 
 #[derive(Clone)]

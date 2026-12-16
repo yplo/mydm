@@ -113,6 +113,46 @@ public class VectorsTest {
         expect(again, invalid.getJSONObject("missing_ml_dsa"), now, VerifyException.Code.MISSING_SIGNATURE);
     }
 
+    /** The signed list of trusted root CAs (docs/contracts/v1.md §50). */
+    @Test
+    public void serverTrust() throws Exception {
+        JSONObject v = load("server-trust.json");
+        Instant now = Instant.parse(v.getString("verify_at"));
+        TrustStore t = new TrustStore(v.getString("tenant_id"), v.getJSONArray("trust_roots"));
+        assertTrue(t.acceptManifest(Envelope.fromJson(v.getJSONObject("key_manifest"))));
+        ServerTrust held = null;
+        ServerTrust switched = null;
+        JSONArray valid = v.getJSONArray("valid");
+        for (int i = 0; i < valid.length(); i++) {
+            JSONObject c = valid.getJSONObject(i);
+            Envelope env = Envelope.fromJson(c.getJSONObject("envelope"));
+            ServerTrust got = ServerTrust.accept(t, held, env, now);
+            assertEquals(c.getLong("version"), got.version);
+            List<String> pins = new ArrayList<>();
+            for (int j = 0; j < c.getJSONArray("pins").length(); j++) pins.add(c.getJSONArray("pins").getString(j));
+            assertEquals(pins, got.pins);
+            // Kept when stored, and the same list again changes nothing.
+            held = ServerTrust.fromJson(new JSONObject(got.toJson().toString()));
+            assertEquals(null, ServerTrust.accept(t, held, env, now));
+            if ("switched".equals(c.getString("name"))) switched = held;
+        }
+        refused(t, null, v.getJSONObject("invalid"), now);
+        refused(t, switched, v.getJSONObject("while_held"), now);
+        assertEquals("aa,bb,cc", ServerTrust.joinPins(ServerTrust.parsePins(" AA, bb"), ServerTrust.parsePins("bb,cc")));
+        assertTrue(ServerTrust.parsePins("").isEmpty());
+    }
+
+    private static void refused(TrustStore t, ServerTrust held, JSONObject cases, Instant now) throws Exception {
+        for (String name : cases.keySet()) {
+            try {
+                ServerTrust.accept(t, held, Envelope.fromJson(cases.getJSONObject(name)), now);
+                fail(name + " was accepted");
+            } catch (VerifyException expected) {
+                // Refused, as it must be.
+            }
+        }
+    }
+
     static void expect(TrustStore t, JSONObject env, Instant now, VerifyException.Code code) throws Exception {
         try {
             t.verify(Envelope.fromJson(env), now);

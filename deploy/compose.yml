@@ -44,6 +44,8 @@ services:
       MDM_KEK: ${MDM_KEK:?set MDM_KEK}
       MDM_ADMIN_TOKENS: ${MDM_ADMIN_TOKENS:?set MDM_ADMIN_TOKENS}
       MDM_PUBLIC_URL: ${MDM_PUBLIC_URL:-}
+      # Base of the issuer and revocation list addresses in issued certificates (default: the above).
+      MDM_PKI_URL: ${MDM_PKI_URL:-}
       # The console's address as browsers use it (security keys, the sign-in page, SSO for web apps).
       MDM_CONSOLE_URL: ${MDM_CONSOLE_URL:-}
       # Silent sign-in to web apps on managed devices (docs/WEB-ADMIN.md): the address browsers

@@ -137,6 +137,13 @@
           "title": "Critical",
           "description": "Installs and updates even while the device is roaming, on a metered network or while the person paused downloads, when the Downloads on roaming and metered networks setting lets critical items through (contract §45.2). Older agents ignore it."
         },
+        "forced_version": {
+          "type": "integer",
+          "minimum": 0,
+          "title": "Forced for version code",
+          "description": "Set by Force now in the console together with Critical: both end when the app moves to another version, or when Critical is turned off. Empty when Critical was set by hand, which stays. Devices ignore it.",
+          "x-from-app": true
+        },
         "category": {
           "type": "string",
           "maxLength": 60,

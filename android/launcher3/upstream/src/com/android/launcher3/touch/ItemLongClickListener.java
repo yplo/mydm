@@ -52,6 +52,8 @@ public class ItemLongClickListener {
 
     private static boolean onWorkspaceItemLongClick(View v) {
         TestLogging.recordEvent(TestProtocol.SEQUENCE_MAIN, "onWorkspaceItemLongClick");
+        // Changed by MyDM contributors, 15 Dec 2026: handled, or the release would open the app.
+        if (net.yplo.mydm.launcher.KioskApps.locked()) return true;
         Launcher launcher = Launcher.getLauncher(v.getContext());
         if (!canStartDrag(launcher)) return false;
         if (!launcher.isInState(NORMAL) && !launcher.isInState(OVERVIEW)) return false;
@@ -82,6 +84,8 @@ public class ItemLongClickListener {
 
     private static boolean onAllAppsItemLongClick(View view) {
         TestLogging.recordEvent(TestProtocol.SEQUENCE_MAIN, "onAllAppsItemLongClick");
+        // Changed by MyDM contributors, 15 Dec 2026: handled, or the release would open the app.
+        if (net.yplo.mydm.launcher.KioskApps.locked()) return true;
         view.cancelLongPress();
         View v = (view instanceof BubbleTextHolder)
                 ? ((BubbleTextHolder) view).getBubbleText()
@@ -124,6 +128,8 @@ public class ItemLongClickListener {
         if (launcher == null) {
             return false;
         }
+        // Changed by MyDM contributors, 14 Dec 2026: the kiosk's layout can't be changed.
+        if (net.yplo.mydm.launcher.KioskApps.locked()) return false;
         // We prevent dragging when we are loading the workspace as it is possible to pick up a view
         // that is subsequently removed from the workspace in startBinding().
         if (launcher.isWorkspaceLocked()) return false;

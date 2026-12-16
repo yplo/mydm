@@ -14,8 +14,9 @@ import com.github.openjson.JSONObject;
  *
  * <p>The pause state is a JSON object the app keeps in its backend state: {@code until} (epoch ms,
  * 0 or absent when not paused), {@code seen} (the latest trusted time observed, so a clock moved
- * back never extends a pause) and {@code starts} (epoch ms of the pauses started in the last 30
- * days, for {@code per_month}).
+ * back never extends a pause), {@code starts} (epoch ms of the pauses started in the last 30
+ * days, for {@code per_month}) and {@code reminded} (the end of the pause whose "ends in an hour"
+ * reminder was shown).
  */
 public final class DownloadRules {
     public static final String SETTING_NAME = "mdm.download_rules";
@@ -164,5 +165,111 @@ public final class DownloadRules {
         if (until <= 0 || until > pause.optLong("seen", 0)) return null;
         pause.remove("until");
         return "expired";
+    }
+
+    /** The person is reminded this long before their pause ends (contract §45: "an hour before"). */
+    public static final long REMINDER_MS = 3600_000L;
+
+    /**
+     * When to remind the person that their pause ends (epoch ms): an hour before its end. 0 when no
+     * pause runs, the pause holds nothing back (no {@code mdm.download_rules@1} any more: then
+     * {@link #decide} lets everything go, so there is nothing to resume), its reminder was shown
+     * already (the pause state's {@code reminded} names the end it was shown for, so a new pause
+     * gets its own), or the pause lasts an hour or less from its start: the person chose that
+     * length a moment ago, so there is nothing to remind them of. A policy that turns
+     * {@code user_pause} off keeps a running pause holding downloads until its end, so it is
+     * still reminded. Reads the pause state only: the caller's time is never saved as seen.
+     */
+    public static long reminderAt(DownloadRules r, JSONObject pause, long nowMs) {
+        if (r == null) return 0;
+        long until = pausedUntil(pause, nowMs);
+        if (until <= 0 || pause.optLong("reminded", 0) == until) return 0;
+        if (until - lastStart(pause) <= REMINDER_MS) return 0;
+        return until - REMINDER_MS;
+    }
+
+    /**
+     * True when the reminder should be shown now: within the last hour of a running pause, by the
+     * trusted time (a clock moved back neither shows it again nor holds it back), and not shown yet.
+     * The caller shows it and then calls {@link #reminded}.
+     */
+    public static boolean reminderDue(DownloadRules r, JSONObject pause, long nowMs) {
+        long at = reminderAt(r, pause, nowMs);
+        return at > 0 && Math.max(nowMs, pause.optLong("seen", 0)) >= at;
+    }
+
+    /** The reminder for the running pause was shown: it isn't shown again for this pause. */
+    public static void reminded(JSONObject pause) {
+        long until = pause.optLong("until", 0);
+        if (until > 0) pause.put("reminded", until);
+    }
+
+    /** What a screen offers for the pause: start one, end the running one, or say the month's are used up. */
+    public static final String CONTROL_PAUSE = "pause";
+    public static final String CONTROL_RESUME = "resume";
+    public static final String CONTROL_LIMIT = "limit";
+
+    /**
+     * What the status screen or the store offers ({@link #CONTROL_PAUSE}, {@link #CONTROL_RESUME},
+     * {@link #CONTROL_LIMIT}), or null for nothing. {@code fromKiosk}: the screen is open while a
+     * kiosk holds the phone, where a pause is offered only with {@code in_kiosk} (contract §45.1).
+     * Resume is offered wherever a pause runs, in a kiosk too: it only lets downloads go again.
+     */
+    public static String pauseControl(DownloadRules r, JSONObject pause, long nowMs, boolean fromKiosk) {
+        if (r == null) return null;
+        if (pausedUntil(pause, nowMs) > 0) return CONTROL_RESUME;
+        String why = cannotPause(r, pause, nowMs, fromKiosk);
+        if (why == null) return CONTROL_PAUSE;
+        return "monthly_limit".equals(why) ? CONTROL_LIMIT : null;
+    }
+
+    /** Whether a kiosk holds the phone: the agent's kiosk state, unless an offline code suspended it. */
+    public static boolean kioskActive(JSONObject kiosk) {
+        return kiosk != null && !kiosk.optBoolean("suspended", false);
+    }
+
+    /** Where tapping the "pause ends" reminder takes the person. */
+    public static final String OPEN_STATUS = "status";
+    public static final String OPEN_STORE = "store";
+    public static final String OPEN_NOTHING = "none";
+
+    /**
+     * Where tapping the reminder opens. Outside a kiosk: the status screen, where Pause and Resume
+     * are. In a kiosk, only a screen the kiosk offers itself ({@code mdm.agent_ui@1}'s App store and
+     * Device settings buttons), so the reminder never leads to a screen the admin hid: the store when
+     * the pause is offered there ({@code in_kiosk}) and its button is shown, else the status screen
+     * when its button is shown, else nothing (the reminder only tells). Both screens are the agent's
+     * own, which lock task allows, so neither is a way out of the kiosk.
+     */
+    public static String reminderOpens(DownloadRules r, boolean inKiosk, boolean storeShown, boolean settingsShown) {
+        if (!inKiosk) return OPEN_STATUS;
+        if (r != null && r.inKiosk && storeShown) return OPEN_STORE;
+        return settingsShown ? OPEN_STATUS : OPEN_NOTHING;
+    }
+
+    /**
+     * {@link #reminderOpens(DownloadRules, boolean, boolean, boolean)} from the agent's kiosk state
+     * and {@code mdm.agent_ui@1}: the kiosk home (Launcher3 fork, {@code home} {@code fork}) shows
+     * App store unless {@code show_app_store} is off and Device settings unless {@code show_settings}
+     * is {@code off}; the basic grid shows App store only; a single-app kiosk shows neither.
+     */
+    public static String reminderOpens(DownloadRules r, JSONObject kiosk, JSONObject agentUi) {
+        if (!kioskActive(kiosk)) return OPEN_STATUS;
+        JSONObject ui = agentUi == null ? new JSONObject() : agentUi;
+        boolean multi = "multi_app".equals(kiosk.optString("mode", "multi_app"));
+        boolean fork = "fork".equals(kiosk.optString("home"));
+        boolean store = multi && (!fork || ui.optBoolean("show_app_store", true));
+        boolean settings = multi && fork && !"off".equals(ui.optString("show_settings", "basic"));
+        return reminderOpens(r, true, store, settings);
+    }
+
+    /** Start of the latest pause (epoch ms), or 0 when none is recorded. */
+    private static long lastStart(JSONObject pause) {
+        JSONArray s = pause.optJSONArray("starts");
+        long last = 0;
+        if (s != null) {
+            for (int i = 0; i < s.length(); i++) last = Math.max(last, s.optLong(i));
+        }
+        return last;
     }
 }

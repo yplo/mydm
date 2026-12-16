@@ -150,6 +150,7 @@ async fn issue_cert(
         &tenant_id.to_string(),
         &edge_id.to_string(),
         days,
+        &mdm_pki::IssuerLinks::for_ca(mdm_http::tls::pki_base_url().as_deref(), &ca.id.to_string()),
     )
     .map_err(|e| ApiError::BadRequest(e.to_string()))?;
     edges::record_cert(
@@ -265,6 +266,7 @@ async fn wanted(
     Ok(Json(json!({
         "items": items.iter().map(|(s, n)| json!({"sha256": s, "size": n})).collect::<Vec<_>>(),
         "total_bytes": total,
+        "server_roots": crate::certs::server_roots(&st, e.tenant_id).await?,
         "generated_at": chrono::Utc::now(),
     })))
 }

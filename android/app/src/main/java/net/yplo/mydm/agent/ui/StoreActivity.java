@@ -152,10 +152,34 @@ public final class StoreActivity extends AgentActivity {
 
     private final Runnable refreshSoon = this::refresh;
 
+    /**
+     * Pause downloads or Resume in the top bar's menu (contract §45.3: "on the status screen and in
+     * the store"). In a kiosk the pause is offered only with {@code user_pause.in_kiosk}; Resume
+     * always, since it only lets downloads go again.
+     */
+    private void drawPause() {
+        MaterialToolbar bar = findViewById(R.id.toolbar);
+        bar.getMenu().clear();
+        boolean kiosk = net.yplo.mydm.agent.backend.DownloadGate.inKiosk(this);
+        String c = net.yplo.mydm.agent.backend.DownloadGate.pauseControl(this, kiosk);
+        if (net.yplo.mydm.core.DownloadRules.CONTROL_RESUME.equals(c)) {
+            bar.getMenu().add(R.string.downloads_resume).setOnMenuItemClickListener(i -> {
+                PausePicker.resume(this, this::drawPause);
+                return true;
+            });
+        } else if (net.yplo.mydm.core.DownloadRules.CONTROL_PAUSE.equals(c)) {
+            bar.getMenu().add(R.string.downloads_pause).setOnMenuItemClickListener(i -> {
+                PausePicker.show(this, kiosk, this::drawPause);
+                return true;
+            });
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         all = available();
+        drawPause();
         JSONObject agentUi = StatusActivity.agentUi(AgentStore.get(this));
         boolean allowed = agentUi.optBoolean("store_show_unapproved", false);
         unapproved.setVisibility(allowed ? View.VISIBLE : View.GONE);

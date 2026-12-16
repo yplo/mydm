@@ -73,6 +73,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `sync.rs` | HTTPS sync, command acknowledgements, compliance reports and key manifests (docs/contracts/v1.md §7; PLAN.md "HTTPS fallback polling"). |
 | `time.rs` | Signed server time for devices with a wrong clock (`timestamp@1`, docs/contracts/v1.md §33; docs/design/expired-certificates-and-reconnecting.md, "Wrong device clocks"). |
 | `tls.rs` | HTTPS with optional client certificates for the device API (ARCHITECTURE.md §7: "mTLS from here on"). |
+| `tsa.rs` | `POST /pki/tsa`: MyDM's RFC 3161 time-stamping authority for other tools (docs/design/code-signing.md; owner, 16 Dec 2026: "also allow local timestamping"). |
 | `user_signin.rs` | Device users signing in on enrolled devices: `POST /device/v1/user-signin` and `POST /device/v1/user-password` (PLAN.md, "User sign-in on enrolled devices and kiosk hardening"; docs/contracts/v1.md §22, proposed; types in … |
 | `user_sync.rs` | User settings sync, the device side: `/device/v1/user-sync/*` (docs/contracts/v1.md §36.3, §36.4; docs/design/user-settings-sync.md, "Policy, server, API and RBAC"; types in `mdm_core::user_sync::wire`). |
 | `vault.rs` | Device side of the credential vault: `/device/v1/credentials/{escrow,applied,status}` (PLAN.md, "Credential vault: rotating device admin accounts"; docs/contracts/v1.md §13). |
@@ -126,6 +127,8 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/mdm/byod/app.apk` | GET | `byod` |
 | `/mdm/agent/{sha256}` | GET | `content` |
 | `/pki/crl/{ca_id}` | GET | `recover` |
+| `/pki/ca/{ca_id}` | GET | `recover` |
+| `/pki/tsa` | POST | `tsa` |
 | `/device/v1/enroll` | POST | `lib` |
 | `/device/v1/enroll/signin-requests` | POST | `signin` |
 | `/device/v1/enroll/signin-requests/{id}` | GET | `signin` |

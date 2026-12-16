@@ -154,6 +154,10 @@ pub struct SyncQuery {
     pub km: Option<i64>,
     #[serde(default)]
     pub cursor: Option<String>,
+    /// Version of the list of trusted roots the agent is done with (0: none); agents that don't
+    /// know the list leave it out (contract §50).
+    #[serde(default)]
+    pub st: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -164,6 +168,14 @@ pub struct SyncResponse {
     pub key_manifests: Vec<Envelope>,
     #[serde(default)]
     pub group_manifests: Vec<Envelope>,
+    /// Every group the device is in now, signed for this device (`group_membership@1`, contract
+    /// §7, 26.12.17): the agent drops the manifests it holds for any other group, so a device moved
+    /// out of a group stops applying its policies. Only on a full sync answer from a server that
+    /// can sign; absent on the recovery path and from older servers, where the agent keeps what it
+    /// holds, as it does with a list that fails to verify, names another device or is older than
+    /// the last one it took.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_membership: Option<Envelope>,
     /// Every policy version the group manifests reference.
     #[serde(default)]
     pub policies: Vec<Envelope>,
@@ -172,6 +184,10 @@ pub struct SyncResponse {
     pub commands: Vec<Envelope>,
     pub cursor: String,
     pub poll_interval_secs: u32,
+    /// A newer list of trusted roots (`server_trust@1`, contract §50), only for agents that sent
+    /// `st`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_trust: Option<Envelope>,
 }
 
 /// Capability in the `mdm` inventory section (`capabilities`, contract §21): the agent honours

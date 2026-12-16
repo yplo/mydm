@@ -14,7 +14,7 @@ PIN, makes the agent device owner and enrolls it over HTTPS with the lab root pi
   (clearDeviceOwnerApp), the app and the person's data still there, the device retired.
 
     sh server/deploy/lab.sh up dpmspike   # with IMAGE=localhost/mydm/mdm:lab
-    python android/scripts/dpm-spike-emulator-test.py --image <system image folder, e.g. E:/Development/mydm-lab/android-images/android-36/x86_64> \
+    python android/scripts/dpm-spike-emulator-test.py --image <system image folder, e.g. F:/Development/mydm-lab/android-images/android-36/x86_64> \
         [--lab .lab-dpmspike] [--api http://127.0.0.1:20140] [--device-url https://10.0.2.2:20143] [--apk ...]
 
 Always targets emulator-5554: a real phone may be attached too.
@@ -42,7 +42,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LAB = arg("--lab", ".lab-dpmspike")
 API = arg("--api", "http://127.0.0.1:20140") + "/api/v1"
 DEVICE_URL = arg("--device-url", "https://10.0.2.2:20143")
-# A system image folder (the one holding system.img): in the SDK, or unpacked elsewhere (E:) when
+# A system image folder (the one holding system.img): in the SDK, or unpacked elsewhere (F:) when
 # C: has no room for another image.
 IMAGE = arg("--image", os.path.join(os.path.expanduser("~/AppData/Local/Android/Sdk"), "system-images", "android-35", "google_apis", "x86_64"))
 TEMPLATE = arg("--avd", "mdm35")

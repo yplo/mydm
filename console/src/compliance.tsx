@@ -17,6 +17,7 @@ import { BaselineImport, Frameworks } from "./frameworks";
 import { ServicesFleet } from "./services";
 import { Evidence } from "./evidence";
 import { ComplianceActions } from "./complianceActions";
+import { FailingRulesReport } from "./failingRules";
 
 type Go = (route: string) => void;
 
@@ -248,6 +249,8 @@ function FailingRules({ profileId }: { profileId: string }) {
  * signed evidence reports, actions and import (Microsoft baselines, XCCDF/OVAL). */
 export function CompliancePage({ part, go, can }: { part?: string; go: Go; can: (perm: string) => boolean }) {
   switch (part) {
+    case "failing-rules":
+      return <FailingRulesReport go={go} />;
     case "frameworks":
       return <Frameworks />;
     case "services":

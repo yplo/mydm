@@ -131,6 +131,77 @@ public class SyncEngineTest {
         assertEquals(4, ((JSONObject) o.merged.settings.get(0).setting.value).getInt("passwordMinimumLength"));
     }
 
+    JSONObject empty() {
+        return new JSONObject().put("server_time", NOW.toString()).put("key_manifests", new JSONArray())
+                .put("group_manifests", new JSONArray()).put("policies", new JSONArray()).put("commands", new JSONArray())
+                .put("cursor", "y").put("poll_interval_secs", 120);
+    }
+
+    /** A signed group list (group_membership@1) for {@code device}. */
+    JSONObject membership(String device, long counter, String kid, byte[] seed, String... groups) {
+        JSONArray ids = new JSONArray();
+        for (String g : groups) ids.put(g);
+        JSONObject m = new JSONObject().put("format", "group_membership@1").put("tenant_id", TENANT)
+                .put("device_id", device).put("issued_at", "2026-12-01T00:00:00Z").put("counter", counter)
+                .put("group_ids", ids);
+        return sign("group_membership", kid, seed, m).toJson();
+    }
+
+    @Test
+    public void dropsTheManifestsOfGroupsTheDeviceLeft() throws Exception {
+        Envelope p2 = sign("policy_version", policyKid, policySeed, policy("p1", 2, 8));
+        http.next = response(5, p2, p2.payloadSha256())
+                .put("group_membership", membership(DEVICE, 10, commandKid, commandSeed, GROUP));
+        SyncEngine.Outcome o = engine.sync(state, NOW);
+        assertTrue(o.problems.toString(), o.problems.isEmpty());
+        assertEquals(1, o.merged.settings.size());
+        assertEquals(Long.valueOf(10), state.membershipCounter);
+
+        // No list of groups (an older server): what is held stays.
+        http.next = empty();
+        o = engine.sync(state, NOW);
+        assertEquals(1, o.merged.settings.size());
+        assertEquals(1, state.groupManifests.size());
+
+        // Lists the agent refuses, keeping what it holds: replayed (counter not newer), for another
+        // device, signed with the policy key (its role doesn't cover the type), changed after signing.
+        JSONObject forged = membership(DEVICE, 30, commandKid, commandSeed);
+        forged.put("payload", membership(DEVICE, 31, commandKid, commandSeed).getString("payload"));
+        JSONObject[] refused = {
+            membership(DEVICE, 10, commandKid, commandSeed),
+            membership("0193a5b0-0000-7000-8000-00000000ffff", 20, commandKid, commandSeed),
+            membership(DEVICE, 21, policyKid, policySeed),
+            forged,
+        };
+        for (JSONObject list : refused) {
+            http.next = empty().put("group_membership", list);
+            o = engine.sync(state, NOW);
+            assertEquals(o.problems.toString(), 1, o.problems.size());
+            assertTrue(o.problems.toString(), o.problems.get(0).startsWith("group_membership: "));
+            assertEquals(1, o.merged.settings.size());
+            assertEquals(1, state.groupManifests.size());
+            assertEquals(Long.valueOf(10), state.membershipCounter);
+        }
+
+        // The device is in no group with a manifest now: the group's manifest and policy go.
+        http.next = empty().put("group_membership", membership(DEVICE, 11, commandKid, commandSeed));
+        o = engine.sync(state, NOW);
+        assertTrue(o.problems.toString(), o.problems.isEmpty());
+        assertTrue(o.merged.settings.isEmpty());
+        assertTrue(state.groupManifests.isEmpty());
+        assertTrue(state.policies.isEmpty());
+        // The counter survives a restart of the agent.
+        assertEquals(Long.valueOf(11), SyncEngine.State.fromJson(state.toJson()).membershipCounter);
+
+        // The revision stays: an old manifest of that group is still refused when it comes back.
+        Envelope p1 = sign("policy_version", policyKid, policySeed, policy("p1", 1, 4));
+        http.next = response(4, p1, p1.payloadSha256())
+                .put("group_membership", membership(DEVICE, 12, commandKid, commandSeed, GROUP));
+        o = engine.sync(state, NOW);
+        assertTrue(o.problems.toString(), o.problems.get(0).contains("DOWNGRADE"));
+        assertTrue(o.merged.settings.isEmpty());
+    }
+
     @Test
     public void policyMustMatchManifestHash() throws Exception {
         Envelope p = sign("policy_version", policyKid, policySeed, policy("p1", 1, 6));

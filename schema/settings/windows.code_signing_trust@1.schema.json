@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mdm:setting/windows.code_signing_trust@1",
+  "title": "Trust files MyDM signs (Windows)",
+  "description": "Kept by the server (Settings, Code signing): the MyDM root in Trusted Root Certification Authorities, the code-signing CA in Intermediate Certification Authorities and the code-signing certificate in Trusted Publishers, so programs and installers MyDM signed are trusted without a prompt about an unknown publisher. Delivered in each device group's Settings policy; certificates the agent added are removed with the setting.",
+  "x-category": "Security",
+  "x-platforms": [
+    "windows"
+  ],
+  "x-impact": "Windows trusts what the MyDM root issues (as with any root in Trusted Root) and treats files signed with MyDM's code-signing certificate as from a trusted publisher, also under PowerShell's AllSigned and Office's trusted-publisher rules.",
+  "x-amapi": {
+    "field": null,
+    "amapi_mode": "not for Android"
+  },
+  "type": "object",
+  "required": [
+    "certificates"
+  ],
+  "properties": {
+    "certificates": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "title": "Certificates",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "x509",
+          "store"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9 ._()-]{1,64}$",
+            "title": "Name"
+          },
+          "x509": {
+            "type": "string",
+            "minLength": 100,
+            "maxLength": 16384,
+            "pattern": "^[A-Za-z0-9+/=\\s]+$",
+            "title": "Certificate",
+            "description": "Base64 DER."
+          },
+          "store": {
+            "type": "string",
+            "enum": [
+              "root",
+              "intermediate",
+              "trusted_publisher"
+            ],
+            "title": "Store",
+            "x-enum-descriptions": {
+              "root": "Trusted Root Certification Authorities",
+              "intermediate": "Intermediate Certification Authorities",
+              "trusted_publisher": "Trusted Publishers (a signing certificate, not a CA)"
+            }
+          }
+        }
+      }
+    }
+  }
+}

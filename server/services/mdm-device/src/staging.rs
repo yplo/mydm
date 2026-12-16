@@ -157,6 +157,7 @@ async fn issue_cert(
         &tenant_id.to_string(),
         &staging_id.to_string(),
         days,
+        &mdm_pki::IssuerLinks::for_ca(mdm_http::tls::pki_base_url().as_deref(), &ca.id.to_string()),
     )
     .map_err(|e| ApiError::BadRequest(e.to_string()))?;
     db::record_cert(
@@ -332,6 +333,7 @@ async fn status(
     Ok(Json(json!({
         "last_results_number": last,
         "server_version": mdm_http::SERVER_VERSION,
+        "server_roots": crate::certs::server_roots(&st, m.tenant_id).await?,
         "server_time": chrono::Utc::now(),
     })))
 }

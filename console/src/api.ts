@@ -349,6 +349,8 @@ export interface Policy {
   managed_group_id?: string | null;
   /** A platform's built-in default policy (added 14 Dec 2026): editable, not deletable. */
   default_platform?: string | null;
+  /** MyDM's roots policy (added 17 Dec 2026): kept by the server on every group, read-only. */
+  root_policy?: boolean;
   /** Set when the policy was deleted (archived); its versions stay readable. */
   deleted_at?: string | null;
   /** The unpublished draft, when there is one (added 6 Dec 2026; missing from older servers). */

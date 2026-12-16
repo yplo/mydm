@@ -19,8 +19,8 @@ ip=${2:?usage: lab-update-test.sh <vm name> <vm ip>}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 API=${API:-http://127.0.0.1:8080/api/v1}
 ADMIN=$(cat "$ROOT/.lab/admin.txt")
-VMRUN=${VMRUN:-"/c/Program Files (x86)/VMware/VMware Workstation/vmrun.exe"}
-VMX="E:\\VirtualMachines\\mydm-lab\\$name\\$name.vmx"
+VMRUN=${VMRUN:-"/c/Program Files/VMware/VMware Workstation/vmrun.exe"}
+VMX="F:\\VirtualMachines\\mydm-lab\\$name\\$name.vmx"
 KEYTOOL=${KEYTOOL:-$ROOT/server/target/debug/mdm-keytool}
 DIST="$ROOT/agent/dist"
 pass=0 fail=0

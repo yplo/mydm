@@ -52,14 +52,28 @@ pub async fn client(
             pem
         }
     };
+    let roots: Vec<Vec<u8>> = CertificateDer::pem_slice_iter(root.as_bytes())
+        .map(|c| c.map(|c| c.to_vec()))
+        .collect::<Result<_, _>>()
+        .context("bad root certificate")?;
+    Ok(builder
+        .use_preconfigured_tls(client_config(&roots, identity)?)
+        .build()?)
+}
+
+/// TLS trusting only `trusted` (DER).
+fn client_config(
+    trusted: &[Vec<u8>],
+    identity: Option<(&str, &str)>,
+) -> Result<rustls::ClientConfig> {
     let mut roots = rustls::RootCertStore::empty();
-    for c in CertificateDer::pem_slice_iter(root.as_bytes()) {
-        roots.add(c.context("bad root certificate")?)?;
+    for c in trusted {
+        roots.add(CertificateDer::from(c.clone()))?;
     }
     let b = rustls::ClientConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()?
         .with_root_certificates(roots);
-    let cfg = match identity {
+    Ok(match identity {
         Some((chain, key)) => {
             let certs: Vec<CertificateDer<'static>> =
                 CertificateDer::pem_slice_iter(chain.as_bytes())
@@ -70,8 +84,82 @@ pub async fn client(
             b.with_client_auth_cert(certs, key)?
         }
         None => b.with_no_client_auth(),
+    })
+}
+
+/// Follow the server's root CA when it is replaced (docs/design/root-ca-rotation.md): `list` is
+/// what the server's answer names, `[{certificate_pem, cross_certificate_pem}]`. A new root is taken
+/// only when its cross-signed certificate is signed by a root held already; one the list no longer
+/// names is dropped only after the server answered without it. Returns whether the roots changed
+/// (then build the client again).
+pub async fn learn_roots(server: &str, dir: &Path, list: &serde_json::Value) -> Result<bool> {
+    let Some(list) = list.as_array().filter(|l| !l.is_empty()) else {
+        return Ok(false); // an older server
     };
-    Ok(builder.use_preconfigured_tls(cfg).build()?)
+    let file = dir.join("server-root.pem");
+    let Ok(saved) = tokio::fs::read_to_string(&file).await else {
+        return Ok(false); // plain http: nothing is pinned
+    };
+    let mut held: Vec<Vec<u8>> = CertificateDer::pem_slice_iter(saved.as_bytes())
+        .map(|c| c.map(|c| c.to_vec()))
+        .collect::<Result<_, _>>()
+        .context("bad root certificate")?;
+    let before = held.clone();
+    let der = |v: &serde_json::Value| v.as_str().and_then(|p| mdm_pki::pem_to_der(p).ok());
+    let mut named: Vec<(Vec<u8>, Option<Vec<u8>>)> = list
+        .iter()
+        .filter_map(|r| {
+            Some((
+                der(&r["certificate_pem"])?,
+                der(&r["cross_certificate_pem"]),
+            ))
+        })
+        .collect();
+    named.retain(|(cert, _)| {
+        rustls::RootCertStore::empty()
+            .add(CertificateDer::from(cert.clone()))
+            .is_ok()
+    });
+    // Again while something was taken: each root of several rotations leads to the next.
+    while let Some((cert, _)) = named.iter().find(|(cert, cross)| {
+        !held.contains(cert)
+            && cross.is_some()
+            && held
+                .iter()
+                .any(|h| mdm_pki::check_next_root(cert, cross.as_deref(), h).is_ok())
+    }) {
+        tracing::info!(root = %mdm_pki::sha256_hex(cert), "new root CA of the server trusted");
+        held.push(cert.clone());
+    }
+    let keep: Vec<Vec<u8>> = held
+        .iter()
+        .filter(|h| named.iter().any(|(c, _)| c == *h))
+        .cloned()
+        .collect();
+    if !keep.is_empty() && keep.len() < held.len() {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .use_preconfigured_tls(client_config(&keep, None)?)
+            .build()?;
+        let url = format!("{}/healthz", server.trim_end_matches('/'));
+        match http.get(url).send().await {
+            Ok(_) => {
+                tracing::info!("old root CAs of the server dropped");
+                held = keep;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "the server can't be reached with its new root CAs alone; keeping the old ones")
+            }
+        }
+    }
+    if held == before {
+        return Ok(false);
+    }
+    let pem: String = held.iter().map(|d| mdm_pki::der_to_pem(d)).collect();
+    let tmp = file.with_extension("tmp");
+    tokio::fs::write(&tmp, pem).await?;
+    tokio::fs::rename(&tmp, &file).await?;
+    Ok(true)
 }
 
 /// Connect once, take the chain the server presents and return the root whose SHA-256 matches

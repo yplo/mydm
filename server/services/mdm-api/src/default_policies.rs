@@ -16,9 +16,16 @@
 //! (`policy::sign_policy_version`, `policy::sign_group_assignments`): nothing new is signed and no
 //! new key is involved.
 //!
+//! They also carry MyDM's own root CAs (both key families' roots in use, next or retiring) for the
+//! machine trust store on Windows and Linux (`desktop.ca_certificates@1`) and Android
+//! (`android.ca_certificate@1`), so browsers, Wi-Fi and VPN clients trust the server
+//! (owner, 16 Dec 2026). [`sync_roots`] keeps them current after every root change; it leaves a
+//! default policy alone once an admin published a version of it without them. FreeBSD has no
+//! trust store plugin yet.
+//!
 //! Run by the setup step `default_policies` (`setup::run_pending`), on new installations and on
-//! upgrade alike, once the first-run wizard is done and signing keys exist (a migration can't
-//! sign). A platform whose row exists is left alone, so an admin's later changes stay.
+//! upgrade alike, once a policy signing key is active (a migration can't sign). The defaults
+//! don't count for `setup::is_fresh`, so the first-run wizard still opens after them. A platform whose row exists is left alone, so an admin's later changes stay.
 use crate::AppState;
 use mdm_core::policy::Setting;
 use mdm_db::{audit, default_policies as db, groups, policies};
@@ -176,6 +183,361 @@ fn numbered(name: &str, n: u32) -> String {
     } else {
         format!("{name} ({n})")
     }
+}
+
+/// Setting id of the desktop trust store entry with MyDM's roots, and prefix of the Android ones.
+pub const ROOTS_ID: &str = "default-mydm-roots";
+const ANDROID_ROOT_PREFIX: &str = "default-mydm-root-";
+
+fn is_root_setting(id: &str) -> bool {
+    id == ROOTS_ID || id.starts_with(ANDROID_ROOT_PREFIX)
+}
+
+/// A root for the trust stores: a name and the certificate.
+pub struct TrustRoot {
+    pub name: String,
+    pub der: Vec<u8>,
+}
+
+/// MyDM's roots devices should trust: of both key families, those in use, next or retiring.
+pub async fn trust_roots(st: &AppState) -> anyhow::Result<Vec<TrustRoot>> {
+    let mut out = vec![];
+    for family in ["ecdsa", "rsa"] {
+        for r in mdm_db::pki::all_roots_in(&st.pool, st.tenant_id, family).await? {
+            if !matches!(r.status.as_str(), "active" | "next" | "retiring") {
+                continue;
+            }
+            let (Some(pem), Some(sha)) = (r.cert_pem.as_deref(), r.cert_sha256.as_deref()) else {
+                continue;
+            };
+            out.push(TrustRoot {
+                name: format!(
+                    "MyDM root {} {}",
+                    family.to_uppercase(),
+                    &sha[..sha.len().min(12)]
+                ),
+                der: mdm_pki::pem_to_der(pem)?,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Standard base64 of DER, one line (as ONC and the trust store settings take it).
+fn b64(der: &[u8]) -> String {
+    mdm_pki::der_to_pem(der)
+        .lines()
+        .filter(|l| !l.starts_with("-----"))
+        .collect()
+}
+
+/// Name and description of the roots policy and of the group for devices without a group.
+pub const ROOT_POLICY_NAME: &str = "MyDM roots";
+pub const UNGROUPED_GROUP_NAME: &str = "Devices without a group";
+const ROOT_DESCRIPTION: &str = "Built-in: MyDM's root certificates for the trust stores of Windows, Linux and Android devices. The server keeps it current and assigns it to every device group below any other policy; it can't be edited or deleted.";
+
+/// The trust store settings for MyDM's roots: one `desktop.ca_certificates@1` for Windows and
+/// Linux, one `android.ca_certificate@1` per root for Android; none without roots. FreeBSD has
+/// no trust store plugin yet.
+pub fn root_settings(roots: &[TrustRoot]) -> Vec<Value> {
+    if roots.is_empty() {
+        return vec![];
+    }
+    let mut out = vec![json!({
+        "type": "desktop.ca_certificates@1",
+        "id": ROOTS_ID,
+        "platforms": ["windows", "linux"],
+        "value": {"certificates": roots.iter().map(|r| json!({
+            "name": r.name,
+            "x509": b64(&r.der),
+            "store": "root",
+        })).collect::<Vec<_>>()}
+    })];
+    out.extend(roots.iter().map(|r| {
+        let sha = mdm_pki::sha256_hex(&r.der);
+        json!({
+            "type": "android.ca_certificate@1",
+            "id": format!("{ANDROID_ROOT_PREFIX}{}", &sha[..16]),
+            "platforms": ["android"],
+            "value": {"GUID": format!("mydm-root-{}", &sha[..16]), "Type": "Authority", "X509": b64(&r.der)}
+        })
+    }));
+    out
+}
+
+/// The roots policy and the group for devices without a group, made once (their own
+/// transaction: signing reads the policy outside it).
+async fn ensure_root_policy(st: &AppState) -> anyhow::Result<mdm_db::root_policy::RootPolicy> {
+    let mut tx = st.pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('default_policies', 0))")
+        .execute(&mut *tx)
+        .await?;
+    if let Some(r) = mdm_db::root_policy::get(&mut tx, st.tenant_id).await? {
+        return Ok(r);
+    }
+    let mut n = 1;
+    let group = loop {
+        if let Some(g) =
+            groups::create(&mut tx, st.tenant_id, &numbered(UNGROUPED_GROUP_NAME, n)).await?
+        {
+            break g;
+        }
+        n += 1;
+        anyhow::ensure!(n <= 20, "no free name for the group {UNGROUPED_GROUP_NAME}");
+    };
+    let mut n = 1;
+    let policy = loop {
+        let name = numbered(ROOT_POLICY_NAME, n);
+        let mut sp = sqlx::Acquire::begin(&mut *tx).await?;
+        match policies::create(&mut sp, st.tenant_id, &name, Some(ROOT_DESCRIPTION), ACTOR).await {
+            Ok(p) => {
+                sp.commit().await?;
+                break p;
+            }
+            Err(sqlx::Error::Database(e)) if e.is_unique_violation() && n < 20 => {
+                sp.rollback().await?;
+                n += 1;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
+    mdm_db::root_policy::insert(&mut tx, st.tenant_id, policy.id, group.id).await?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        ACTOR,
+        "group.create",
+        &format!("group:{}", group.id),
+        json!({"name": group.name, "for": "devices without a group"}),
+    )
+    .await?;
+    audit::append(
+        &mut tx,
+        st.tenant_id,
+        ACTOR,
+        "policy.create",
+        &format!("policy:{}", policy.id),
+        json!({"name": policy.name, "for": "MyDM's roots on every device"}),
+    )
+    .await?;
+    tx.commit().await?;
+    tracing::info!(policy = %policy.name, group = %group.name, "MyDM roots policy created");
+    Ok(mdm_db::root_policy::RootPolicy {
+        policy_id: policy.id,
+        ungrouped_group_id: group.id,
+    })
+}
+
+/// `items` (policy, version, priority) for a group's next manifest with the roots policy's latest
+/// version at [`mdm_db::root_policy::PRIORITY`] in place of whatever was asked for it: every group
+/// carries MyDM's roots (`policy::sign_group_assignments`). Unchanged before the roots policy is
+/// published.
+pub async fn with_roots(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: Uuid,
+    items: &[(Uuid, i64, i32)],
+) -> sqlx::Result<Vec<(Uuid, i64, i32)>> {
+    let Some(r) = mdm_db::root_policy::get(&mut *conn, tenant_id).await? else {
+        return Ok(items.to_vec());
+    };
+    let Some(latest) = latest_version(&mut *conn, tenant_id, r.policy_id).await? else {
+        return Ok(items.to_vec());
+    };
+    let mut out: Vec<_> = items
+        .iter()
+        .filter(|i| i.0 != r.policy_id)
+        .cloned()
+        .collect();
+    out.push((r.policy_id, latest, mdm_db::root_policy::PRIORITY));
+    Ok(out)
+}
+
+/// Keep MyDM's roots on every device (owner, 16 Dec 2026): the roots policy gets a new version
+/// when the roots in use change, every live group is re-signed onto it (also the group whose
+/// manifest devices without a group get), and then the default policies drop the root settings
+/// they carried before 26.12.17 (same setting ids and values, so agents change nothing). Run at
+/// every start (and every few minutes, `server_trust::spawn`) and after every root change.
+pub async fn sync_roots(st: &AppState) -> anyhow::Result<()> {
+    // One run at a time: root changes in a row each start one, and runs side by side would only
+    // queue on the same lock while holding connections the request that started them needs.
+    static RUNNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = RUNNING.lock().await;
+    if st.signer.is_none() || !policy_key_ready(st).await? {
+        return Ok(());
+    }
+    let roots = trust_roots(st).await?;
+    let found = {
+        let mut conn = st.pool.acquire().await?;
+        mdm_db::root_policy::get(&mut conn, st.tenant_id).await?
+    };
+    let row = match found {
+        Some(r) => r,
+        None if roots.is_empty() => return Ok(()), // made with the first root
+        None => ensure_root_policy(st).await?,
+    };
+    let want: Vec<Setting> = serde_json::from_value(Value::Array(root_settings(&roots)))?;
+
+    // 1. The roots policy follows the roots.
+    {
+        let mut tx = st.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('default_policies', 0))")
+            .execute(&mut *tx)
+            .await?;
+        let latest = latest_version(&mut tx, st.tenant_id, row.policy_id).await?;
+        let current = match latest {
+            Some(v) => match policies::version(&mut tx, st.tenant_id, row.policy_id, v).await? {
+                Some(v) => Some(
+                    crate::app_updates::payload_of(&v.envelope)
+                        .map_err(|e| anyhow::anyhow!("{e:?}"))?
+                        .settings,
+                ),
+                None => None,
+            },
+            None => None,
+        };
+        if current
+            .as_ref()
+            .is_none_or(|c| root_certs(c) != root_certs(&want))
+        {
+            let v = crate::policy::sign_policy_version(st, &mut tx, row.policy_id, want, ACTOR)
+                .await
+                .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            tracing::info!(
+                version = v.version,
+                roots = roots.len(),
+                "MyDM roots policy trusts the current roots"
+            );
+        }
+        tx.commit().await?;
+    }
+
+    // 2. Every live group carries its latest version.
+    let (latest, groups) = {
+        let mut conn = st.pool.acquire().await?;
+        (
+            latest_version(&mut conn, st.tenant_id, row.policy_id).await?,
+            mdm_db::root_policy::live_groups(&mut conn, st.tenant_id).await?,
+        )
+    };
+    for g in groups {
+        let mut tx = st.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('default_policies', 0))")
+            .execute(&mut *tx)
+            .await?;
+        // The group's row first: an admin assigning a policy at the same moment must not be
+        // overwritten by a list read before their change.
+        policies::lock_group(&mut tx, st.tenant_id, g).await?;
+        let assigned = policies::assignments(&mut tx, st.tenant_id, g).await?;
+        let has = assigned.iter().any(|a| {
+            a.policy_id == row.policy_id
+                && Some(a.version) == latest
+                && a.priority == mdm_db::root_policy::PRIORITY
+        });
+        if has {
+            continue;
+        }
+        let items: Vec<(Uuid, i64, i32)> = assigned
+            .iter()
+            .map(|a| (a.policy_id, a.version, a.priority))
+            .collect();
+        crate::policy::sign_group_assignments(st, &mut tx, g, &items, ACTOR)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        tx.commit().await?;
+    }
+
+    // 3. The default policies drop the root settings the roots policy now carries.
+    for row in db::list(&st.pool, st.tenant_id).await? {
+        let mut tx = st.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('default_policies', 0))")
+            .execute(&mut *tx)
+            .await?;
+        let Some(latest) = latest_version(&mut tx, st.tenant_id, row.policy_id).await? else {
+            continue;
+        };
+        let Some(v) = policies::version(&mut tx, st.tenant_id, row.policy_id, latest).await? else {
+            continue;
+        };
+        let current = crate::app_updates::payload_of(&v.envelope)
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?
+            .settings;
+        if !current.iter().any(|x| is_root_setting(&x.id)) {
+            continue;
+        }
+        let next: Vec<Setting> = current
+            .iter()
+            .filter(|x| !is_root_setting(&x.id))
+            .cloned()
+            .collect();
+        let new = crate::policy::sign_settings(st, &mut tx, row.policy_id, next, ACTOR)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        for g in policies::groups_on_version(&mut tx, st.tenant_id, row.policy_id, latest).await? {
+            policies::lock_group(&mut tx, st.tenant_id, g).await?;
+            let items: Vec<(Uuid, i64, i32)> = policies::assignments(&mut tx, st.tenant_id, g)
+                .await?
+                .iter()
+                .map(|a| {
+                    let v = if a.policy_id == row.policy_id && a.version == latest {
+                        new.version
+                    } else {
+                        a.version
+                    };
+                    (a.policy_id, v, a.priority)
+                })
+                .collect();
+            crate::policy::sign_group_assignments(st, &mut tx, g, &items, ACTOR)
+                .await
+                .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        }
+        tx.commit().await?;
+        tracing::info!(platform = %row.platform, version = new.version, "default policy: MyDM's roots moved to the roots policy");
+    }
+    Ok(())
+}
+
+/// A policy's newest version, read on the caller's connection (inside a transaction, a second
+/// connection from the pool could wait for one that only this transaction's end frees).
+async fn latest_version(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: Uuid,
+    policy_id: Uuid,
+) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT MAX(version) FROM policy_versions WHERE tenant_id = $1 AND policy_id = $2",
+    )
+    .bind(tenant_id)
+    .bind(policy_id)
+    .fetch_one(conn)
+    .await
+}
+
+/// The certificates (base64) of MyDM's root settings among `settings`.
+fn root_certs(settings: &[Setting]) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for x in settings.iter().filter(|x| is_root_setting(&x.id)) {
+        if let Some(c) = x.value["certificates"].as_array() {
+            out.extend(
+                c.iter()
+                    .filter_map(|c| c["x509"].as_str().map(str::to_string)),
+            );
+        }
+        if let Some(c) = x.value["X509"].as_str() {
+            out.insert(c.to_string());
+        }
+    }
+    out
+}
+
+/// [`sync_roots`] in the background after a root change; a failure is logged and retried at the
+/// next start or root change.
+pub fn sync_roots_soon(st: &AppState) {
+    let st = st.clone();
+    tokio::spawn(async move {
+        if let Err(e) = sync_roots(&st).await {
+            tracing::warn!(error = %format!("{e:#}"), "default policies: MyDM's roots not updated");
+        }
+    });
 }
 
 /// Signs the first version and the group's assignments (keeping any it has) in one transaction,

@@ -23,32 +23,218 @@ pub struct Ca {
     pub not_after: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub activated_at: Option<DateTime<Utc>>,
+    /// Roots only: this root's name and key signed by the root before it
+    /// (docs/design/root-ca-rotation.md).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cross_cert_pem: Option<String>,
+    /// `ecdsa` or `rsa`: the chain this CA belongs to (`mdm_pki::KeyFamily`).
+    pub key_family: String,
 }
 
-const COLS: &str = "id, role, status, csr_pem, cert_pem, cert_sha256, key_kek_kid, key_wrapped, not_after, created_at, activated_at";
+/// The family agents use and every call without one means.
+pub const ECDSA: &str = "ecdsa";
 
+const COLS: &str = "id, role, status, csr_pem, cert_pem, cert_sha256, key_kek_kid, key_wrapped, not_after, created_at, activated_at, cross_cert_pem, key_family";
+
+/// A root: `active` when it is the tenant's first, else `next` (docs/design/root-ca-rotation.md).
+#[allow(clippy::too_many_arguments)]
 pub async fn insert_root(
     conn: &mut PgConnection,
     tenant_id: Uuid,
     cert_pem: &str,
+    cross_cert_pem: Option<&str>,
     sha: &str,
     not_after: DateTime<Utc>,
+    status: &str,
     actor: &str,
+    family: &str,
 ) -> sqlx::Result<Ca> {
     sqlx::query_as(&format!(
-        "INSERT INTO cert_authorities (id, tenant_id, role, status, cert_pem, cert_sha256, not_after, created_by, activated_at)
-         VALUES ($1, $2, 'root', 'active', $3, $4, $5, $6, now()) RETURNING {COLS}"
+        "INSERT INTO cert_authorities (id, tenant_id, role, status, cert_pem, cross_cert_pem, cert_sha256, not_after, created_by, activated_at, key_family)
+         VALUES ($1, $2, 'root', $3, $4, $5, $6, $7, $8, CASE WHEN $3 = 'active' THEN now() END, $9) RETURNING {COLS}"
     ))
     .bind(Uuid::now_v7())
     .bind(tenant_id)
+    .bind(status)
     .bind(cert_pem)
+    .bind(cross_cert_pem)
     .bind(sha)
     .bind(not_after)
     .bind(actor)
+    .bind(family)
     .fetch_one(conn)
     .await
 }
 
+/// Every root of a tenant's `family`, oldest first, locked until the transaction ends: root changes of one
+/// tenant happen one after the other.
+pub async fn lock_roots(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    family: &str,
+) -> sqlx::Result<Vec<Ca>> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('pki_roots:' || $1::text, 0))")
+        .bind(tenant_id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query_as(&format!(
+        "SELECT {COLS} FROM cert_authorities WHERE tenant_id = $1 AND role = 'root' AND key_family = $2
+          ORDER BY created_at"
+    ))
+    .bind(tenant_id)
+    .bind(family)
+    .fetch_all(conn)
+    .await
+}
+
+/// Add the cross-signed certificate a root was registered without.
+pub async fn set_cross_cert(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    pem: &str,
+) -> sqlx::Result<Ca> {
+    sqlx::query_as(&format!(
+        "UPDATE cert_authorities SET cross_cert_pem = $3
+          WHERE tenant_id = $1 AND id = $2 AND role = 'root' RETURNING {COLS}"
+    ))
+    .bind(tenant_id)
+    .bind(id)
+    .bind(pem)
+    .fetch_one(conn)
+    .await
+}
+
+/// Who registered a CA.
+pub async fn created_by(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT created_by FROM cert_authorities WHERE tenant_id = $1 AND id = $2")
+        .bind(tenant_id)
+        .bind(id)
+        .fetch_optional(conn)
+        .await
+}
+
+/// Make a root the active one; the one before in its family turns `retiring`.
+pub async fn switch_root(conn: &mut PgConnection, tenant_id: Uuid, id: Uuid) -> sqlx::Result<Ca> {
+    sqlx::query(
+        "UPDATE cert_authorities SET status = 'retiring'
+          WHERE tenant_id = $1 AND role = 'root' AND status = 'active' AND id <> $2
+            AND key_family = (SELECT key_family FROM cert_authorities WHERE id = $2)",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query_as(&format!(
+        "UPDATE cert_authorities SET status = 'active', activated_at = COALESCE(activated_at, now())
+          WHERE tenant_id = $1 AND id = $2 AND role = 'root' RETURNING {COLS}"
+    ))
+    .bind(tenant_id)
+    .bind(id)
+    .fetch_one(conn)
+    .await
+}
+
+/// End a root: `retired` or `revoked`.
+pub async fn end_root(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    status: &str,
+) -> sqlx::Result<Ca> {
+    sqlx::query_as(&format!(
+        "UPDATE cert_authorities SET status = $3
+          WHERE tenant_id = $1 AND id = $2 AND role = 'root' RETURNING {COLS}"
+    ))
+    .bind(tenant_id)
+    .bind(id)
+    .bind(status)
+    .fetch_one(conn)
+    .await
+}
+
+/// The newest signed list of trusted roots (`server_trust@1`, contract §50): version and envelope.
+pub async fn latest_server_trust(
+    pool: &PgPool,
+    tenant_id: Uuid,
+) -> sqlx::Result<Option<(i64, serde_json::Value)>> {
+    sqlx::query_as(
+        "SELECT version, envelope FROM server_trust_versions WHERE tenant_id = $1
+          ORDER BY version DESC LIMIT 1",
+    )
+    .bind(tenant_id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Store a new list. A version that exists already is an error: another caller was first.
+pub async fn insert_server_trust(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    version: i64,
+    envelope: &serde_json::Value,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO server_trust_versions (tenant_id, version, envelope) VALUES ($1, $2, $3)",
+    )
+    .bind(tenant_id)
+    .bind(version)
+    .bind(envelope)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The list version a device says it is done with (the sync query's `st`).
+pub async fn report_server_trust(
+    conn: &mut PgConnection,
+    device_id: Uuid,
+    version: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE devices SET server_trust_version = $2
+          WHERE id = $1 AND server_trust_version IS DISTINCT FROM $2",
+    )
+    .bind(device_id)
+    .bind(version)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Active devices by how far they are with the newest list.
+#[derive(Debug, Clone, Copy, Default, Serialize, FromRow)]
+pub struct TrustCounts {
+    /// Done with the newest list.
+    pub current: i64,
+    /// Their agent knows the list but hasn't finished the newest one.
+    pub behind: i64,
+    /// Their agent is too old to say.
+    pub not_reported: i64,
+}
+
+pub async fn trust_counts(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    version: i64,
+) -> sqlx::Result<TrustCounts> {
+    sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE server_trust_version >= $2) AS current,
+                count(*) FILTER (WHERE server_trust_version < $2) AS behind,
+                count(*) FILTER (WHERE server_trust_version IS NULL) AS not_reported
+           FROM devices WHERE tenant_id = $1 AND status = 'active'",
+    )
+    .bind(tenant_id)
+    .bind(version)
+    .fetch_one(conn)
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn insert_pending(
     conn: &mut PgConnection,
     tenant_id: Uuid,
@@ -57,10 +243,11 @@ pub async fn insert_pending(
     kek_kid: &str,
     wrapped: &str,
     actor: &str,
+    family: &str,
 ) -> sqlx::Result<Ca> {
     sqlx::query_as(&format!(
-        "INSERT INTO cert_authorities (id, tenant_id, role, status, csr_pem, key_kek_kid, key_wrapped, created_by)
-         VALUES ($1, $2, $3, 'pending', $4, $5, $6, $7) RETURNING {COLS}"
+        "INSERT INTO cert_authorities (id, tenant_id, role, status, csr_pem, key_kek_kid, key_wrapped, created_by, key_family)
+         VALUES ($1, $2, $3, 'pending', $4, $5, $6, $7, $8) RETURNING {COLS}"
     ))
     .bind(Uuid::now_v7())
     .bind(tenant_id)
@@ -69,12 +256,13 @@ pub async fn insert_pending(
     .bind(kek_kid)
     .bind(wrapped)
     .bind(actor)
+    .bind(family)
     .fetch_one(conn)
     .await
 }
 
 /// Make a pending intermediate active with its signed certificate; the previous active one of that
-/// role is retired (its issued certificates stay valid until they expire).
+/// role and key family is retired (its issued certificates stay valid until they expire).
 pub async fn activate(
     conn: &mut PgConnection,
     tenant_id: Uuid,
@@ -83,17 +271,20 @@ pub async fn activate(
     sha: &str,
     not_after: DateTime<Utc>,
 ) -> sqlx::Result<Option<Ca>> {
-    let role: Option<String> = sqlx::query_scalar(
-        "SELECT role FROM cert_authorities WHERE tenant_id = $1 AND id = $2 AND status = 'pending' FOR UPDATE",
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT role, key_family FROM cert_authorities WHERE tenant_id = $1 AND id = $2 AND status = 'pending' FOR UPDATE",
     )
     .bind(tenant_id)
     .bind(id)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some(role) = role else { return Ok(None) };
-    sqlx::query("UPDATE cert_authorities SET status = 'retired' WHERE tenant_id = $1 AND role = $2 AND status = 'active'")
+    let Some((role, family)) = row else {
+        return Ok(None);
+    };
+    sqlx::query("UPDATE cert_authorities SET status = 'retired' WHERE tenant_id = $1 AND role = $2 AND key_family = $3 AND status = 'active'")
         .bind(tenant_id)
         .bind(&role)
+        .bind(&family)
         .execute(&mut *conn)
         .await?;
     sqlx::query_as(&format!(
@@ -128,38 +319,44 @@ pub async fn get(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> sqlx::Result<Optio
     .await
 }
 
+/// The active CA of a role in the ECDSA chain (the one agents use).
 pub async fn active(pool: &PgPool, tenant_id: Uuid, role: &str) -> sqlx::Result<Option<Ca>> {
+    active_in(pool, tenant_id, role, ECDSA).await
+}
+
+/// The active CA of a role in a key family's chain.
+pub async fn active_in(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    role: &str,
+    family: &str,
+) -> sqlx::Result<Option<Ca>> {
     sqlx::query_as(&format!(
         "SELECT {COLS} FROM cert_authorities WHERE tenant_id = $1 AND role = $2 AND status = 'active'
+            AND key_family = $3
           ORDER BY activated_at DESC LIMIT 1"
     ))
     .bind(tenant_id)
     .bind(role)
+    .bind(family)
     .fetch_optional(pool)
     .await
 }
 
-/// Active roots of a tenant (more than one during a root rotation).
-pub async fn roots(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Ca>> {
+/// Every root of a tenant's ECDSA chain, oldest first, whatever its status.
+pub async fn all_roots(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Ca>> {
+    all_roots_in(pool, tenant_id, ECDSA).await
+}
+
+/// Every root of a tenant's `family`, oldest first, whatever its status.
+pub async fn all_roots_in(pool: &PgPool, tenant_id: Uuid, family: &str) -> sqlx::Result<Vec<Ca>> {
     sqlx::query_as(&format!(
-        "SELECT {COLS} FROM cert_authorities WHERE tenant_id = $1 AND role = 'root' AND status = 'active' ORDER BY created_at"
+        "SELECT {COLS} FROM cert_authorities WHERE tenant_id = $1 AND role = 'root' AND key_family = $2
+          ORDER BY created_at"
     ))
     .bind(tenant_id)
+    .bind(family)
     .fetch_all(pool)
-    .await
-}
-
-/// The root CA hash devices pin when `MDM_CA_SHA256` is unset (docs/design/key-setup-and-upgrade-wizards.md,
-/// "Server changes"): the SHA-256 of the tenant's oldest active root, the one enrolled devices
-/// already trust while a newer root is being rolled in. `None` until a root is registered.
-pub async fn root_pin(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Option<String>> {
-    sqlx::query_scalar(
-        "SELECT cert_sha256 FROM cert_authorities
-          WHERE tenant_id = $1 AND role = 'root' AND status = 'active' AND cert_sha256 IS NOT NULL
-          ORDER BY created_at LIMIT 1",
-    )
-    .bind(tenant_id)
-    .fetch_optional(pool)
     .await
 }
 
@@ -273,7 +470,11 @@ pub async fn revoked_for_crl(
     sqlx::query_as(
         "SELECT serial_hex, revoked_at FROM issued_certs
           WHERE ca_id = $1 AND revoked_at IS NOT NULL AND not_after > now() - interval '1 day'
-          ORDER BY revoked_at",
+         UNION ALL
+         SELECT serial_hex, retired_at FROM signing_certs
+          WHERE ca_id = $1 AND status = 'revoked' AND retired_at IS NOT NULL
+            AND not_after > now() - interval '1 day'
+          ORDER BY 2",
     )
     .bind(ca_id)
     .fetch_all(pool)
@@ -291,4 +492,129 @@ pub async fn any_tenant(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<(Uuid, C
         Some(t) => Ok(get(pool, t, id).await?.map(|c| (t, c))),
         None => Ok(None),
     }
+}
+
+/// How the certificates MyDM issued stand, per kind of holder (`device`, `edge`, `staging`):
+/// each holder's newest certificate that isn't revoked, of holders still in use (devices not
+/// retired, edges and staging machines not revoked). A holder renews before its certificate ends,
+/// so an ending or ended one usually means a device that hasn't been online for a long time
+/// (docs/design/root-ca-rotation.md, "Certificate health").
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct IssuedHealth {
+    pub kind: String,
+    /// Valid for more than the warning time.
+    pub valid: i64,
+    /// Valid, but ends within the warning time.
+    pub ending_soon: i64,
+    /// Ended and not renewed.
+    pub ended: i64,
+}
+
+pub async fn issued_health(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    warn_days: i32,
+) -> sqlx::Result<Vec<IssuedHealth>> {
+    sqlx::query_as(
+        "WITH held AS (
+            SELECT CASE WHEN c.device_id IS NOT NULL THEN 'device'
+                        WHEN c.edge_id IS NOT NULL THEN 'edge'
+                        WHEN c.staging_id IS NOT NULL THEN 'staging' END AS kind,
+                   coalesce(c.device_id, c.edge_id, c.staging_id) AS holder,
+                   c.not_after
+              FROM issued_certs c
+              LEFT JOIN devices d ON d.id = c.device_id
+              LEFT JOIN edges e ON e.id = c.edge_id
+              LEFT JOIN staging_machines s ON s.id = c.staging_id
+             WHERE c.tenant_id = $1 AND c.revoked_at IS NULL
+               AND (c.device_id IS NULL OR d.status <> 'retired')
+               AND (c.edge_id IS NULL OR e.revoked_at IS NULL)
+               AND (c.staging_id IS NULL OR s.revoked_at IS NULL)),
+         newest AS (
+            SELECT DISTINCT ON (kind, holder) kind, not_after FROM held
+             WHERE kind IS NOT NULL ORDER BY kind, holder, not_after DESC)
+         SELECT kind,
+                count(*) FILTER (WHERE not_after > now() + make_interval(days => $2)) AS valid,
+                count(*) FILTER (WHERE not_after > now()
+                                   AND not_after <= now() + make_interval(days => $2)) AS ending_soon,
+                count(*) FILTER (WHERE not_after <= now()) AS ended
+           FROM newest GROUP BY kind ORDER BY kind",
+    )
+    .bind(tenant_id)
+    .bind(warn_days)
+    .fetch_all(pool)
+    .await
+}
+
+/// An intermediate, locked for this transaction (so an upload or another withdrawal waits).
+pub async fn lock_intermediate(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+) -> sqlx::Result<Option<Ca>> {
+    sqlx::query_as(&format!(
+        "SELECT {COLS} FROM cert_authorities
+          WHERE tenant_id = $1 AND id = $2 AND role <> 'root' FOR UPDATE"
+    ))
+    .bind(tenant_id)
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// End an intermediate that is still `from`: `retired` (no longer issues) or `revoked` (its key
+/// may be in other hands). None when its status changed meanwhile.
+pub async fn end_intermediate(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    id: Uuid,
+    from: &str,
+    to: &str,
+) -> sqlx::Result<Option<Ca>> {
+    sqlx::query_as(&format!(
+        "UPDATE cert_authorities SET status = $4
+          WHERE tenant_id = $1 AND id = $2 AND role <> 'root' AND status = $3 RETURNING {COLS}"
+    ))
+    .bind(tenant_id)
+    .bind(id)
+    .bind(from)
+    .bind(to)
+    .fetch_optional(conn)
+    .await
+}
+
+/// How many devices hold a live (not revoked, not expired) certificate from this CA.
+pub async fn devices_with_live_certs(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    ca_id: Uuid,
+) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "SELECT count(DISTINCT device_id) FROM issued_certs
+          WHERE tenant_id = $1 AND ca_id = $2 AND revoked_at IS NULL AND not_after > now()
+            AND device_id IS NOT NULL",
+    )
+    .bind(tenant_id)
+    .bind(ca_id)
+    .fetch_one(conn)
+    .await
+}
+
+/// Revoke every live certificate this CA issued (they go on its CRL).
+pub async fn revoke_issued_by(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    ca_id: Uuid,
+    reason: &str,
+) -> sqlx::Result<u64> {
+    Ok(sqlx::query(
+        "UPDATE issued_certs SET revoked_at = now(), revocation_reason = $3
+          WHERE tenant_id = $1 AND ca_id = $2 AND revoked_at IS NULL",
+    )
+    .bind(tenant_id)
+    .bind(ca_id)
+    .bind(reason)
+    .execute(conn)
+    .await?
+    .rows_affected())
 }

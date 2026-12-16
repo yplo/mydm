@@ -951,7 +951,13 @@ async fn version_list_and_approval_from_history(pool: PgPool) {
     let app = mdm_api::router(state.clone());
     signing_ready(&app).await;
     let staging = mdm_staging::Staging {
-        pool: pool.clone(),
+        // One connection: a poll that needs a second while it holds one never gets it.
+        pool: sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .acquire_timeout(std::time::Duration::from_secs(5))
+            .connect_with((*pool.connect_options()).clone())
+            .await
+            .unwrap(),
         tenant_id: DEFAULT_TENANT_ID,
         store: mdm_content::ContentStore::new(&content),
         feed_keys: vec![],

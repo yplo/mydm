@@ -75,6 +75,7 @@ pub async fn issue(
         &tenant_id.to_string(),
         &device_id.to_string(),
         cert_days,
+        &mdm_pki::IssuerLinks::for_ca(mdm_http::tls::pki_base_url().as_deref(), &ca.id.to_string()),
     )
     .map_err(|e| ApiError::BadRequest(e.to_string()))?;
     pki::record_issued(
@@ -98,13 +99,30 @@ pub async fn issue(
     )))
 }
 
-/// Root CA certificates (PEM) for the enrollment response.
-pub async fn root_pems(st: &AppState, tenant_id: Uuid) -> ApiResult<Vec<String>> {
-    Ok(pki::roots(&st.pool, tenant_id)
+/// The trusted roots with their cross-signed certificates, for branch edges and remote staging
+/// machines, which take a new root only through a root they hold (docs/design/root-ca-rotation.md).
+pub async fn server_roots(st: &AppState, tenant_id: Uuid) -> ApiResult<serde_json::Value> {
+    Ok(pki::all_roots(&st.pool, tenant_id)
         .await?
-        .into_iter()
-        .filter_map(|r| r.cert_pem)
+        .iter()
+        .filter(|r| matches!(r.status.as_str(), "next" | "active" | "retiring"))
+        .map(|r| {
+            serde_json::json!({
+                "certificate_pem": r.cert_pem,
+                "cross_certificate_pem": r.cross_cert_pem,
+            })
+        })
         .collect())
+}
+
+/// Root CA certificates (PEM) for the enrollment response: every trusted one, the root new
+/// enrollments pin first (contract §50.4).
+pub async fn root_pems(st: &AppState, tenant_id: Uuid) -> ApiResult<Vec<String>> {
+    let pin = mdm_http::tls::root_pin(&st.pool, tenant_id).await?;
+    let mut roots = pki::all_roots(&st.pool, tenant_id).await?;
+    roots.retain(|r| matches!(r.status.as_str(), "next" | "active" | "retiring"));
+    roots.sort_by_key(|r| r.cert_sha256 != pin);
+    Ok(roots.into_iter().filter_map(|r| r.cert_pem).collect())
 }
 
 /// Device by client-certificate fingerprint (live, not revoked, device not retired).

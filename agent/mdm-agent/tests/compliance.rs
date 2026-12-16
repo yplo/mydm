@@ -244,10 +244,40 @@ async fn compliance_profile_end_to_end(opts: PgPoolOptions, connect: PgConnectOp
         None,
     )
     .await;
-    assert_eq!(
-        fr["items"],
-        json!([{"rule_id": "ip_forward", "devices": 1}])
-    );
+    assert_eq!(fr["items"].as_array().unwrap().len(), 1, "{fr}");
+    assert_eq!(fr["items"][0]["rule_id"], "ip_forward");
+    assert_eq!(fr["items"][0]["devices"], 1);
+    assert_eq!(fr["items"][0]["profile_id"], "cis-linux-l1");
+    assert_eq!(fr["items"][0]["reporting"], 1);
+    assert_eq!(fr["not_reporting"], json!([]));
+    // Across every profile, by platform: the same rule; another platform has none.
+    let (_, all) = admin(
+        &api,
+        Method::GET,
+        "/api/v1/compliance/failing-rules?platform=linux",
+        None,
+    )
+    .await;
+    assert_eq!(all["items"][0]["rule_id"], "ip_forward", "{all}");
+    let (_, win) = admin(
+        &api,
+        Method::GET,
+        "/api/v1/compliance/failing-rules?platform=windows",
+        None,
+    )
+    .await;
+    assert_eq!(win["items"], json!([]), "{win}");
+    // The device behind the rule, with what it found.
+    let (_, behind) = admin(
+        &api,
+        Method::GET,
+        "/api/v1/compliance/failing-rules/devices?rule_id=ip_forward",
+        None,
+    )
+    .await;
+    assert_eq!(behind["items"].as_array().unwrap().len(), 1, "{behind}");
+    assert_eq!(behind["items"][0]["device_id"], dev.to_string());
+    assert_eq!(behind["items"][0]["platform"], "linux");
     let (_, sum) = admin(&api, Method::GET, "/api/v1/compliance/summary", None).await;
     assert_eq!(sum["profiles"][0]["non_compliant"], 1, "{sum}");
     assert_eq!(sum["not_reporting"], json!([]));

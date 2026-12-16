@@ -117,8 +117,11 @@ pub async fn upload_content(
 
 #[derive(Serialize)]
 pub struct UploadedDesktopPackage {
+    /// The stored file the setting uses: the signed copy when MyDM signed the upload.
     blob: apps::Blob,
     info: mdm_pkginfo::PkgInfo,
+    /// Authenticode signing of an EXE or MSI that came unsigned (docs/design/code-signing.md).
+    signature: crate::codesign::SignOutcome,
     /// A ready `desktop.applications@1` value for a policy that installs this package. For an EXE
     /// the installer isn't recognised (`info.installer` empty), add the silent switches and check
     /// the installed name before publishing.
@@ -235,6 +238,18 @@ pub async fn upload_desktop_package(
         .get("x-filename")
         .and_then(|v| v.to_str().ok())
         .map(|f| f.chars().take(100).collect::<String>());
+    // An EXE or MSI without a signature is signed, and the setting uses the signed copy.
+    let signature = match info.format {
+        "msi" | "exe" => crate::codesign::sign_upload(&st, &blob, info.name.as_deref()).await?,
+        _ => crate::codesign::SignOutcome::not_applicable(&blob),
+    };
+    let blob = if signature.source_sha256.is_some() {
+        apps::blob(&st.pool, st.tenant_id, &signature.sha256)
+            .await?
+            .ok_or(ApiError::NotFound)?
+    } else {
+        blob
+    };
     let setting = suggested_setting(
         &info,
         &blob,
@@ -247,6 +262,7 @@ pub async fn upload_desktop_package(
         Json(UploadedDesktopPackage {
             blob,
             info,
+            signature,
             setting,
         }),
     ))

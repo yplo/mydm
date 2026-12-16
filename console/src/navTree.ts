@@ -4,7 +4,7 @@
 // The navigation tree (owner, 7 Dec 2026; docs/WEB-ADMIN.md "Pages"): a few areas in the sidebar, each
 // opening to its pages, and pages that used to have tabs opening to their parts. Every node is an
 // address. A new page gets a node in the area it belongs to, never an area of its own.
-import { AppWindow, Boxes, ClipboardCheck, CloudCog, Cog, Contact, Cpu, Disc3, Eye, FileCheck, FileSliders, FileUp, FileWarning, Globe, GraduationCap, HardDrive, Hourglass, Inbox, KeyRound, LayoutTemplate, Library, MapPinned, ListChecks, MonitorSmartphone, Network, Package, PackageCheck, PackageSearch, QrCode, RefreshCw, ScrollText, Settings as SettingsIcon, ShieldBan, ShieldCheck, ShieldOff, SquareTerminal, UserCog, Users, VolumeX, type LucideIcon } from "lucide-react";
+import { AppWindow, Boxes, LayoutDashboard, ListX, ClipboardCheck, CloudCog, Cog, Contact, Cpu, Disc3, Eye, FileCheck, FileSliders, FileUp, FileWarning, Globe, GraduationCap, HardDrive, Hourglass, Inbox, KeyRound, LayoutTemplate, Library, MapPinned, ListChecks, MonitorSmartphone, Network, Package, PackageCheck, PackageSearch, QrCode, RefreshCw, ScrollText, Settings as SettingsIcon, ShieldBan, ShieldCheck, ShieldOff, SquareTerminal, UserCog, Users, VolumeX, type LucideIcon } from "lucide-react";
 import { t } from "./i18n";
 
 export interface NavNode {
@@ -31,6 +31,7 @@ export const NAV: NavNode[] = [
     label: t("Devices"),
     icon: MonitorSmartphone,
     children: [
+      { route: "dashboard", label: t("Overview"), icon: LayoutDashboard, perm: "device.view", subtitle: t("The fleet at a glance: devices by platform and compliance, devices not seen for a while, and compliance profile results.") },
       { route: "devices", label: t("All devices"), icon: MonitorSmartphone, perm: "device.view", details: ["device"], subtitle: t("Every enrolled phone, tablet and computer, their state and the commands sent to them.") },
       { route: "groups", label: t("Groups"), icon: Boxes, perm: "group.view", subtitle: t("Devices are managed in groups. Each group gets a signed set of policies.") },
       { route: "enroll", label: t("Enrollment"), icon: QrCode, perm: "enrollment.create", subtitle: t("Add Android devices with a QR code, Windows and Linux with one command.") },
@@ -112,6 +113,7 @@ export const NAV: NavNode[] = [
         subtitle: t("Compliance profiles (CIS, PCI DSS, NIST and other benchmarks): how many devices pass, the rules failing most, and benchmark import."),
         children: [
           part("compliance", t("Profiles"), ListChecks),
+          part("compliance/failing-rules", t("Failing rules"), ListX),
           part("compliance/frameworks", t("By framework"), Library),
           part("compliance/services", t("Services"), Cog),
           part("compliance/evidence", t("Evidence"), FileCheck),

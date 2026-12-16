@@ -32,6 +32,8 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | File | What it holds |
 | --- | --- |
 | `cli.rs` | Command definitions and what each one sends. |
+| `cli/pass_through.rs` | `mydmctl pass-through`: pass-through downloads (docs/design/offline-content.md, "Pass-through downloads"): whether new files are passed through and why, the files kept only at their source whose source changed or failed, and Store (keep a … |
+| `cli/sso.rs` | `mydmctl sso` (MyDM as the identity provider of web apps: apps, client secrets, sessions, signing keys) and `mydmctl saml` (the console's SAML identity provider and MyDM's SP keys), over the public `/api/v1/sso/*` and `/api/v1/saml*` … |
 | `cli/staging.rs` | `mydmctl staging`: remote staging machines (docs/design/network-edge-and-staging-sites.md, "Remote staging: design (phase 2)"): adding one with its setup file, an air-gapped machine's join request, keys, work export, results import in … |
 | `client.rs` | HTTP client for the admin API (`/api/v1`). |
 | `config.rs` | Saved sign-ins: one file of named profiles, each a server address and the token to send. |

@@ -1005,7 +1005,11 @@ install would land in that account's profile. **Remove desktop shortcuts** delet
 or update adds to the shared desktop (ones already there stay). EXEs from NSIS, Inno Setup and WiX bundles
 are recognised on upload: their silent switches are filled in and the app is found by the start of its
 installed name (`display_name_match: prefix`), as installers add the version or architecture to it
-("Notepad++ (64-bit x64)", "WinMerge 2.16.60.2 x64"). The agent downloads the package once, checks the hash, keeps a copy so it can reinstall it with the
+("Notepad++ (64-bit x64)", "WinMerge 2.16.60.2 x64"). Some MSIs register no product and only run an EXE
+installer (Mozilla's Firefox MSI), so their product code never shows up: the agent then remembers the entry
+the install added under Apps and features ("Mozilla Firefox (x64 en-US)") and finds the app by that name
+from then on. When it can't tell which entry is the app's, it reports that the MSI registered no product,
+doesn't run that package again, and waits for the **Installed name** (`display_name`) in the setting. The agent downloads the package once, checks the hash, keeps a copy so it can reinstall it with the
 server unreachable, and installs it silently. If someone uninstalls it, the next sync puts it back. With
 **Uninstall when this setting is removed**, dropping the setting (or unenrolling) removes what the agent
 installed. A .deb or .rpm gets its dependencies from the device's own repositories: the agent

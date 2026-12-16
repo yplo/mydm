@@ -72,6 +72,17 @@ impl ScanResult {
     }
 }
 
+/// Whether what a feed hands out may go to VirusTotal beyond its hash: the admin's choice
+/// (`app_feeds.visibility`), else [`looks_private`]. Staging decides what it sends with it, and the
+/// app-update engine which rule a rescan's results follow.
+pub fn is_private(visibility: Option<&str>, url: &str, has_credential: bool) -> bool {
+    match visibility {
+        Some("public") => false,
+        Some("private") => true,
+        _ => looks_private(url, has_credential),
+    }
+}
+
 /// Whether a feed looks private by itself (what an admin can't mark public without an Owner):
 /// it has a credential, is a lab feed, or its host is an intranet name or a non-public address.
 pub fn looks_private(url: &str, has_credential: bool) -> bool {

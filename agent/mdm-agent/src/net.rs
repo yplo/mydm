@@ -45,6 +45,23 @@ pub fn pem_certs(pems: &[String]) -> Result<Vec<CertificateDer<'static>>> {
     Ok(out)
 }
 
+/// SHA-256 (hex) of a root certificate in PEM.
+pub fn root_sha256(pem: &str) -> Option<String> {
+    let certs = pem_certs(&[pem.to_string()]).ok()?;
+    certs.first().map(|c| sha256_hex(c))
+}
+
+/// Whether a certificate can be trusted as a root at all.
+pub fn check_root(pem: &str) -> Result<()> {
+    let certs = pem_certs(&[pem.to_string()])?;
+    let [cert] = certs.as_slice() else {
+        bail!("one certificate expected");
+    };
+    rustls::RootCertStore::empty()
+        .add(cert.clone())
+        .context("unusable root CA")
+}
+
 /// TLS settings for one client.
 pub struct Tls<'a> {
     pub roots: &'a [String],

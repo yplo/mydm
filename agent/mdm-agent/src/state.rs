@@ -64,6 +64,12 @@ pub struct State {
     /// Root CA certificates (PEM) trusted for the server and installed on the device.
     #[serde(default)]
     pub root_cas: Vec<String>,
+    /// The newest signed list of the server's root CAs (contract §50, crate::server_trust), and
+    /// the version this device is done with: 0 until the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_trust: Option<mdm_core::server_trust::Held>,
+    #[serde(default)]
+    pub server_trust_done: i64,
     pub device_id: Uuid,
     pub tenant_id: Uuid,
     /// Interim bearer credential (used only when there is no device certificate).
@@ -82,6 +88,10 @@ pub struct State {
     pub group_revisions: BTreeMap<Uuid, i64>,
     #[serde(default)]
     pub group_manifests: BTreeMap<Uuid, GroupManifest>,
+    /// Counter of the last signed group list taken (`group_membership@1`, contract §7): a list
+    /// whose counter isn't above it is refused, so an old one can't be replayed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub membership_counter: Option<i64>,
     /// `policy_id#version` → payload.
     #[serde(default)]
     pub policies: BTreeMap<String, PolicyVersion>,

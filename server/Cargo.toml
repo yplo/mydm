@@ -14,6 +14,7 @@ members = [
     "crates/mdm-backup",
     "crates/mdm-netboot",
     "crates/mdm-pki",
+    "crates/mdm-codesign",
     "crates/mdm-ceremony",
     "crates/mdm-feeds",
     "crates/mdm-bundle",
@@ -56,6 +57,7 @@ mdm-apk = { path = "crates/mdm-apk" }
 mdm-content = { path = "crates/mdm-content" }
 mdm-netboot = { path = "crates/mdm-netboot" }
 mdm-pkginfo = { path = "crates/mdm-pkginfo" }
+mdm-codesign = { path = "crates/mdm-codesign" }
 mdm-wsus = { path = "crates/mdm-wsus" }
 mdm-admx = { path = "crates/mdm-admx" }
 mdm-saml = { path = "crates/mdm-saml" }
@@ -113,6 +115,8 @@ x509-parser = "0.18"
 time = "0.3"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 msi = "0.11"
+# Compound files (MSI): writing the DigitalSignature stream (mdm-codesign). The msi crate uses it too.
+cfb = "0.16"
 tar = "0.4"
 flate2 = "1"
 pgp = { version = "0.21", default-features = false }

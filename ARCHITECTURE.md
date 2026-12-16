@@ -350,7 +350,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/app-templates` | 3 | `app_templates` |
 | `mdm-api` | `/api/v1/app-updates` | 24 | `app_discovery`, `app_updates`, `app_dependencies`, `app_family` |
 | `mdm-api` | `/api/v1/approval-rules` | 2 | `update_approvals` |
-| `mdm-api` | `/api/v1/apps` | 12 | `apps`, `play`, `provenance`, `allowed_files`, `app_family`, `app_block`, `app_approve` |
+| `mdm-api` | `/api/v1/apps` | 14 | `apps`, `play`, `provenance`, `allowed_files`, `app_family`, `app_block`, `app_force`, `app_approve` |
 | `mdm-api` | `/api/v1/audit` | 1 | `tokens` |
 | `mdm-api` | `/api/v1/auth` | 8 | `oidc`, `saml`, `accounts`, `settings` |
 | `mdm-api` | `/api/v1/backups` | 2 | `backups` |
@@ -358,9 +358,11 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/boot` | 18 | `boot`, `boot_folder` |
 | `mdm-api` | `/api/v1/break-glass` | 3 | `break_glass` |
 | `mdm-api` | `/api/v1/cleanup` | 3 | `cleanup` |
-| `mdm-api` | `/api/v1/compliance` | 10 | `compliance`, `baselines`, `evidence`, `compliance_actions` |
-| `mdm-api` | `/api/v1/content` | 5 | `apps`, `branding`, `pass_through` |
+| `mdm-api` | `/api/v1/code-signing` | 2 | `codesign` |
+| `mdm-api` | `/api/v1/compliance` | 11 | `compliance`, `baselines`, `evidence`, `compliance_actions` |
+| `mdm-api` | `/api/v1/content` | 6 | `apps`, `branding`, `pass_through`, `codesign` |
 | `mdm-api` | `/api/v1/credential-requests` | 3 | `vault` |
+| `mdm-api` | `/api/v1/dashboard` | 1 | `dashboard` |
 | `mdm-api` | `/api/v1/deployments` | 3 | `deployments` |
 | `mdm-api` | `/api/v1/device-groups` | 8 | `handlers`, `user_sync`, `scripts`, `policy`, `effective`, `compliance_actions`, `app_templates` |
 | `mdm-api` | `/api/v1/devices` | 42 | `handlers`, `end_users`, `password_resets`, `signin_factors`, `user_sync`, `replace`, `locations`, `ransomware`, `policy`, `effective`, `readiness`, `device_setup`, `vault`, `scripts`, `admin_access`, `app_control`, `provenance`, `compliance_actions`, `boot` |
@@ -385,7 +387,7 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/openapi.json` | 1 | `lib` |
 | `mdm-api` | `/api/v1/os-updates` | 7 | `os_updates`, `os_catalog` |
 | `mdm-api` | `/api/v1/permissions` | 1 | `roles` |
-| `mdm-api` | `/api/v1/pki` | 4 | `pki` |
+| `mdm-api` | `/api/v1/pki` | 8 | `pki` |
 | `mdm-api` | `/api/v1/policies` | 7 | `policy`, `policy_drafts`, `effective` |
 | `mdm-api` | `/api/v1/policy-templates` | 2 | `policy` |
 | `mdm-api` | `/api/v1/ransomware` | 1 | `ransomware` |
@@ -465,7 +467,9 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-device` | `/mdm/install.ps1` | 1 | `lib` |
 | `mdm-device` | `/mdm/install.sh` | 1 | `lib` |
 | `mdm-device` | `/mdm/v1` | 2 | `lib` |
+| `mdm-device` | `/pki/ca` | 1 | `recover` |
 | `mdm-device` | `/pki/crl` | 1 | `recover` |
+| `mdm-device` | `/pki/tsa` | 1 | `tsa` |
 | `mdm-device` | `/results` | 1 | `staging` |
 | `mdm-device` | `/results/uploads` | 4 | `staging` |
 | `mdm-device` | `/status` | 2 | `edge`, `staging` |
@@ -561,7 +565,7 @@ stateDiagram-v2
 - Device certificates: renewed over mTLS at 70 % of their life, revoked when a device is retired, unenrolled or wiped. CRLs are published per issuing CA (`/pki/crl/{ca_id}`).
 - **Recovery path** (`/device/v1/recover/*`, **built**): an expired certificate from a current or retired CA, not revoked, device not retired, within a 180-day grace window, can only renew, report, and collect pending unenroll and wipe commands. Both agents use it.
 - **Clock sanity:** agents reject an impossible clock (before last-known-good or build date); signed server timestamps are **planned**.
-- **CA rotation:** new CAs are cross-signed and pushed as a pin set (current + next) inside a signed policy before use; the root needs the offline key.
+- **CA rotation** (**built**, [design](docs/design/root-ca-rotation.md), contract §50): the next root is made offline and cross-signed by the one in use; devices get it in the signed list `server_trust@1` (policy key) before it is switched to, and the server sends the cross-signed certificate, so a device that was away gets in with the old root.
 
 A device certificate and the intermediate CA that issues it (`cert_authorities.status`,
 `mdm-db/src/pki.rs`; agent side `mdm-agent/src/cert.rs`, server side `mdm-device/src/recover.rs`):
@@ -691,9 +695,9 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | Setting type | Platforms | Applied by | Server side (`mdm-api`) |
 | --- | --- | --- | --- |
 | `android.app_control@1` | Android | Android `DpcBackend`, `Labels` | `app_control` |
-| `android.applications@1` | Android | Android `DpcBackend`, `InstallSource`, `Labels`, `StoreActivity` | `app_arch`, `app_details`, `app_updates`, `store_requests` |
+| `android.applications@1` | Android | Android `DpcBackend`, `InstallSource`, `Labels`, `StoreActivity` | `app_arch`, `app_details`, `app_force`, `app_updates`, `store_requests` |
 | `android.branding@1` | Android | Android `DpcBackend`, `Labels` | `policy`, `setup` |
-| `android.ca_certificate@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
+| `android.ca_certificate@1` | Android | Android `DpcBackend`, `Labels` | `default_policies` |
 | `android.kiosk@1` | Android | Android `DpcBackend`, `Labels`, `SigninActivity` | schema validation only |
 | `android.password@1` | Android | Android `DpcBackend`, `Labels` | `setup` |
 | `android.play_app@1` | Android | Android `DpcBackend`, `InstallSource`, `Labels`, `StoreActivity` | `play` |
@@ -709,7 +713,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `desktop.app_upgrade@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`AppUpgrade`) | `app_arch`, `app_details`, `app_discovery`, `app_updates` |
 | `desktop.applications@1` | Windows, Linux | Rust agent `plugins/applications.rs` (`Applications`) | `app_arch`, `app_details`, `app_discovery`, `app_updates`, `training` |
 | `desktop.branding@1` | Windows, Linux | Rust agent `plugins/branding.rs` (`Branding`) | `policy`, `setup` |
-| `desktop.ca_certificates@1` | Windows, Linux, Freebsd | Rust agent `plugins/ca_certificates.rs` (`CaCertificates`) | schema validation only |
+| `desktop.ca_certificates@1` | Windows, Linux, Freebsd | Rust agent `plugins/ca_certificates.rs` (`CaCertificates`) | `default_policies` |
 | `desktop.compliance_profile@1` | Windows, Linux, Freebsd | Rust agent `compliance_profile.rs` (`ComplianceProfile`) | `policy` |
 | `desktop.credential_rotation@1` | Windows, Linux, Freebsd | Rust agent `credentials.rs` (`CredentialRotation`) | `setup` |
 | `desktop.device_sso@1` | Windows, Linux | Rust agent `plugins/device_sso.rs` (`DeviceSso`) | schema validation only |
@@ -746,7 +750,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `mdm.content_sources@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`ContentSources`); Android `DpcBackend`, `Labels` | `sites` |
 | `mdm.device_setup@1` | Linux | Rust agent `device_setup.rs` (`DeviceSetupPlugin`) | schema validation only |
 | `mdm.disk_encryption@1` | Windows, Linux, Android | Rust agent `disk_encryption.rs` (`DiskEncryption`); Android `DpcBackend`, `Labels` | schema validation only |
-| `mdm.download_rules@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
+| `mdm.download_rules@1` | Android | Android `DpcBackend`, `Labels` | `app_force` |
 | `mdm.helpdesk@1` | Android, Windows, Linux, Freebsd | Rust agent `plugins/agent_config.rs` (`Helpdesk`); Android `DpcBackend`, `Labels`, `StatusActivity` | `setup` |
 | `mdm.install_plan@1` | Windows, Linux, Freebsd, Android | Rust agent `install_plan.rs` (`Setting`); Android `DpcBackend`, `Labels` | schema validation only |
 | `mdm.kiosk_unlock@1` | Android | Android `DpcBackend`, `Labels` | schema validation only |
@@ -757,6 +761,7 @@ Every setting type (one schema in `schema/settings/`), the agent code that appli
 | `mdm.update_schedule@1` | Windows, Linux, Freebsd, Android | Rust agent `schedule.rs` (`UpdateSchedulePlugin`); Android `DpcBackend`, `Labels` | `setup` |
 | `windows.admin_templates@1` | Windows | Rust agent `plugins/admin_templates.rs` (`AdminTemplates`) | `admx` |
 | `windows.bitlocker@1` | Windows | Rust agent `bitlocker.rs` (`BitLocker`) | schema validation only |
+| `windows.code_signing_trust@1` | Windows | Rust agent `plugins/ca_certificates.rs` (`CodeSigningTrust`) | `agent_settings`, `codesign` |
 | `windows.driver_updates@1` | Windows | Rust agent `plugins/driver_updates.rs` (`DriverUpdates`) | `drivers` |
 | `windows.group_policy@1` | Windows | Rust agent `plugins/group_policy.rs` (`GroupPolicy`) | schema validation only |
 | `windows.kiosk@1` | Windows | Rust agent `plugins/kiosk.rs` (`WindowsKiosk`) | schema validation only |

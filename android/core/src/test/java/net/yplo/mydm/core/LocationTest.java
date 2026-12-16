@@ -188,4 +188,26 @@ public class LocationTest {
         LostMode.start(never, new JSONObject().put("message", "Lost"), "c1", T0);
         assertFalse(LostMode.wipeDue(never, T0 + 1000 * H));
     }
+
+    @Test
+    public void sameNetworkIsNoChange() {
+        JSONObject st = new JSONObject();
+        assertTrue(Location.networkChanged(st, 101));
+        Location.networkReported(st, 101);
+        // Android calls a new listener at once for the network that is already there.
+        assertFalse(Location.networkChanged(st, 101));
+        assertFalse(Location.networkChanged(st, 0)); // none: nothing to report from
+        assertTrue(Location.networkChanged(st, 102));
+    }
+
+    @Test
+    public void lateAlarmIsNotPutOff() {
+        long every = 2 * MIN;
+        assertFalse(Location.alarmStands(new JSONObject(), 100 * MIN, every));
+        JSONObject st = new JSONObject().put("alarm_at", 100 * MIN);
+        assertTrue(Location.alarmStands(st, 99 * MIN, every));
+        assertTrue(Location.alarmStands(st, 101 * MIN, every)); // due, not delivered yet
+        assertFalse(Location.alarmStands(st, 102 * MIN, every)); // lost: set a new one
+        assertFalse(Location.alarmStands(st, 10 * MIN, every)); // another boot, or a longer interval before
+    }
 }

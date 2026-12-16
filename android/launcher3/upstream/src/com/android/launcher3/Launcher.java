@@ -452,6 +452,8 @@ public class Launcher extends StatefulActivity<LauncherState>
         }
 
         super.onCreate(savedInstanceState);
+        // Changed by MyDM contributors, 14 Dec 2026: the agent's reload and exit broadcasts.
+        net.yplo.mydm.launcher.KioskHooks.attach(this);
 
         LauncherAppState app = LauncherAppState.getInstance(this);
         mOldConfig = new Configuration(getResources().getConfiguration());
@@ -3086,6 +3088,8 @@ public class Launcher extends StatefulActivity<LauncherState>
      * Shows the default options popup
      */
     public void showDefaultOptions(float x, float y) {
+        // Changed by MyDM contributors, 14 Dec 2026: no wallpaper, widgets or home settings in a kiosk.
+        if (net.yplo.mydm.launcher.KioskApps.locked()) return;
         OptionsPopupView.show(this, getPopupTarget(x, y), OptionsPopupView.getOptions(this),
                 false);
     }

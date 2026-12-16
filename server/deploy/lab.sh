@@ -31,7 +31,7 @@
 #
 # up, down and drop note the lab's server in ../mydm-lab/labs/<topic>/server.txt (worktree, branch,
 # commit, container, ports), next to STATUS.md, where the lab's thread writes what it is doing
-# (E:\Development\mydm-lab\AGENTS.md). Never secrets.
+# (F:\Development\mydm-lab\AGENTS.md). Never secrets.
 #
 # MYDM_WSL: the WSL distribution with Podman and mdm-db (default podman-machine-default). MYDM_DB_PORT: its
 # PostgreSQL port (5432). MDM_BUILD_JOBS: rustc processes at once (4). IMAGE: run this ready
@@ -58,7 +58,7 @@ vm() {
 quoted() { for a; do printf " '%s'" "$(printf '%s' "$a" | sed "s/'/'\\\\''/g")"; done; }
 pod() { if [ "$WHERE" = vm ]; then vm "sudo podman$(quoted "$@")"; else in_machine "$@"; fi; }
 psql_c() { pod exec mdm-db psql -U mdm -d mdm -tAc "$1" | tr -d '\r'; }
-# E:/Development/mydm -> /mnt/e/Development/mydm
+# F:/Development/mydm -> /mnt/f/Development/mydm
 in_wsl() { (cd "$1" && { pwd -W 2>/dev/null || pwd; }) | sed -E 's#^([A-Za-z]):#/mnt/\L\1#'; }
 answers() { curl -s -o /dev/null --max-time 5 "http://$ADDR:$1/"; case $? in 7 | 28) return 1 ;; esac; }
 
@@ -75,7 +75,7 @@ case "$topic" in *[!a-z0-9-]*) die "bad topic '$topic'" ;; esac
 conf=server/deploy/labs/$topic.env
 [ -f "$conf" ] || die "no $conf: copy another lab's file and give it ports of its own"
 # Options of a lab, with their defaults; the file may override each.
-API_PORT= DEVICE_PORT= TLS_PORT= INTERNAL_PORT= STAGING=${STAGING:-} TLS_NAMES=10.0.2.2,localhost,127.0.0.1 PUBLIC_URL= EXTRA_ENV= EXTRA_MOUNTS=
+API_PORT= DEVICE_PORT= TLS_PORT= INTERNAL_PORT= STAGING=${STAGING:-} TLS_NAMES=10.0.2.2,localhost,127.0.0.1 PUBLIC_URL= EXTRA_ENV= EXTRA_MOUNTS= EXTRA_ROLES=
 . "./$conf"
 [ -n "$API_PORT" ] || die "$conf sets no API_PORT"
 DEVICE_PORT=${DEVICE_PORT:-$((API_PORT + 1))}
@@ -236,7 +236,7 @@ up)
   # Signing keys and PKI, made inside the container (idempotent). The token stays off the command line.
   keytool=/target/debug/mdm-keytool
   [ -z "${IMAGE:-}" ] || keytool=/usr/local/bin/mdm-keytool
-  pod exec -e "API=http://127.0.0.1:$API_PORT" -e LAB=/lab -e "KEYTOOL=$keytool" "$NAME" \
+  pod exec -e "API=http://127.0.0.1:$API_PORT" -e LAB=/lab -e "KEYTOOL=$keytool" -e "EXTRA_ROLES=$EXTRA_ROLES" "$NAME" \
     sh -c 'ADMIN=$(cat /lab/admin.txt) sh /src/server/deploy/lab-setup.sh' > "$LAB/setup.log" 2>&1 ||
     die "signing setup failed, see $LAB/setup.log"
   pull

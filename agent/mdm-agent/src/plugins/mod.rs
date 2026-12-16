@@ -125,6 +125,7 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
         Box::new(registry::Registry),
         Box::new(firewall::Firewall),
         Box::new(ca_certificates::CaCertificates),
+        Box::new(ca_certificates::CodeSigningTrust),
         Box::new(applications::Applications),
         Box::new(applications::ApkPackages),
         Box::new(applications::PkgPackages),

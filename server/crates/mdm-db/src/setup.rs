@@ -77,15 +77,20 @@ pub async fn set_outcome(
     Ok(())
 }
 
-/// A new installation: no console account, device, device group or policy yet (feeds don't
+/// A new installation: no console account, device, device group or policy yet, not counting the
+/// built-in default groups and policies (`default_policies`, `root_policies`), which come with the signing keys (feeds don't
 /// count: the default feeds may have been added at an earlier start). Setup steps that add data
 /// run only then, so an existing site never gets demo data or the default feeds from an upgrade.
 pub async fn is_fresh(conn: &mut PgConnection, tenant_id: Uuid) -> sqlx::Result<bool> {
     sqlx::query_scalar(
         "SELECT NOT EXISTS (SELECT 1 FROM admin_users WHERE tenant_id = $1)
             AND NOT EXISTS (SELECT 1 FROM devices WHERE tenant_id = $1)
-            AND NOT EXISTS (SELECT 1 FROM device_groups WHERE tenant_id = $1)
-            AND NOT EXISTS (SELECT 1 FROM policies WHERE tenant_id = $1)",
+            AND NOT EXISTS (SELECT 1 FROM device_groups g WHERE g.tenant_id = $1
+                AND NOT EXISTS (SELECT 1 FROM default_policies d WHERE d.device_group_id = g.id)
+                AND NOT EXISTS (SELECT 1 FROM root_policies r WHERE r.ungrouped_group_id = g.id))
+            AND NOT EXISTS (SELECT 1 FROM policies p WHERE p.tenant_id = $1
+                AND NOT EXISTS (SELECT 1 FROM default_policies d WHERE d.policy_id = p.id)
+                AND NOT EXISTS (SELECT 1 FROM root_policies r WHERE r.policy_id = p.id))",
     )
     .bind(tenant_id)
     .fetch_one(conn)

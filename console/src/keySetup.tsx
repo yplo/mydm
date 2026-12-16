@@ -37,8 +37,11 @@ function stepLabel(id: StepId): string {
       return t("Sign the key manifest and activate the keys");
     case "root-ca":
       return t("Register the root CA");
+    case "root-ca-rsa":
+      return t("Register the RSA root CA");
   }
-  const role = id.slice(3);
+  const [role, family] = id.slice(3).split(":");
+  if (family === "rsa") return t("Sign the {role} certificate authority (RSA)", { role: role.replace(/_/g, " ") });
   return t("Sign the {role} certificate authority", { role: role.replace(/_/g, " ") });
 }
 
@@ -112,6 +115,9 @@ export function KeySetup({ canManage }: { canManage: boolean }) {
       .then((r) => {
         const org = r.settings.find((s) => s.key === "branding.organization")?.value;
         if (typeof org === "string" && org) setChoices((ch) => (ch ? { ...ch, organization: ch.organization || org } : ch));
+        // The root CA names the organization's country too (its C), from the Region setting.
+        const region = r.settings.find((s) => s.key === "locale.region")?.value;
+        if (typeof region === "string" && region) setChoices((ch) => (ch ? { ...ch, region: ch.region || region } : ch));
       })
       .catch(() => undefined);
   }, []);

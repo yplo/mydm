@@ -91,6 +91,13 @@ async fn storage_budget_reports_then_prunes_unused_files(
     mdm_db::tenant_scope::scope(DEFAULT_TENANT_ID, async {
         sqlx::query("INSERT INTO admx_templates (tenant_id, file_name, namespace, revision, admx, adml, sha256, policy_count, imported_by) VALUES ($1, 'a.admx', 'ns', '1.0', '', '{}', $2, 0, 'test')")
             .bind(DEFAULT_TENANT_ID).bind(&used).execute(&pool).await.unwrap();
+        // The same file also named by a script version (a later category): counted once, under
+        // the first category that names it.
+        let script = Uuid::new_v4();
+        sqlx::query("INSERT INTO scripts (id, tenant_id, name, kind, platform, created_by) VALUES ($1, $2, 's', 'library', 'linux', 'test')")
+            .bind(script).bind(DEFAULT_TENANT_ID).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO script_versions (tenant_id, script_id, version, sha256, size, interpreter, run_as, timeout_secs, output_limit_bytes, created_by, status) VALUES ($1, $2, 1, $3, 15, 'sh', 'system', 60, 1024, 'test', 'approved')")
+            .bind(DEFAULT_TENANT_ID).bind(script).bind(&used).execute(&pool).await.unwrap();
     })
     .await;
 
@@ -102,6 +109,17 @@ async fn storage_budget_reports_then_prunes_unused_files(
     assert_eq!(c["content_bytes"], 5 * GIB);
     assert_eq!(c["unused_files"], 2, "{c}");
     assert!(c["volume"]["total_bytes"].as_u64().unwrap() > 0, "{c}");
+    // By category, largest first: the imported template under `templates` (once, though a
+    // script version names it too), the three files nothing names under `other`; together the
+    // whole store.
+    assert_eq!(
+        c["categories"],
+        json!([
+            {"category": "other", "files": 3, "bytes": 3 * GIB},
+            {"category": "templates", "files": 1, "bytes": 2 * GIB},
+        ]),
+        "{c}"
+    );
 
     // A fixed 1 GB budget: over, the plan names the oldest unused files only, and still over
     // because the file in use alone passes the budget. Report mode deletes nothing.

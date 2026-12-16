@@ -19,8 +19,10 @@ ed25519-dalek.workspace = true
 hex.workspace = true
 mdm-core.workspace = true
 p256 = { workspace = true, features = ["pkcs8"] }
+p384 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
 rand.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["pem"] }
+rsa.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

@@ -142,6 +142,10 @@ msibuild "$stage/agent.msi" -q "UPDATE \`InstallExecuteSequence\` SET \`Sequence
 got=$(msiinfo export "$stage/agent.msi" File | awk -F'\t' '$1 == "AgentExe" { print $5 }')
 [ "$got" = "$fv" ] || { echo "the MSI's File table has version '$got' for mydm-agent.exe, not $fv" >&2; exit 1; }
 echo "File version of mydm-agent.exe: $got"
+# Shortcuts must name their program ("[#TrayExe]"). One that names a feature is advertised: its
+# target is hidden and, without an Icon table entry, the Start menu shows a blank page for it.
+bad=$(msiinfo export "$stage/agent.msi" Shortcut 2>/dev/null | awk -F'\t' 'NR > 3 && $5 !~ /^\[/ { print $1 }')
+[ -z "$bad" ] || { echo "advertised shortcuts in the MSI (no icon in the Start menu): $bad" >&2; exit 1; }
 msiinfo export "$stage/agent.msi" InstallExecuteSequence | awk -F'\t' '$1 == "RemoveExistingProducts" || $1 == "InstallInitialize" || $1 == "CostFinalize" { print $1 " " $3 }'
 if [ "$ARCH" = aarch64 ]; then
   # Same subject and author as wixl wrote, a new package code, platform Arm64.

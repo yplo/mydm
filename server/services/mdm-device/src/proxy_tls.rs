@@ -5,17 +5,10 @@
 //! (docs/design/device-api-behind-a-reverse-proxy.md): devices trust only the tenant's root CA, so a
 //! public certificate doesn't do. For each name in `MDM_TLS_NAMES`, `<name>.crt` (chain with the
 //! root) and `<name>.key` are written to `MDM_DEVICE_PROXY_CERT_DIR`, a folder the proxy reads, and
-//! replaced before they expire or when the server TLS CA changes.
+//! replaced before they expire or when the server TLS CA or the roots change.
 
 use anyhow::Context;
-use chrono::{DateTime, Duration, Utc};
 use std::path::{Path, PathBuf};
-
-/// Replace a certificate this long before it ends (they last 90 days).
-const RENEW_BEFORE_DAYS: i64 = 30;
-const CHECK_SECS: u64 = 3600;
-/// Until the first certificate is written: the CA may not exist yet on a new installation.
-const RETRY_SECS: u64 = 60;
 
 /// A DNS name that is safe as a file name.
 fn valid_name(n: &str) -> bool {
@@ -25,23 +18,15 @@ fn valid_name(n: &str) -> bool {
             .all(|l| !l.is_empty() && l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
 }
 
-/// Whether the files for one name must be written: missing, unreadable, ending soon, or issued by
-/// a CA that isn't the active one any more.
-fn due(crt: &Path, key: &Path, ca_der: &[u8], now: DateTime<Utc>) -> bool {
-    let (Ok(c), Ok(k)) = (crt.to_str().ok_or(()), key.to_str().ok_or(())) else {
-        return true;
+/// Whether the files for one name must be written: missing, unreadable, ending soon, or issued
+/// before the server TLS CA or the roots changed.
+async fn due(st: &crate::AppState, crt: &Path, key: &Path) -> anyhow::Result<bool> {
+    let (Some(c), Some(k)) = (crt.to_str(), key.to_str()) else {
+        return Ok(true);
     };
-    let Ok((chain, _)) = crate::tls::from_files(c, k) else {
-        return true;
-    };
-    let Some(leaf) = chain.first() else {
-        return true;
-    };
-    match mdm_pki::not_after(leaf) {
-        Ok(end) => {
-            end - now < Duration::days(RENEW_BEFORE_DAYS) || !mdm_pki::signed_by(leaf, ca_der)
-        }
-        Err(_) => true,
+    match crate::tls::from_files(c, k) {
+        Ok((chain, _)) => mdm_http::tls::issue_due(&st.pool, &chain).await,
+        Err(_) => Ok(true),
     }
 }
 
@@ -71,16 +56,12 @@ pub async fn refresh(
     dir: &Path,
     names: &[String],
 ) -> anyhow::Result<Vec<String>> {
-    let ca = mdm_db::pki::active(&st.pool, mdm_core::DEFAULT_TENANT_ID, "server_tls")
-        .await?
-        .context("no active server TLS CA yet")?;
-    let ca_der = mdm_pki::pem_to_der(ca.cert_pem.as_deref().unwrap_or_default())?;
     let mut written = vec![];
     for name in names {
         let name = name.to_ascii_lowercase();
         let crt = dir.join(format!("{name}.crt"));
         let key = dir.join(format!("{name}.key"));
-        if !due(&crt, &key, &ca_der, Utc::now()) {
+        if !due(st, &crt, &key).await? {
             continue;
         }
         let (chain, der) = crate::tls::issue_from_ca(st, std::slice::from_ref(&name)).await?;
@@ -103,13 +84,12 @@ pub fn spawn(st: crate::AppState, dir: PathBuf, names: Vec<String>) {
     tokio::spawn(async move {
         let mut last = String::new();
         loop {
-            let wait = match refresh(&st, &dir, &names).await {
+            match refresh(&st, &dir, &names).await {
                 Ok(w) => {
                     last.clear();
                     if !w.is_empty() {
                         tracing::info!(names = ?w, dir = %dir.display(), "wrote the reverse proxy's device certificate");
                     }
-                    CHECK_SECS
                 }
                 Err(e) => {
                     // Said once, not every minute, while a new server has no CA.
@@ -118,10 +98,9 @@ pub fn spawn(st: crate::AppState, dir: PathBuf, names: Vec<String>) {
                         tracing::warn!(error = %e, "no device certificate for the reverse proxy; trying again every minute");
                         last = e;
                     }
-                    RETRY_SECS
                 }
-            };
-            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            }
+            tokio::time::sleep(mdm_http::tls::RECHECK).await;
         }
     });
 }

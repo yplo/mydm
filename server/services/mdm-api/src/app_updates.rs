@@ -30,7 +30,7 @@ use mdm_core::{
     envelope::{parse_payload, Envelope},
     policy::{PolicyVersion, Setting},
 };
-use mdm_db::{app_updates as db, apps, audit, groups};
+use mdm_db::{app_updates as db, apps, audit, groups, scans::BeforeApproval};
 use mdm_feeds::{
     hold::{self, Approved, GroupRule, Hold, Seen, Status},
     version, FeedKind,
@@ -1667,6 +1667,73 @@ pub struct EngineSummary {
     pub dependencies_tracked: usize,
     /// Versions whose automatic approval waits for something new they need.
     pub waiting_for_dependencies: usize,
+    /// Versions whose automatic approval waits for a malware rescan (`scan.max_age_hours`).
+    pub waiting_for_rescan: usize,
+}
+
+/// The scan settings the engine needs before an automatic approval.
+struct ScanRules {
+    mode: String,
+    max_age_hours: i64,
+    require_result: bool,
+    private_clamav_only: bool,
+}
+
+impl ScanRules {
+    async fn load(st: &AppState) -> ApiResult<Self> {
+        let v = st.settings.get(&st.pool, st.tenant_id).await?;
+        Ok(Self {
+            mode: v.str("scan.mode"),
+            max_age_hours: v.int("scan.max_age_hours").max(1),
+            require_result: v.bool("scan.require_result"),
+            private_clamav_only: v.bool("scan.private_clamav_only"),
+        })
+    }
+}
+
+/// Whether a version due for automatic approval may go on: with scanning off (for the app, or
+/// everywhere) it always may; otherwise the newest results decide, and an old one is queued for
+/// staging to scan again (once; the request stays until staging has scanned). Manual approvals
+/// never come here.
+async fn scans_before_approval(
+    tx: &mut sqlx::PgConnection,
+    st: &AppState,
+    rules: &ScanRules,
+    feeds: &HashMap<Uuid, db::Feed>,
+    src: &db::Source,
+    version: &str,
+    now: DateTime<Utc>,
+) -> ApiResult<BeforeApproval> {
+    let mode = src.scan_mode.as_deref().unwrap_or(&rules.mode);
+    if mode == "off" {
+        return Ok(BeforeApproval::Go);
+    }
+    let latest = mdm_db::scans::latest_of_version(tx, st.tenant_id, src.id, version).await?;
+    let private = feeds.get(&src.feed_id).is_none_or(|f| {
+        mdm_feeds::scan::is_private(f.visibility.as_deref(), &f.url, f.has_credential)
+    });
+    let gate = mdm_db::scans::Gate {
+        max_age: chrono::Duration::hours(rules.max_age_hours),
+        require_result: rules.require_result,
+        private,
+        private_clamav_only: rules.private_clamav_only,
+    };
+    let decision = mdm_db::scans::before_auto_approval(&latest, now, gate);
+    if decision == BeforeApproval::Rescan
+        && mdm_db::scans::queue_rescan(tx, st.tenant_id, src.id, version, SYSTEM).await?
+    {
+        audit::append(
+            tx,
+            st.tenant_id,
+            SYSTEM,
+            "app_update.rescan_requested",
+            &format!("app_source:{}", src.id),
+            json!({"version": version, "reason": "before automatic approval",
+                   "max_age_hours": rules.max_age_hours}),
+        )
+        .await?;
+    }
+    Ok(decision)
 }
 
 /// One engine pass: state changes, automatic approvals, automatic rollouts.
@@ -1683,6 +1750,12 @@ pub async fn run_engine(st: &AppState, now: DateTime<Utc>) -> ApiResult<EngineSu
         .execute(&mut *tx)
         .await?;
     let all = db::open_and_approved(&st.pool, st.tenant_id).await?;
+    let scan = ScanRules::load(st).await?;
+    let feeds: HashMap<Uuid, db::Feed> = db::feeds(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .map(|f| (f.id, f))
+        .collect();
     let mut needs = crate::app_dependencies::Index::new(
         db::sources(&st.pool, st.tenant_id).await?,
         all.clone(),
@@ -1833,6 +1906,50 @@ pub async fn run_engine(st: &AppState, now: DateTime<Utc>) -> ApiResult<EngineSu
                 && (src.approval == "automatic" || by_history.is_some())
                 && !halted
             {
+                // Scan again first when the newest result is old, and wait for the answer
+                // (docs/design/app-lifecycle-and-internal-app-store.md, "When staging scans").
+                match scans_before_approval(&mut tx, st, &scan, &feeds, src, &v.version, now)
+                    .await?
+                {
+                    BeforeApproval::Go => {}
+                    BeforeApproval::Rescan => {
+                        sum.waiting_for_rescan += 1;
+                        continue;
+                    }
+                    BeforeApproval::Hold(notes) => {
+                        mdm_db::scans::add_review_notes(
+                            &mut tx,
+                            st.tenant_id,
+                            src.id,
+                            &v.version,
+                            &notes,
+                        )
+                        .await?;
+                        db::set_status(
+                            &mut tx,
+                            st.tenant_id,
+                            src.id,
+                            &v.version,
+                            "needs_review",
+                            Some("see review notes"),
+                            None,
+                            None,
+                            None,
+                        )
+                        .await?;
+                        audit::append(
+                            &mut tx,
+                            st.tenant_id,
+                            SYSTEM,
+                            "app_update.needs_review",
+                            &format!("app_source:{}", src.id),
+                            json!({"version": v.version, "review": notes}),
+                        )
+                        .await?;
+                        sum.needs_review += 1;
+                        continue;
+                    }
+                }
                 let rule = by_history.unwrap_or_else(|| {
                     format!(
                         "tracked app approves automatically after {} days of quarantine",

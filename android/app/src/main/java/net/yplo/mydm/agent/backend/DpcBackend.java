@@ -344,6 +344,8 @@ public final class DpcBackend implements PolicyBackend {
                         case "android.user_signin":
                             if (s.major() != 1) {
                                 r = unsupportedMajor(s);
+                            } else if (LostModeManager.active(ctx)) {
+                                r = new Result("pending", "waits until lost mode ends");
                             } else {
                                 r = signin.apply((JSONObject) s.value, bs, hasKiosk && !signinPending);
                             }

@@ -541,6 +541,12 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         // Puts the app on a block list, publishes it and the policies that use it (the handler
         // also checks group.assign before it moves groups).
         "/api/v1/apps/{id}/block" => "policy.publish",
+        // Publishes the groups' policies with the app marked critical (or no longer); the handler
+        // also checks group.assign and the caller's device-group scope.
+        "/api/v1/apps/{id}/force-install" if get => "app.view",
+        "/api/v1/apps/{id}/force-install" | "/api/v1/apps/{id}/force-install/end" => {
+            "policy.publish"
+        }
         // Puts the app on the allow lists (or takes it off), as for block.
         "/api/v1/apps/{id}/approve" => "policy.publish",
         // Pause, resume and roll back a rollout: approval rights; a rollback also moves groups,
@@ -782,9 +788,11 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         // An app devices report, put into the catalog without a feed.
         "/api/v1/installed-apps/catalog" => "app.upload",
         "/api/v1/compliance/import" | "/api/v1/compliance/baselines/import" => "policy.edit",
-        "/api/v1/compliance/summary"
+        "/api/v1/dashboard"
+        | "/api/v1/compliance/summary"
         | "/api/v1/compliance/results"
         | "/api/v1/compliance/failing-rules"
+        | "/api/v1/compliance/failing-rules/devices"
         | "/api/v1/compliance/frameworks"
         | "/api/v1/compliance/frameworks/{framework}"
         | "/api/v1/compliance/evidence" => "device.view",
@@ -870,7 +878,9 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         | "/api/v1/roles/{key}/history"
         | "/api/v1/permissions" => "role.manage",
         "/api/v1/audit" => "audit.view",
-        "/api/v1/pki" | "/api/v1/key-setup" => "key.view",
+        "/api/v1/pki" | "/api/v1/pki/health" | "/api/v1/key-setup" | "/api/v1/code-signing" => "key.view",
+        "/api/v1/code-signing/renew" => "key.manage",
+        "/api/v1/content/{sha256}/sign" => "app.upload",
         "/api/v1/upgrade" => "setting.view",
         "/api/v1/upgrade/acknowledge" => "setting.edit",
         "/api/v1/oidc" => "token.manage",
@@ -947,8 +957,11 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
             "session"
         }
         "/api/v1/pki/roots"
+        | "/api/v1/pki/roots/{id}/activate"
+        | "/api/v1/pki/roots/{id}/retire"
         | "/api/v1/pki/intermediates"
-        | "/api/v1/pki/intermediates/{id}/certificate" => "key.manage",
+        | "/api/v1/pki/intermediates/{id}/certificate"
+        | "/api/v1/pki/intermediates/{id}/withdraw" => "key.manage",
         // Network boot (PLAN.md, Network boot installs and recovery): approving a machine or
         // arming a reinstall wipes a disk, so those need boot.approve.
         "/api/v1/boot/images"

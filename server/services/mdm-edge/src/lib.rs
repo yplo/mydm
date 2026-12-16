@@ -286,6 +286,17 @@ impl Edge {
                 return Err(e).context("cannot reach the server");
             }
         };
+        match tls::learn_roots(&self.cfg.server, &self.cfg.dir, &v["server_roots"]).await {
+            Ok(false) => {}
+            Ok(true) => {
+                let (http, with_cert) = Self::make_client(&self.cfg).await?;
+                *self.http.lock().unwrap() = http;
+                *self.with_cert.lock().unwrap() = with_cert;
+            }
+            Err(e) => {
+                tracing::warn!(error = %format!("{e:#}"), "the server's root CAs were not updated")
+            }
+        }
         let wanted: HashMap<String, u64> = v["items"]
             .as_array()
             .into_iter()

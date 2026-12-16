@@ -16,9 +16,9 @@ on:
         default: false
       strip_tags:
         description: Tags to keep and clean
-        default: "26.12.15 latest 26.12.2 main sha-d7c301f sha-cd15471 sha-101dce5"
+        default: "26.12.16 26.12.16-agents latest latest-agents 26.12.15 26.12.2 26.12.2-agents main sha-d7c301f sha-cd15471 sha-101dce5"
       delete_tags:
-        description: Tags to delete
+        description: Tags to delete (every tag not named here stays)
         default: "sha-a03ed58 sha-81f4f63 sha-da35a41 sha-75ee4a3 sha-cbd9487 sha-5e9aa89 sha-acf87aa sha-b60958b sha-cdf96dc sha-7d28465 sha-ba42755 sha-65ccacc sha-12b7b7e sha-4974c0a sha-c8defae sha-0678e07 sha-1109978 sha-980a7da sha-5d20256 sha-36366e0"
       digests:
         description: "delete: digests that strip replaced (from its log)"

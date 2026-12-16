@@ -66,6 +66,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `app_details.rs` | App details owned by the app (docs/design/app-lifecycle-and-internal-app-store.md, "App details"): at publish, every app setting that names a catalog app in `mdm.app_id` takes the app's name, category, publisher and description, and its … |
 | `app_discovery.rs` | Apps found on devices, linked to Chocolatey, NuGet or winget packages so they become tracked apps (PLAN.md, "Installed apps linked to feed packages"). |
 | `app_family.rs` | One app, several platforms (docs/design/app-lifecycle-and-internal-app-store.md, "One app, several platforms"): which catalog apps and feed packages are the same app, so Firefox from winget, Debian and F-Droid is one entry. |
+| `app_force.rs` | Force an Android app's install now (docs/contracts/v1.md §45.2, "force now"). |
 | `app_templates.rs` | Application templates (PLAN.md, "Application templates (pre-approved app bundles)"): ready-made sets of free apps (`schema/app-templates`, embedded) that an admin applies to a device group. |
 | `app_updates.rs` | Upstream app updates on the server: feeds, tracked apps, approval and rollout (PLAN.md, "Upstream updates: quarantine, then automatic or manual approval"). |
 | `apps.rs` | Content uploads, the Android app catalog, agent releases and QR provisioning (PLAN.md "Offline content", "App lifecycle and internal app store", "Android kiosk mode and QR provisioning"). |
@@ -77,8 +78,10 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `branding.rs` | Branding images (PLAN.md, "Branding images"): the wallpapers, lock screens, screensaver and logos of `desktop.branding@1` and `android.branding@1`. |
 | `break_glass.rs` | The emergency ("break-glass") Owner account (docs/design/role-based-access-control-for-admins.md, "Build spec: break-glass owner account"; security path): the way into the console when the identity provider is down or every Owner lost … |
 | `cleanup.rs` | Nightly cleanup (PLAN.md, "One place for apps and updates": retention). |
+| `codesign.rs` | Code signing of uploads (docs/design/code-signing.md; owner, 16 Dec 2026: "allow signing of windows exe and msi using the ca root. |
 | `compliance.rs` | Compliance profiles in the admin API (PLAN.md, Compliance configuration; docs/contracts/v1.md §20): XCCDF/OVAL import into a draft profile, the fleet summary and per-device results. |
 | `compliance_actions.rs` | Compliance actions (docs/design/compliance-configuration.md, "Actions when a device isn't compliant"): per device group, steps that run once a device has been non-compliant for a while (tell the user, quarantine it, lock it), quarantine by … |
+| `dashboard.rs` | `GET /api/v1/dashboard`: the console's home page in one read-only answer (docs/design/console-look-and-feel-icons-and-layout.md, "Dashboard home"; docs/design/compliance-configuration.md, "Fleet dashboard"). |
 | `default_policies.rs` | Built-in default policy per platform (owner, 14 Dec 2026; docs/design/default-agent-policies.md). |
 | `demo_traces.rs` | Demo mode's sample devices with app origins (owner, 7 Dec 2026: "also add trace samples to the demo"; docs/design/app-provenance-tracing.md, "The chain in the console"). |
 | `deployments.rs` | Trial, A/B and gradual deployment of approved app versions and Windows updates (PLAN.md, "Agent and server updates from the console"). |
@@ -101,7 +104,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `pass_through.rs` | Pass-through downloads in the admin API (PLAN.md, "Pass-through downloads (proxy instead of storing)"): whether pass-through is in effect and why, how much lives upstream, the items whose upstream changed or failed, and Store (keep a copy … |
 | `password_resets.rs` | Remote password reset (docs/design/remote-unlock-and-password-reset.md; docs/contracts/v1.md §40): |
 | `pdf.rs` | A small PDF writer for text reports (docs/design/compliance-configuration.md, "Signed evidence reports"): A4 pages of left-aligned text lines in the standard Helvetica fonts, with page numbers. |
-| `pki.rs` | PKI administration (PLAN.md, "Built-in certificate authority"): register the offline root, create intermediates (key wrapped under the KEK, CSR signed offline by the root), list the CAs. |
+| `pki.rs` | PKI administration (PLAN.md, "Built-in certificate authority"): register the offline root, create intermediates (key wrapped under the KEK, CSR signed offline by the root), list the CAs, and replace the root: the next one is announced to … |
 | `play.rs` | Google Play apps in the app catalog (PLAN.md, "App catalog import from Google Play and F-Droid"): by package name only. |
 | `policy.rs` | Policies, group assignments, commands, offline unlock codes and signing keys (PLAN.md "Policy model", "Key inventory and rotation"; contracts v1). |
 | `policy_drafts.rs` | Policy drafts (docs/design/policy-drafts-and-install-plans.md, "A. |
@@ -116,6 +119,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `scripts.rs` | Remote commands and scripts (docs/design/remote-commands-and-scripts.md): the script library with versions and two-admin approval, on-demand runs on a device or a group (signed `run_script` commands), free commands, run history and output. |
 | `security_tools.rs` | Security tools across the fleet (PLAN.md, Device inventory and change history: security tools): which anti-malware, EDR, SIEM, vulnerability and NAC agents run where, and whose signatures are stale. |
 | `self_update.rs` | Apps that update themselves (docs/design/app-provenance-tracing.md): while an allow list has the rule `self_update`, it holds entries that keep its apps allowed in every version. |
+| `server_trust.rs` | Publishes the signed list of root CAs devices trust (`server_trust@1`, contract §50; docs/design/root-ca-rotation.md). |
 | `services.rs` | Windows services across the fleet and the service catalogue (contract §26.4; PLAN.md, Windows service hardening). |
 | `setting_support.rs` | `GET /api/v1/setting-types/support`: which setting types devices can't carry out (PLAN.md "Windows 7, 8 and 8.1 agent"). |
 | `settings.rs` | `/api/v1/settings`: global server settings, including the console's own sign-in settings (PLAN.md, Configurable settings -> Global server settings page). |
@@ -358,6 +362,7 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/store-icons/packs/{set}` | GET | `branding` | `policy.view` |
 | `/api/v1/content/pass-through` | GET | `pass_through` | `app.view` |
 | `/api/v1/content/{sha256}/store` | POST | `pass_through` | `content.upload` |
+| `/api/v1/content/{sha256}/sign` | POST | `codesign` | `app.upload` |
 | `/api/v1/apps` | GET | `apps` | `app.view` |
 | `/api/v1/app-feeds` | GET/POST | `app_updates` | `app.view` (GET), `app.feed.manage` (others) |
 | `/api/v1/app-feeds/{id}` | PATCH | `app_updates` | `app.view` (GET), `app.feed.manage` (others) |
@@ -423,14 +428,18 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/app-updates/matches` | GET | `app_family` | `app.view` |
 | `/api/v1/apps/{id}/add-to-policy` | POST | `apps` | `policy.publish` |
 | `/api/v1/apps/{id}/block` | POST/DELETE | `app_block` | `policy.publish` |
+| `/api/v1/apps/{id}/force-install` | GET/POST | `app_force` | `app.view` (GET); `policy.publish` |
+| `/api/v1/apps/{id}/force-install/end` | POST | `app_force` | `policy.publish` |
 | `/api/v1/apps/{id}/approve` | POST/DELETE | `app_approve` | `policy.publish` |
 | `/api/v1/installed-apps` | GET | `apps` | `device.view` |
 | `/api/v1/installed-apps/devices` | GET | `apps` | `device.view` |
 | `/api/v1/installed-apps/catalog` | POST | `apps` | `app.upload` |
 | `/api/v1/compliance/import` | POST | `compliance` | `policy.edit` |
+| `/api/v1/dashboard` | GET | `dashboard` | `device.view` |
 | `/api/v1/compliance/summary` | GET | `compliance` | `device.view` |
 | `/api/v1/compliance/results` | GET | `compliance` | `device.view` |
 | `/api/v1/compliance/failing-rules` | GET | `compliance` | `device.view` |
+| `/api/v1/compliance/failing-rules/devices` | GET | `compliance` | `device.view` |
 | `/api/v1/compliance/baselines/import` | POST | `baselines` | `policy.edit` |
 | `/api/v1/compliance/frameworks` | GET | `baselines` | `device.view` |
 | `/api/v1/compliance/evidence` | POST | `evidence` | `device.view` |
@@ -550,8 +559,14 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/me/factors/{id}` | DELETE | `accounts` | `session` |
 | `/api/v1/me/factors/{id}/confirm` | POST | `accounts` | `session` |
 | `/api/v1/pki` | GET | `pki` | `key.view` |
+| `/api/v1/pki/health` | GET | `pki` | `key.view` |
+| `/api/v1/code-signing` | GET | `codesign` | `key.view` |
+| `/api/v1/code-signing/renew` | POST | `codesign` | `key.manage` |
 | `/api/v1/pki/roots` | POST | `pki` | `key.manage` |
+| `/api/v1/pki/roots/{id}/activate` | POST | `pki` | `key.manage` |
+| `/api/v1/pki/roots/{id}/retire` | POST | `pki` | `key.manage` |
 | `/api/v1/pki/intermediates` | POST | `pki` | `key.manage` |
+| `/api/v1/pki/intermediates/{id}/withdraw` | POST | `pki` | `key.manage` |
 | `/api/v1/pki/intermediates/{id}/certificate` | POST | `pki` | `key.manage` |
 | `/api/v1/blocked-addresses` | GET | `bans` | `setting.view` |
 | `/api/v1/blocked-addresses/{address}` | DELETE | `bans` | `setting.edit` |

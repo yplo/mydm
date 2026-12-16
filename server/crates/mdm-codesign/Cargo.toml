@@ -1,0 +1,25 @@
+[package]
+name = "mdm-codesign"
+description = "Authenticode signing of Windows programs (PE) and installers (MSI) with the code-signing certificate, and the local RFC 3161 time-stamping authority"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cfb.workspace = true
+chrono.workspace = true
+p256.workspace = true
+rand.workspace = true
+rsa.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+x509-parser.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+msi.workspace = true
+rcgen.workspace = true
+time.workspace = true
