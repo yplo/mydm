@@ -28,6 +28,7 @@ pub mod commands;
 pub mod compliance;
 pub mod compliance_actions;
 pub mod compliance_refs;
+pub mod compliance_trend;
 pub mod content_access;
 pub mod custom_roles;
 pub mod dashboard;

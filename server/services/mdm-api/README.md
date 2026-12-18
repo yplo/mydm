@@ -81,6 +81,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `codesign.rs` | Code signing of uploads (docs/design/code-signing.md; owner, 16 Dec 2026: "allow signing of windows exe and msi using the ca root. |
 | `compliance.rs` | Compliance profiles in the admin API (PLAN.md, Compliance configuration; docs/contracts/v1.md §20): XCCDF/OVAL import into a draft profile, the fleet summary and per-device results. |
 | `compliance_actions.rs` | Compliance actions (docs/design/compliance-configuration.md, "Actions when a device isn't compliant"): per device group, steps that run once a device has been non-compliant for a while (tell the user, quarantine it, lock it), quarantine by … |
+| `compliance_trend.rs` | Compliance over time (docs/design/compliance-configuration.md, "Fleet dashboard"): once a day, at or after `cleanup.hour_utc` (UTC), the day's summary is written to `compliance_daily` (`mdm_db::compliance_trend::record`; a second run the … |
 | `dashboard.rs` | `GET /api/v1/dashboard`: the console's home page in one read-only answer (docs/design/console-look-and-feel-icons-and-layout.md, "Dashboard home"; docs/design/compliance-configuration.md, "Fleet dashboard"). |
 | `default_policies.rs` | Built-in default policy per platform (owner, 14 Dec 2026; docs/design/default-agent-policies.md). |
 | `demo_traces.rs` | Demo mode's sample devices with app origins (owner, 7 Dec 2026: "also add trace samples to the demo"; docs/design/app-provenance-tracing.md, "The chain in the console"). |
@@ -151,6 +152,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `web_app_icons.rs` | Icon sets of web apps (docs/contracts/v1.md §28.3): from one square PNG (at least 512 px) or SVG (at most 1 MB) the server makes every PNG size, the maskable sizes with a 20 % safe zone and a Windows `.ico`. |
 | `web_apps.rs` | Web app catalogue and the server-filled fields of `desktop.web_app@1` / `android.web_app@1` (docs/contracts/v1.md §28; PLAN.md "Web apps as installable apps"). |
 | `webauthn.rs` | WebAuthn / FIDO2 security keys and passkeys for console sign-in (PLAN.md, "Console sign-in": phishing-resistant factor; older U2F keys work through WebAuthn). |
+| `windows_agent.rs` | Whether the Windows agent packages the install script names carry an Authenticode signature, so the console says before anyone runs a command that install.ps1 will refuse it … |
 | `windows_update.rs` | Where Windows PCs get Windows updates (docs/design/windows-updates-from-the-wsus-catalog.md, "Choosing the update server"): the server settings `windows_update.*` choose between leaving Windows Update as it is, MyDM's built-in WSUS … |
 | `wizard.rs` | The first-run wizard's setup API (docs/design/first-run-setup-recovery-and-system-status-in-the-web-admin.md, "Choice 1: new server", build order step 2): on a new installation the console shows the wizard instead of the sign-in page, and … |
 | `work_profile_sweep.rs` | Personal phones whose work profile was removed without telling the server (docs/design/android-work-profile-follow-ups.md, part 3, "Not told"): once an hour, a BYOD phone silent longer than `devices.byod_removed_after_days` is marked … |
@@ -436,7 +438,9 @@ Generated from the service's routers (and, for `mdm-api`, the permissions in `rb
 | `/api/v1/installed-apps/catalog` | POST | `apps` | `app.upload` |
 | `/api/v1/compliance/import` | POST | `compliance` | `policy.edit` |
 | `/api/v1/dashboard` | GET | `dashboard` | `device.view` |
+| `/api/v1/commands/failed` | GET | `dashboard` | `device.view` |
 | `/api/v1/compliance/summary` | GET | `compliance` | `device.view` |
+| `/api/v1/compliance/trend` | GET | `compliance_trend` | `device.view` |
 | `/api/v1/compliance/results` | GET | `compliance` | `device.view` |
 | `/api/v1/compliance/failing-rules` | GET | `compliance` | `device.view` |
 | `/api/v1/compliance/failing-rules/devices` | GET | `compliance` | `device.view` |

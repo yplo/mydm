@@ -486,13 +486,15 @@ async fn mydm_roots_reach_every_device(opts: PgPoolOptions, connect: PgConnectOp
             .await
             .unwrap();
 
-    // The roots policy: both roots for Windows and Linux, one setting per root for Android.
+    // The roots policy: both roots for Windows, Linux and FreeBSD, one setting per root for Android.
     let (version, settings) = latest(&pool, root_policy).await;
     let desk = settings
         .iter()
         .find(|s| s.id == mdm_api::default_policies::ROOTS_ID)
         .unwrap();
     assert_eq!(desk.setting_type, "desktop.ca_certificates@1");
+    let names: Vec<&str> = desk.platforms.iter().map(|p| p.as_str()).collect();
+    assert_eq!(names, ["windows", "linux", "freebsd"]);
     let certs: Vec<&str> = desk.value["certificates"]
         .as_array()
         .unwrap()

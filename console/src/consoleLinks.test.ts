@@ -4,7 +4,10 @@
 // Every address the console links to must be one it opens: main.tsx falls back to Devices for an
 // unknown page and Settings to its first section, so a stale link would otherwise go unnoticed.
 import { describe, expect, it } from "vitest";
-import { NAV, navPath, type NavNode } from "./navTree";
+import { NAV, navPath, objectHref, type NavNode, type Openable } from "./navTree";
+import { devicesHref, parseDeviceFilter, securityValues, SERVICES, type DeviceFilter } from "./deviceFilters";
+import { parseResultFilter, resultsHref, type ResultFilter } from "./compliance";
+import { auditTargetHref } from "./access";
 import { settingsRedirect, TREE } from "./settingsTree";
 
 const files = import.meta.glob<string>("./*.{ts,tsx}", { query: "?raw", import: "default", eager: true });
@@ -38,5 +41,39 @@ describe("links in the console", () => {
       expect(pages).toContain(n.route.split("/")[0]);
       expect(navPath(NAV, n.route).at(-1)).toBe(n);
     }
+  });
+
+  // Addresses built by code (template strings the patterns above can't read): each must open a
+  // page that exists and come back as the same filter, so the list shows what the number counted.
+  it("built for numbers and names open a page that exists, with the same filter", () => {
+    const opens = (href: string) => {
+      const route = href.slice(2);
+      expect(pages, href).toContain(route.split("?")[0].split("/")[0]);
+      expect(navPath(NAV, route).length, href).toBeGreaterThan(0);
+    };
+    const filters: DeviceFilter[] = [
+      { compliance: "compliant" },
+      { platform: "windows", seen: "not_seen" },
+      { noProfileResults: true },
+      { group: "00000000-0000-0000-0000-000000000001", compliance: "non_compliant" },
+      ...SERVICES.map((services) => ({ services })),
+      ...securityValues().map((security) => ({ platform: "linux", security })),
+      { security: "stale", staleDays: 14 },
+    ];
+    for (const f of filters) {
+      opens(devicesHref(f));
+      expect(parseDeviceFilter(devicesHref(f).slice(2))).toEqual(f);
+    }
+    const results: ResultFilter[] = [{}, { state: "non_compliant" }, { profile: "cis-windows11-l1", platform: "windows", state: "unknown" }];
+    for (const f of results) {
+      opens(resultsHref(f));
+      expect(parseResultFilter(resultsHref(f).split("?")[1])).toEqual(f);
+    }
+    for (const kind of ["device", "group", "policy", "app", "end-user", "script"] as Openable[]) opens(objectHref(kind, "00000000-0000-0000-0000-000000000001"));
+    const id = "00000000-0000-0000-0000-000000000001";
+    opens(auditTargetHref(`device:${id}`, {})!);
+    expect(auditTargetHref(`device_group:${id}`, { groups: [] })).toBeNull();
+    opens(auditTargetHref(`device_group:${id}`, { groups: [id] })!);
+    expect(auditTargetHref(`user:${id}`, {})).toBeNull();
   });
 });

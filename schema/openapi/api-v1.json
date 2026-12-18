@@ -7693,6 +7693,65 @@
     "x-mydm-permission": "key.manage"
    }
   },
+  "/api/v1/commands/failed": {
+   "get": {
+    "operationId": "dashboard.commands_failed",
+    "summary": "Commands that failed on devices in the caller's groups within `devices.failed_commands_days`: the home page's failed commands, one by one.",
+    "tags": [
+     "/api/v1/commands"
+    ],
+    "parameters": [
+     {
+      "name": "type",
+      "in": "query",
+      "required": false,
+      "description": "Only this command type.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.dashboard.FailedAnswer"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
   "/api/v1/compliance/actions": {
    "get": {
     "operationId": "compliance_actions.list",
@@ -8235,6 +8294,15 @@
       }
      },
      {
+      "name": "platform",
+      "in": "query",
+      "required": false,
+      "description": "Devices of one platform (`windows`, `linux`, `freebsd`, `android`); added 17 Dec 2026.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
       "name": "limit",
       "in": "query",
       "required": false,
@@ -8293,6 +8361,77 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/api.compliance.ComplianceSummary"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-mydm-permission": "device.view"
+   }
+  },
+  "/api/v1/compliance/trend": {
+   "get": {
+    "operationId": "compliance_trend.get",
+    "summary": "Compliance per day for the caller's device groups, narrowed by group, platform and profile.",
+    "tags": [
+     "/api/v1/compliance"
+    ],
+    "parameters": [
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "description": "Days back from today (default 90, at most 3650).",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "group_id",
+      "in": "query",
+      "required": false,
+      "description": "Only this device group (within the caller's groups).",
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "platform",
+      "in": "query",
+      "required": false,
+      "description": "Only this platform.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "profile_id",
+      "in": "query",
+      "required": false,
+      "description": "Only this profile; empty: the devices' last policy report.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Success.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/api.compliance_trend.Trend"
         }
        }
       }
@@ -9552,6 +9691,60 @@
       "description": "Also return `counts` for the whole filter (every page), for summary tiles.",
       "schema": {
        "type": "boolean"
+      }
+     },
+     {
+      "name": "compliance",
+      "in": "query",
+      "required": false,
+      "description": "Only live devices in this state of their last policy report, as the home page counts them: `compliant`, `non_compliant`, `pending`, or `not_reporting` (none sent).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "seen",
+      "in": "query",
+      "required": false,
+      "description": "Only live devices last seen like this, as the home page counts them: `recent`, `not_seen` (longer ago than the setting `devices.not_seen_days`) or `never`.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "profile_results",
+      "in": "query",
+      "required": false,
+      "description": "`none`: only live Windows, Linux and FreeBSD devices without any compliance profile result, as the Compliance page counts them (added 17 Dec 2026).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "services",
+      "in": "query",
+      "required": false,
+      "description": "Only devices counted by this number of Compliance > Services: `reporting`, `finding`, `failed`, `rolled_back` or `pending_reboot` (added 17 Dec 2026).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "security",
+      "in": "query",
+      "required": false,
+      "description": "Only devices counted by this number of Security tools: `reporting`, `stale`, `with_<category>` or `without_<category>` (added 17 Dec 2026).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "stale_days",
+      "in": "query",
+      "required": false,
+      "description": "With `security=stale`: signatures older than this many days (1–365, default 7), as on the Security tools page.",
+      "schema": {
+       "type": "integer"
       }
      }
     ],
@@ -15774,7 +15967,7 @@
   "/api/v1/pki/health": {
    "get": {
     "operationId": "pki.health",
-    "summary": "When the certificate authorities end and how many issued certificates end soon or have ended.",
+    "summary": "When the certificate authorities and signing keys end and how many issued certificates end soon or have ended.",
     "tags": [
      "/api/v1/pki"
     ],
@@ -30072,11 +30265,19 @@
        "$ref": "#/components/schemas/db.compliance.RuleResultRow"
       },
       "description": "Each rule's result, when the query names a device and its setting; null otherwise."
+     },
+     "total": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "How many results match without `limit`, when the query names no device (added 17 Dec 2026): the number on the Compliance page that opened this list."
      }
     },
     "required": [
      "items",
-     "rules"
+     "rules",
+     "total"
     ]
    },
    "api.compliance.ComplianceSummary": {
@@ -30470,6 +30671,91 @@
      "action"
     ]
    },
+   "api.compliance_trend.Point": {
+    "description": "One day of one profile; `rate` is `compliant / devices` (devices that reported), `null` when none did.",
+    "type": "object",
+    "properties": {
+     "day": {
+      "type": "string",
+      "format": "date"
+     },
+     "profile_id": {
+      "type": "string",
+      "description": "Empty: the devices' last policy report."
+     },
+     "devices": {
+      "type": "integer",
+      "description": "Devices that reported: `compliant + non_compliant + unknown`."
+     },
+     "compliant": {
+      "type": "integer"
+     },
+     "non_compliant": {
+      "type": "integer"
+     },
+     "unknown": {
+      "type": "integer",
+      "description": "Reported a state that is neither (pending, error, not applicable): in `devices`, so it lowers the rate, as the home page's `unknown`."
+     },
+     "not_reporting": {
+      "type": "integer"
+     },
+     "rate": {
+      "type": [
+       "number",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "day",
+     "profile_id",
+     "devices",
+     "compliant",
+     "non_compliant",
+     "unknown",
+     "not_reporting",
+     "rate"
+    ]
+   },
+   "api.compliance_trend.Trend": {
+    "type": "object",
+    "properties": {
+     "first_day": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date",
+      "description": "The first day written (the trend starts there; `null` until the first daily run)."
+     },
+     "last_recorded_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time",
+      "description": "When the newest day was written."
+     },
+     "keep_days": {
+      "type": "integer",
+      "description": "Setting `history.compliance_trend_days` (0 = kept forever)."
+     },
+     "points": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.compliance_trend.Point"
+      },
+      "description": "Oldest day first, then by profile."
+     }
+    },
+    "required": [
+     "first_day",
+     "last_recorded_at",
+     "keep_days",
+     "points"
+    ]
+   },
    "api.dashboard.Compliance": {
     "description": "The compliance profile tiles: rate per profile and platform, per device group, and the desktop devices that report no profile result at all.",
     "type": "object",
@@ -30527,6 +30813,38 @@
      },
      "compliance": {
       "$ref": "#/components/schemas/api.dashboard.Compliance"
+     },
+     "certificates": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.pki.PkiHealth"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Certificate health as `GET /api/v1/pki/health` gives it: CAs, signing keys and issued certificates ending."
+     },
+     "approvals": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "$ref": "#/components/schemas/db.dashboard.Waiting"
+      },
+      "description": "Approvals waiting, one entry per kind the caller may see on its own page (each kind's list permission, `APPROVAL_PERMISSIONS`); device-bound kinds count only the caller's groups."
+     },
+     "failed_commands": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/api.dashboard.FailedCommands"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Commands that failed recently on devices in the caller's groups."
      }
     },
     "required": [
@@ -30571,6 +30889,54 @@
      "by_compliance",
      "not_seen",
      "never_seen"
+    ]
+   },
+   "api.dashboard.FailedAnswer": {
+    "description": "Recently failed commands, newest first.",
+    "type": "object",
+    "properties": {
+     "days": {
+      "type": "integer",
+      "description": "Setting `devices.failed_commands_days`."
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.dashboard.FailedCommand"
+      }
+     },
+     "total": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "days",
+     "items",
+     "total"
+    ]
+   },
+   "api.dashboard.FailedCommands": {
+    "description": "Commands devices ran or refused within `days` that failed (`failed`, `rejected`).",
+    "type": "object",
+    "properties": {
+     "days": {
+      "type": "integer",
+      "description": "Setting `devices.failed_commands_days`."
+     },
+     "commands": {
+      "type": "integer"
+     },
+     "by_type": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/db.dashboard.FailedType"
+      }
+     }
+    },
+    "required": [
+     "days",
+     "commands",
+     "by_type"
     ]
    },
    "api.dashboard.PlatformCount": {
@@ -32088,6 +32454,13 @@
         "type": "null"
        }
       ]
+     },
+     "not_seen_days": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "With `counts`: the setting `devices.not_seen_days` that `seen=not_seen` uses, so the filter can be put in words."
      }
     },
     "required": [
@@ -32188,12 +32561,17 @@
      },
      "commands": {
       "$ref": "#/components/schemas/core.install.InstallCommands"
+     },
+     "windows_agent": {
+      "$ref": "#/components/schemas/api.windows_agent.WindowsAgent",
+      "description": "Whether the Windows command will install the agent: what the server knows of the MSIs' signatures."
      }
     },
     "required": [
      "token",
      "enrollment_token",
-     "commands"
+     "commands",
+     "windows_agent"
     ]
    },
    "api.impersonate.Impersonating": {
@@ -33131,6 +33509,50 @@
      "role"
     ]
    },
+   "api.pki.KeyHealth": {
+    "description": "One signing key's end date.",
+    "type": "object",
+    "properties": {
+     "kid": {
+      "type": "string"
+     },
+     "role": {
+      "type": "string"
+     },
+     "algorithm": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "valid_until": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "days_left": {
+      "type": "integer",
+      "description": "Whole days until it ends; negative once it has ended."
+     },
+     "state": {
+      "type": "string",
+      "description": "`ok`, `ending_soon` (within `key_warn_days`) or `ended`."
+     },
+     "warn": {
+      "type": "boolean",
+      "description": "Admins are warned about it: an active key that ends soon or has ended (a next key that ends soon is announced but not signing yet, so its replacement isn't urgent)."
+     }
+    },
+    "required": [
+     "kid",
+     "role",
+     "algorithm",
+     "status",
+     "valid_until",
+     "days_left",
+     "state",
+     "warn"
+    ]
+   },
    "api.pki.PkiHealth": {
     "description": "Certificate health: when the CAs end, and how the certificates issued to devices, edges and staging machines stand.",
     "type": "object",
@@ -33160,6 +33582,17 @@
      "server_renew_days": {
       "type": "integer",
       "description": "Server certificates made from the server TLS CA (`MDM_TLS_NAMES`) aren't stored: each service renews its own this many days before it ends, and whenever the CA changes."
+     },
+     "key_warn_days": {
+      "type": "integer",
+      "description": "Setting `pki.key_warn_days`: signing keys ending within this many days are `ending_soon`."
+     },
+     "keys": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/api.pki.KeyHealth"
+      },
+      "description": "Signing keys in use or announced (`active`, `next`), ending first."
      }
     },
     "required": [
@@ -33167,7 +33600,9 @@
      "cert_warn_days",
      "authorities",
      "issued",
-     "server_renew_days"
+     "server_renew_days",
+     "key_warn_days",
+     "keys"
     ]
    },
    "api.pki.PkiOverview": {
@@ -38413,6 +38848,32 @@
      "items",
      "next_cursor",
      "total"
+    ]
+   },
+   "api.windows_agent.WindowsAgent": {
+    "description": "What the server knows about the signatures of the Windows packages in the install script.",
+    "type": "object",
+    "properties": {
+     "unsigned": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Package keys (`msi-x86_64`, …) whose MSI has no Authenticode signature."
+     },
+     "unsigned_allowed": {
+      "type": "boolean",
+      "description": "The setting `enrollment.allow_unsigned_windows_agent`."
+     },
+     "refused": {
+      "type": "boolean",
+      "description": "The Windows command would stop at the signature check: unsigned packages, none signed, and the setting doesn't allow them."
+     }
+    },
+    "required": [
+     "unsigned",
+     "unsigned_allowed",
+     "refused"
     ]
    },
    "api.wizard.Account": {
@@ -46220,6 +46681,19 @@
      "received_at": {
       "type": "string",
       "format": "date-time"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The device's name and platform (added 17 Dec 2026), so a list names its devices."
+     },
+     "platform": {
+      "type": [
+       "string",
+       "null"
+      ]
      }
     },
     "required": [
@@ -46231,7 +46705,9 @@
      "score",
      "counts",
      "checked_at",
-     "received_at"
+     "received_at",
+     "hostname",
+     "platform"
     ]
    },
    "db.compliance.FailingDevice": {
@@ -46772,6 +47248,87 @@
      "changed_at"
     ]
    },
+   "db.dashboard.FailedCommand": {
+    "description": "One recently failed command, with its device.",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "device_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "platform": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "result_detail": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "issued_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "result_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "created_by": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "device_id",
+     "hostname",
+     "platform",
+     "type",
+     "status",
+     "result_detail",
+     "issued_at",
+     "result_at",
+     "created_by"
+    ]
+   },
+   "db.dashboard.FailedType": {
+    "description": "Recently failed commands per command type.",
+    "type": "object",
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "commands": {
+      "type": "integer"
+     },
+     "devices": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "type",
+     "commands",
+     "devices"
+    ]
+   },
    "db.dashboard.GroupCompliance": {
     "description": "Compliance profile results per device group (devices outside any group under `group_id` `null`): devices with a result, and how many of those are compliant, non-compliant or neither.",
     "type": "object",
@@ -46817,6 +47374,30 @@
      "non_compliant",
      "unknown",
      "last_checked_at"
+    ]
+   },
+   "db.dashboard.Waiting": {
+    "description": "Approvals waiting for an admin, by kind (`approval_kinds`): how many, and since when the oldest waits.",
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string"
+     },
+     "waiting": {
+      "type": "integer"
+     },
+     "oldest_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "kind",
+     "waiting",
+     "oldest_at"
     ]
    },
    "db.deployments.Row": {
@@ -47122,13 +47703,18 @@
      "not_seen_day": {
       "type": "integer",
       "description": "Not seen in the last 24 hours (or never)."
+     },
+     "not_seen": {
+      "type": "integer",
+      "description": "Live devices last seen longer ago than the setting `devices.not_seen_days` (never seen ones not included): what `seen=not_seen` lists, so the console's tile opens exactly them."
      }
     },
     "required": [
      "total",
      "compliant",
      "non_compliant",
-     "not_seen_day"
+     "not_seen_day",
+     "not_seen"
     ]
    },
    "db.drivers.DriverUpdate": {
@@ -52095,6 +52681,13 @@
        "null"
       ],
       "format": "date-time"
+     },
+     "hostname": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "The device's name, in lists (`requests`); absent where a query doesn't read it."
      }
     },
     "required": [

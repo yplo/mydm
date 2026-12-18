@@ -116,6 +116,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `progress.rs` | How far the agent got with each package it is fetching or installing, by SHA-256 (PLAN.md, "Progress and notifications on devices"). |
 | `protection.rs` | Protecting MyDM's own Windows service (contract §26.2; PLAN.md, Windows service hardening, part B). |
 | `provenance.rs` | Where the apps on this device came from (inventory section `app_provenance`, docs/design/app-provenance-tracing.md). |
+| `public_files.rs` | Files the agent writes for other people to read: wallpapers, the desktop's settings database, browser policies, icons. |
 | `push.rs` | MQTT push (PLAN.md, "MQTT push"): a TLS connection to the broker with the device certificate, subscribed to the device's own `cmd` and `msg` topics and its groups' `notify` topics. |
 | `ransomware/decoy.rs` | Decoy files of ransomware protection (docs/design/ransomware-protection.md, "Decoy files"; security path: the agent, with full rights, writes into folders people control). |
 | `ransomware/isolate.rs` | Cutting a device off from the network (docs/design/ransomware-protection.md, "What happens to the program", step 5; security path). |

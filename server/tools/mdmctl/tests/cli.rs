@@ -236,6 +236,51 @@ async fn manages_a_server_end_to_end(opts: PgPoolOptions, connect: PgConnectOpti
         ])
         .await;
     assert_eq!(cols.stdout.trim(), format!("{dev}  pc-cli-1"));
+    // The home page's filters: the new device was just seen and has sent no policy report.
+    for (args, n) in [
+        (["--compliance", "not_reporting"], 1),
+        (["--compliance", "compliant"], 0),
+        (["--seen", "recent"], 1),
+        (["--seen", "never"], 0),
+        // The Compliance and Security tools pages' filters: it reports none of them.
+        (["--profile-results", "none"], 1),
+        (["--services", "reporting"], 0),
+        (["--security", "without_antimalware"], 0),
+    ] {
+        let mut a = vec!["-o", "json", "devices", "list", "--all"];
+        a.extend(args);
+        let v = lab.admin(&a).await.json();
+        assert_eq!(v["items"].as_array().unwrap().len(), n, "{args:?}: {v}");
+    }
+    let v = lab
+        .admin(&[
+            "-o",
+            "json",
+            "devices",
+            "list",
+            "--all",
+            "--security",
+            "stale",
+            "--stale-days",
+            "3",
+        ])
+        .await
+        .json();
+    assert_eq!(v["items"].as_array().unwrap().len(), 0, "{v}");
+    let v = lab
+        .admin(&[
+            "-o",
+            "json",
+            "compliance",
+            "results",
+            "--platform",
+            "windows",
+            "--state",
+            "unknown",
+        ])
+        .await
+        .json();
+    assert_eq!(v["total"], 0, "{v}");
     let got = lab.admin(&["devices", "get", &dev]).await;
     assert!(got.stdout.contains("SER-CLI-1"));
 

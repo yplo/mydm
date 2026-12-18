@@ -19,6 +19,7 @@ import { ComplianceProfileEditor } from "./complianceProfileEditor";
 
 import { createContext, useContext } from "react";
 import { t, tj } from "./i18n";
+import { InnerLink } from "./ui";
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 
 function typeOf(s: JsonSchema): string | undefined {
@@ -149,7 +150,7 @@ export function SchemaField({ name, schema, value, onChange, required }: FieldPr
       <div className="field">
         <span className="label">
           {schema.title ?? humanize(name)}
-          <small className="hint">{tj("From the app: change it on {page}.", { page: <a href={`#/app/${fromApp}`}>{t("the app's page")}</a> })}</small>
+          <small className="hint">{tj("From the app: change it on {page}.", { page: <InnerLink href={`#/app/${fromApp}`}>{t("the app's page")}</InnerLink> })}</small>
         </span>
         <span className={/sha256|signing/i.test(name) ? "mono small-text" : undefined}>{shown(value)}</span>
       </div>

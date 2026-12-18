@@ -46,7 +46,7 @@ With OIDC enrollment, `--token` / `-Token` is replaced by `--oidc` / `-Oidc`: th
 | Check privileges | Must run as root | Must run elevated; otherwise stops with a clear message |
 | Detect the platform | `/etc/os-release` (`ID`, `ID_LIKE`, `VERSION_ID`), `uname -m` (x86\_64, aarch64, i686; on Debian-family systems `dpkg --print-architecture`), init system (systemd required), package manager | Edition, build, architecture (x64, arm64, x86; the OS's, also from a 32-bit PowerShell), PowerShell version, TPM presence |
 | Pick the package | Debian, Ubuntu and derivatives → .deb with `apt`; RHEL, Rocky, AlmaLinux, Fedora, Oracle Linux → .rpm with `dnf`; openSUSE and SLES → .rpm with `zypper`, from the MDM's mirror repo when enabled; the headless `mdm-agent` package everywhere, plus the desktop add-on `mdm-agent-desktop` (tray, status window) only where a graphical desktop is found (`--desktop yes|no` overrides); any other systemd distribution → static agent binary with a systemd unit (no desktop UI); no systemd → stops and names the supported list | MSI for the architecture (includes the WinUI 3 portal) |
-| Download | Package by hash from the content store (server or edge), verified against the hash in the script | Same, plus the MSI's Authenticode signature checked before install |
+| Download | Package by hash from the content store (server or edge), verified against the hash in the script | Same, plus the MSI's Authenticode signature checked before install ([unsigned packages](#unsigned-agent-packages)) |
 | Install | Local package install; desktop UI packages added for the desktops present; MDM mirror added as a package source when the mirror is enabled | `msiexec /qn` with logging |
 | Enroll | `mdm-agent enroll --server … --ca-sha256 … --token …` (or `--oidc`) | `mdm-agent.exe enroll …` |
 | Report | Prints the device ID, group and status, then exits non-zero on any failure with the reason; a log is kept under `/var/log/mdm/enroll.log` | Same, log under `%ProgramData%\MDM\enroll.log` |
@@ -61,3 +61,23 @@ With OIDC enrollment, `--token` / `-Token` is replaced by `--oidc` / `-Oidc`: th
 - After a server upgrade, an old copied command fails its hash check with "bootstrap hash mismatch, get a new command from the console" rather than running a script it didn't expect.
 - The console builds the one-liner through `POST /api/v1/enrollment/one-liners` (device group, method, platform, token lifetime and uses), which creates the token and returns both commands. It needs the `enrollment.create` permission and is audited.
 - Each token use records the platform and distribution the script detected (stored in `devices.enrollment_detected`), so the console shows which machines enrolled with which command.
+
+## Unsigned agent packages
+
+Built 17 Dec 2026 on `feature/unsigned-agent-msi` (security path: enrollment and signature checks, owner's review needed). A public code-signing certificate is optional for a release (`docs/design/key-inventory-and-rotation.md`, "Release signing"), and release 26.12.18 has none, while `install.ps1` took only an MSI whose signature is `Valid`. So no Windows computer could be enrolled with the console's command, and nobody learnt it before the command had run.
+
+**What the signature adds.** The signature is part of the file, and the script carries the file's SHA-256, itself inside a script whose hash is in the command the admin copied. An MSI that passes the hash check is therefore byte for byte the one this server names, signed or not. The signature says something else: who built the package, which protects an organization whose server was given a wrong package. Whether to insist on it is a policy, so it is a setting, and insisting stays the default.
+
+| `Get-AuthenticodeSignature` says | Setting off (default) | `enrollment.allow_unsigned_windows_agent` on |
+| --- | --- | --- |
+| `Valid` | installs | installs |
+| `NotSigned` | stops, names the setting | warns in the window and in `enroll.log`, installs |
+| anything else (`HashMismatch`, `UnknownError`, `NotTrusted`, …) | stops | stops |
+
+- The setting is Owner-only (a security path) and audited like every setting. It is written into the script (`$AllowUnsigned`), never asked for by the device, so a changed setting changes the script's hash and commands copied before stop with a hash mismatch, as after a new release.
+- `mdm_db::apps::install_scripts` is the one place that renders the scripts for the one-liners (`mdm-api`), the served files and network boot's first boot (`mdm-device`). It reads the setting from the database, not from the 10-second settings cache: two processes with different answers would hand out a command whose hash doesn't match the served script.
+- **Said before the command runs:** `POST /api/v1/enrollment/one-liners` and the commands of Replace device answer with `windows_agent` (`unsigned`: package keys, `unsigned_allowed`, `refused`), from the MSIs this server holds (content store or the `-agents` image's bundle). A package it hasn't downloaded yet isn't mentioned. The console shows an error in place of a command that would stop, `mydmctl enroll` prints a note, and the upgrade wizard lists it (`windows_agent_signed`). A release tag built without a certificate warns in CI.
+- **Agents already installed are not affected:** self-update trusts the tenant's offline-signed `agent_release@1`, not Authenticode. The script is fetched by new computers only, so nothing changes for older agents.
+- MyDM's own code signing ([code-signing.md](code-signing.md)) can't replace the certificate here: a computer that isn't enrolled yet doesn't trust MyDM's root, and a signed copy has another SHA-256 than the one the publisher's signed release names.
+
+Tests: `mdm-core` `install.rs`, `mdm-api` `windows_agent.rs`, `mdm-device/tests/apps_flow.rs` `desktop_agent_releases`; lab run `server/deploy/lab-win-unsigned-msi-test.py` on Windows 11, 14/14 on 18 Dec 2026 with release 26.12.18's own MSI: refused by default; installed with the warning and enrolled once allowed; an untrusted publisher and a changed signed file refused although unsigned ones were allowed; a signed MSI installed without a warning.

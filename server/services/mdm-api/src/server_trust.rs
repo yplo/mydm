@@ -4,13 +4,15 @@
 //! Publishes the signed list of root CAs devices trust (`server_trust@1`, contract §50;
 //! docs/design/root-ca-rotation.md). A new version is signed whenever the roots or the active
 //! policy key changed; nothing is published while a tenant has only ever had one root, so an
-//! installation that never rotates its root behaves as before.
+//! installation that never rotates its root behaves as before. The list also carries every revoked
+//! CA certificate (§50.1 `revoked`), which devices then refuse: revoking an intermediate publishes
+//! a list even with one root.
 
 use crate::AppState;
 use chrono::Utc;
 use mdm_core::envelope::{parse_payload, Envelope};
 use mdm_core::keys::{KeyRole, PayloadType};
-use mdm_core::server_trust::{RootStatus, ServerTrust, TrustedRoot, FORMAT};
+use mdm_core::server_trust::{RevokedCa, RootStatus, ServerTrust, TrustedRoot, FORMAT};
 use mdm_db::{audit, pki};
 use serde_json::json;
 
@@ -36,6 +38,39 @@ fn wanted(roots: &[pki::Ca]) -> Vec<TrustedRoot> {
         .collect()
 }
 
+/// The revoked CAs to list, each with its certificate's and its key's hash (§50.6). A key that a
+/// CA still in use holds is never listed: devices would refuse the server itself. The API refuses
+/// to revoke such a key and to take a revoked key back (`pki::refuse_key_in_use`, `pki::refuse_revoked_key`), so
+/// this only guards against rows changed by hand.
+async fn revoked_list(
+    tx: &mut sqlx::PgConnection,
+    pool: &sqlx::PgPool,
+    t: uuid::Uuid,
+) -> anyhow::Result<Vec<RevokedCa>> {
+    let in_use = crate::pki::keys_in_use(pool, t, None).await?;
+    Ok(pki::revoked_certs(tx, t)
+        .await?
+        .into_iter()
+        .map(|(sha256, pem)| {
+            let key = mdm_pki::pem_to_der(&pem)
+                .ok()
+                .and_then(|d| mdm_pki::spki_sha256(&d).ok());
+            let spki_sha256 = match key {
+                Some(k) if in_use.contains(&k) => {
+                    tracing::error!(certificate = %sha256, key = %k,
+                        "a revoked CA shares its key with a CA in use; only its certificate is listed");
+                    None
+                }
+                k => k,
+            };
+            RevokedCa {
+                sha256,
+                spki_sha256,
+            }
+        })
+        .collect())
+}
+
 /// Publish a new list when the newest one no longer fits. Returns the new version.
 pub async fn ensure(st: &AppState) -> anyhow::Result<Option<i64>> {
     let Some(signer) = &st.signer else {
@@ -46,7 +81,8 @@ pub async fn ensure(st: &AppState) -> anyhow::Result<Option<i64>> {
     let mut tx = st.pool.begin().await?;
     let roots = pki::lock_roots(&mut tx, t, pki::ECDSA).await?;
     let latest = pki::latest_server_trust(&st.pool, t).await?;
-    if roots.len() < 2 && latest.is_none() {
+    let revoked = revoked_list(&mut tx, &st.pool, t).await?;
+    if roots.len() < 2 && latest.is_none() && revoked.is_empty() {
         return Ok(None);
     }
     let want = wanted(&roots);
@@ -59,7 +95,7 @@ pub async fn ensure(st: &AppState) -> anyhow::Result<Option<i64>> {
     if let Some((_, v)) = &latest {
         let env: Envelope = serde_json::from_value(v.clone())?;
         let held: ServerTrust = parse_payload(&env.payload_bytes()?)?;
-        if env.kid == key.kid && held.roots == want {
+        if env.kid == key.kid && held.roots == want && held.revoked == revoked {
             return Ok(None);
         }
     }
@@ -70,6 +106,7 @@ pub async fn ensure(st: &AppState) -> anyhow::Result<Option<i64>> {
         version,
         issued_at: Utc::now(),
         roots: want,
+        revoked,
     };
     let env = signer.sign(t, PayloadType::ServerTrust, &list).await?;
     pki::insert_server_trust(&mut tx, t, version, &serde_json::to_value(&env)?).await?;
@@ -80,7 +117,8 @@ pub async fn ensure(st: &AppState) -> anyhow::Result<Option<i64>> {
         "pki.server_trust.publish",
         &format!("server_trust:{version}"),
         json!({"version": version, "kid": env.kid,
-            "roots": list.roots.iter().map(|r| json!({"sha256": r.sha256, "status": r.status})).collect::<Vec<_>>()}),
+            "roots": list.roots.iter().map(|r| json!({"sha256": r.sha256, "status": r.status})).collect::<Vec<_>>(),
+            "revoked": list.revoked.iter().map(|r| &r.sha256).collect::<Vec<_>>()}),
     )
     .await?;
     tx.commit().await?;

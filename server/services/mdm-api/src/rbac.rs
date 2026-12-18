@@ -789,7 +789,9 @@ pub fn required(method: &Method, path: &str) -> Option<&'static str> {
         "/api/v1/installed-apps/catalog" => "app.upload",
         "/api/v1/compliance/import" | "/api/v1/compliance/baselines/import" => "policy.edit",
         "/api/v1/dashboard"
+        | "/api/v1/commands/failed"
         | "/api/v1/compliance/summary"
+        | "/api/v1/compliance/trend"
         | "/api/v1/compliance/results"
         | "/api/v1/compliance/failing-rules"
         | "/api/v1/compliance/failing-rules/devices"

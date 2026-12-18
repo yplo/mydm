@@ -63,6 +63,11 @@ public final class AgentApp extends Application {
         registerProtected(new net.yplo.mydm.agent.location.LocationReceiver(),
                 new android.content.IntentFilter(android.content.Intent.ACTION_SHUTDOWN));
         if (AgentStore.get(this).isEnrolled()) {
+            // Revoked CA certificates of the server, refused from the first connection on (contract §50.1).
+            com.github.openjson.JSONObject revokedCfg = AgentStore.get(this).config();
+            net.yplo.mydm.agent.net.HttpClient.setRevoked(
+                    net.yplo.mydm.core.ServerTrust.parsePins(revokedCfg.optString("ca_revoked", "")),
+                    net.yplo.mydm.core.ServerTrust.parsePins(revokedCfg.optString("ca_revoked_keys", "")));
             SyncJobService.schedulePeriodic(this);
             startPush(this);
         } else if (AgentStore.get(this).noticeState().has("server_url")) {

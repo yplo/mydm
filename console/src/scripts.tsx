@@ -10,7 +10,7 @@ import { Fragment, useState, type FormEvent } from "react";
 import { CheckCircle2, FileCode, History, Play, Plus, SquareTerminal, XCircle } from "lucide-react";
 import { api, ApiError, type Group } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Empty, Note, PlatformIcon, platformLabel, Section, Status } from "./ui";
+import { InnerLink, PlatformIcon, platformLabel, Empty, Note, ObjLink, Section, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import { usePaged } from "./readable";
 
@@ -500,9 +500,9 @@ export function RunsTable({ query, go, showDevice = true, showScript = true, can
                 {showDevice && (
                   <td>
                     {go ? (
-                      <a href={`#/device/${r.device_id}`} onClick={(e) => (e.preventDefault(), go(`device/${r.device_id}`))}>
+                      <InnerLink href={`#/device/${r.device_id}`}>
                         {r.device_name ?? r.device_id.slice(0, 8)}
-                      </a>
+                      </InnerLink>
                     ) : (
                       (r.device_name ?? r.device_id.slice(0, 8))
                     )}
@@ -511,9 +511,9 @@ export function RunsTable({ query, go, showDevice = true, showScript = true, can
                 {showScript && (
                   <td>
                     {go ? (
-                      <a href={`#/script/${r.script_id}`} onClick={(e) => (e.preventDefault(), go(`script/${r.script_id}`))}>
+                      <InnerLink href={`#/script/${r.script_id}`}>
                         {r.script_name ?? r.script_id.slice(0, 8)}
-                      </a>
+                      </InnerLink>
                     ) : (
                       r.script_name
                     )}{" "}
@@ -687,7 +687,11 @@ export function ScriptsPage({ go, perms }: { go: Go; perms: ScriptPerms }) {
                 {paged.page.map((s) => (
                   <tr key={s.id} className="click" onClick={() => go(`script/${s.id}`)}>
                     <td>
-                      <strong>{s.name}</strong>
+                      <strong>
+                        <ObjLink kind="script" id={s.id}>
+                          {s.name}
+                        </ObjLink>
+                      </strong>
                       {s.description && <div className="muted small-text">{s.description}</div>}
                     </td>
                     <td>

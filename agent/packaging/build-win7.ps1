@@ -10,7 +10,8 @@
 #
 #   powershell -File agent\packaging\build-win7.ps1 [-Arch x86_64|i686|all] [-Jobs 6] [-Debug]
 #
-# Output: agent\dist\win7-<arch>\mdm-agent.exe, mdm-tray.exe and mdm_credprov.dll (sign-in tile). Then the MSI (in podman):
+# Output: agent\dist\win7-<arch>\mdm-agent.exe, mdm-tray.exe and mdm_credprov.dll (sign-in tile), each
+# checked by win7-imports.ps1 to import only what Windows 7 SP1 has (the build fails otherwise). Then the MSI (in podman):
 #   VARIANT=win7 sh agent/packaging/build.sh msi agent/dist/win7-x86_64/mdm-agent.exe x86_64
 # The target directory defaults to %USERPROFILE%\.cache\mydm-win7-target (MDM_WIN7_TARGET_DIR);
 # delete it when done, it holds a rebuilt standard library per target.
@@ -37,9 +38,14 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "cargo build for $target failed" }
         $out = Join-Path $root "agent\dist\win7-$a"
         New-Item -ItemType Directory -Force -Path $out | Out-Null
-        foreach ($exe in 'mdm-agent.exe', 'mdm-tray.exe', 'mdm-sync.exe', 'mdm_credprov.dll') {
+        $built = foreach ($exe in 'mdm-agent.exe', 'mdm-tray.exe', 'mdm-sync.exe', 'mdm_credprov.dll') {
             Copy-Item (Join-Path $targetDir "$target\$profileDir\$exe") $out -Force
+            Join-Path $out $exe
         }
+        # A function newer than Windows 7 SP1 in an import table stops the program before it
+        # starts there (IsProcessCritical, 15 Dec 2026): check every one against Windows 7's DLLs.
+        & (Join-Path $PSScriptRoot 'win7-imports.ps1') @built
+        if ($LASTEXITCODE -ne 0) { throw "$out imports what Windows 7 doesn't have (see above); look it up at run time instead" }
         Write-Host "built $out"
     }
 } finally {

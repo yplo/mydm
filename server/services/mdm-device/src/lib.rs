@@ -381,8 +381,7 @@ fn bootstrap() -> Router<AppState> {
 /// The scripts with the current agent package hashes written in (single tenant until phase 11:
 /// the default tenant's releases).
 async fn scripts(st: &AppState) -> ApiResult<mdm_core::install::Scripts> {
-    let p = mdm_db::apps::current_desktop_packages(&st.pool, mdm_core::DEFAULT_TENANT_ID).await?;
-    Ok(mdm_core::install::render(&p))
+    Ok(mdm_db::apps::install_scripts(&st.pool, mdm_core::DEFAULT_TENANT_ID).await?)
 }
 
 async fn linux_script(State(st): State<AppState>) -> ApiResult<impl axum::response::IntoResponse> {

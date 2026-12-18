@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
-import { oneLinerRows, type OneLinerCommands } from "./oneLiners";
+import { oneLinerRows, unsignedState, type OneLinerCommands, type WindowsAgent } from "./oneLiners";
+import { UnsignedAgentNote } from "./unsignedAgent";
+import { deviceFilterQuery, devicesHref, filterChips, filtered, parseDeviceFilter, PLATFORMS, SEEN, seenLabel, stateLabel, STATES, type DeviceFilter } from "./deviceFilters";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import {
   ArrowLeftRight,
@@ -62,13 +64,14 @@ import {
   Upload,
   UserCog,
   Wifi,
+  X,
   type LucideIcon,
   FileWarning,
 } from "lucide-react";
 import { api, ApiError, type Command, type Device, type DeviceCounts, type Group, type Policy, type PolicyDraft, type PolicyTemplate, type PolicyTemplateSummary, type Report, type Setting, type SettingType, type SigningKey } from "./api";
 import { appIdOf, FromApp, initialValue, prune, SchemaField, type Json } from "./schemaForm";
 import { INSTALLER, MSI_SCOPE, type PkgInfo, withImportOptions } from "./desktopApps";
-import { Empty, nice, Note, PlatformIcon, Platforms, platformLabel, QrCode, Section, Stat, Status } from "./ui";
+import { InnerLink, PlatformIcon, platformLabel, Platforms, LinkStat, Empty, nice, Note, ObjLink, QrCode, Section, Stat, Status } from "./ui";
 import { DeviceReinstall } from "./netboot";
 import { CredentialVault, RecoveryKeySearch } from "./vault";
 import { DeviceSecurityTools } from "./security";
@@ -189,47 +192,126 @@ function osName(d: Device): string {
 
 // ---- devices ----
 
-export function Devices({ go }: { go: Go }) {
+/** A tile of the device list counting the devices of the filter that also match `add`: it opens the list
+ * with both. When the filter already holds another value for the same key the tile counts nothing it
+ * could open (0), so it stays plain. */
+function NarrowStat({ filter, add, ...stat }: { filter: DeviceFilter; add: DeviceFilter; icon: LucideIcon; label: string; value: ReactNode; tone?: "ok" | "bad" | "warn" }) {
+  const clash = (Object.keys(add) as (keyof DeviceFilter)[]).some((k) => filter[k] !== undefined && filter[k] !== add[k]);
+  return clash ? <Stat {...stat} /> : <LinkStat href={devicesHref({ ...filter, ...add })} {...stat} />;
+}
+
+/** The device list. Its filters live in the address (`deviceFilters.ts`), so the home page's
+ * tiles open it filtered, and reload and Back keep the filter; the search stays on the page. */
+export function Devices({ go, route = "devices" }: { go: Go; route?: string }) {
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
-  const [unassigned, setUnassigned] = useState(false);
-  const [held, setHeld] = useState(false);
+  const filter = parseDeviceFilter(route);
+  const setFilter = (f: DeviceFilter) => go(devicesHref(f).slice(2));
   useEffect(() => {
     const t = setTimeout(() => setSearch(q.trim()), 300);
     return () => clearTimeout(t);
   }, [q]);
   // Server pages; the tiles count every device the filter matches, not just this page.
-  const paged = useServerPage<Device, { items: Device[]; counts?: DeviceCounts }>(
-    `/devices?hide_retired=true&counts=true${search ? `&q=${encodeURIComponent(search)}` : ""}${unassigned ? "&unassigned=true" : ""}${held ? "&downloads_held=true" : ""}`,
+  const paged = useServerPage<Device, { items: Device[]; counts?: DeviceCounts; not_seen_days?: number }>(
+    `/devices?hide_retired=true&counts=true${search ? `&q=${encodeURIComponent(search)}` : ""}${deviceFilterQuery(filter)}`,
     "devices",
     (p) => p.counts?.total,
   );
   const { rows, err } = paged;
   const counts = paged.data?.counts;
+  const days = paged.data?.not_seen_days;
   const [groups] = useLoad<Group[]>("/device-groups");
   const gname = (id?: string) => groups?.find((g) => g.id === id)?.name ?? "—";
   const count = (k: keyof DeviceCounts) => (counts ? counts[k] : "…");
+  const chips = filterChips(filter, days, (id) => groups?.find((g) => g.id === id)?.name);
+  const pick = (k: "platform" | "compliance" | "seen") => (e: { target: { value: string } }) => setFilter({ ...filter, [k]: e.target.value || undefined });
   return (
     <>
       {!search && (
         <div className="stats">
-          <Stat icon={MonitorSmartphone} label={t("Devices")} value={count("total")} />
-          <Stat icon={CircleCheck} label={t("Compliant")} value={count("compliant")} tone="ok" />
-          <Stat icon={CircleX} label={t("Not compliant")} value={count("non_compliant")} tone="bad" />
-          <Stat icon={Clock} label={t("Not seen for a day")} value={count("not_seen_day")} tone="warn" />
+          <Stat icon={MonitorSmartphone} label={filtered(filter) ? t("Devices matching the filter") : t("Devices")} value={count("total")} />
+          <NarrowStat filter={filter} add={{ compliance: "compliant" }} icon={CircleCheck} label={t("Compliant")} value={count("compliant")} tone="ok" />
+          <NarrowStat filter={filter} add={{ compliance: "non_compliant" }} icon={CircleX} label={t("Not compliant")} value={count("non_compliant")} tone="bad" />
+          {counts && counts.not_seen === undefined ? (
+            <Stat icon={Clock} label={t("Not seen for a day")} value={counts.not_seen_day} tone="warn" />
+          ) : (
+            <NarrowStat filter={filter} add={{ seen: "not_seen" }} icon={Clock} label={seenLabel("not_seen", days)} value={counts?.not_seen ?? "…"} tone="warn" />
+          )}
         </div>
       )}
-      <Section title={t("All devices")} icon={MonitorSmartphone}>
+      <Section title={filtered(filter) ? t("Devices") : t("All devices")} icon={MonitorSmartphone}>
         <div className="searchbox">
           <Search size={16} aria-hidden="true" />
           <input className="search" placeholder={t("Search name, serial, asset tag, IMEI or user")} value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
+        <div className="device-filters">
+          <label>
+            {t("Group")}
+            <select value={filter.group ?? ""} onChange={(e) => setFilter({ ...filter, group: e.target.value || undefined })}>
+              <option value="">{t("Any")}</option>
+              {groups?.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t("Platform")}
+            <select value={filter.platform ?? ""} onChange={pick("platform")}>
+              <option value="">{t("Any")}</option>
+              {PLATFORMS.map((p) => (
+                <option key={p} value={p}>
+                  {platformLabel(p)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t("Last policy report")}
+            <select value={filter.compliance ?? ""} onChange={pick("compliance")}>
+              <option value="">{t("Any")}</option>
+              {STATES.map((s) => (
+                <option key={s} value={s}>
+                  {stateLabel(s)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t("Last seen")}
+            <select value={filter.seen ?? ""} onChange={pick("seen")}>
+              <option value="">{t("Any")}</option>
+              {SEEN.map((s) => (
+                <option key={s} value={s}>
+                  {seenLabel(s, days)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
         <label className="check">
-          <input type="checkbox" checked={unassigned} onChange={(e) => setUnassigned(e.target.checked)} /> {t("Only devices without a user")}
+          <input type="checkbox" checked={!!filter.unassigned} onChange={(e) => setFilter({ ...filter, unassigned: e.target.checked || undefined })} /> {t("Only devices without a user")}
         </label>
         <label className="check">
-          <input type="checkbox" checked={held} onChange={(e) => setHeld(e.target.checked)} /> {t("Only devices with downloads held back or paused")}
+          <input type="checkbox" checked={!!filter.held} onChange={(e) => setFilter({ ...filter, held: e.target.checked || undefined })} /> {t("Only devices with downloads held back or paused")}
         </label>
+        <label className="check">
+          <input type="checkbox" checked={!!filter.noProfileResults} onChange={(e) => setFilter({ ...filter, noProfileResults: e.target.checked || undefined })} /> {t("Only devices without compliance profile results")}
+        </label>
+        {chips.length > 0 && (
+          <div className="chips" aria-label={t("Filters")}>
+            {chips.map((c) => (
+              <span key={c.key} className="chip">
+                {c.label}
+                <a href={devicesHref(c.without)} aria-label={t("Clear filter: {name}", { name: c.label })} title={t("Clear this filter")}>
+                  <X size={14} aria-hidden="true" />
+                </a>
+              </span>
+            ))}
+            {chips.length > 1 && <a href="#/devices">{t("Clear all filters")}</a>}
+          </div>
+        )}
         <Err msg={err} />
         {rows && rows.length > 0 && (
           <table>
@@ -251,7 +333,11 @@ export function Devices({ go }: { go: Go }) {
                     <div className="device-cell">
                       <PlatformIcon platform={d.platform} size={18} />
                       <div>
-                        <strong>{d.hostname ?? d.id.slice(0, 8)}</strong>
+                        <strong>
+                          <ObjLink kind="device" id={d.id}>
+                            {d.hostname ?? d.id.slice(0, 8)}
+                          </ObjLink>
+                        </strong>
                         <div className="muted small-text">
                           {osName(d)}
                         </div>
@@ -262,8 +348,20 @@ export function Devices({ go }: { go: Go }) {
                     {d.serial ?? "—"}
                     {d.asset_tag && <div>{d.asset_tag}</div>}
                   </td>
-                  <td>{d.primary_user_name ?? <span className="muted">—</span>}</td>
-                  <td>{gname(d.device_group_id)}</td>
+                  <td>
+                    {d.primary_user_name ? (
+                      <ObjLink kind="end-user" id={d.primary_user_id}>
+                        {d.primary_user_name}
+                      </ObjLink>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
+                  </td>
+                  <td>
+                    <ObjLink kind="group" id={groups?.some((g) => g.id === d.device_group_id) ? d.device_group_id : null}>
+                      {gname(d.device_group_id)}
+                    </ObjLink>
+                  </td>
                   <td>{d.management_mode ? nice(d.management_mode) : "—"}</td>
                   <td>
                     <Status value={d.compliance} />
@@ -277,7 +375,11 @@ export function Devices({ go }: { go: Go }) {
         {paged.pager}
         {rows?.length === 0 && (
           <Empty icon={MonitorSmartphone}>
-            {search || unassigned || held ? (
+            {filtered(filter) ? (
+              <>
+                {search ? t("No device matches this search and these filters.") : t("No device matches these filters.")} <a href="#/devices">{t("Show all devices")}</a>
+              </>
+            ) : search ? (
               t("No device matches this search.")
             ) : (
               <>
@@ -287,7 +389,7 @@ export function Devices({ go }: { go: Go }) {
           </Empty>
         )}
       </Section>
-      {!search && (
+      {!search && !filtered(filter) && (
         <Section title={t("Find a BitLocker recovery key")} icon={KeyRound}>
           <RecoveryKeySearch go={go} />
         </Section>
@@ -982,6 +1084,10 @@ export function Groups({ id: sel, go }: { id?: string; go: Go }) {
           actions={
             <>
               <span className="tag">{t("revision {rev}", { rev: rev ?? t("none") })}</span>
+              <InnerLink className="button" href={devicesHref({ group: sel })}>
+                <MonitorSmartphone aria-hidden="true" />
+                {t("Devices in this group")}
+              </InnerLink>
               <button className="danger" onClick={() => remove(sel)}>
                 <Trash2 aria-hidden="true" />
                 {t("Delete group")}
@@ -1016,7 +1122,11 @@ export function Groups({ id: sel, go }: { id?: string; go: Go }) {
                     const p = policies?.find((x) => x.id === a.policy_id);
                     return (
                       <tr key={a.policy_id}>
-                        <td>{p?.name ?? a.policy_id}</td>
+                        <td>
+                          <ObjLink kind="policy" id={p ? a.policy_id : null}>
+                            {p?.name ?? a.policy_id}
+                          </ObjLink>
+                        </td>
                         <td>
                           <select value={a.version} onChange={(e) => setAssign(assign.map((x, j) => (j === i ? { ...x, version: Number(e.target.value) } : x)))}>
                             {Array.from({ length: p?.latest_version ?? a.version }, (_, k) => k + 1)
@@ -1107,7 +1217,11 @@ export function Policies({ go }: { go: Go }) {
                       <FileSliders size={18} aria-hidden="true" />
                     </span>
                     <div>
-                      <strong>{p.name}</strong>
+                      <strong>
+                        <ObjLink kind="policy" id={p.id}>
+                          {p.name}
+                        </ObjLink>
+                      </strong>
                       {p.description && <div className="muted small-text">{p.description}</div>}
                     </div>
                   </div>
@@ -1924,7 +2038,7 @@ export function Enrollment() {
   const [byod, setByod] = useState<{ qr_svg: string; token: string; link: string; apk_url: string } | null>(null);
   const [byodUses, setByodUses] = useState(50);
   const [byodSignin, setByodSignin] = useState(false);
-  const [lines, setLines] = useState<{ token: string; commands: OneLinerCommands } | null>(null);
+  const [lines, setLines] = useState<{ token: string; commands: OneLinerCommands; windows_agent?: WindowsAgent } | null>(null);
   const [msg, setMsg] = useState<Flash>(null);
   const [show, setShow] = useState(false);
   const isWindows = navigator.userAgent.includes("Windows");
@@ -1969,6 +2083,8 @@ export function Enrollment() {
     }
   };
   const mask = (s: string, t: string) => (show ? s : s.split(t).join("••••••••"));
+  // A Windows command that install.ps1 would end at the signature check isn't offered.
+  const stops = (platform: string) => platform === "windows" && unsignedState(lines?.windows_agent) === "refused";
   return (
     <>
       <Section title={t("Where new devices go")} icon={Boxes}>
@@ -2076,13 +2192,16 @@ export function Enrollment() {
               <div className="oneliner-head">
                 <PlatformIcon platform={r.platform} />
                 <h3>{r.title}</h3>
-                <button onClick={() => navigator.clipboard.writeText(r.command)}>
-                  <Copy aria-hidden="true" />
-                  {t("Copy")}
-                </button>
+                {!stops(r.platform) && (
+                  <button onClick={() => navigator.clipboard.writeText(r.command)}>
+                    <Copy aria-hidden="true" />
+                    {t("Copy")}
+                  </button>
+                )}
               </div>
-              <pre className="secret">{mask(r.command, lines.token)}</pre>
-              {r.sha256 && (
+              {r.platform === "windows" && <UnsignedAgentNote agent={lines.windows_agent} />}
+              {!stops(r.platform) && <pre className="secret">{mask(r.command, lines.token)}</pre>}
+              {r.sha256 && !stops(r.platform) && (
                 <p className="hint">
                   {t("Script SHA-256")}: <span className="mono">{r.sha256}</span>
                 </p>
@@ -2330,7 +2449,7 @@ export interface InstalledApp {
 }
 
 /** Every app installed across the fleet, by platform (from device inventory). */
-export function InstalledApps({ go }: { go: Go }) {
+export function InstalledApps(_: { go?: Go }) {
   const [platform, setPlatform] = useState("");
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
@@ -2482,9 +2601,9 @@ export function InstalledApps({ go }: { go: Go }) {
                 <tr>
                   <td colSpan={links ? 5 : 4}>
                     {holders?.map((h) => (
-                      <a key={h.device_id} href={`#/device/${h.device_id}`} className="tag" onClick={(e) => (e.preventDefault(), go(`device/${h.device_id}`))}>
+                      <InnerLink key={h.device_id} className="tag" href={`#/device/${h.device_id}`}>
                         {h.hostname ?? h.device_id.slice(0, 8)} {h.version ? `(${h.version})` : ""}
-                      </a>
+                      </InnerLink>
                     ))}
                   </td>
                 </tr>

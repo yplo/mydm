@@ -131,8 +131,18 @@ public class VectorsTest {
             List<String> pins = new ArrayList<>();
             for (int j = 0; j < c.getJSONArray("pins").length(); j++) pins.add(c.getJSONArray("pins").getString(j));
             assertEquals(pins, got.pins);
+            List<String> revoked = new ArrayList<>();
+            JSONArray r = c.optJSONArray("revoked");
+            if (r != null) for (int j = 0; j < r.length(); j++) revoked.add(r.getString(j));
+            assertEquals(revoked, got.revoked);
+            List<String> revokedKeys = new ArrayList<>();
+            JSONArray k = c.optJSONArray("revoked_keys");
+            if (k != null) for (int j = 0; j < k.length(); j++) revokedKeys.add(k.getString(j));
+            assertEquals(revokedKeys, got.revokedKeys);
             // Kept when stored, and the same list again changes nothing.
             held = ServerTrust.fromJson(new JSONObject(got.toJson().toString()));
+            assertEquals(revoked, held.revoked);
+            assertEquals(revokedKeys, held.revokedKeys);
             assertEquals(null, ServerTrust.accept(t, held, env, now));
             if ("switched".equals(c.getString("name"))) switched = held;
         }

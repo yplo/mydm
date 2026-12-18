@@ -9,7 +9,7 @@ import { useState } from "react";
 import { Check, Inbox, X } from "lucide-react";
 import { api } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Empty, Note, Section, Status } from "./ui";
+import { InnerLink, Empty, Note, Section, Status } from "./ui";
 import { fmtDateTime, t } from "./i18n";
 import { categoryCounts, ofCategory } from "./packageCategories";
 
@@ -105,9 +105,9 @@ export function StoreRequests({ go }: { go: (r: string) => void }) {
                   </div>
                 </td>
                 <td>
-                  <a href={`#/device/${r.device_id}`} onClick={(e) => (e.preventDefault(), go(`device/${r.device_id}`))}>
+                  <InnerLink href={`#/device/${r.device_id}`}>
                     {r.hostname ?? r.device_id.slice(0, 8)}
-                  </a>
+                  </InnerLink>
                   {r.user_name && <div className="muted small-text">{r.user_name}</div>}
                   <div className="muted small-text">{fmtDateTime(r.requested_at)}</div>
                 </td>

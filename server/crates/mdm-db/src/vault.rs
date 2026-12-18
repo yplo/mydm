@@ -588,6 +588,10 @@ pub struct ViewRequest {
     pub decided_by: Option<String>,
     pub decided_at: Option<DateTime<Utc>>,
     pub used_at: Option<DateTime<Utc>>,
+    /// The device's name, in lists (`requests`); absent where a query doesn't read it.
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hostname: Option<String>,
 }
 
 const RCOLS: &str =
@@ -627,18 +631,26 @@ pub async fn requests(
     tenant_id: Uuid,
     device_id: Option<Uuid>,
     open: bool,
+    groups: Option<&[Uuid]>,
     limit: i64,
 ) -> sqlx::Result<Vec<ViewRequest>> {
+    let cols = RCOLS
+        .split(", ")
+        .map(|c| format!("r.{}", c.trim()))
+        .collect::<Vec<_>>()
+        .join(", ");
     sqlx::query_as(&format!(
-        "SELECT {RCOLS} FROM credential_requests
-          WHERE tenant_id = $1 AND ($2::uuid IS NULL OR device_id = $2)
-            AND (NOT $3 OR (status IN ('pending', 'approved') AND expires_at > now()))
-          ORDER BY requested_at DESC LIMIT $4"
+        "SELECT {cols}, d.hostname FROM credential_requests r JOIN devices d ON d.id = r.device_id
+          WHERE r.tenant_id = $1 AND ($2::uuid IS NULL OR r.device_id = $2)
+            AND (NOT $3 OR (r.status IN ('pending', 'approved') AND r.expires_at > now()))
+            AND ($5::uuid[] IS NULL OR d.device_group_id = ANY($5))
+          ORDER BY r.requested_at DESC LIMIT $4"
     ))
     .bind(tenant_id)
     .bind(device_id)
     .bind(open)
     .bind(limit)
+    .bind(groups)
     .fetch_all(pool)
     .await
 }

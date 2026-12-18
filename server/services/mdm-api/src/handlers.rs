@@ -287,6 +287,9 @@ pub struct OneLiners {
     token: String,
     enrollment_token: tokens::EnrollmentToken,
     commands: mdm_core::install::InstallCommands,
+    /// Whether the Windows command will install the agent: what the server knows of the MSIs'
+    /// signatures.
+    windows_agent: crate::windows_agent::WindowsAgent,
 }
 
 /// `POST /api/v1/enrollment/one-liners`: create a token and return the
@@ -328,13 +331,12 @@ pub async fn create_one_liners(
         false,
     )
     .await?;
-    let packages = mdm_db::apps::current_desktop_packages(&st.pool, st.tenant_id).await?;
     let commands = mdm_core::install::install_commands(
         &cfg.bootstrap_url,
         &cfg.server_url,
         &token,
         st.ca_pin().await?.as_deref(),
-        &mdm_core::install::render(&packages),
+        &mdm_db::apps::install_scripts(&st.pool, st.tenant_id).await?,
     )
     .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
     Ok((
@@ -343,6 +345,7 @@ pub async fn create_one_liners(
             token,
             enrollment_token,
             commands,
+            windows_agent: crate::windows_agent::check(&st).await?,
         }),
     ))
 }
@@ -399,6 +402,45 @@ pub struct DeviceQuery {
     /// Also return `counts` for the whole filter (every page), for summary tiles.
     #[serde(default)]
     counts: bool,
+    /// Only live devices in this state of their last policy report, as the home page counts
+    /// them: `compliant`, `non_compliant`, `pending`, or `not_reporting` (none sent).
+    #[serde(default)]
+    compliance: Option<String>,
+    /// Only live devices last seen like this, as the home page counts them: `recent`,
+    /// `not_seen` (longer ago than the setting `devices.not_seen_days`) or `never`.
+    #[serde(default)]
+    seen: Option<String>,
+    /// `none`: only live Windows, Linux and FreeBSD devices without any compliance profile
+    /// result, as the Compliance page counts them (added 17 Dec 2026).
+    #[serde(default)]
+    profile_results: Option<String>,
+    /// Only devices counted by this number of Compliance > Services: `reporting`, `finding`,
+    /// `failed`, `rolled_back` or `pending_reboot` (added 17 Dec 2026).
+    #[serde(default)]
+    services: Option<String>,
+    /// Only devices counted by this number of Security tools: `reporting`, `stale`,
+    /// `with_<category>` or `without_<category>` (added 17 Dec 2026).
+    #[serde(default)]
+    security: Option<String>,
+    /// With `security=stale`: signatures older than this many days (1–365, default 7), as on
+    /// the Security tools page.
+    #[serde(default)]
+    stale_days: Option<i64>,
+}
+
+/// One of `allowed`, or a 400 naming them.
+pub(crate) fn one_of<'a>(
+    name: &str,
+    v: Option<&'a str>,
+    allowed: &[&str],
+) -> ApiResult<Option<&'a str>> {
+    match v {
+        Some(v) if !allowed.contains(&v) => Err(ApiError::BadRequest(format!(
+            "{name} must be one of {}",
+            allowed.join(", ")
+        ))),
+        v => Ok(v),
+    }
 }
 
 /// A page of devices; `counts` only when asked for (`?counts=true`).
@@ -408,6 +450,10 @@ pub struct DevicePage {
     next_cursor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     counts: Option<devices::DeviceCounts>,
+    /// With `counts`: the setting `devices.not_seen_days` that `seen=not_seen` uses, so the
+    /// filter can be put in words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    not_seen_days: Option<i64>,
 }
 
 pub async fn list_devices(
@@ -415,6 +461,45 @@ pub async fn list_devices(
     Query(q): Query<DeviceQuery>,
 ) -> ApiResult<Json<DevicePage>> {
     let limit = page_limit(q.limit);
+    let compliance = one_of(
+        "compliance",
+        q.compliance.as_deref(),
+        mdm_db::dashboard::STATES,
+    )?;
+    let seen = one_of("seen", q.seen.as_deref(), mdm_db::dashboard::SEEN)?;
+    let no_profile_results =
+        one_of("profile_results", q.profile_results.as_deref(), &["none"])?.is_some();
+    let services = one_of(
+        "services",
+        q.services.as_deref(),
+        mdm_db::services::DEVICE_STATES,
+    )?;
+    let security_states = mdm_db::security_tools::device_states();
+    let security = one_of(
+        "security",
+        q.security.as_deref(),
+        &security_states
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    )?;
+    let stale_cutoff = security.map(|_| {
+        chrono::Utc::now()
+            - chrono::Duration::days(
+                q.stale_days
+                    .unwrap_or(mdm_core::security_tools::DEFAULT_STALE_DAYS)
+                    .clamp(1, 365),
+            )
+    });
+    let setting = if seen.is_some() || q.counts {
+        let v = st.settings.get(&st.pool, st.tenant_id).await?;
+        Some(v.int("devices.not_seen_days"))
+    } else {
+        None
+    };
+    let not_seen_days = setting.map_or(0, crate::dashboard::days_i32);
+    // A caller limited to device groups sees only theirs (auth middleware checks a named group).
+    let groups = crate::rbac::scope();
     let filter = devices::DeviceFilter {
         platform: q.platform.map(Platform::as_str),
         status: q.status.map(DeviceStatus::as_str),
@@ -430,6 +515,14 @@ pub async fn list_devices(
         primary_user_id: q.primary_user_id,
         unassigned: q.unassigned,
         downloads_held: q.downloads_held,
+        compliance,
+        seen,
+        not_seen_days,
+        groups: groups.as_deref(),
+        no_profile_results,
+        services,
+        security,
+        stale_cutoff,
     };
     let items = devices::list(&st.pool, st.tenant_id, &filter).await?;
     let counts = if q.counts {
@@ -443,6 +536,7 @@ pub async fn list_devices(
     Ok(Json(DevicePage {
         items,
         next_cursor,
+        not_seen_days: counts.is_some().then_some(setting).flatten(),
         counts,
     }))
 }

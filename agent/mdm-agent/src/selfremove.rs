@@ -139,7 +139,8 @@ fn windows(sys: &dyn Sys) -> Result<String, String> {
     let dir = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into());
     let file = format!(r"{dir}\MyDM\remove-agent.ps1");
     let script = format!(
-        "$log = Join-Path $env:ProgramData 'MyDM\\agent-uninstall.log'\r\n\
+        "Remove-Item $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n\
+         $log = Join-Path $env:ProgramData 'MyDM\\agent-uninstall.log'\r\n\
          Get-Process mydm-tray, mdm-tray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\r\n\
          foreach ($c in @({list})) {{\r\n\
          \x20 for ($i = 0; $i -lt 120; $i++) {{\r\n\

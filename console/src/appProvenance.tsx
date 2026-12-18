@@ -7,7 +7,7 @@
 import { useState, type ReactNode } from "react";
 import { AppWindow, FileSliders, Globe, HardDriveDownload, MonitorSmartphone, Package, RefreshCw, Rss, Route, type LucideIcon } from "lucide-react";
 import { useLoad } from "./pages";
-import { Empty, Note, Section, Status } from "./ui";
+import { InnerLink, Empty, Note, Section, Status } from "./ui";
 import { formatBytes } from "./readable";
 import { fmtDateTime, t, tn } from "./i18n";
 import { fromMydm, installedBy, matchesSearch, programName, signerText, type Chain, type Trace } from "./provenance";
@@ -60,12 +60,12 @@ export function ChainSteps({ c }: { c: Chain }) {
             )}
           </Step>
           <Step icon={Package} label={t("Catalog app")}>
-            {c.app ? <a href={`#/app/${c.app.id}`}>{c.app.name}</a> : unknown}
+            {c.app ? <InnerLink href={`#/app/${c.app.id}`}>{c.app.name}</InnerLink> : unknown}
           </Step>
           <Step icon={FileSliders} label={t("Policy")}>
             {c.policy ? (
               <>
-                {c.policy.deleted ? <strong>{c.policy.name}</strong> : <a href={`#/policy/${c.policy.id}`}>{c.policy.name}</a>}
+                {c.policy.deleted ? <strong>{c.policy.name}</strong> : <InnerLink href={`#/policy/${c.policy.id}`}>{c.policy.name}</InnerLink>}
                 <span className="small-text">{t("Version {version}", { version: c.policy.version })}</span>
                 <span className="small-text">{t("Published {when} by {who}", { when: fmtDateTime(c.policy.published_at), who: c.policy.published_by })}</span>
                 {c.policy.deleted && <span className="small-text">{t("Deleted since")}</span>}
@@ -95,7 +95,7 @@ export function ChainSteps({ c }: { c: Chain }) {
         )}
       </Step>
       <Step icon={MonitorSmartphone} label={t("Installed")}>
-        <a href={`#/device/${c.device_id}/app-origins`}>{c.hostname || c.device_id}</a>
+        <InnerLink href={`#/device/${c.device_id}/app-origins`}>{c.hostname || c.device_id}</InnerLink>
         <span className="small-text">
           {x.name} {x.first ? x.first.version : x.version}
         </span>

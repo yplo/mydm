@@ -1408,7 +1408,7 @@ pub fn preview_pin_dialog() -> Option<String> {
 /// `--preview-password-dialog`: the MyDM password dialog (lab screenshots).
 pub fn preview_password_dialog() -> bool {
     unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        crate::win::dpi_aware();
         password_dialog(std::ptr::null_mut()).is_some()
     }
 }

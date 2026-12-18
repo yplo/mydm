@@ -15,6 +15,7 @@ import { getAssertion } from "./webauthn";
 
 import { t, tj } from "./i18n";
 import { Paged } from "./readable";
+import { ObjLink } from "./ui";
 interface VaultAccount {
   account: string;
   current_counter?: number;
@@ -567,7 +568,11 @@ export function RecoveryKeySearch({ go }: { go: (route: string) => void }) {
             {page.map((k) => (
               <tr key={`${k.device_id}/${k.account}/${k.counter}`} className="click" onClick={() => go(`device/${k.device_id}`)}>
                 <td>
-                  <strong>{k.hostname ?? k.device_id.slice(0, 8)}</strong>
+                  <strong>
+                    <ObjLink kind="device" id={k.device_id}>
+                      {k.hostname ?? k.device_id.slice(0, 8)}
+                    </ObjLink>
+                  </strong>
                   {k.serial && <div className="muted small-text mono">{k.serial}</div>}
                   {k.device_status === "retired" && <div className="muted small-text">{t("retired")}</div>}
                 </td>

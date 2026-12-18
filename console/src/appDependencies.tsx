@@ -8,7 +8,7 @@ import { Boxes, CircleAlert, Plus, RefreshCw, Send } from "lucide-react";
 import { api } from "./api";
 import { fail, useLoad, type Flash } from "./pages";
 import { formatBytes } from "./readable";
-import { Note, Section, Status } from "./ui";
+import { InnerLink, Note, ObjLinks, Section, Status } from "./ui";
 import { t, tj, tn } from "./i18n";
 
 export interface Need {
@@ -110,7 +110,7 @@ function NeedState({ n }: { n: Need }) {
 }
 
 function Name({ n }: { n: Need }) {
-  return n.app_id ? <a href={`#/app/${n.app_id}`}>{n.name}</a> : <>{n.name}</>;
+  return n.app_id ? <InnerLink href={`#/app/${n.app_id}`}>{n.name}</InnerLink> : <>{n.name}</>;
 }
 
 const CODENAMES: Record<string, string> = {
@@ -301,7 +301,9 @@ export function NeedsSection({ id, name, d, onDone }: { id: string; name: string
       {now && now.removed.length > 0 && <p className="small-text muted">{t("No longer needed since {version}: {packages}", { version: now.version, packages: now.removed.join(", ") })}</p>}
       {d.groups_without.length > 0 && (
         <Note>
-          {t("These groups have the app without what it needs: {groups}. They get it with the next version, or now.", { groups: d.groups_without.map((g) => g.group_name).join(", ") })}{" "}
+          {tj("These groups have the app without what it needs: {groups}. They get it with the next version, or now.", {
+            groups: <ObjLinks kind="group" items={d.groups_without.map((g) => ({ id: g.group_id, name: g.group_name }))} />,
+          })}{" "}
           <button disabled={busy} onClick={() => void addNow()}>
             <Send size={16} aria-hidden="true" /> {t("Add it now")}
           </button>
@@ -329,7 +331,7 @@ export function NeedsSection({ id, name, d, onDone }: { id: string; name: string
                 {d.needed_by.map((a, i) => (
                   <span key={a.source_id}>
                     {i > 0 && ", "}
-                    <a href={`#/app/${a.app_id}`}>{a.name}</a>
+                    <InnerLink href={`#/app/${a.app_id}`}>{a.name}</InnerLink>
                   </span>
                 ))}
               </>
@@ -362,7 +364,7 @@ export function Conflicts({ name, list }: { name: string; list?: Dependencies["c
       <ul className="small-text">
         {list.map((c) => (
           <li key={`${c.source_id} ${c.package_id}`}>
-            <strong>{c.package_id}</strong>: {name} ({rangeWords(c.range)}), <a href={`#/app/${c.app_id}`}>{c.name}</a> ({rangeWords(c.other_range)})
+            <strong>{c.package_id}</strong>: {name} ({rangeWords(c.range)}), <InnerLink href={`#/app/${c.app_id}`}>{c.name}</InnerLink> ({rangeWords(c.other_range)})
           </li>
         ))}
       </ul>
@@ -396,7 +398,7 @@ export function AppsMissingNeeds({ sources }: { sources: { id: string; app_id: s
             {list.map((s, i) => (
               <span key={s.id}>
                 {i > 0 && ", "}
-                <a href={`#/app/${s.app_id}`}>{s.name}</a> ({s.dependencies_missing})
+                <InnerLink href={`#/app/${s.app_id}`}>{s.name}</InnerLink> ({s.dependencies_missing})
               </span>
             ))}
           </>

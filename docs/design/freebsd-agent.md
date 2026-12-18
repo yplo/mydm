@@ -32,7 +32,7 @@ FreeBSD servers, appliances and desktops managed like Linux machines: enrolled w
 | --- | --- |
 | `desktop.password@1` | Password rules in the `default` class of `/etc/login.conf` (`minpasswordlen`, `mixpasswordcase`, `passwordtime`), `cap_mkdb` after a change; history, minimum age and lockout have no FreeBSD equivalent and make the setting `failed` with a reason |
 | `desktop.time@1` | `server` lines in a marked block of `/etc/ntp.conf` (the stock `pool` lines turned off), `ntpd_enable` through `sysrc`, time zone with `tzsetup` |
-| `desktop.ca_certificates@1` | Certificates into `/usr/local/share/certs` (the local trust folder `certctl` reads) and `certctl rehash` |
+| `desktop.ca_certificates@1` | Certificates into `/usr/local/share/certs` and `certctl rehash`. That is the local trust folder both `certctl` versions read: 14's shell script also reads `/usr/local/etc/ssl/certs`, 15's rewrite in C doesn't. The built-in **MyDM roots** policy puts MyDM's roots here too (16 Dec 2026) |
 | `desktop.credential_rotation@1` | Local admin password rotated with `pw usermod -h 0` (password on standard input), escrowed first as on Linux |
 | `desktop.compliance_profile@1` | Probes: `sysctl`, file, service (rc.d `status`), package (`pkg info`), mount (`mount -p`), kernel module (`kldstat`) |
 | `freebsd.sysctl@1` (new) | Values into `/etc/sysctl.conf.d/mydm-<id>.conf` and applied with `sysctl`; old values kept for undo. FreeBSD 14 and 15 don't read that folder at boot (only a pending change, D56898, would), so the agent's rc.d script loads `mydm-*.conf` before the agent starts |

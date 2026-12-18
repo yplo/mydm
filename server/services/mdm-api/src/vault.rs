@@ -470,21 +470,19 @@ pub async fn list_requests(
     State(st): State<AppState>,
     axum::extract::Query(q): axum::extract::Query<RequestQuery>,
 ) -> ApiResult<Json<Vec<db::ViewRequest>>> {
-    let all = db::requests(
-        &st.pool,
-        st.tenant_id,
-        q.device_id,
-        q.open.unwrap_or(true),
-        200,
-    )
-    .await?;
-    let mut out = vec![];
-    for r in all {
-        if in_scope(&st, r.device_id).await? {
-            out.push(r);
-        }
-    }
-    Ok(Json(out))
+    // The query keeps to the caller's device groups, so its limit counts only those requests.
+    let scope = crate::rbac::scope();
+    Ok(Json(
+        db::requests(
+            &st.pool,
+            st.tenant_id,
+            q.device_id,
+            q.open.unwrap_or(true),
+            scope.as_deref(),
+            200,
+        )
+        .await?,
+    ))
 }
 
 #[derive(Debug, Deserialize)]

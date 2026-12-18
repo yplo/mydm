@@ -1,5 +1,5 @@
 {
-  "description": "server_trust@1 (docs/contracts/v1.md §50): accept the valid lists in order, each pins the hashes beside it; refuse every invalid one with nothing held, and every while_held one after `switched`. Keys as in envelopes.json. The certificates are stand-ins, not X.509.",
+  "description": "server_trust@1 (docs/contracts/v1.md §50): accept the valid lists in order, each pins the hashes beside it and refuses those in `revoked` (none when absent, lowercase) and any certificate whose key is in `revoked_keys` (§50.6, lowercase); refuse every invalid one with nothing held, and every while_held one after `switched`. Keys as in envelopes.json. The certificates are stand-ins, not X.509.",
   "invalid": {
     "empty": {
       "format": "envelope@1",
@@ -13,6 +13,27 @@
       "kid": "policy-1-6a3803d5f059902a",
       "payload": "eyJmb3JtYXQiOiJzZXJ2ZXJfdHJ1c3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwibGF0ZXIiOjEsInJvb3RzIjpbeyJjZXJ0aWZpY2F0ZV9wZW0iOiItLS0tLUJFR0lOIENFUlRJRklDQVRFLS0tLS1cbmJtVjNJSEp2YjNRZ1kyVnlkR2xtYVdOaGRHVT1cbi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS1cbiIsImxhdGVyIjp0cnVlLCJzaGEyNTYiOiJlZjE4ZmFlMWMzMzJiYjY0ODQzNzBiZmI1ODJhNjI4NzU2YjgwYmZjNTNhN2RkNmQ2OGQ4M2Y4OTI2MDc3ZjBkIiwic3RhdHVzIjoicmV2b2tlZCJ9XSwidGVuYW50X2lkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAxIiwidmVyc2lvbiI6NX0",
       "sig": "XUkVRCeedj6PSFJL9hg_0EIFKERqi64y9DPkqiLSxFJYqSpRLIA6s6lQS7xdsyPCJu2_XaeJLEY84jRYgUw_Bg",
+      "type": "server_trust"
+    },
+    "revoked_and_trusted": {
+      "format": "envelope@1",
+      "kid": "policy-1-6a3803d5f059902a",
+      "payload": "eyJmb3JtYXQiOiJzZXJ2ZXJfdHJ1c3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwibGF0ZXIiOjEsInJldm9rZWQiOlt7InNoYTI1NiI6ImVmMThmYWUxYzMzMmJiNjQ4NDM3MGJmYjU4MmE2Mjg3NTZiODBiZmM1M2E3ZGQ2ZDY4ZDgzZjg5MjYwNzdmMGQifV0sInJvb3RzIjpbeyJjZXJ0aWZpY2F0ZV9wZW0iOiItLS0tLUJFR0lOIENFUlRJRklDQVRFLS0tLS1cbmJtVjNJSEp2YjNRZ1kyVnlkR2xtYVdOaGRHVT1cbi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS1cbiIsImxhdGVyIjp0cnVlLCJzaGEyNTYiOiJlZjE4ZmFlMWMzMzJiYjY0ODQzNzBiZmI1ODJhNjI4NzU2YjgwYmZjNTNhN2RkNmQ2OGQ4M2Y4OTI2MDc3ZjBkIiwic3RhdHVzIjoiYWN0aXZlIn1dLCJ0ZW5hbnRfaWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDEiLCJ2ZXJzaW9uIjo2fQ",
+      "sig": "6Gr5IF0cQEqXd2UBDyCcOtAVIUBUKKowdZsPB25q_nYp1yko47phA2LHaAIVxHVfG-kRIFixmpNnel6-QYCLBA",
+      "type": "server_trust"
+    },
+    "revoked_key_not_a_hash": {
+      "format": "envelope@1",
+      "kid": "policy-1-6a3803d5f059902a",
+      "payload": "eyJmb3JtYXQiOiJzZXJ2ZXJfdHJ1c3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwibGF0ZXIiOjEsInJldm9rZWQiOlt7InNoYTI1NiI6IjVhMWFhODZjYjM3ODY4NDg1YTczNDk5ZDE4MDBhMjkwNzRlZmIxOTAxZWNmODVlN2JlMTVlNTU4NGIzMTkxMDAiLCJzcGtpX3NoYTI1NiI6ImFiYyJ9XSwicm9vdHMiOlt7ImNlcnRpZmljYXRlX3BlbSI6Ii0tLS0tQkVHSU4gQ0VSVElGSUNBVEUtLS0tLVxuYm1WM0lISnZiM1FnWTJWeWRHbG1hV05oZEdVPVxuLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLVxuIiwibGF0ZXIiOnRydWUsInNoYTI1NiI6ImVmMThmYWUxYzMzMmJiNjQ4NDM3MGJmYjU4MmE2Mjg3NTZiODBiZmM1M2E3ZGQ2ZDY4ZDgzZjg5MjYwNzdmMGQiLCJzdGF0dXMiOiJhY3RpdmUifV0sInRlbmFudF9pZCI6IjAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMSIsInZlcnNpb24iOjZ9",
+      "sig": "NtiPb-GQ4Tm40oFKd58KBS68f96N7zW3fbt0pMCeF-mKTceQCPxfL9syodoZC9_Nv_qri1Fpl_aQDqCXR1tyAQ",
+      "type": "server_trust"
+    },
+    "revoked_not_a_hash": {
+      "format": "envelope@1",
+      "kid": "policy-1-6a3803d5f059902a",
+      "payload": "eyJmb3JtYXQiOiJzZXJ2ZXJfdHJ1c3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwibGF0ZXIiOjEsInJldm9rZWQiOlt7InNoYTI1NiI6ImFiYyJ9XSwicm9vdHMiOlt7ImNlcnRpZmljYXRlX3BlbSI6Ii0tLS0tQkVHSU4gQ0VSVElGSUNBVEUtLS0tLVxuYm1WM0lISnZiM1FnWTJWeWRHbG1hV05oZEdVPVxuLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLVxuIiwibGF0ZXIiOnRydWUsInNoYTI1NiI6ImVmMThmYWUxYzMzMmJiNjQ4NDM3MGJmYjU4MmE2Mjg3NTZiODBiZmM1M2E3ZGQ2ZDY4ZDgzZjg5MjYwNzdmMGQiLCJzdGF0dXMiOiJhY3RpdmUifV0sInRlbmFudF9pZCI6IjAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMSIsInZlcnNpb24iOjZ9",
+      "sig": "IzZWV8mo4ICk-fNsfDe9aP3qAmL88DU905XSnCO-Cc7iuJRmaUdfQXTh0Z_4e1F9TN82ObGZ8dsSvL5rJWDpCQ",
       "type": "server_trust"
     },
     "version_zero": {
@@ -111,6 +132,26 @@
         "ef18fae1c332bb6484370bfb582a628756b80bfc53a7dd6d68d83f8926077f0d"
       ],
       "version": 4
+    },
+    {
+      "envelope": {
+        "format": "envelope@1",
+        "kid": "policy-1-6a3803d5f059902a",
+        "payload": "eyJmb3JtYXQiOiJzZXJ2ZXJfdHJ1c3RAMSIsImlzc3VlZF9hdCI6IjIwMjYtMTEtMjVUMDA6MDA6MDBaIiwibGF0ZXIiOjEsInJldm9rZWQiOlt7ImxhdGVyIjp0cnVlLCJzaGEyNTYiOiI1QTFBQTg2Q0IzNzg2ODQ4NUE3MzQ5OUQxODAwQTI5MDc0RUZCMTkwMUVDRjg1RTdCRTE1RTU1ODRCMzE5MTAwIiwic3BraV9zaGEyNTYiOiJEQzg3MTlDQTAxMkNCRjdCODRBOEM3MEFDQjNBQUYxMDMxNEQyMERFNjNCQzVBOUZENkU2Q0M3NEQ4REQyRDU3In1dLCJyb290cyI6W3siY2VydGlmaWNhdGVfcGVtIjoiLS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tXG5ibVYzSUhKdmIzUWdZMlZ5ZEdsbWFXTmhkR1U9XG4tLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tXG4iLCJsYXRlciI6dHJ1ZSwic2hhMjU2IjoiZWYxOGZhZTFjMzMyYmI2NDg0MzcwYmZiNTgyYTYyODc1NmI4MGJmYzUzYTdkZDZkNjhkODNmODkyNjA3N2YwZCIsInN0YXR1cyI6ImFjdGl2ZSJ9XSwidGVuYW50X2lkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAxIiwidmVyc2lvbiI6NX0",
+        "sig": "NH0Xfzmq5_SLMruEbU_fywvaJgOG202tjhxXXT01Q4t6QMHEIQUToY_bs5ZQvw8dM3u9v-ZB5CXs1DJnGVSDBg",
+        "type": "server_trust"
+      },
+      "name": "revoking",
+      "pins": [
+        "ef18fae1c332bb6484370bfb582a628756b80bfc53a7dd6d68d83f8926077f0d"
+      ],
+      "revoked": [
+        "5a1aa86cb37868485a73499d1800a29074efb1901ecf85e7be15e5584b319100"
+      ],
+      "revoked_keys": [
+        "dc8719ca012cbf7b84a8c70acb3aaf10314d20de63bc5a9fd6e6cc74d8dd2d57"
+      ],
+      "version": 5
     }
   ],
   "verify_at": "2026-12-01T00:00:00Z",

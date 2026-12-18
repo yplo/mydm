@@ -522,12 +522,12 @@ async fn desktop_agent_releases(opts: PgPoolOptions, connect: PgConnectOptions) 
         .unwrap();
     let dir = tmp_dir();
     let store = mdm_content::ContentStore::new(&dir);
-    let admin = mdm_api::router(
-        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
-            .with_content(store.clone())
-            .with_install("http://mdm.lan", "https://mdm.lan", Some(&"ab".repeat(32)))
-            .unwrap(),
-    );
+    let state = mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+        .with_content(store.clone())
+        .with_install("http://mdm.lan", "https://mdm.lan", Some(&"ab".repeat(32)))
+        .unwrap();
+    mdm_api::upgrade::record_start(&state).await.unwrap();
+    let admin = mdm_api::router(state);
     let device = mdm_device::router(mdm_device::AppState::new(pool.clone()).with_content(store));
     let get = |uri: &str| Request::builder().uri(uri).body(Body::empty()).unwrap();
     let one_liner = || {
@@ -652,10 +652,53 @@ async fn desktop_agent_releases(opts: PgPoolOptions, connect: PgConnectOptions) 
         "{sh}"
     );
     let (_, ps) = send(&device, get("/mdm/install.ps1")).await;
-    assert!(String::from_utf8(ps)
-        .unwrap()
-        .contains(&format!("'msi-x86_64' = '{msi_sha}'")));
+    let ps = String::from_utf8(ps).unwrap();
+    assert!(ps.contains(&format!("'msi-x86_64' = '{msi_sha}'")));
     let (_, after) = send(&admin, one_liner()).await;
+    // That MSI is unsigned: the script refuses it, and the answer says so beforehand.
+    assert!(ps.contains("\n$AllowUnsigned = $false\n"));
+    assert_eq!(
+        v(&after)["windows_agent"],
+        json!({"unsigned": ["msi-x86_64"], "unsigned_allowed": false, "refused": true})
+    );
+    let check = || json_req(Method::GET, "/api/v1/upgrade", Some(ADMIN), None);
+    let state = |b: &[u8]| {
+        v(b)["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "windows_agent_signed")
+            .unwrap()["state"]
+            .clone()
+    };
+    let (_, b) = send(&admin, check()).await;
+    assert_eq!(state(&b), "needs_attention");
+    // The Owner allows it: the served script changes at once, with the hash the new command has.
+    let (s, b) = send(
+        &admin,
+        json_req(
+            Method::PATCH,
+            "/api/v1/settings",
+            Some(ADMIN),
+            Some(json!({"values": {"enrollment.allow_unsigned_windows_agent": true}})),
+        ),
+    )
+    .await;
+    assert!(s.is_success(), "{}", String::from_utf8_lossy(&b));
+    let (_, allowed) = send(&admin, one_liner()).await;
+    let (_, ps2) = send(&device, get("/mdm/install.ps1")).await;
+    assert!(String::from_utf8_lossy(&ps2).contains("\n$AllowUnsigned = $true\n"));
+    assert_eq!(
+        v(&allowed)["commands"]["windows_script_sha256"],
+        mdm_core::secrets::sha256_hex(&ps2)
+    );
+    assert_eq!(v(&allowed)["windows_agent"]["refused"], false);
+    assert_eq!(
+        v(&allowed)["windows_agent"]["unsigned"],
+        json!(["msi-x86_64"])
+    );
+    let (_, b) = send(&admin, check()).await;
+    assert_eq!(state(&b), "ok");
     let new_hash = v(&after)["commands"]["linux_script_sha256"]
         .as_str()
         .unwrap()

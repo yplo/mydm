@@ -11,7 +11,7 @@ import { api, type Setting } from "./api";
 import { rangeWords } from "./appDependencies";
 import { t, tn } from "./i18n";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Note, Section, Status } from "./ui";
+import { InnerLink, Note, Section, Status } from "./ui";
 
 export type ReadinessState = "ready" | "setup" | "not_reported" | "blocked" | "unknown";
 
@@ -104,7 +104,7 @@ export function AppConflicts({ list }: { list?: AppConflict[] }) {
       <ul className="small-text">
         {list.map((c) => (
           <li key={`${c.app_id} ${c.other_app_id} ${c.package_id}`}>
-            <strong>{c.package_id}</strong>: <a href={`#/app/${c.app_id}`}>{c.name}</a> ({rangeWords(c.range)}), <a href={`#/app/${c.other_app_id}`}>{c.other_name}</a> ({rangeWords(c.other_range)})
+            <strong>{c.package_id}</strong>: <InnerLink href={`#/app/${c.app_id}`}>{c.name}</InnerLink> ({rangeWords(c.range)}), <InnerLink href={`#/app/${c.other_app_id}`}>{c.other_name}</InnerLink> ({rangeWords(c.other_range)})
           </li>
         ))}
       </ul>
@@ -241,7 +241,7 @@ export function PolicyReadiness({ policyId, settings }: { policyId: string; sett
                             <ul>
                               {[...s.blocked, ...s.setup].map((d) => (
                                 <li key={d.device_id}>
-                                  <a href={`#/device/${d.device_id}`}>{d.hostname ?? d.device_id}</a>
+                                  <InnerLink href={`#/device/${d.device_id}`}>{d.hostname ?? d.device_id}</InnerLink>
                                   <ul>
                                     {d.requirements.map((o) => (
                                       <OutcomeLine key={o.id} o={o} />

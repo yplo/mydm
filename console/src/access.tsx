@@ -10,7 +10,8 @@ import { ChevronDown, ChevronRight, CircleCheck, FileUp, Fingerprint, KeyRound, 
 import { SignInAs, type Impersonating } from "./impersonate";
 import type { SessionTimes } from "./sessionTimeout";
 import { accountsFromCsv, type AccountRow } from "./adminUsersCsv";
-import { Empty, NewPasswordFields, Note, passwordProblem, QrCode, Section, Status } from "./ui";
+import { Empty, InnerLink, NewPasswordFields, Note, passwordProblem, QrCode, Section, Status } from "./ui";
+import { mayOpen, objectHref } from "./navTree";
 import { fmtDateTime, t, tn } from "./i18n";
 import { isObj, JsonToggle, usePaged } from "./readable";
 import { DurationInput } from "./duration";
@@ -861,12 +862,27 @@ interface AuditEntry {
 }
 
 /** `only`: what one person did in a span of time (`[actor, from, until]`, from the address). */
+/** What an audit entry's target (`device:<id>`, `device_group:<id>`, `policy:<id>`) opens, while it
+ * still exists: devices are never deleted (retired ones keep their page); groups and policies only
+ * when the current lists hold them. Other targets stay text. */
+export function auditTargetHref(target: string, live: { groups?: string[] | null; policies?: string[] | null }): string | null {
+  const m = /^(device|device_group|policy):([0-9a-f-]{36})$/i.exec(target);
+  if (!m) return null;
+  const [, kind, id] = m;
+  if (kind === "device") return objectHref("device", id);
+  if (kind === "device_group") return live.groups?.includes(id) ? objectHref("group", id) : null;
+  return live.policies?.includes(id) ? objectHref("policy", id) : null;
+}
+
 export function Audit({ only = [] }: { only?: string[] }) {
   const [actor, from, until] = only.map(decodeURIComponent);
   const filter = actor && from && until ? `&${new URLSearchParams({ actor, from, until })}` : "";
   // The hash chain is checked once, not for every page: the check reads the whole log.
   const [chain, chainErr] = useLoad<{ chain_ok: boolean; first_bad_id: number | null }>("/audit?limit=1");
   const paged = useServerPage<AuditEntry>(`/audit?verify=false${filter}`, "audit");
+  const [groups] = useLoad<{ id: string }[]>(mayOpen("#/groups") ? "/device-groups" : null);
+  const [policies] = useLoad<{ id: string }[]>(mayOpen("#/policies") ? "/policies" : null);
+  const live = { groups: groups?.map((g) => g.id), policies: policies?.map((p) => p.id) };
   const items = paged.rows ?? [];
   const [open, setOpen] = useState<Set<number>>(new Set());
   const toggle = (id: number) => {
@@ -911,7 +927,10 @@ export function Audit({ only = [] }: { only?: string[] }) {
                   <td>
                     <span className="tag">{e.action}</span>
                   </td>
-                  <td className="mono small-text">{e.target}</td>
+                  <td className="mono small-text">{(() => {
+                    const href = auditTargetHref(e.target, live);
+                    return href ? <InnerLink href={href}>{e.target}</InnerLink> : e.target;
+                  })()}</td>
                   <td>
                     {has && (
                       <button type="button" className="small" aria-expanded={shown} onClick={() => toggle(e.id)}>

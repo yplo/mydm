@@ -10,7 +10,7 @@ import { useState, type FormEvent } from "react";
 import { ShieldCheck, ShieldPlus } from "lucide-react";
 import { api } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Empty, Note, Section, Status } from "./ui";
+import { InnerLink, Empty, Note, Section, Status } from "./ui";
 import { fmtDateTime, t, tj, tn } from "./i18n";
 import { usePaged } from "./readable";
 
@@ -233,9 +233,9 @@ function RequestTable({ rows, showDevice, go, onChange }: { rows: AdminRequestRo
             {showDevice && (
               <td>
                 {go ? (
-                  <a href={`#/device/${r.device_id}`} onClick={(e) => (e.preventDefault(), go(`device/${r.device_id}`))}>
+                  <InnerLink href={`#/device/${r.device_id}`}>
                     {r.hostname ?? r.device_id.slice(0, 8)}
-                  </a>
+                  </InnerLink>
                 ) : (
                   (r.hostname ?? r.device_id.slice(0, 8))
                 )}

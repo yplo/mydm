@@ -4,7 +4,9 @@
 //! Following the server's root CA when it is replaced (contract §50,
 //! docs/design/root-ca-rotation.md): a verified list's roots are trusted at once, beside those
 //! held. The others are dropped only after the server was reached with the listed ones alone, so
-//! a mistake on the server never costs the device its connection.
+//! a mistake on the server never costs the device its connection. The list's revoked CA
+//! certificates are refused from the next connection on (`net::revoked_of`), with no trial: a
+//! revoked intermediate is never one the server still uses.
 
 use crate::net;
 use crate::state::State;
@@ -21,15 +23,33 @@ pub fn take(st: &mut State, env: &Envelope, now: DateTime<Utc>) -> Result<(), St
     };
     // A certificate the TLS library can't use would stop every later connection: refuse the list
     // before anything is stored.
+    let revoked_keys = held.list.revoked_spki_sha256();
     for r in held.list.trusted() {
         net::check_root(&r.certificate_pem)
             .map_err(|e| format!("server_trust: root {}: {e:#}", r.sha256))?;
+        // A root whose key the same list revokes would refuse every chain that presents it.
+        let key = net::pem_certs(std::slice::from_ref(&r.certificate_pem))
+            .ok()
+            .and_then(|c| c.first().and_then(|c| net::spki_sha256(c)));
+        if key.is_some_and(|k| revoked_keys.contains(&k)) {
+            return Err(format!(
+                "server_trust: root {} is both trusted and revoked",
+                r.sha256
+            ));
+        }
     }
     for r in held.list.trusted() {
         if !has(&st.root_cas, &r.sha256) {
             tracing::info!(root = %r.sha256, version = held.list.version, "new root CA of the server trusted");
             st.root_cas.push(r.certificate_pem.clone());
         }
+    }
+    if !held.list.revoked.is_empty() {
+        tracing::info!(
+            revoked = held.list.revoked.len(),
+            version = held.list.version,
+            "revoked CA certificates of the server refused from now on"
+        );
     }
     st.server_trust = Some(held);
     Ok(())

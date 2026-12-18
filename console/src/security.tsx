@@ -8,7 +8,9 @@
 import { Fragment, useState } from "react";
 import { Bug, Laptop, Network, Radar, ScrollText, ShieldAlert, ShieldCheck, ShieldQuestion, type LucideIcon } from "lucide-react";
 import { useLoad } from "./pages";
-import { Empty, nice, Note, PlatformIcon, Platforms, platformLabel, Section, Stat, Status } from "./ui";
+import { mayOpen } from "./navTree";
+import { devicesHref, SECURITY_CATEGORIES, securityLabel, type DeviceFilter } from "./deviceFilters";
+import { Empty, InnerLink, LinkStat, nice, Note, PlatformIcon, Platforms, platformLabel, Section, Status } from "./ui";
 
 import { t, tn, tj } from "./i18n";
 type Go = (route: string) => void;
@@ -74,13 +76,8 @@ interface DeviceTool {
   stale: boolean;
 }
 
-const CATEGORIES: [string, string, LucideIcon][] = [
-  ["antimalware", t("Anti-malware"), Bug],
-  ["edr", "EDR", Radar],
-  ["siem", t("SIEM / log agent"), ScrollText],
-  ["vulnerability", t("Vulnerability scanner"), ShieldQuestion],
-  ["nac", t("Network access (NAC)"), Network],
-];
+const ICONS: Record<string, LucideIcon> = { antimalware: Bug, edr: Radar, siem: ScrollText, vulnerability: ShieldQuestion, nac: Network };
+const CATEGORIES: [string, string, LucideIcon][] = SECURITY_CATEGORIES.map(([k, label]) => [k, label(), ICONS[k]]);
 
 export function categoryLabel(c: string): string {
   return CATEGORIES.find(([k]) => k === c)?.[1] ?? (c === "firewall" ? t("Firewall") : nice(c));
@@ -177,11 +174,12 @@ export function DeviceSecurityTools({ section }: { section: unknown }) {
   );
 }
 
-function DeviceLink({ go, id, label }: { go: Go; id: string; label: string }) {
+function DeviceLink({ id, label }: { go?: Go; id: string; label: string }) {
+  if (!mayOpen(`#/device/${id}`)) return <span className="tag">{label}</span>;
   return (
-    <a href={`#/device/${id}`} className="tag" onClick={(e) => (e.preventDefault(), go(`device/${id}`))}>
+    <InnerLink className="tag" href={`#/device/${id}`}>
       {label}
-    </a>
+    </InnerLink>
   );
 }
 
@@ -214,14 +212,16 @@ export function SecurityToolsPage({ go }: { go: Go }) {
   const devices = total((c) => c.devices);
   const reporting = total((c) => c.reporting);
   const notReporting = devices - reporting;
+  // The device list with what a number counts (the tiles count every platform).
+  const list = (f: DeviceFilter) => devicesHref(f);
 
   return (
     <>
       {err && <Note tone="bad">{err}</Note>}
       <div className="stats">
-        <Stat icon={Laptop} label={t("Devices reporting security tools")} value={o ? `${reporting} of ${devices}` : "…"} />
-        <Stat icon={ShieldCheck} label={t("Running anti-malware")} value={o ? `${total((c) => c.antimalware)} of ${reporting}` : "…"} tone={o && total((c) => c.antimalware) < reporting ? "warn" : "ok"} />
-        <Stat icon={ShieldAlert} label={t("Devices with signatures older than {staleDays} days", { staleDays })} value={o ? total((c) => c.stale_signatures) : "…"} tone={o && total((c) => c.stale_signatures) > 0 ? "bad" : "ok"} />
+        <LinkStat href={list({ security: "reporting" })} icon={Laptop} label={t("Devices reporting security tools")} value={o ? `${reporting} of ${devices}` : "…"} />
+        <LinkStat href={list({ security: "with_antimalware" })} icon={ShieldCheck} label={t("Running anti-malware")} value={o ? `${total((c) => c.antimalware)} of ${reporting}` : "…"} tone={o && total((c) => c.antimalware) < reporting ? "warn" : "ok"} />
+        <LinkStat href={list({ security: "stale", staleDays })} icon={ShieldAlert} label={securityLabel("stale", staleDays)} value={o ? total((c) => c.stale_signatures) : "…"} tone={o && total((c) => c.stale_signatures) > 0 ? "bad" : "ok"} />
       </div>
       {notReporting > 0 && (
         <Note>
@@ -263,23 +263,34 @@ export function SecurityToolsPage({ go }: { go: Go }) {
                   <PlatformIcon platform={c.platform} /> {platformLabel(c.platform)}
                 </td>
                 <td>
-                  {c.reporting} / {c.devices}
+                  <InnerLink href={devicesHref({ platform: c.platform, security: "reporting" })}>{c.reporting}</InnerLink> / {c.devices}
                 </td>
-                {CATEGORIES.map(([k]) => {
+                {CATEGORIES.map(([k, label]) => {
                   const n = c[k as keyof Coverage] as number;
                   return (
                     <td key={k}>
                       {c.reporting ? (
-                        <span className={n < c.reporting && k === "antimalware" ? "status status-warn" : undefined}>
-                          {n} / {c.reporting}
-                        </span>
+                        <>
+                          <span className={n < c.reporting && k === "antimalware" ? "status status-warn" : undefined}>
+                            <InnerLink href={devicesHref({ platform: c.platform, security: `with_${k}` })}>{n}</InnerLink> / {c.reporting}
+                          </span>
+                          {n < c.reporting && (
+                            <div className="small-text">
+                              <InnerLink href={devicesHref({ platform: c.platform, security: `without_${k}` })}>{t("{n} without {category}", { n: c.reporting - n, category: label })}</InnerLink>
+                            </div>
+                          )}
+                        </>
                       ) : (
                         <span className="muted">—</span>
                       )}
                     </td>
                   );
                 })}
-                <td>{c.stale_signatures ? <Status value="stale" label={String(c.stale_signatures)} /> : 0}</td>
+                <td>
+                  <InnerLink href={devicesHref({ platform: c.platform, security: "stale", staleDays })}>
+                    {c.stale_signatures ? <Status value="stale" label={String(c.stale_signatures)} /> : 0}
+                  </InnerLink>
+                </td>
               </tr>
             ))}
           </tbody>

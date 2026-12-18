@@ -8,10 +8,53 @@ is in [`docs/UPGRADING.md`](docs/UPGRADING.md); the full list of features is in
 <!-- toc:begin -->
 **Contents**
 
+- [26.12.19](#261219)
 - [26.12.18](#261218)
 - [26.12.16](#261216)
 - [26.12.15](#261215)
 <!-- toc:end -->
+
+## 26.12.19
+
+New Windows computers can be enrolled again while the agent's installers are unsigned, the home
+page shows what needs attention, and devices refuse a server authority whose key leaked.
+
+Upgrading from 26.12.18 runs by itself, with one database migration. To enroll Windows computers,
+an Owner turns on one setting, described first below; the details are in
+[`docs/UPGRADING.md`](https://github.com/yplo/mydm/blob/main/docs/UPGRADING.md#261219).
+
+**Enrolling Windows computers**
+
+- The Windows install command stopped with `agent MSI signature is not valid (NotSigned)`, because
+  the release's MSIs carry no Authenticode signature. This release's MSIs are unsigned too. An
+  Owner can now turn on **Allow an unsigned Windows agent** under **Settings → Devices → Enrollment
+  and check-in** (off by default), then generate a new Windows command. The command still installs
+  only a file whose SHA-256 the server wrote into it, and refuses a signature that is present but
+  not valid.
+- The console says so beforehand when a Windows command would stop, and the upgrade wizard checks
+  it.
+
+**Server and console**
+
+- Needs attention on the home page: certificates and keys that end soon, approvals that wait, and
+  commands that failed, with pages for failed commands and for password views to approve.
+- Compliance over time: a daily summary per group, platform and profile, as a chart and a table.
+  It starts empty after the upgrade.
+- Numbers on the home page, the compliance pages and Security tools open the devices they count,
+  and names of devices, groups, policies, apps, people and scripts are links where your role may
+  open them. The device list can be filtered by group.
+- App Store requests and password view requests show only the devices in your device groups.
+
+**Agents**
+
+- Windows, Linux and Android: a server certificate authority revoked because its key leaked is
+  refused by its certificate and by its key.
+- Linux and FreeBSD: files the agent writes for people can be read by them. GNOME now shows the
+  wallpaper and lock screen and enforces the screen lock it already reported; people may have to
+  sign out and in again. Scripts the agent runs now use umask 022.
+- Windows: people can read the icons of web apps.
+- Windows 7, 8 and 8.1: the tray starts again.
+- FreeBSD: MyDM's root certificates are installed in the trust store.
 
 ## 26.12.18
 

@@ -118,6 +118,7 @@ pub async fn enrollment_ticket(
     let tls = || {
         roots.map(|r| Tls {
             roots: r,
+            revoked: crate::net::NO_REVOKED,
             identity: None,
         })
     };

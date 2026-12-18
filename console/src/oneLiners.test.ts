@@ -4,7 +4,7 @@
 // The Linux, Windows and FreeBSD enrollment one-liners of the Enrollment page, are shown one block per system, each with its own hash.
 
 import { describe, expect, it } from "vitest";
-import { oneLinerRows } from "./oneLiners";
+import { oneLinerRows, unsignedState } from "./oneLiners";
 
 const c = {
   linux_bash: "curl … linux",
@@ -30,5 +30,16 @@ describe("oneLinerRows", () => {
   it("leaves FreeBSD out when an older server sends no command for it", () => {
     const { freebsd_sh: _, ...old } = c;
     expect(oneLinerRows(old, false).map((r) => r.platform)).toEqual(["linux", "windows"]);
+  });
+});
+
+describe("unsignedState", () => {
+  it("says when the Windows command would stop", () => {
+    const unsigned = ["msi-x86_64"];
+    expect(unsignedState({ unsigned, unsigned_allowed: false, refused: true })).toBe("refused");
+    expect(unsignedState({ unsigned, unsigned_allowed: false, refused: false })).toBe("partly");
+    expect(unsignedState({ unsigned, unsigned_allowed: true, refused: false })).toBe("allowed");
+    expect(unsignedState({ unsigned: [], unsigned_allowed: false, refused: false })).toBeNull();
+    expect(unsignedState(undefined)).toBeNull(); // older server
   });
 });

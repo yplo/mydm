@@ -201,15 +201,24 @@ pub struct ResultsQuery {
     /// Rule outcome filter for the per-rule list (`fail`, `pass`, …).
     #[serde(default)]
     outcome: Option<String>,
+    /// Devices of one platform (`windows`, `linux`, `freebsd`, `android`); added 17 Dec 2026.
+    #[serde(default)]
+    platform: Option<String>,
     #[serde(default)]
     limit: Option<i64>,
 }
+
+/// Platforms a compliance result can come from.
+const RESULT_PLATFORMS: &[&str] = &["windows", "linux", "freebsd", "android"];
 
 #[derive(Serialize)]
 pub struct ComplianceResults {
     items: Vec<db::DeviceCompliance>,
     /// Each rule's result, when the query names a device and its setting; null otherwise.
     rules: Option<Vec<db::RuleResultRow>>,
+    /// How many results match without `limit`, when the query names no device (added 17 Dec
+    /// 2026): the number on the Compliance page that opened this list.
+    total: Option<i64>,
 }
 
 /// `GET /api/v1/compliance/results`: latest result per device and setting; with `device_id` and
@@ -226,18 +235,20 @@ pub async fn results(
     ] {
         check_len(name, v.as_deref(), max)?;
     }
+    let platform = crate::handlers::one_of("platform", q.platform.as_deref(), RESULT_PLATFORMS)?;
     let groups = caller_groups();
     let limit = q.limit.unwrap_or(100).clamp(1, 1000);
-    let items = db::devices(
-        &st.pool,
-        st.tenant_id,
-        groups.as_deref(),
-        q.device_id,
-        q.profile_id.as_deref(),
-        q.state.as_deref(),
-        limit,
-    )
-    .await?;
+    let filter = db::ResultsFilter {
+        device_id: q.device_id,
+        profile_id: q.profile_id.as_deref(),
+        state: q.state.as_deref(),
+        platform,
+    };
+    let items = db::devices(&st.pool, st.tenant_id, groups.as_deref(), filter, limit).await?;
+    let total = match q.device_id {
+        Some(_) => None,
+        None => Some(db::count_devices(&st.pool, st.tenant_id, groups.as_deref(), filter).await?),
+    };
     let mut rules = None;
     if let (Some(device_id), Some(setting_id)) = (q.device_id, &q.setting_id) {
         // In scope only when the device's own summary row came back through the scoped query.
@@ -257,7 +268,11 @@ pub async fn results(
             );
         }
     }
-    Ok(Json(ComplianceResults { items, rules }))
+    Ok(Json(ComplianceResults {
+        items,
+        rules,
+        total,
+    }))
 }
 
 #[derive(Deserialize)]

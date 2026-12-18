@@ -6,11 +6,18 @@
 // (GET /api/v1/dashboard): devices by platform and by compliance, devices not seen for a while, and
 // compliance profile rates by profile, platform and group. Devices that send no compliance report
 // are "not reporting", never failing. Callers without `device.view` see the page without its tiles.
-import { CircleSlash, Clock, LayoutDashboard, MonitorSmartphone, ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-react";
+// "Needs attention" shows certificates and signing keys ending, approvals waiting and recently
+// failed commands, each only when the answer carries it (the caller may see that page), each tile
+// a link to the page with the same items. The device tiles and rows link to the device list filtered
+// to the devices they count (deviceFilters.ts; the server filters with the same SQL), and profile rows
+// to that profile on the Compliance page.
+import type { LucideIcon } from "lucide-react";
+import { AppWindow, BadgeCheck, CircleAlert, CircleSlash, Clock, FileCog, KeyRound, LayoutDashboard, MonitorSmartphone, ScrollText, ShieldAlert, ShieldBan, ShieldCheck, ShieldQuestion, SquareTerminal, UserCog } from "lucide-react";
 import { useLoad } from "./pages";
-import { Note, PlatformIcon, platformLabel, Section, Stat, Status } from "./ui";
+import { InnerLink, PlatformIcon, platformLabel, LinkRow, LinkStat, Note, Section, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
-import { rate } from "./compliance";
+import { profileHref, rate } from "./compliance";
+import { devicesHref, stateLabel } from "./deviceFilters";
 
 export interface Count {
   key: string;
@@ -38,10 +45,87 @@ export interface GroupRate {
   last_checked_at?: string | null;
 }
 
+/** The parts of certificate health (`GET /pki/health`) the home page counts. */
+export interface CertHealthPart {
+  authorities: { warn: boolean }[];
+  keys?: { warn: boolean }[];
+  issued: { kind: string; ending_soon: number; ended: number }[];
+}
+
+export interface Waiting {
+  kind: string;
+  waiting: number;
+  oldest_at?: string | null;
+}
+
+export interface FailedCommands {
+  days: number;
+  commands: number;
+  by_type: { type: string; commands: number; devices: number }[];
+}
+
 export interface Dashboard {
   not_seen_days: number;
   devices: { total: number; by_platform: Count[]; by_compliance: Count[]; not_seen: number; never_seen: number };
   compliance: { by_profile: ProfileRate[]; by_group: GroupRate[]; not_reporting: { platform: string; devices: number }[] };
+  /** Only for callers with `key.view`. */
+  certificates?: CertHealthPart;
+  /** Only the kinds the caller may see; absent when none. */
+  approvals?: Waiting[];
+  failed_commands?: FailedCommands;
+}
+
+/** Each approval kind: its words, icon and the page that lists the same requests. */
+export const APPROVAL_PAGES: Record<string, { label: () => string; icon: LucideIcon; href: string }> = {
+  admin_access: { label: () => t("Admin rights requests"), icon: UserCog, href: "#/admin-rights" },
+  credential_view: { label: () => t("Password views to approve"), icon: KeyRound, href: "#/credential-requests" },
+  store: { label: () => t("App Store requests"), icon: AppWindow, href: "#/apps/updates" },
+  app_control: { label: () => t("App control requests"), icon: ShieldBan, href: "#/apps/control/requests" },
+  settings: { label: () => t("Settings changes to approve"), icon: FileCog, href: "#/settings" },
+  script: { label: () => t("Script versions to approve"), icon: ScrollText, href: "#/scripts" },
+};
+
+/** CAs and keys that need replacing and issued certificates ending soon or ended. */
+export function certCounts(c: CertHealthPart): { cas: number; keys: number; issued: number } {
+  return {
+    cas: c.authorities.filter((a) => a.warn).length,
+    keys: (c.keys ?? []).filter((k) => k.warn).length,
+    issued: c.issued.reduce((n, i) => n + i.ending_soon + i.ended, 0),
+  };
+}
+
+/** Certificates, keys, approvals and failed commands: only the parts the answer carries. */
+export function Attention({ d }: { d: Dashboard }) {
+  const certs = d.certificates ? certCounts(d.certificates) : null;
+  const approvals = (d.approvals ?? []).filter((a) => APPROVAL_PAGES[a.kind]);
+  const failed = d.failed_commands;
+  if (!certs && approvals.length === 0 && !failed) return null;
+  return (
+    <Section title={t("Needs attention")} icon={CircleAlert}>
+      <div className="stats">
+        {certs && (
+          <>
+            <LinkStat href="#/settings/cert-authorities" icon={BadgeCheck} label={t("Certificate authorities to replace")} value={certs.cas} tone={certs.cas ? "bad" : "ok"} />
+            <LinkStat href="#/settings/signing-keys" icon={KeyRound} label={t("Signing keys to replace")} value={certs.keys} tone={certs.keys ? "bad" : "ok"} />
+            <LinkStat href="#/settings/cert-authorities" icon={BadgeCheck} label={t("Certificates ending or ended")} value={certs.issued} tone={certs.issued ? "warn" : "ok"} />
+          </>
+        )}
+        {approvals.map((a) => {
+          const p = APPROVAL_PAGES[a.kind];
+          return <LinkStat key={a.kind} href={p.href} icon={p.icon} label={p.label()} value={a.waiting} tone={a.waiting ? "warn" : undefined} />;
+        })}
+        {failed && (
+          <LinkStat
+            href="#/failed-commands"
+            icon={SquareTerminal}
+            label={tn(failed.days, "Commands failed in the last {n} day", "Commands failed in the last {n} days")}
+            value={failed.commands}
+            tone={failed.commands ? "bad" : "ok"}
+          />
+        )}
+      </div>
+    </Section>
+  );
 }
 
 /** How many devices are in one compliance state of their last policy report. */
@@ -49,36 +133,42 @@ export function inState(d: Dashboard, key: string): number {
   return d.devices.by_compliance.find((c) => c.key === key)?.devices ?? 0;
 }
 
-/** A compliance state in words; `not_reporting` is never a failure. */
-export function stateLabel(key: string): string {
-  if (key === "compliant") return t("Compliant");
-  if (key === "non_compliant") return t("Not compliant");
-  if (key === "not_reporting") return t("Not reporting");
-  if (key === "pending") return t("Pending");
-  return key;
-}
+export { stateLabel };
 
 export function DashboardPage({ canView, go }: { canView: boolean; go: (to: string) => void }) {
   const [d, err] = useLoad<Dashboard>(canView ? "/dashboard" : null);
   if (!canView) return <Note>{t("Your role can't see devices, so there is nothing to show here. Use the navigation to open the pages you can use.")}</Note>;
   if (err) return <Note tone="bad">{err}</Note>;
   if (!d) return <p className="muted">{t("Loading…")}</p>;
+  return <DashboardView d={d} go={go} />;
+}
+
+/** The home page for one answer (dashboard.test.tsx renders it to check every link). */
+export function DashboardView({ d, go }: { d: Dashboard; go: (to: string) => void }) {
   const notReportingProfiles = d.compliance.not_reporting.reduce((n, x) => n + x.devices, 0);
   return (
     <>
       <div className="stats">
-        <Stat icon={MonitorSmartphone} label={t("Devices")} value={d.devices.total} />
-        <Stat icon={ShieldCheck} label={t("Compliant")} value={inState(d, "compliant")} tone="ok" />
-        <Stat icon={ShieldAlert} label={t("Not compliant")} value={inState(d, "non_compliant")} tone={inState(d, "non_compliant") ? "bad" : "ok"} />
-        <Stat icon={ShieldQuestion} label={t("Not reporting")} value={inState(d, "not_reporting")} />
-        <Stat
+        <LinkStat href={devicesHref({})} icon={MonitorSmartphone} label={t("Devices")} value={d.devices.total} />
+        <LinkStat href={devicesHref({ compliance: "compliant" })} icon={ShieldCheck} label={t("Compliant")} value={inState(d, "compliant")} tone="ok" />
+        <LinkStat
+          href={devicesHref({ compliance: "non_compliant" })}
+          icon={ShieldAlert}
+          label={t("Not compliant")}
+          value={inState(d, "non_compliant")}
+          tone={inState(d, "non_compliant") ? "bad" : "ok"}
+        />
+        <LinkStat href={devicesHref({ compliance: "not_reporting" })} icon={ShieldQuestion} label={t("Not reporting")} value={inState(d, "not_reporting")} />
+        <LinkStat
+          href={devicesHref({ seen: "not_seen" })}
           icon={Clock}
           label={tn(d.not_seen_days, "Not seen for {n} day", "Not seen for {n} days")}
           value={d.devices.not_seen}
           tone={d.devices.not_seen ? "warn" : undefined}
         />
-        <Stat icon={CircleSlash} label={t("Never seen")} value={d.devices.never_seen} />
+        <LinkStat href={devicesHref({ seen: "never" })} icon={CircleSlash} label={t("Never seen")} value={d.devices.never_seen} />
       </div>
+      <Attention d={d} />
       <Section title={t("Devices")} icon={LayoutDashboard}>
         <div className="dashboard-columns">
           <table>
@@ -90,12 +180,17 @@ export function DashboardPage({ canView, go }: { canView: boolean; go: (to: stri
             </thead>
             <tbody>
               {d.devices.by_platform.map((p) => (
-                <tr key={p.key}>
-                  <td>
-                    <PlatformIcon platform={p.key} /> {platformLabel(p.key)}
-                  </td>
-                  <td>{p.devices}</td>
-                </tr>
+                <LinkRow
+                  key={p.key}
+                  href={devicesHref({ platform: p.key })}
+                  label={`${platformLabel(p.key)}: ${tn(p.devices, "{n} device", "{n} devices")}`}
+                  cells={[
+                    <>
+                      <PlatformIcon platform={p.key} /> {platformLabel(p.key)}
+                    </>,
+                    p.devices,
+                  ]}
+                />
               ))}
             </tbody>
           </table>
@@ -108,10 +203,12 @@ export function DashboardPage({ canView, go }: { canView: boolean; go: (to: stri
             </thead>
             <tbody>
               {d.devices.by_compliance.map((c) => (
-                <tr key={c.key}>
-                  <td>{c.key === "not_reporting" ? stateLabel(c.key) : <Status value={c.key} label={stateLabel(c.key)} />}</td>
-                  <td>{c.devices}</td>
-                </tr>
+                <LinkRow
+                  key={c.key}
+                  href={devicesHref({ compliance: c.key })}
+                  label={`${stateLabel(c.key)}: ${tn(c.devices, "{n} device", "{n} devices")}`}
+                  cells={[c.key === "not_reporting" ? stateLabel(c.key) : <Status value={c.key} label={stateLabel(c.key)} />, c.devices]}
+                />
               ))}
             </tbody>
           </table>
@@ -136,14 +233,19 @@ export function DashboardPage({ canView, go }: { canView: boolean; go: (to: stri
               </thead>
               <tbody>
                 {d.compliance.by_profile.map((p) => (
-                  <tr key={`${p.profile_id}/${p.platform}`}>
-                    <td className="mono">{p.profile_id}</td>
-                    <td>
-                      <PlatformIcon platform={p.platform} /> {platformLabel(p.platform)}
-                    </td>
-                    <td>{rate(p.compliant, p.devices)}</td>
-                    <td>{p.last_checked_at ? fmtDateTime(p.last_checked_at) : "—"}</td>
-                  </tr>
+                  <LinkRow
+                    key={`${p.profile_id}/${p.platform}`}
+                    href={profileHref(p.profile_id, p.platform)}
+                    label={`${p.profile_id}, ${platformLabel(p.platform)}: ${rate(p.compliant, p.devices)}`}
+                    cells={[
+                      <span className="mono">{p.profile_id}</span>,
+                      <>
+                        <PlatformIcon platform={p.platform} /> {platformLabel(p.platform)}
+                      </>,
+                      rate(p.compliant, p.devices),
+                      p.last_checked_at ? fmtDateTime(p.last_checked_at) : "—",
+                    ]}
+                  />
                 ))}
               </tbody>
             </table>
@@ -158,7 +260,7 @@ export function DashboardPage({ canView, go }: { canView: boolean; go: (to: stri
               <tbody>
                 {d.compliance.by_group.map((g) => (
                   <tr key={g.group_id ?? "none"}>
-                    <td>{g.group_id ? <a href={`#/groups/${g.group_id}`}>{g.group_name ?? g.group_id}</a> : t("No group")}</td>
+                    <td>{g.group_id ? <InnerLink href={`#/groups/${g.group_id}`}>{g.group_name ?? g.group_id}</InnerLink> : t("No group")}</td>
                     <td>{rate(g.compliant, g.results)}</td>
                     <td>{g.non_compliant}</td>
                   </tr>

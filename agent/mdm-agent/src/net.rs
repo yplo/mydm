@@ -65,6 +65,9 @@ pub fn check_root(pem: &str) -> Result<()> {
 /// TLS settings for one client.
 pub struct Tls<'a> {
     pub roots: &'a [String],
+    /// Revoked CA certificates (contract §50.6): a chain that presents one is refused. None
+    /// before enrollment.
+    pub revoked: &'a Revoked,
     /// Device certificate chain and its PKCS#8 key, for mTLS.
     pub identity: Option<(&'a [String], &'a str)>,
 }
@@ -72,15 +75,12 @@ pub struct Tls<'a> {
 /// rustls settings trusting only `roots`, with the device certificate when there is one. Returns
 /// whether a client certificate is configured. Shared by HTTPS and MQTT.
 pub fn tls_config(tls: &Tls) -> Result<(rustls::ClientConfig, bool)> {
-    let mut roots = rustls::RootCertStore::empty();
-    for c in pem_certs(tls.roots)? {
-        roots.add(c).context("unusable root CA")?;
-    }
     // Certificate dates are checked against the agent's time (crate::clock::now): the system
     // clock, or the known floor while that is impossible (contract §33).
     let builder = rustls::ClientConfig::builder_with_details(provider(), Arc::new(AgentTime))
         .with_safe_default_protocol_versions()?
-        .with_root_certificates(roots);
+        .dangerous()
+        .with_custom_certificate_verifier(verifier(tls.roots, tls.revoked, false)?);
     Ok(match tls.identity {
         Some((chain, key)) if !chain.is_empty() => {
             let key = PrivateKeyDer::from_pem_slice(key.as_bytes()).context("bad device key")?;
@@ -88,6 +88,151 @@ pub fn tls_config(tls: &Tls) -> Result<(rustls::ClientConfig, bool)> {
         }
         _ => (builder.with_no_client_auth(), false),
     })
+}
+
+/// Revoked CA certificates from the signed list of roots (contract §50.6), as SHA-256 (lowercase
+/// hex) of the certificate and of its key (SubjectPublicKeyInfo).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Revoked {
+    pub certs: Vec<String>,
+    pub keys: Vec<String>,
+}
+
+/// No revoked CA: before enrollment, when no list is held yet.
+pub const NO_REVOKED: &Revoked = &Revoked {
+    certs: Vec::new(),
+    keys: Vec::new(),
+};
+
+/// SHA-256 (lowercase hex) of a certificate's SubjectPublicKeyInfo as encoded in it (the same as
+/// `mdm_pki::spki_sha256`); `None` when it doesn't parse.
+pub fn spki_sha256(der: &[u8]) -> Option<String> {
+    let (_, c) = x509_parser::parse_x509_certificate(der).ok()?;
+    Some(sha256_hex(c.tbs_certificate.subject_pki.raw))
+}
+
+/// The server certificate check: the chain must lead to one of `roots` (webpki, as rustls does by
+/// default) and present no revoked CA certificate. `ignore_dates` only for signed time.
+fn verifier(
+    roots: &[String],
+    revoked: &Revoked,
+    ignore_dates: bool,
+) -> Result<Arc<dyn ServerCertVerifier>> {
+    let mut store = rustls::RootCertStore::empty();
+    for c in pem_certs(roots)? {
+        store.add(c).context("unusable root CA")?;
+    }
+    let webpki =
+        rustls::client::WebPkiServerVerifier::builder_with_provider(Arc::new(store), provider())
+            .build()
+            .context("server certificate verifier")?;
+    let inner: Arc<dyn ServerCertVerifier> = if ignore_dates {
+        Arc::new(IgnoreDates(webpki))
+    } else {
+        webpki
+    };
+    Ok(Arc::new(RefuseRevoked {
+        inner,
+        revoked: Revoked {
+            certs: revoked
+                .certs
+                .iter()
+                .map(|h| h.to_ascii_lowercase())
+                .collect(),
+            keys: revoked
+                .keys
+                .iter()
+                .map(|h| h.to_ascii_lowercase())
+                .collect(),
+        },
+    }))
+}
+
+/// Refuses a chain in which the server presents a revoked CA certificate (contract §50.6): every
+/// certificate it sends counts, whether or not the path to the root needs it, so a leaked
+/// intermediate can't be slipped in beside a good one. A certificate counts as revoked by its own
+/// hash or by its key's: whoever holds a leaked key can re-sign the certificate into a valid copy
+/// with another hash (an ECDSA signature (r, s) is as valid as (r, n - s)), never with another key.
+#[derive(Debug)]
+struct RefuseRevoked {
+    inner: Arc<dyn ServerCertVerifier>,
+    revoked: Revoked,
+}
+
+impl RefuseRevoked {
+    fn revoked_in<'c>(
+        &self,
+        end_entity: &CertificateDer<'c>,
+        intermediates: &[CertificateDer<'c>],
+    ) -> Option<String> {
+        if self.revoked.certs.is_empty() && self.revoked.keys.is_empty() {
+            return None;
+        }
+        std::iter::once(end_entity)
+            .chain(intermediates)
+            .find_map(|c| {
+                let h = sha256_hex(c);
+                if self.revoked.certs.contains(&h) {
+                    return Some(h);
+                }
+                if self.revoked.keys.is_empty() {
+                    return None;
+                }
+                spki_sha256(c)
+                    .filter(|k| self.revoked.keys.contains(k))
+                    .map(|_| h)
+            })
+    }
+}
+
+impl ServerCertVerifier for RefuseRevoked {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp: &[u8],
+        now: UnixTime,
+    ) -> std::result::Result<ServerCertVerified, rustls::Error> {
+        if let Some(h) = self.revoked_in(end_entity, intermediates) {
+            tracing::warn!(certificate = %h, "the server presented a revoked CA certificate; connection refused");
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::Revoked,
+            ));
+        }
+        self.inner
+            .verify_server_cert(end_entity, intermediates, server_name, ocsp, now)
+    }
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        self.inner.verify_tls12_signature(message, cert, dss)
+    }
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        self.inner.verify_tls13_signature(message, cert, dss)
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.inner.supported_verify_schemes()
+    }
+}
+
+/// The revoked CA certificates of the list a device holds (contract §50.6).
+pub fn revoked_of(st: &crate::state::State) -> Revoked {
+    st.server_trust
+        .as_ref()
+        .map(|h| Revoked {
+            certs: h.list.revoked_sha256(),
+            keys: h.list.revoked_spki_sha256(),
+        })
+        .unwrap_or_default()
 }
 
 /// rustls' clock: the agent's time.
@@ -158,20 +303,14 @@ pub fn time_client_for(st: &crate::state::State, device_key: Option<&str>) -> Re
     if !st.server.starts_with("https://") {
         return client_for(st, device_key);
     }
+    let revoked = revoked_of(st);
     let (mut cfg, with_cert) = tls_config(&Tls {
         roots: &st.root_cas,
+        revoked: &revoked,
         identity: device_key.map(|k| (st.cert_chain.as_slice(), k)),
     })?;
-    let mut roots = rustls::RootCertStore::empty();
-    for c in pem_certs(&st.root_cas)? {
-        roots.add(c).context("unusable root CA")?;
-    }
-    let inner =
-        rustls::client::WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider())
-            .build()
-            .context("server certificate verifier")?;
     cfg.dangerous()
-        .set_certificate_verifier(Arc::new(IgnoreDates(inner)));
+        .set_certificate_verifier(verifier(&st.root_cas, &revoked, true)?);
     Client::with_config(&st.server, cfg, (!with_cert).then(|| st.credential.clone()))
 }
 
@@ -651,8 +790,10 @@ impl ServerCertVerifier for Capture {
 
 /// The client for an enrolled device.
 pub fn client_for(st: &crate::state::State, device_key: Option<&str>) -> Result<Client> {
+    let revoked = revoked_of(st);
     let tls = (!st.allow_http || st.server.starts_with("https://")).then(|| Tls {
         roots: &st.root_cas,
+        revoked: &revoked,
         identity: device_key.map(|k| (st.cert_chain.as_slice(), k)),
     });
     Client::new(&st.server, tls, Some(st.credential.clone()))

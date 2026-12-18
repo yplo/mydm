@@ -10,7 +10,8 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Boxes, ChevronDown, ChevronRight, Cog, FileSliders, Laptop, Lock, Plus, RotateCcw, Search, ShieldAlert, ShieldCheck, TimerReset, X } from "lucide-react";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { api, ApiError, type PolicyDraft, type Report, type Setting } from "./api";
-import { Empty, nice, Note, Platforms, Section, Stat, Status } from "./ui";
+import { Empty, InnerLink, LinkStat, nice, Note, ObjLink, Platforms, Section, Status } from "./ui";
+import { devicesHref, servicesLabel } from "./deviceFilters";
 import { t, tn } from "./i18n";
 
 /** One entry of `GET /api/v1/service-catalog`. */
@@ -577,9 +578,9 @@ function ServiceGroups({ groups, max }: { groups: ServiceGroup[]; max?: number }
   return (
     <>
       {shown.map((g) => (
-        <a key={g.id} className="tag" href={`#/groups/${g.id}`} title={tn(g.devices, "{n} PC in this group has it", "{n} PCs in this group have it")} onClick={(e) => e.stopPropagation()}>
+        <InnerLink key={g.id} className="tag" title={tn(g.devices, "{n} PC in this group has it", "{n} PCs in this group have it")} href={`#/groups/${g.id}`}>
           <Boxes size={12} aria-hidden="true" /> {g.name} ({g.devices})
-        </a>
+        </InnerLink>
       ))}
       {groups.length > shown.length && <span className="muted">{t("and {n} more", { n: String(groups.length - shown.length) })}</span>}
     </>
@@ -607,9 +608,17 @@ function ServiceDevices({ name }: { name: string }) {
         {rows.map((r) => (
           <tr key={r.device_id}>
             <td>
-              <a href={`#/device/${r.device_id}/services`}>{r.hostname ?? r.device_id}</a>
+              <InnerLink href={`#/device/${r.device_id}/services`}>{r.hostname ?? r.device_id}</InnerLink>
             </td>
-            <td>{r.group_id && r.group_name ? <a href={`#/groups/${r.group_id}`}>{r.group_name}</a> : <span className="muted">—</span>}</td>
+            <td>
+              {r.group_name ? (
+                <ObjLink kind="group" id={r.group_id}>
+                  {r.group_name}
+                </ObjLink>
+              ) : (
+                <span className="muted">—</span>
+              )}
+            </td>
             <td>{r.startup ? nice(r.startup) : "—"}</td>
             <td>{r.state ? nice(r.state) : "—"}</td>
             <td className="small-text">{r.account ?? "—"}</td>
@@ -645,11 +654,11 @@ export function ServicesFleet({ go, canEdit }: { go: (route: string) => void; ca
     <>
       <Section title={t("Windows services")} icon={Cog}>
         <div className="stats">
-          <Stat icon={Laptop} label={t("PCs reporting services")} value={s ? s.devices_reporting : "…"} />
-          <Stat icon={ShieldAlert} label={t("PCs with a finding")} value={s ? s.devices_with_findings : "…"} tone={s && s.devices_with_findings > 0 ? "warn" : "ok"} />
-          <Stat icon={AlertTriangle} label={t("PCs with a service setting failed")} value={s ? s.devices_failed : "…"} tone={s && s.devices_failed > 0 ? "bad" : "ok"} />
-          <Stat icon={RotateCcw} label={t("PCs where safe apply undid a change")} value={s ? s.devices_rolled_back : "…"} tone={s && s.devices_rolled_back > 0 ? "bad" : "ok"} />
-          <Stat icon={TimerReset} label={t("PCs waiting for a restart")} value={s ? s.devices_pending_reboot : "…"} tone={s && s.devices_pending_reboot > 0 ? "warn" : "ok"} />
+          <LinkStat href={devicesHref({ services: "reporting" })} icon={Laptop} label={servicesLabel("reporting")} value={s ? s.devices_reporting : "…"} />
+          <LinkStat href={devicesHref({ services: "finding" })} icon={ShieldAlert} label={servicesLabel("finding")} value={s ? s.devices_with_findings : "…"} tone={s && s.devices_with_findings > 0 ? "warn" : "ok"} />
+          <LinkStat href={devicesHref({ services: "failed" })} icon={AlertTriangle} label={servicesLabel("failed")} value={s ? s.devices_failed : "…"} tone={s && s.devices_failed > 0 ? "bad" : "ok"} />
+          <LinkStat href={devicesHref({ services: "rolled_back" })} icon={RotateCcw} label={servicesLabel("rolled_back")} value={s ? s.devices_rolled_back : "…"} tone={s && s.devices_rolled_back > 0 ? "bad" : "ok"} />
+          <LinkStat href={devicesHref({ services: "pending_reboot" })} icon={TimerReset} label={servicesLabel("pending_reboot")} value={s ? s.devices_pending_reboot : "…"} tone={s && s.devices_pending_reboot > 0 ? "warn" : "ok"} />
         </div>
         <p className="hint">{t("Findings are report-only: an unquoted service path with spaces, or a service program or folder that ordinary users can change, are classic ways to gain administrator rights. Fix them by reinstalling or repairing the program.")}</p>
       </Section>
@@ -715,9 +724,9 @@ export function ServicesFleet({ go, canEdit }: { go: (route: string) => void; ca
                         <span className="muted">—</span>
                       ) : (
                         r.managed_by.map((m) => (
-                          <a key={m.policy_id} className="tag" href={`#/policy/${m.policy_id}`} onClick={(e) => e.stopPropagation()}>
+                          <InnerLink key={m.policy_id} className="tag" href={`#/policy/${m.policy_id}`}>
                             <Lock size={12} aria-hidden="true" /> {m.name}
-                          </a>
+                          </InnerLink>
                         ))
                       )}
                     </td>

@@ -5,6 +5,9 @@
 //! contract §50), the agent against the real server code over TLS: a device that takes part in
 //! every step, one that was away through all of them, an older agent that knows no list, and a
 //! root whose key leaked. Root keys exist only in this test, as they do only offline in real use.
+//! Also a server TLS intermediate whose key leaked: revoked through the same signed list (§50.1),
+//! the agent refuses a server that presents it, without a new root, nor a re-signed copy of it
+//! (same key, different certificate hash).
 
 use axum::{
     body::Body,
@@ -369,15 +372,17 @@ async fn a_root_is_replaced_without_losing_a_device(
     let body = json!({"compromised": true, "confirm_missing": 100});
     let v = post(&api, &retire2, body, StatusCode::OK).await;
     assert_eq!(v["status"], "revoked");
-    here.round().await;
-    assert_eq!(here.roots(), pins(&[&three.cert]));
-    // Its chain is no longer served: whoever knows only older roots is out, as confirmed.
+    // Its chain is no longer served after the server's next check: whoever knows only older roots
+    // is out, as confirmed. Until then the chain still presents the revoked root, which a device
+    // holding the new list refuses (contract §50.6), so the device that follows syncs after it.
     for _ in 0..100 {
         if old_agent_sync(&old, &[&r1]).await.is_err() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    here.round().await;
+    assert_eq!(here.roots(), pins(&[&three.cert]));
     assert!(old_agent_sync(&old, &[&r1]).await.is_err());
     assert!(old_agent_sync(&old, &[&two.cert]).await.is_err());
     here.round().await;
@@ -399,4 +404,264 @@ async fn a_root_is_replaced_without_losing_a_device(
     .await
     .unwrap();
     assert_eq!(wrapped, 0);
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn a_leaked_server_intermediate_is_refused(opts: PgPoolOptions, connect: PgConnectOptions) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    net::install_crypto();
+    let kek = mdm_signer::Kek::parse(&mdm_signer::Kek::generate_spec("kek-1")).unwrap();
+    let api = mdm_api::router(
+        mdm_api::AppState::new(pool.clone(), DEFAULT_TENANT_ID, &[ADMIN.to_string()])
+            .with_kek(kek.clone()),
+    );
+    let dstate = mdm_device::AppState::new(pool.clone()).with_kek(kek.clone());
+    signing(&api).await;
+
+    let (r1, k1) = mdm_pki::new_root("Test Root", 15).unwrap();
+    let body = json!({"certificate_pem": mdm_pki::der_to_pem(&r1)});
+    post(&api, "/api/v1/pki/roots", body, StatusCode::CREATED).await;
+    let (s, v) = intermediate(&api, "device_identity", (&r1, &k1)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, leaked) = intermediate(&api, "server_tls", (&r1, &k1)).await;
+    assert_eq!(s, StatusCode::OK, "{leaked}");
+    let leaked_sha = leaked["cert_sha256"].as_str().unwrap().to_string();
+
+    // The real server, and someone who took the intermediate's key and made a certificate with it.
+    let names = vec!["localhost".to_string()];
+    let issued = mdm_device::tls::issue_from_ca(&dstate, &names)
+        .await
+        .unwrap();
+    let (chain, key) = mdm_device::tls::issue_from_ca(&dstate, &names)
+        .await
+        .unwrap();
+    assert!(chain.iter().any(|c| mdm_pki::sha256_hex(c) == leaked_sha));
+    let leaked_spki = chain
+        .iter()
+        .find(|c| mdm_pki::sha256_hex(c) == leaked_sha)
+        .map(|c| mdm_pki::spki_sha256(c).unwrap())
+        .unwrap();
+    // The same intermediate with its ECDSA signature (r, s) rewritten as (r, n - s): anyone can
+    // make it without the root's key, it is just as valid, and its certificate hash differs.
+    let twin_chain: Vec<_> = chain
+        .iter()
+        .map(|c| {
+            if mdm_pki::sha256_hex(c) == leaked_sha {
+                twin(c)
+            } else {
+                c.clone()
+            }
+        })
+        .collect();
+    assert!(!twin_chain
+        .iter()
+        .any(|c| mdm_pki::sha256_hex(c) == leaked_sha));
+    let twin_cfg = mdm_device::tls::server_config(twin_chain, key.clone()).unwrap();
+    let cfg = mdm_http::tls::keep_issued(
+        pool.clone(),
+        Some(kek),
+        names,
+        issued,
+        Duration::from_millis(100),
+    )
+    .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!(
+        "https://localhost:{}",
+        listener.local_addr().unwrap().port()
+    );
+    tokio::spawn(mdm_device::tls::serve_changing(
+        listener,
+        cfg,
+        mdm_device::router(dstate.clone()),
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let impostor = format!(
+        "https://localhost:{}",
+        listener.local_addr().unwrap().port()
+    );
+    tokio::spawn(mdm_device::tls::serve(
+        listener,
+        mdm_device::tls::server_config(chain, key).unwrap(),
+        mdm_device::router(dstate.clone()),
+    ));
+    let twin_router = mdm_device::router(dstate);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let twin_url = format!(
+        "https://localhost:{}",
+        listener.local_addr().unwrap().port()
+    );
+    tokio::spawn(mdm_device::tls::serve(listener, twin_cfg, twin_router));
+
+    let here = Device::enroll(&api, &server, &r1).await;
+    here.round().await;
+    let at = |url: &str| {
+        let mut st = here.state();
+        st.server = url.to_string();
+        st
+    };
+    let store = &here.store;
+    let reach = |st: State| async move {
+        let key = store.key_of(&st)?;
+        net::client_for(&st, key.as_deref())?
+            .get("/device/discovery", None)
+            .await?
+            .ok()?;
+        anyhow::Ok(())
+    };
+    // Before the revocation the impostor's chain is as good as the server's.
+    reach(at(&impostor)).await.unwrap();
+    reach(at(&twin_url)).await.unwrap();
+
+    // Replaced (a new intermediate retires it), then revoked because its key leaked.
+    let (s, v) = intermediate(&api, "server_tls", (&r1, &k1)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let withdraw = format!(
+        "/api/v1/pki/intermediates/{}/withdraw",
+        leaked["id"].as_str().unwrap()
+    );
+    let v = post(
+        &api,
+        &withdraw,
+        json!({"compromised": true}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(v["status"], "revoked");
+    // One root and no rotation, yet a list is published, naming the intermediate.
+    assert_eq!(rotation(&api).await["trust_version"], 1);
+
+    // The running server moves to its new intermediate by itself: wait for it with a probe that
+    // already refuses the old one.
+    let mut probe = at(&server);
+    probe.server_trust = Some(mdm_core::server_trust::Held {
+        list: mdm_core::server_trust::ServerTrust {
+            format: mdm_core::server_trust::FORMAT.into(),
+            tenant_id: DEFAULT_TENANT_ID,
+            version: 1,
+            issued_at: chrono::Utc::now(),
+            roots: vec![],
+            revoked: vec![mdm_core::server_trust::RevokedCa {
+                sha256: leaked_sha.clone(),
+                spki_sha256: None,
+            }],
+        },
+        payload_sha256: String::new(),
+    });
+    let mut ok = false;
+    for _ in 0..100 {
+        if reach(probe.clone()).await.is_ok() {
+            ok = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(ok, "the running server never left the revoked intermediate");
+
+    here.round().await;
+    let held = here.state().server_trust.unwrap();
+    assert_eq!(
+        held.list.revoked_sha256(),
+        std::slice::from_ref(&leaked_sha)
+    );
+    assert_eq!(
+        held.list.revoked_spki_sha256(),
+        std::slice::from_ref(&leaked_spki)
+    );
+    let revoked = net::revoked_of(&here.state());
+    assert_eq!(revoked.certs, std::slice::from_ref(&leaked_sha));
+    assert_eq!(revoked.keys, std::slice::from_ref(&leaked_spki));
+    here.round().await;
+    reach(at(&server)).await.unwrap();
+    // The impostor is refused by TLS, with the same pinned root.
+    let e = reach(at(&impostor)).await.unwrap_err();
+    assert!(format!("{e:#}").to_lowercase().contains("revoked"), "{e:#}");
+    // So is the re-signed copy, whose certificate hash isn't listed: its key is.
+    let e = reach(at(&twin_url)).await.unwrap_err();
+    assert!(format!("{e:#}").to_lowercase().contains("revoked"), "{e:#}");
+    // So is the signed-time client, which ignores certificate dates but not revocation.
+    let st = at(&impostor);
+    let key = here.store.key_of(&st).unwrap();
+    let e = net::time_client_for(&st, key.as_deref())
+        .unwrap()
+        .get("/device/discovery", None)
+        .await
+        .err()
+        .expect("the signed-time client reached the impostor");
+    assert!(format!("{e:#}").to_lowercase().contains("revoked"), "{e:#}");
+
+    let (_, log) = call(&api, Method::GET, "/api/v1/audit?limit=100", None).await;
+    assert!(
+        log.to_string().contains(&leaked_sha),
+        "the published list's revocation isn't audited"
+    );
+}
+
+/// The certificate with its ECDSA P-384 signature (r, s) rewritten as (r, n - s).
+fn twin(der: &[u8]) -> Vec<u8> {
+    const N: [u8; 48] = [
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xc7, 0x63, 0x4d, 0x81, 0xf4, 0x37,
+        0x2d, 0xdf, 0x58, 0x1a, 0x0d, 0xb2, 0x48, 0xb0, 0xa7, 0x7a, 0xec, 0xec, 0x19, 0x6a, 0xcc,
+        0xc5, 0x29, 0x73,
+    ];
+    fn tlv(d: &[u8]) -> (u8, &[u8], &[u8]) {
+        let (n, h) = if d[1] < 0x80 {
+            (d[1] as usize, 2)
+        } else {
+            let k = (d[1] & 0x7f) as usize;
+            (
+                d[2..2 + k].iter().fold(0, |a, b| a << 8 | *b as usize),
+                2 + k,
+            )
+        };
+        (d[0], &d[h..h + n], &d[h + n..])
+    }
+    fn enc(tag: u8, v: &[u8]) -> Vec<u8> {
+        let mut o = vec![tag];
+        if v.len() < 0x80 {
+            o.push(v.len() as u8);
+        } else if v.len() < 0x100 {
+            o.extend([0x81, v.len() as u8]);
+        } else {
+            o.extend([0x82, (v.len() >> 8) as u8, v.len() as u8]);
+        }
+        o.extend(v);
+        o
+    }
+    let (_, body, _) = tlv(der);
+    let (_, _, rest) = tlv(body);
+    let (_, _, bits) = tlv(rest);
+    let head = &body[..body.len() - bits.len()];
+    let (_, sig, _) = tlv(bits);
+    let (_, rs, _) = tlv(&sig[1..]);
+    let (_, r, s) = tlv(rs);
+    let (_, s, _) = tlv(s);
+    let mut wide = [0u8; 48];
+    let s = if s.len() == 49 { &s[1..] } else { s };
+    wide[48 - s.len()..].copy_from_slice(s);
+    let mut out = [0u8; 48];
+    let mut borrow = 0i16;
+    for i in (0..48).rev() {
+        let mut d = N[i] as i16 - wide[i] as i16 - borrow;
+        borrow = if d < 0 {
+            d += 256;
+            1
+        } else {
+            0
+        };
+        out[i] = d as u8;
+    }
+    let first = out.iter().position(|b| *b != 0).unwrap();
+    let mut s2 = out[first..].to_vec();
+    if s2[0] & 0x80 != 0 {
+        s2.insert(0, 0);
+    }
+    let mut sig = vec![0u8];
+    sig.extend(enc(0x30, &[enc(2, r), enc(2, &s2)].concat()));
+    enc(0x30, &[head, &enc(3, &sig)].concat())
 }

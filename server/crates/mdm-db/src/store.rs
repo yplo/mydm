@@ -235,6 +235,7 @@ pub async fn list(
     tenant_id: Uuid,
     state: Option<&str>,
     device_id: Option<Uuid>,
+    groups: Option<&[Uuid]>,
     limit: i64,
 ) -> sqlx::Result<Vec<Request>> {
     sqlx::query_as(&format!(
@@ -243,12 +244,14 @@ pub async fn list(
            LEFT JOIN app_feeds f ON f.tenant_id = r.tenant_id AND f.id = r.feed_id
           WHERE r.tenant_id = $1 AND ($2::text IS NULL OR r.state = $2)
             AND ($3::uuid IS NULL OR r.device_id = $3)
+            AND ($5::uuid[] IS NULL OR d.device_group_id = ANY($5))
           ORDER BY r.requested_at DESC LIMIT $4"
     ))
     .bind(tenant_id)
     .bind(state)
     .bind(device_id)
     .bind(limit)
+    .bind(groups)
     .fetch_all(pool)
     .await
 }

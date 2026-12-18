@@ -197,8 +197,14 @@ pub trait Sys: Send + Sync {
         Ok(())
     }
     fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>>;
-    /// Atomic replace; creates parent directories.
+    /// Atomic replace; creates parent directories, which everyone may enter when `mode` lets
+    /// everyone read the file.
     fn write(&self, path: &Path, data: &[u8], mode: u32) -> io::Result<()>;
+    /// Opens a folder or file that only root may read for everyone; true when it did. Anything
+    /// but exactly 0700 (folder) or 0600 (file) stays as it is, and so does a link.
+    fn open_to_everyone(&self, _path: &Path) -> io::Result<bool> {
+        Ok(false)
+    }
     fn remove(&self, path: &Path) -> io::Result<()>;
     /// Names of the files directly in `dir`; empty when it doesn't exist.
     fn list_dir(&self, dir: &Path) -> io::Result<Vec<String>>;
@@ -396,6 +402,15 @@ impl OsSys {
     }
 }
 
+/// A program the agent runs, with an ordinary umask instead of the service's.
+fn command(program: &str) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut c = std::process::Command::new(program);
+    #[cfg(unix)]
+    crate::public_files::ordinary_umask(&mut c);
+    c
+}
+
 impl Default for OsSys {
     fn default() -> Self {
         Self::new()
@@ -535,7 +550,7 @@ impl Sys for OsSys {
     fn write(&self, path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
         let p = self.at(path);
         if let Some(d) = p.parent() {
-            std::fs::create_dir_all(d)?;
+            crate::public_files::make_dirs(d, mode & 0o004 != 0)?;
         }
         let tmp = p.with_extension("mdm-tmp");
         std::fs::write(&tmp, data)?;
@@ -546,6 +561,22 @@ impl Sys for OsSys {
         }
         let _ = mode;
         std::fs::rename(&tmp, &p)
+    }
+    #[cfg(unix)]
+    fn open_to_everyone(&self, path: &Path) -> io::Result<bool> {
+        use std::os::unix::fs::PermissionsExt;
+        let p = self.at(path);
+        let m = match std::fs::symlink_metadata(&p) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            r => r?,
+        };
+        let mode = match (m.permissions().mode() & 0o7777, m.is_dir(), m.is_file()) {
+            (0o700, true, _) => 0o755,
+            (0o600, _, true) => 0o644,
+            _ => return Ok(false),
+        };
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode))?;
+        Ok(true)
     }
     fn remove(&self, path: &Path) -> io::Result<()> {
         match std::fs::remove_file(self.at(path)) {
@@ -569,7 +600,7 @@ impl Sys for OsSys {
         Ok(out)
     }
     fn run(&self, program: &str, args: &[&str]) -> io::Result<Output> {
-        let o = std::process::Command::new(program).args(args).output()?;
+        let o = command(program).args(args).output()?;
         Ok(Output {
             code: o.status.code().unwrap_or(-1),
             stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -607,7 +638,7 @@ impl Sys for OsSys {
             .create_new(true)
             .open(&path)?;
         let _ = std::fs::remove_file(&path);
-        let status = std::process::Command::new(program)
+        let status = command(program)
             .args(args)
             .stdin(std::process::Stdio::null())
             .stdout(f.try_clone()?)
@@ -623,7 +654,7 @@ impl Sys for OsSys {
         })
     }
     fn run_env(&self, program: &str, args: &[&str], env: &[(&str, &str)]) -> io::Result<Output> {
-        let o = std::process::Command::new(program)
+        let o = command(program)
             .args(args)
             .envs(env.iter().copied())
             .stdin(std::process::Stdio::null())
@@ -637,7 +668,7 @@ impl Sys for OsSys {
     fn run_input(&self, program: &str, args: &[&str], input: &[u8]) -> io::Result<Output> {
         use std::io::Write;
         use std::process::Stdio;
-        let mut child = std::process::Command::new(program)
+        let mut child = command(program)
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -878,6 +909,8 @@ pub struct FakeSys {
     pub users: Mutex<Vec<LocalUser>>,
     /// Desktop sessions by user ID.
     pub os_sessions: Mutex<BTreeMap<String, OsSession>>,
+    /// Folders and files only root may read ([`Sys::open_to_everyone`] opens them).
+    pub closed: Mutex<std::collections::BTreeSet<PathBuf>>,
 }
 
 impl FakeSys {
@@ -901,6 +934,7 @@ impl FakeSys {
             protected_services: Default::default(),
             users: Default::default(),
             os_sessions: Default::default(),
+            closed: Default::default(),
         }
     }
     /// A local HTTP API at `endpoint` answers `path` with `body`.
@@ -961,6 +995,9 @@ impl Sys for FakeSys {
     }
     fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
         Ok(self.files.lock().unwrap().get(path).cloned())
+    }
+    fn open_to_everyone(&self, path: &Path) -> io::Result<bool> {
+        Ok(self.closed.lock().unwrap().remove(path))
     }
     fn write(&self, path: &Path, data: &[u8], _mode: u32) -> io::Result<()> {
         self.files

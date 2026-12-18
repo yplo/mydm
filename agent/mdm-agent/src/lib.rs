@@ -55,6 +55,7 @@ pub mod plugins;
 pub mod progress;
 pub mod protection;
 pub mod provenance;
+pub mod public_files;
 pub mod push;
 pub mod ransomware;
 pub mod runtimes;

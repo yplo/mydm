@@ -34,7 +34,7 @@ import {
 } from "lucide-react";
 import { api, type Group } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Empty, Note, PlatformIcon, Section, Status } from "./ui";
+import { InnerLink, PlatformIcon, Empty, Note, Section, Status } from "./ui";
 import { fmtDateTime, t, tj, tn } from "./i18n";
 
 interface Image {
@@ -742,9 +742,9 @@ function DeviceLink({ h }: { h: Host }) {
   const id = h.device?.id ?? h.device_id;
   if (!id) return <>—</>;
   return (
-    <a href={`#/device/${id}`}>
+    <InnerLink href={`#/device/${id}`}>
       {h.device?.hostname ?? h.hostname ?? t("open")}
-    </a>
+    </InnerLink>
   );
 }
 
@@ -1045,9 +1045,9 @@ function Installs({ l }: { l: Lookup }) {
                 <td>{when(s.created_at)}</td>
                 <td>
                   {s.device_id ? (
-                    <a href={`#/device/${s.device_id}`}>
+                    <InnerLink href={`#/device/${s.device_id}`}>
                       {s.hostname ?? s.device_id}
-                    </a>
+                    </InnerLink>
                   ) : (
                     (s.hostname ?? "—")
                   )}

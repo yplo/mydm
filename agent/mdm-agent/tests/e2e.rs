@@ -954,6 +954,7 @@ async fn https_enrollment_is_pinned_and_logs_in_with_a_certificate(
         &server,
         Some(mdm_agent::net::Tls {
             roots: &st.root_cas,
+            revoked: mdm_agent::net::NO_REVOKED,
             identity: None,
         }),
         None,

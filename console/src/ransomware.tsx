@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { FileWarning, RefreshCw, Unplug } from "lucide-react";
 import { api } from "./api";
 import { fmtDateTime, t, tn } from "./i18n";
-import { Empty, Note, Section, Status } from "./ui";
+import { InnerLink, Empty, Note, Section, Status } from "./ui";
 
 export interface Incident {
   verdict: string;
@@ -134,7 +134,7 @@ function One({ row, showDevice, canManage, done }: { row: IncidentRow; showDevic
   return (
     <details className="incident" open={row.status === "open"}>
       <summary>
-        <strong>{programName(i)}</strong> · {showDevice && <a href={`#/device/${row.device_id}/ransomware`}>{row.hostname ?? row.device_id.slice(0, 8)}</a>} {fmtDateTime(row.at)}{" "}
+        <strong>{programName(i)}</strong> · {showDevice && <InnerLink href={`#/device/${row.device_id}/ransomware`}>{row.hostname ?? row.device_id.slice(0, 8)}</InnerLink>} {fmtDateTime(row.at)}{" "}
         {row.status === "open" ? <Status value={i.action === "stopped" ? "warning" : "failed"} label={actionText(i)} /> : <Status value="resolved" label={resolutionText(row.resolution)} />}
       </summary>
       {row.status !== "open" && <p>{actionText(i)}</p>}

@@ -343,6 +343,23 @@ pub async fn active_in(
     .await
 }
 
+/// Every revoked CA certificate of a tenant (roots and intermediates, both key families), oldest
+/// first, as its SHA-256 and PEM: what the signed list tells devices to refuse (contract §50.6).
+pub async fn revoked_certs(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+) -> sqlx::Result<Vec<(String, String)>> {
+    sqlx::query_as(
+        "SELECT lower(cert_sha256), cert_pem FROM cert_authorities
+          WHERE tenant_id = $1 AND status = 'revoked' AND cert_sha256 IS NOT NULL
+            AND cert_pem IS NOT NULL
+          ORDER BY created_at, id",
+    )
+    .bind(tenant_id)
+    .fetch_all(conn)
+    .await
+}
+
 /// Every root of a tenant's ECDSA chain, oldest first, whatever its status.
 pub async fn all_roots(pool: &PgPool, tenant_id: Uuid) -> sqlx::Result<Vec<Ca>> {
     all_roots_in(pool, tenant_id, ECDSA).await

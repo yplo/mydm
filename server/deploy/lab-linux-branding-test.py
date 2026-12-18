@@ -144,15 +144,18 @@ subprocess.run(["scp", "-q", *ssh_args(), a.agent, "lab@%s:/tmp/mdm-agent-brandi
 vm("install -D -m 0755 /tmp/mdm-agent-branding %s && rm /tmp/mdm-agent-branding" % BIN)
 print(vm("%s --dir %s enroll --server http://127.0.0.1:18781 --token %s --allow-http --reenroll 2>&1 | tail -1" % (BIN, DIR, tok["token"])))
 t0 = time.time()
-out = vm("%s --dir %s sync 2>&1 | tail -15" % (BIN, DIR), timeout=1800)
+# umask 077 as in the service's unit: a root shell's 022 hid that people couldn't read the files.
+out = vm("umask 077; %s --dir %s sync 2>&1 | tail -15" % (BIN, DIR), timeout=1800)
 print("sync took %.0f s\n%s" % (time.time() - t0, out))
 
 for key, fname in (("wall", "wallpaper.png"), ("lock", "lockscreen.png")):
     got = vm("sha256sum %s/%s | cut -d' ' -f1" % (WEB, fname))
     check(got == hashlib.sha256(imgs[key][1]).hexdigest(), "%s/%s with the uploaded hash" % (WEB, fname))
-check(vm("stat -c %a " + WEB + "/wallpaper.png") == "644", "images readable by every user")
+NOBODY = "runuser -u nobody -- "
+check(vm(NOBODY + "head -c 4 %s/wallpaper.png | od -An -tx1" % WEB) == "89 50 4e 47", "images readable by every user")
 if has_dconf:
     check("picture-uri='file://%s/wallpaper.png'" % WEB in vm("cat /etc/dconf/db/local.d/60-mydm-branding"), "dconf database")
+    check(vm(NOBODY + "cat /etc/dconf/db/local >/dev/null 2>&1 && echo yes") == "yes", "GNOME's settings readable by every user")
 else:
     check("no GNOME" in out or "desktop" in out, "no desktop reported as a note")
 # Graphical themes need the script and label plugins and, on Debian/Ubuntu, fontconfig.
@@ -177,7 +180,7 @@ elif has_plymouth:
     check(vm("cat /etc/plymouth/plymouthd.conf 2>/dev/null; echo END") == conf_before, "plymouthd.conf untouched")
     check(vm(THEME_Q) == theme_before, "default theme untouched")
     check(vm("test -e /usr/share/plymouth/themes/mydm && echo yes") == "", "no theme installed")
-out2 = vm("%s --dir %s sync 2>&1 | tail -15" % (BIN, DIR))
+out2 = vm("umask 077; %s --dir %s sync 2>&1 | tail -15" % (BIN, DIR))
 nothing_applies = not graphical and not has_dconf
 check("desktop.branding" in out2 and ("compliant" in out2.lower() or (nothing_applies and "unsupported" in out2.lower())),
       "second sync compliant (unsupported where no part applies)")

@@ -452,6 +452,86 @@ h2 > svg {
   padding: 14px 16px;
   box-shadow: var(--shadow);
 }
+/* A tile that opens the page with its items (the home page's "Needs attention"). */
+.stat-link {
+  color: inherit;
+  text-decoration: none;
+}
+.stat-link {
+  display: block;
+  border-radius: 12px;
+}
+.stat-link .stat {
+  min-height: 48px;
+  height: 100%;
+  transition: border-color 0.12s, background 0.12s;
+}
+.stat-link:hover .stat,
+.stat-link:focus-visible .stat {
+  border-color: var(--accent);
+  background: var(--hover);
+}
+.stat-link:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: 2px;
+}
+/* A table row that opens a page wherever it is clicked (dashboard.tsx LinkRow): every cell is the
+ * same link filling the cell, at least 44px high for a finger. */
+tr.row-link td {
+  padding: 0;
+}
+tr.row-link td > a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 9px 10px;
+  box-sizing: border-box;
+  color: inherit;
+  text-decoration: none;
+}
+tr.row-link:hover {
+  background: var(--hover);
+}
+tr.row-link:hover td:first-child > a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+tr.row-link:has(a:focus-visible) {
+  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: -2px;
+}
+tr.row-link a:focus-visible {
+  outline: none;
+}
+/* The device list's filters (pages.tsx Devices; deviceFilters.ts). */
+.device-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 8px 0;
+}
+.device-filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.9em;
+  min-width: 0;
+  max-width: 100%;
+}
+/* A long group name must not widen the page: the menu shrinks and cuts the shown name. */
+.device-filters select {
+  min-height: 36px;
+  max-width: min(100%, 22em);
+  text-overflow: ellipsis;
+}
+.chip a {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+  min-height: 28px;
+  color: inherit;
+}
 .stat-icon {
   display: inline-grid;
   place-items: center;
@@ -3705,6 +3785,11 @@ table.too-wide > tbody > tr > td:last-child:has(button) {
     color: var(--muted);
     overflow-wrap: break-word;
   }
+  /* A linked row is one card: its cells stack, so each needs less height of its own. */
+  tr.row-link td > a {
+    min-height: 32px;
+    padding: 4px 2px;
+  }
   .device-cell {
     align-items: flex-start;
   }
@@ -3879,4 +3964,48 @@ td.feed-address {
 .need-row > .grow {
   flex: 1 1 14rem;
   min-width: 0;
+}
+
+/* Compliance → Over time: the rate line, in theme colours so dark mode follows. */
+/* The chart is drawn at the box's measured width (complianceTrend.tsx Chart), so the labels keep
+   their size; the minimum height keeps the page from jumping before it is measured. */
+.trend-chart {
+  width: 100%;
+  max-width: 760px;
+  min-height: 172px;
+  margin: 8px 0 16px;
+}
+.trend-chart svg {
+  display: block;
+}
+.trend-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.trend-axis {
+  fill: var(--muted);
+  font-size: 12px;
+}
+.trend-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.trend-dot {
+  fill: var(--accent);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+.trend-day:hover .trend-dot {
+  r: 6;
+}
+/* A day's column: carries the hover label; dots are drawn only on short ranges. */
+.trend-hit {
+  fill: transparent;
+}
+.trend-day:hover .trend-hit {
+  fill: var(--line);
+  opacity: 0.4;
 }

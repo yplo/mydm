@@ -9,6 +9,7 @@ image to the one that carries the agent packages, see
 **Contents**
 
 - [Next release (not released yet)](#next-release-not-released-yet)
+- [26.12.19](#261219)
 - [26.12.18](#261218)
 - [26.12.16](#261216)
 - [26.12.15](#261215)
@@ -18,6 +19,56 @@ image to the one that carries the agent packages, see
 ## Next release (not released yet)
 
 Nothing yet.
+
+## 26.12.19
+
+- **Enrolling Windows computers with an unsigned agent** ([guide](WINDOWS-LINUX.md#when-the-windows-agent-is-not-signed)). The Windows install command stopped with `agent MSI signature is not valid (NotSigned)` because the release MSIs have no Authenticode signature (26.12.18's, and this release's too). The new Owner-only setting **Allow an unsigned Windows agent** (`enrollment.allow_unsigned_windows_agent`, off by default) lets the command install such an MSI with a warning, once its SHA-256 matches the one the server wrote into the script; an MSI whose signature is present but not valid is still refused. The console shows an error in place of a Windows command that would stop, `POST /api/v1/enrollment/one-liners` answers with the new field `windows_agent`, and the upgrade wizard checks it. No migration, variable, secret or port.
+  - **Runs by itself:** the install scripts change, so commands copied before the upgrade stop with a hash mismatch, as after every release: generate new ones.
+  - **By hand:** to enroll Windows computers while your agent packages are unsigned, an Owner turns the setting on under **Settings → Devices → Enrollment and check-in**, or publishes signed packages. Until then the Windows command and network installs of Windows still stop before installing the agent. Devices already enrolled are not affected, and their agent updates go on as before.
+  - **Rolling back:** the older release ignores the setting and refuses unsigned MSIs again.
+
+- **Agents refuse a leaked server CA** (contract §50.6; [guide](WEB-ADMIN.md#certificate-authorities)). Revoking an intermediate because its key leaked now also puts its certificate's and its key's hashes into the signed list of roots (`server_trust@1`, new optional field `revoked`, entries `sha256` and `spki_sha256`), and the Windows, Linux and Android agents refuse any server, edge or MQTT broker that presents a revoked CA certificate or any certificate with a revoked key (so a re-signed copy of the leaked certificate is refused too), from their next sync. A tenant with one root now gets such a list as soon as it revokes a CA. The API now refuses (409) to revoke a CA whose key another CA in use still holds, and to register a root or intermediate whose key was revoked: make a new key. No migration, variable, secret, port or setting.
+  - **Runs by itself:** everything. Within a minute of starting, the server publishes a list naming every CA already revoked; devices take it at their next sync once their agent is updated.
+  - **By hand:** nothing.
+  - **Older agents** ignore `revoked` and keep trusting a revoked intermediate until the root is replaced: while any remain, replace the root after a server TLS key leaks, as before.
+  - **Rolling back:** the older server keeps the lists already published (agents keep refusing what they name) and publishes none for new revocations; its next change of roots publishes a list without them.
+
+- **The tray starts again on Windows 7, 8 and 8.1** ([guide](WINDOWS-LINUX.md)). Since 5 Dec 2026 the tray of the Windows 7, 8 and 8.1 agent imported a Windows 10 function, so Windows refused to start it there (the agent itself was unaffected). The build of that agent now checks every program against the functions Windows 7 has and fails otherwise. No migration, variable, secret, port or setting.
+  - **Runs by itself:** devices on Windows 7, 8 and 8.1 get the fixed tray with the agent update; it starts at the next sign-in.
+  - **By hand:** nothing.
+  - **Rolling back:** the older release's tray doesn't start on these Windows versions.
+
+- **MyDM's roots in the FreeBSD trust store** ([guide](FREEBSD.md#settings-shared-with-windows-and-linux)). The built-in policy **MyDM roots** now names FreeBSD too in its `desktop.ca_certificates@1` setting (`default-mydm-roots`), so FreeBSD devices get MyDM's roots in use like Windows and Linux ones: the agent writes each to `/usr/local/share/certs` and runs `certctl rehash`. No migration, variable, secret, port or setting type.
+  - **Runs by itself:** within a minute of the start, **MyDM roots** gets a new version that includes FreeBSD, every group moves to it, and FreeBSD devices install the roots at their next sync.
+  - **By hand:** nothing.
+  - **Rolling back:** the older release sees the same certificates and leaves the version in place, so FreeBSD devices keep the roots until the roots change.
+
+- **Numbers across the console open what they count** ([guide](WEB-ADMIN.md#devices)). Additive filters, each with the rules of the number it opens, never matching a retired device, an unknown value a `400`: `GET /api/v1/devices` takes `profile_results=none` (Windows, Linux and FreeBSD devices without any compliance profile result), `services` (`reporting`, `finding`, `failed`, `rolled_back`, `pending_reboot`, as Compliance → Services counts them) and `security` (`reporting`, `stale` with `stale_days`, `with_<kind>`, `without_<kind>`, as Security tools counts them); with `counts=true` its `counts` also carry `not_seen` (devices not seen for `devices.not_seen_days`; `not_seen_day` is unchanged). `GET /api/v1/compliance/results` takes `platform`, matches `state=unknown` to what the summary counts as unknown, and answers `total` (when no device is named) and each result's `hostname` and `platform`. The Services summary is now counted per device with the same conditions as the filter: the same numbers as before. The console links names of devices, groups, policies, apps, people and scripts only where the caller's role may open them, and the device list takes a group (`#/devices?group=<id>`). `mydmctl devices list` gains `--profile-results`, `--services`, `--security` and `--stale-days`, `mydmctl compliance results` `--profile`, `--platform`, `--state` and `--limit`. No migration, variable, secret, port or setting.
+  - **Runs by itself:** everything.
+  - **By hand:** nothing.
+  - **Rolling back:** older releases ignore the new filters, so a link from a newer console opens the unfiltered list; nothing is stored.
+
+- **The home page's figures open the devices they count** ([guide](WEB-ADMIN.md#home-page)). `GET /api/v1/devices` takes two optional filters, `compliance` (`compliant`, `non_compliant`, `pending`, `not_reporting`) and `seen` (`recent`, `not_seen`, `never`, against `devices.not_seen_days`), with the home page's rules: they never match a retired device, and `counts` follows them; an unknown value is a `400`. With `counts=true` the answer also carries `not_seen_days`. A caller limited to device groups may now list devices without naming one of its groups and gets the devices of all its groups (before: `403`); naming a group outside them is still refused. The console's device list keeps its filters in the address (`#/devices?compliance=…`; `#/devices` still opens the whole list), and `mydmctl devices list` gains `--compliance` and `--seen`. No migration, variable, secret, port or setting.
+  - **Runs by itself:** everything.
+  - **By hand:** nothing.
+  - **Rolling back:** older releases ignore the two filters (the list is then unfiltered) and refuse a scoped list without a group again.
+
+- **What needs attention on the home page** ([guide](WEB-ADMIN.md#home-page)). `GET /api/v1/dashboard` gains `certificates`, `approvals` and `failed_commands`, each only for callers who may see the same items on their own page (password views and settings changes only while their two-admin rule is on or one still waits); `GET /api/v1/pki/health` gains `keys` and `key_warn_days`. New route `GET /api/v1/commands/failed` (`device.view`) and the console pages **Devices → Failed commands** and **Devices → Password views to approve**. New server settings `pki.key_warn_days` (default 60) and `devices.failed_commands_days` (default 7). `GET /api/v1/store-requests` now lists only requests of devices in the caller's device groups, as the other request lists already did; `GET /api/v1/credential-requests` applies the groups before its limit of 200 and adds each device's `hostname`. No migration, variable, secret or port.
+  - **Runs by itself:** everything.
+  - **By hand:** nothing. An API token limited to device groups that read App Store requests of other groups now gets only its own groups'.
+  - **Rolling back:** older releases leave the new fields out and ignore both settings.
+
+- **Compliance over time** ([guide](WEB-ADMIN.md#compliance)). Migration `20261216000200` adds the table `compliance_daily` (expand only: append-only, row-level security like every tenant table). Once a day, after the cleanup hour (`cleanup.hour_utc`, UTC), `mdm-api` writes a summary per device group, platform and profile; **Compliance → Over time**, `GET /api/v1/compliance/trend` (`device.view`) and `mydmctl compliance trend` read it. New server setting `history.compliance_trend_days` (default 730; the nightly cleanup deletes older days). No variable, secret or port.
+  - **Runs by itself:** the migration, and the first summary on the first day after the upgrade once the cleanup hour has passed (or at once, when the upgrade happens after it).
+  - **By hand:** nothing. **The trend starts empty on upgrade**: nothing is filled in for days before the first summary, since the live tables keep only each device's newest state.
+  - **Rolling back:** older releases don't read or write the table and leave it as it is; the next upgrade carries on from the days already written (the days in between stay empty).
+
+- **Files the agent writes for people are readable by them** (fix, 16 Dec 2026; [guide](WINDOWS-LINUX.md#branding-images)). On Linux and FreeBSD the agent left folders it made, and files made by programs it ran, readable by root only. GNOME then ignored the wallpaper and lock screen (`desktop.branding@1`) and the screen lock (`desktop.screen_lock@1`), although the device reported them as applied; kiosk sessions, browser policies for silent sign-in, the list of default apps per file type (after a web app was added) and time servers for `systemd-timesyncd` could be affected too. On Windows, people could not read the icons of web apps. No migration, variable, secret, port or setting.
+  - **Runs by itself:** the updated agent opens what an older one left closed, at the end of its first round, and rebuilds GNOME's settings. Signed-in people may have to sign out and in again. Only folders with exactly mode 0700 and files with exactly 0600 from a fixed list are changed; the agent's own state, keys and passwords stay readable by root only.
+  - **Changed:** programs and scripts the agent starts (`mdm.script@1`, `run_script`) now run with umask 022 instead of 077, like an administrator's shell. A script that writes a secret outside its own run folder must set the file's rights itself (`umask 077` or `chmod 600`).
+  - **Scripts are cleaned up in every case:** a run's folder was already deleted after the script ended, but stayed when the agent was stopped during the run. The updated agent deletes such leftovers when it starts, and its own update and uninstall scripts delete themselves.
+  - **By hand:** nothing. GNOME devices start to enforce the screen lock they already reported.
+  - **Rolling back:** what was opened stays open; an older agent closes GNOME's settings again at its next change.
 
 ## 26.12.18
 

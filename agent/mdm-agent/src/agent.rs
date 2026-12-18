@@ -75,6 +75,7 @@ pub async fn enroll_with(
         &server,
         https.then(|| Tls {
             roots: &roots,
+            revoked: net::NO_REVOKED,
             identity: None,
         }),
         None,

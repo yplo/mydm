@@ -291,6 +291,7 @@ pub fn apply_all(
             }
         }
     }
+    crate::public_files::repair(sys);
     reports
 }
 

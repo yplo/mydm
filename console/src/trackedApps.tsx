@@ -7,7 +7,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { CircleSlash, Layers, Plus, X } from "lucide-react";
 import { api } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Note, PlatformIcon, platformLabel, Section, Status } from "./ui";
+import { InnerLink, PlatformIcon, platformLabel, Note, Section, Status } from "./ui";
 import { t, tn } from "./i18n";
 import { PackageName } from "./feedPackage";
 import { allPlatforms, byPlatform, open, type PackageMatch } from "./appFamilies";
@@ -149,7 +149,7 @@ export function UntrackDialog({ name, apps, ticked: first, onClose, onDone }: { 
 }
 
 /** On an app's page: the same app on other platforms and feeds, and which group it belongs to. */
-export function OtherPlatforms({ app, go, onChanged }: { app: CatalogApp; go: (r: string) => void; onChanged: () => void }) {
+export function OtherPlatforms({ app, onChanged }: { app: CatalogApp; go?: (r: string) => void; onChanged: () => void }) {
   const [apps, , reload] = useLoad<CatalogApp[]>("/apps");
   const [msg, setMsg] = useState<Flash>(null);
   const [untrack, setUntrack] = useState(false);
@@ -182,9 +182,9 @@ export function OtherPlatforms({ app, go, onChanged }: { app: CatalogApp; go: (r
       {others.map((a) => (
         <p key={a.id}>
           <PlatformIcon platform={a.platform} size={14} /> {platformLabel(a.platform)} ·{" "}
-          <a href={`#/app/${a.id}`} onClick={(e) => (e.preventDefault(), go(`app/${a.id}`))}>
+          <InnerLink href={`#/app/${a.id}`}>
             {a.name}
-          </a>{" "}
+          </InnerLink>{" "}
           · <PackageName app={a} />
         </p>
       ))}

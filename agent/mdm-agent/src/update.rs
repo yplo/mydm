@@ -430,6 +430,7 @@ pub fn linux_script(
 # Written by the MyDM agent: install {version}, keep it only if it completes a sync round.
 set -u
 d={d}; health={health}; bin={bin}; new={version}
+rm -f "$d/update.sh"
 log() {{ echo "$(date -u +%FT%TZ) $*" >> "$d/update.log"; }}
 cp -p "$bin" "$d/rollback-bin" || {{ log "cannot copy $bin"; exit 1; }}
 start=$(date +%s)
@@ -469,6 +470,7 @@ pub fn windows_script(exe: &Path, pkg: &Path, d: &Path, health: &Path, version: 
     format!(
         r#"# Written by the MyDM agent: install {version}, keep it only if it completes a sync round.
 $d = {d}; $health = {health}; $exe = {exe}; $pkg = {pkg}; $new = '{version}'
+Remove-Item (Join-Path $d 'update.ps1') -Force -ErrorAction SilentlyContinue
 function Log($m) {{ Add-Content -Path (Join-Path $d 'update.log') -Value ("{{0}} {{1}}" -f (Get-Date -Format s), $m) }}
 Copy-Item $exe (Join-Path $d 'rollback-bin.exe') -Force
 $start = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()

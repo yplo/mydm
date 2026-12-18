@@ -155,11 +155,14 @@ See [`ADMIN-CLI.md`](ADMIN-CLI.md) for signing in.
   run, copies the script into a folder only SYSTEM or root (or the run's user) can read (on Linux
   and FreeBSD a user run's folder is under `/var/tmp/mydm-runs`), starts the
   interpreter directly (no shell around it) with a clean environment, and deletes the folder
-  afterwards.
+  afterwards, also after a failure or a timeout. If the agent is stopped during a run, it deletes
+  the folder when it starts again.
 - Every run gets `MYDM_RUN_ID`, `MYDM_SCRIPT_ID`, `MYDM_SCRIPT_VERSION`, `MYDM_TRIGGER` and
   `MYDM_DEVICE_ID`; login runs also get `MYDM_USER`.
 - At most 4 scripts run at once on a device. On Linux and FreeBSD the interpreter must be owned by
   root and not writable by others.
+- On Linux and FreeBSD a script runs with umask 022, so others can read the files it makes elsewhere.
+  Put `umask 077` first in a script that writes secrets outside its run folder.
 
 ## Upgrading
 

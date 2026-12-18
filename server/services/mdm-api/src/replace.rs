@@ -286,16 +286,15 @@ pub async fn create(
             answer = json!({"token": token, "enrollment_token": row, "secret": true});
             if platform != "android" {
                 if let Some(cfg) = &st.install {
-                    let packages =
-                        mdm_db::apps::current_desktop_packages(&st.pool, st.tenant_id).await?;
                     if let Ok(c) = mdm_core::install::install_commands(
                         &cfg.bootstrap_url,
                         &cfg.server_url,
                         &token,
                         st.ca_pin().await?.as_deref(),
-                        &mdm_core::install::render(&packages),
+                        &mdm_db::apps::install_scripts(&st.pool, st.tenant_id).await?,
                     ) {
                         answer["commands"] = json!(c);
+                        answer["windows_agent"] = json!(crate::windows_agent::check(&st).await?);
                     }
                 }
             }

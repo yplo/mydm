@@ -4,8 +4,9 @@
 // The navigation tree (owner, 7 Dec 2026; docs/WEB-ADMIN.md "Pages"): a few areas in the sidebar, each
 // opening to its pages, and pages that used to have tabs opening to their parts. Every node is an
 // address. A new page gets a node in the area it belongs to, never an area of its own.
-import { AppWindow, Boxes, LayoutDashboard, ListX, ClipboardCheck, CloudCog, Cog, Contact, Cpu, Disc3, Eye, FileCheck, FileSliders, FileUp, FileWarning, Globe, GraduationCap, HardDrive, Hourglass, Inbox, KeyRound, LayoutTemplate, Library, MapPinned, ListChecks, MonitorSmartphone, Network, Package, PackageCheck, PackageSearch, QrCode, RefreshCw, ScrollText, Settings as SettingsIcon, ShieldBan, ShieldCheck, ShieldOff, SquareTerminal, UserCog, Users, VolumeX, type LucideIcon } from "lucide-react";
+import { AppWindow, Boxes, LayoutDashboard, ListX, ClipboardCheck, CloudCog, Cog, Contact, Cpu, Disc3, Eye, FileCheck, FileSliders, FileUp, FileWarning, Globe, GraduationCap, HardDrive, Hourglass, Inbox, KeyRound, LayoutTemplate, Library, MapPinned, ListChecks, MonitorSmartphone, Network, Package, PackageCheck, PackageSearch, QrCode, RefreshCw, ScrollText, Settings as SettingsIcon, ShieldBan, ShieldCheck, ShieldOff, SquareTerminal, UserCog, Users, VolumeX, type LucideIcon, TrendingUp } from "lucide-react";
 import { t } from "./i18n";
+import { TREE } from "./settingsTree";
 
 export interface NavNode {
   /** Its address, without `#/`. The first child of a node shares its parent's. */
@@ -49,6 +50,8 @@ export const NAV: NavNode[] = [
           part("netboot/images", t("Boot images"), Disc3),
         ],
       },
+      { route: "failed-commands", label: t("Failed commands"), icon: SquareTerminal, perm: "device.view", subtitle: t("Commands devices ran or refused recently that failed, newest first.") },
+      { route: "credential-requests", label: t("Password views to approve"), icon: KeyRound, perm: "secret.view_admin_password", subtitle: t("Requests to view a device's admin password waiting for a second admin.") },
       { route: "locations", label: t("Locations"), icon: MapPinned, perm: "device.locate", subtitle: t("Where devices last reported they were, and the sites reports are matched to by Wi-Fi or subnet. Every view is audited.") },
       { route: "scripts", label: t("Scripts"), icon: SquareTerminal, perm: "script.view", details: ["script"], subtitle: t("Scripts and commands for Windows, Linux and FreeBSD: a library with approval, runs on demand or through policies, and what each run printed.") },
     ],
@@ -114,6 +117,7 @@ export const NAV: NavNode[] = [
         children: [
           part("compliance", t("Profiles"), ListChecks),
           part("compliance/failing-rules", t("Failing rules"), ListX),
+          part("compliance/trend", t("Over time"), TrendingUp),
           part("compliance/frameworks", t("By framework"), Library),
           part("compliance/services", t("Services"), Cog),
           part("compliance/evidence", t("Evidence"), FileCheck),
@@ -175,4 +179,39 @@ export function pageKey(route: string): string {
   const [page, id] = route.split("/");
   if (page === "settings" || page === "groups") return page;
   return page === "device" ? `${page}/${id}` : route;
+}
+
+// ---- links to pages (feature/console-links) ----
+// A figure or a name links to a page only when the caller may open it: the permission of every node on
+// the page's path in NAV (and of its Settings part), from the signed-in account's permissions. Until
+// they are known nothing links, so a link never leads to a page that refuses.
+
+let perms: string[] | null = null;
+
+/** The signed-in account's permissions (main.tsx sets them when `/me` answers; null when signed out). */
+export function setLinkPermissions(p: string[] | null): void {
+  perms = p;
+}
+
+const granted = (perm: string): boolean => !!perms && (perms.includes("*") || perms.includes(perm));
+
+/** Whether the caller may open an address (`#/device/<id>`, `#/devices?seen=never`, `settings/roles`). */
+export function mayOpen(href: string): boolean {
+  if (!perms) return false;
+  const route = href.replace(/^#?\/?/, "");
+  const path = navPath(NAV, route);
+  if (path.length === 0) return false;
+  if (!path.every((n) => !n.perm || granted(n.perm))) return false;
+  const [page, part] = route.split("?")[0].split("/");
+  if (page === "settings" && part) {
+    for (const g of TREE) for (const n of g.nodes) for (const p of n.parts) if ((p.id === part || n.id === part) && p.perm && !granted(p.perm)) return false;
+  }
+  return true;
+}
+
+/** The kinds of things a name can open, and the address of one. */
+export type Openable = "device" | "group" | "policy" | "app" | "end-user" | "script";
+
+export function objectHref(kind: Openable, id: string): string {
+  return kind === "group" ? `#/groups/${id}` : `#/${kind}/${id}`;
 }

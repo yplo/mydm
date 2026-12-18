@@ -124,6 +124,11 @@ Every Windows agent reports all its services and drivers (start type, state, acc
 
 ![The Services page with the groups that have each service and Add to policy](images/console-services-fleet.png)
 
+The figures above the list (PCs reporting services, with a finding, with a service setting failed,
+where safe apply undid a change, waiting for a restart) each open **All devices** with exactly those
+PCs (`mydmctl devices list --services finding` and so on). PCs whose agent doesn't report services
+are in none of them.
+
 - **PCs**: click the number for the PCs that have the service, each with its start type and state
   there. A PC's name opens its own list of services, its group opens the group.
 - **Groups**: the device groups whose PCs have the service, with how many PCs; each opens the group.

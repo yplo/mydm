@@ -124,7 +124,7 @@ Add the deeper security controls for desktops once the base agent is stable.
 
 **Done when:** a CIS Level 1 profile in audit mode scores both VMs, enforce mode raises the score, a blocked USB stick is refused and logged, and an unlisted program is blocked on Ubuntu with eBPF and with the fanotify fallback.
 
-Progress: 5 of 10 work items done; see [`TODO.md`](TODO.md#phase-6--compliance-engine-usb-control-and-linux-ebpf-weeks-2729).
+Progress: 6 of 10 work items done; see [`TODO.md`](TODO.md#phase-6--compliance-engine-usb-control-and-linux-ebpf-weeks-2729).
 
 ### Phase 7 — Updates, app feeds, mirrors and desktop UIs (weeks 30–34)
 

@@ -10,7 +10,7 @@ import { AppWindow, Hourglass, Plus, Trash2, Undo2, Users, Zap } from "lucide-re
 import { api, type Group, type Setting } from "./api";
 import { AppIcon } from "./appIcon";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Empty, Note, Section, Status } from "./ui";
+import { InnerLink, Empty, Note, Section, Status } from "./ui";
 import { t, tn } from "./i18n";
 import type { CatalogApp } from "./apps";
 import { PackageName } from "./feedPackage";
@@ -95,9 +95,9 @@ export function PolicyApps({ settings, onRemove }: { settings: Setting[]; onRemo
                           <span className="row-icon">
                             <AppIcon appId={a.id} sha={a.icon_sha256} size={20} />
                           </span>
-                          <a href={`#/app/${a.id}`}>
+                          <InnerLink href={`#/app/${a.id}`}>
                             <strong>{a.name}</strong>
-                          </a>
+                          </InnerLink>
                         </div>
                         <div className="small-text">
                           <PackageName app={a} />
@@ -120,9 +120,9 @@ export function PolicyApps({ settings, onRemove }: { settings: Setting[]; onRemo
                       <td>
                         <div className="row">
                           {src && (
-                            <a className="button" href={`#/app/${a.id}`} title={t("Approval, quarantine and rollout per group")}>
+                            <InnerLink className="button" title={t("Approval, quarantine and rollout per group")} href={`#/app/${a.id}`}>
                               <Users size={16} aria-hidden="true" /> {t("Configure rollout")}
-                            </a>
+                            </InnerLink>
                           )}
                           {src && !src.halted_reason && (
                             <button

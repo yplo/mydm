@@ -743,6 +743,25 @@ fn may_start(
     true
 }
 
+/// Delete what runs left behind when the agent was stopped or restarted in the middle of one, or
+/// when a file was still in use. In the agent's own folder that is every run that isn't running
+/// now; in `user_root` (shared, `/var/tmp/mydm-runs`) only runs in this agent's book.
+fn sweep(own: &Path, user_root: Option<&Path>, book: &Book, running: &BTreeSet<String>) {
+    for e in std::fs::read_dir(own).into_iter().flatten().flatten() {
+        if !running.contains(e.file_name().to_string_lossy().as_ref()) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+    let Some(root) = user_root else { return };
+    for r in &book.runs {
+        let id = &r.report.run_id;
+        // A run ID names a folder here only when it is one (never `..` or a path).
+        if uuid::Uuid::parse_str(id).is_ok() && !running.contains(id) {
+            let _ = std::fs::remove_dir_all(root.join(id));
+        }
+    }
+}
+
 /// One look at the triggers and the queue. Returns how many runs it started.
 pub fn tick(dir: &Path, sys: &dyn Sys) -> usize {
     let store = crate::state::Store::new(dir.to_path_buf());
@@ -784,6 +803,14 @@ pub fn tick(dir: &Path, sys: &dyn Sys) -> usize {
         for r in &cut {
             settle_policy(b, r);
         }
+        let user_root = Path::new("/var/tmp/mydm-runs");
+        let shared = cfg!(unix) && user_root.is_dir();
+        sweep(
+            &runs_dir(dir),
+            shared.then_some(user_root),
+            b,
+            &running_here,
+        );
         // Expired on-demand runs.
         for r in b.runs.iter_mut().filter(|r| {
             matches!(r.report.state, RunState::Queued | RunState::Held)
@@ -1435,6 +1462,38 @@ mod tests {
             SettingState::Compliant
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn leftovers_of_runs_are_deleted() {
+        let d = std::env::temp_dir().join(format!("mydm-scripts-{}", uuid::Uuid::new_v4()));
+        let (own, users) = (d.join("runs"), d.join("users"));
+        let ids: Vec<String> = (0..4).map(|_| uuid::Uuid::now_v7().to_string()).collect();
+        for f in [
+            own.join(&ids[0]),
+            own.join(&ids[1]),
+            users.join(&ids[0]),
+            users.join(&ids[2]),
+            users.join(&ids[3]),
+        ] {
+            std::fs::create_dir_all(&f).unwrap();
+            std::fs::write(f.join("script.sh"), "x").unwrap();
+        }
+        // 0 runs now, 1 and 2 were cut off, 3 is another agent's.
+        let mut b = Book::default();
+        for id in &ids[..3] {
+            let s = setting(&["once"], json!({}));
+            let mut r = policy_run(&s, Trigger::Once, None);
+            r.report.run_id = id.clone();
+            b.runs.push(r);
+        }
+        sweep(&own, Some(&users), &b, &BTreeSet::from([ids[0].clone()]));
+        assert!(own.join(&ids[0]).join("script.sh").exists());
+        assert!(!own.join(&ids[1]).exists());
+        assert!(users.join(&ids[0]).exists());
+        assert!(!users.join(&ids[2]).exists());
+        assert!(users.join(&ids[3]).exists());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

@@ -359,7 +359,8 @@ Routes per service and path area. Every route with its methods, handler and perm
 | `mdm-api` | `/api/v1/break-glass` | 3 | `break_glass` |
 | `mdm-api` | `/api/v1/cleanup` | 3 | `cleanup` |
 | `mdm-api` | `/api/v1/code-signing` | 2 | `codesign` |
-| `mdm-api` | `/api/v1/compliance` | 11 | `compliance`, `baselines`, `evidence`, `compliance_actions` |
+| `mdm-api` | `/api/v1/commands` | 1 | `dashboard` |
+| `mdm-api` | `/api/v1/compliance` | 12 | `compliance`, `compliance_trend`, `baselines`, `evidence`, `compliance_actions` |
 | `mdm-api` | `/api/v1/content` | 6 | `apps`, `branding`, `pass_through`, `codesign` |
 | `mdm-api` | `/api/v1/credential-requests` | 3 | `vault` |
 | `mdm-api` | `/api/v1/dashboard` | 1 | `dashboard` |
@@ -565,7 +566,7 @@ stateDiagram-v2
 - Device certificates: renewed over mTLS at 70 % of their life, revoked when a device is retired, unenrolled or wiped. CRLs are published per issuing CA (`/pki/crl/{ca_id}`).
 - **Recovery path** (`/device/v1/recover/*`, **built**): an expired certificate from a current or retired CA, not revoked, device not retired, within a 180-day grace window, can only renew, report, and collect pending unenroll and wipe commands. Both agents use it.
 - **Clock sanity:** agents reject an impossible clock (before last-known-good or build date); signed server timestamps are **planned**.
-- **CA rotation** (**built**, [design](docs/design/root-ca-rotation.md), contract §50): the next root is made offline and cross-signed by the one in use; devices get it in the signed list `server_trust@1` (policy key) before it is switched to, and the server sends the cross-signed certificate, so a device that was away gets in with the old root.
+- **CA rotation** (**built**, [design](docs/design/root-ca-rotation.md), contract §50): the next root is made offline and cross-signed by the one in use; devices get it in the signed list `server_trust@1` (policy key) before it is switched to, and the server sends the cross-signed certificate, so a device that was away gets in with the old root. The same list names revoked CA certificates, which agents refuse in any server chain (§50.6), so a leaked server TLS intermediate stops working without a new root.
 
 A device certificate and the intermediate CA that issues it (`cert_authorities.status`,
 `mdm-db/src/pki.rs`; agent side `mdm-agent/src/cert.rs`, server side `mdm-device/src/recover.rs`):

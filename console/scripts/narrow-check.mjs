@@ -65,7 +65,7 @@ for (const route of routes) {
   console.log(wide ? "WIDE" : "ok  ", route, wide ? `+${r.wide}px` : "", `${r.height}px high`, r.out.join(" | "));
   if (shots) {
     const shot = await cdp("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { x: 0, y: 0, width: Number(process.env.WIDTH), height: Math.min(r.height, 4000), scale: 0.5 } });
-    writeFileSync(join(shots, `${route.replace(/\//g, "_").slice(0, 40)}.png`), Buffer.from(shot.result.data, "base64"));
+    writeFileSync(join(shots, `${route.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 60)}.png`), Buffer.from(shot.result.data, "base64"));
   }
 }
 await close();

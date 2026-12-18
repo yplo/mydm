@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { Ban, Boxes, ClipboardList, FileSliders, ExternalLink, ListChecks, MonitorDown, Package, Plus, RefreshCw, Rss, Search, Smartphone, X } from "lucide-react";
 import { api, ApiError } from "./api";
 import { fail, Msg, useLoad, useServerPage, type Flash } from "./pages";
-import { Empty, Note, Section, Status } from "./ui";
+import { InnerLink, Empty, Note, Section, Status } from "./ui";
 import { t, tn } from "./i18n";
 import { ImportList, ImportResults, TrackById, type Feed, type ImportResult } from "./appUpdates";
 import { Pager } from "./pager";
@@ -266,7 +266,7 @@ function AllowListBox({ picks, setPicks, onSearch }: { picks: Pick[]; setPicks: 
 
 /** One feed's packages: an index or catalog staging copied (apt, F-Droid, Chocolatey, winget
  * community), listed and searched on the server; other feeds searched by staging. */
-function FeedPackages({ feed, picks, setPicks, query, onAdd, onAddToPolicy, adding, onTrackPicks, go }: { feed: Feed; picks: Pick[]; setPicks: (p: Pick[]) => void; query: string; onAdd: (p: Pick) => void; onAddToPolicy: (p: Pick, appId?: string) => void; adding: string | null; onTrackPicks: () => void; go: (r: string) => void }) {
+function FeedPackages({ feed, picks, setPicks, query, onAdd, onAddToPolicy, adding, onTrackPicks }: { feed: Feed; picks: Pick[]; setPicks: (p: Pick[]) => void; query: string; onAdd: (p: Pick) => void; onAddToPolicy: (p: Pick, appId?: string) => void; adding: string | null; onTrackPicks: () => void; go?: (r: string) => void }) {
   // `all`: the packages of every feed's stored list at once.
   const all = feed.id === ALL;
   // Feeds whose whole index staging reads (apt, F-Droid): listed from the server.
@@ -535,9 +535,9 @@ function FeedPackages({ feed, picks, setPicks, query, onAdd, onAddToPolicy, addi
                       {tr ? (
                         <div className="row">
                           {appOf(p) ? (
-                            <a href={`#/app/${appOf(p)}`} onClick={(e) => (e.preventDefault(), go(`app/${appOf(p)}`))}>
+                            <InnerLink href={`#/app/${appOf(p)}`}>
                               <Status value="active" label={t("In the catalog")} />
-                            </a>
+                            </InnerLink>
                           ) : (
                             <Status value="active" label={t("In the catalog")} />
                           )}

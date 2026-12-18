@@ -8,7 +8,9 @@
 # involved (it applies to script files only), so it also works where Group Policy sets AllSigned.
 # The script still runs as a file (powershell -ExecutionPolicy Bypass -File install.ps1 ...).
 # Detects edition, build and architecture, downloads the agent MSI whose SHA-256
-# this script carries, checks it and its Authenticode signature, installs it, then enrolls.
+# this script carries, checks it and its Authenticode signature, installs it, then enrolls. An MSI
+# without any signature is refused unless the server allows it ($AllowUnsigned); one whose
+# signature is not valid is always refused.
 # The MSI and the token file live in a new folder only SYSTEM and Administrators can open, so
 # nothing running unelevated as the same user can swap the MSI after its checks, and the token
 # reaches the agent in that file, never on a command line.
@@ -25,6 +27,9 @@ $ProgressPreference = 'SilentlyContinue'
 # Filled in by the server from the current agent releases: '<package>-<arch>' = '<sha256>'.
 # A new release changes this line, so an old copied one-liner fails its hash check.
 $Packages = @{}
+# Filled in by the server from its setting "Allow an unsigned Windows agent" (off by default). The
+# MSI's SHA-256 above is checked either way.
+$AllowUnsigned = $false
 
 if (-not $From) { $From = $Server }
 $logDir = Join-Path $env:ProgramData 'MyDM'
@@ -104,12 +109,19 @@ if ($got -ne $sha) {
     throw "mydm: agent package hash mismatch (got $got, expected $sha); not installing"
 }
 $sig = Get-AuthenticodeSignature $msi
-if ($sig.Status -ne 'Valid') {
+if ($sig.Status -eq 'Valid') {
+    $signer = "signed by $($sig.SignerCertificate.Subject)"
+} elseif ($sig.Status -eq 'NotSigned' -and $AllowUnsigned) {
+    $signer = 'not signed'
+    Log 'WARNING: the agent MSI has no Authenticode signature; installing it because this server allows that and its SHA-256 matches'
+} elseif ($sig.Status -eq 'NotSigned') {
+    throw "mydm: the agent MSI is not signed and this server does not allow that; not installing it. The file itself is the one the server named (its SHA-256 matches). An administrator can publish a signed agent package or, as Owner, turn on 'Allow an unsigned Windows agent' under Settings, Enrollment and check-in, and then generate a new command"
+} else {
     # Windows 7 checks SHA-256 signatures only with the SHA-2 code signing update.
     $hint = if ($legacy) { ' (on Windows 7 install KB4474419, SHA-2 code signing support, and restart)' } else { '' }
     throw "mydm: agent MSI signature is not valid ($($sig.Status))$hint"
 }
-Log "agent package $key verified ($sha, signed by $($sig.SignerCertificate.Subject))"
+Log "agent package $key verified ($sha, $signer)"
 
 $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/i', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$logDir\agent-install.log`"")
 if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "mydm: agent install failed (msiexec exit $($p.ExitCode), see $logDir\agent-install.log)" }

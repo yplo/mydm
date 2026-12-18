@@ -229,6 +229,12 @@ pub const CHECKS: &[Check] = &[
         link: "#/settings/sites",
     },
     Check {
+        id: "windows_agent_signed",
+        since: "26.12.19",
+        title: "Windows computers can install the agent",
+        link: "#/settings/devices",
+    },
+    Check {
         id: "settings_locked_stale",
         since: "26.12.2",
         title: "Settings fixed by environment variables",
@@ -394,6 +400,20 @@ async fn run(st: &AppState, c: &Check) -> ApiResult<Outcome> {
                     hosts.join(", "),
                     mdm_db::edges::LEGACY_EDGE_WARNING
                 ))
+            }
+        }
+        "windows_agent_signed" => {
+            if st.install.is_none() {
+                return Ok(Outcome::NotApplicable);
+            }
+            let w = crate::windows_agent::check(st).await?;
+            if w.refused {
+                needs(format!(
+                    "the Windows agent packages are not signed ({}), so the Windows install command and network installs of Windows stop before they install the agent. Use a release with signed packages or, as Owner, turn on Allow an unsigned Windows agent",
+                    w.unsigned.join(", ")
+                ))
+            } else {
+                Outcome::Ok
             }
         }
         "settings_locked_stale" => {

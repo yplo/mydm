@@ -31,7 +31,7 @@ Build spec for replacing the root CA without losing a device (phase 1 "Built-in 
 Two independent ways keep a device connected:
 
 1. **Cross-signing.** The old root's key signs a certificate for the new root's key. A device that only knows the old root still gets a valid chain, however long it was away and however old its agent is, until the old root itself ends.
-2. **A signed list of roots** (`server_trust@1`, signed with the policy key). Agents that know it take the new root before it is used and drop the old one when the rotation ends. This is the only way to drop a root, so it is what protects the fleet after a root key leaked.
+2. **A signed list of roots** (`server_trust@1`, signed with the policy key). Agents that know it take the new root before it is used and drop the old one when the rotation ends. This is the only way to drop a root, so it is what protects the fleet after a root key leaked. Since 16 Dec 2026 it also names revoked CA certificates (`revoked`, contract §50.6), with their keys' hashes since 17 Dec 2026: agents refuse a server chain that presents one or any certificate with a revoked key, so a leaked intermediate is handled without a new root.
 
 ```mermaid
 stateDiagram-v2

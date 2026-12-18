@@ -205,6 +205,15 @@ jobs:
     if: github.event_name == 'push'
     needs: [rust, agent-windows]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      id-token: write       # Azure Artifact Signing: azure/login with a federated credential (no secret)
+    # Azure signs only from the GitHub environment release-signing on release tags: its name is the
+    # subject of the federated credential, and its rules can hold signing to tags v* and reviewers.
+    environment: ${{ startsWith(github.ref, 'refs/tags/v') && vars.MDM_CODESIGN_PROVIDER == 'azure' && 'release-signing' || '' }}
+    env:
+      AZURE_CLIENT_SECRET: ${{ secrets.MDM_AZURE_SIGNING_CLIENT_SECRET }}
     strategy:
       matrix:
         arch: [x86_64, aarch64, i686]
@@ -220,14 +229,36 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: echo "MDM_AGENT_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-      # The MSI and the programs in it are Authenticode-signed (with an RFC 3161 timestamp) and the
-      # .rpm packages OpenPGP-signed when the owner has set the secrets; unsigned otherwise (main
-      # pushes stay unsigned). docs/design/key-inventory-and-rotation.md, "Release signing".
+      # Azure Artifact Signing signs in with GitHub's OpenID Connect token: the app registration has a
+      # federated credential for the environment release-signing, so no secret is stored. Only when the
+      # fallback secret MDM_AZURE_SIGNING_CLIENT_SECRET is unset.
+      - name: Azure sign-in for Artifact Signing (OpenID Connect)
+        if: startsWith(github.ref, 'refs/tags/v') && vars.MDM_CODESIGN_PROVIDER == 'azure' && env.AZURE_CLIENT_SECRET == ''
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.MDM_AZURE_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ vars.MDM_AZURE_SIGNING_TENANT_ID }}
+          subscription-id: ${{ vars.MDM_AZURE_SIGNING_SUBSCRIPTION_ID }}
+          allow-no-subscriptions: true
+      # On release tags the MSI and the programs in it are Authenticode-signed (with an RFC 3161
+      # timestamp) by the provider in the variable MDM_CODESIGN_PROVIDER: p12 (a certificate file,
+      # secrets MDM_CODESIGN_P12 and _PASSWORD), azure (Azure Artifact Signing: variables
+      # MDM_AZURE_SIGNING_ENDPOINT, _ACCOUNT, _PROFILE, _TENANT_ID, _CLIENT_ID; signed in by the step
+      # above, or with the fallback secret MDM_AZURE_SIGNING_CLIENT_SECRET) or signpath (the job
+      # msi-signpath, after this one). The .rpm
+      # packages are OpenPGP-signed when the owner has set the secrets. Main pushes stay unsigned.
+      # docs/design/key-inventory-and-rotation.md, "Release signing".
       - name: Linux packages and MSI (in containers, as on the dev PC)
         env:
+          PROVIDER: ${{ vars.MDM_CODESIGN_PROVIDER || (secrets.MDM_CODESIGN_P12 != '' && 'p12' || '') }}
           CODESIGN_P12: ${{ secrets.MDM_CODESIGN_P12 }}
           CODESIGN_PASSWORD: ${{ secrets.MDM_CODESIGN_PASSWORD }}
           TIMESTAMP_URL: ${{ vars.MDM_CODESIGN_TIMESTAMP_URL || 'http://timestamp.digicert.com' }}
+          AZURE_ENDPOINT: ${{ vars.MDM_AZURE_SIGNING_ENDPOINT }}
+          AZURE_ACCOUNT: ${{ vars.MDM_AZURE_SIGNING_ACCOUNT }}
+          AZURE_PROFILE: ${{ vars.MDM_AZURE_SIGNING_PROFILE }}
+          AZURE_TENANT_ID: ${{ vars.MDM_AZURE_SIGNING_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ vars.MDM_AZURE_SIGNING_CLIENT_ID }}
           RPM_GPG_KEY: ${{ secrets.MDM_RPM_GPG_KEY }}
           RPM_GPG_PASSWORD: ${{ secrets.MDM_RPM_GPG_PASSWORD }}
         run: |
@@ -235,11 +266,32 @@ jobs:
           docker run --rm -v "$PWD:/src" -e ARCHES=${{ matrix.arch }} -e MDM_AGENT_VERSION docker.io/library/rust:1-bookworm sh /src/agent/packaging/build-linux.sh
           sign=""
           mkdir -p .sign && chmod 700 .sign
-          if [ -n "$CODESIGN_P12" ] && [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
-            printf '%s' "$CODESIGN_P12" | base64 -d > .sign/code.p12
-            printf '%s' "$CODESIGN_PASSWORD" > .sign/code.pass
-            sign="-e SIGN_P12=/src/.sign/code.p12 -e SIGN_PASS_FILE=/src/.sign/code.pass -e SIGN_TIMESTAMP_URL=$TIMESTAMP_URL"
-          fi
+          release=""; [ "${GITHUB_REF#refs/tags/v}" = "$GITHUB_REF" ] || release=1
+          case "${release:+$PROVIDER}" in
+            "") [ -z "$release" ] || echo "::warning title=Unsigned Windows agent::No code-signing provider is set (variable MDM_CODESIGN_PROVIDER), so this release's MSIs are not signed. The Windows install command refuses them unless the server's setting enrollment.allow_unsigned_windows_agent is on." ;;
+            p12)
+              [ -n "$CODESIGN_P12" ] || { echo "::error::MDM_CODESIGN_PROVIDER is p12 but the secret MDM_CODESIGN_P12 is not set"; exit 1; }
+              printf '%s' "$CODESIGN_P12" | base64 -d > .sign/code.p12
+              printf '%s' "$CODESIGN_PASSWORD" > .sign/code.pass
+              sign="-e SIGN_PROVIDER=p12 -e SIGN_P12=/src/.sign/code.p12 -e SIGN_PASS_FILE=/src/.sign/code.pass -e SIGN_TIMESTAMP_URL=$TIMESTAMP_URL" ;;
+            azure)
+              for v in AZURE_ENDPOINT AZURE_ACCOUNT AZURE_PROFILE AZURE_TENANT_ID AZURE_CLIENT_ID; do
+                eval "[ -n \"\${$v}\" ]" || { echo "::error::MDM_CODESIGN_PROVIDER is azure but MDM_${v%%_*}_SIGNING_${v#*_} is not set"; exit 1; }
+              done
+              if [ -n "${AZURE_CLIENT_SECRET:-}" ]; then
+                printf '%s|%s|%s' "$AZURE_TENANT_ID" "$AZURE_CLIENT_ID" "$AZURE_CLIENT_SECRET" > .sign/azure
+              else
+                # A short-lived token from the OpenID Connect sign-in, taken after the Linux packages
+                # so it is fresh when the MSI is signed (it lasts about an hour).
+                token=$(az account get-access-token --resource https://codesigning.azure.net --query accessToken -o tsv)
+                [ -n "$token" ] || { echo "::error::no Artifact Signing token from the Azure sign-in"; exit 1; }
+                echo "::add-mask::$token"
+                printf '%s' "$token" > .sign/azure
+              fi
+              sign="-e SIGN_PROVIDER=azure -e SIGN_AZURE_ENDPOINT=$AZURE_ENDPOINT -e SIGN_AZURE_ACCOUNT=$AZURE_ACCOUNT -e SIGN_AZURE_PROFILE=$AZURE_PROFILE -e SIGN_AZURE_CREDENTIAL_FILE=/src/.sign/azure" ;;
+            signpath) echo "SignPath signs the MSIs in the job msi-signpath" ;;
+            *) echo "::error::MDM_CODESIGN_PROVIDER must be p12, azure or signpath, not '$PROVIDER'"; exit 1 ;;
+          esac
           docker run --rm -v "$PWD:/src" -e ARCH=${{ matrix.arch }} -e MDM_AGENT_VERSION $sign -e EXE=/src/agent/dist/win-${{ matrix.arch }}/mdm-agent.exe docker.io/library/debian:bookworm-slim sh /src/agent/packaging/build-msi.sh
           if [ -n "$RPM_GPG_KEY" ] && [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
             printf '%s\n' "$RPM_GPG_KEY" > .sign/rpm.asc
@@ -262,6 +314,77 @@ jobs:
             agent/dist/*.pkg
             agent/dist/mydm-agent-*-${{ matrix.arch }}
             agent/dist/mydm-tray-*-${{ matrix.arch }}
+
+  # Release tags with MDM_CODESIGN_PROVIDER = signpath: every MSI of the release goes to SignPath in
+  # one request, which signs our programs inside each MSI and the MSI itself
+  # (agent/packaging/signpath/agent-msi.xml). A project member approves the request on SignPath
+  # (the SignPath Foundation asks that for every release); the job waits up to five hours.
+  # Variables MDM_SIGNPATH_ORGANIZATION_ID, MDM_SIGNPATH_PROJECT (slug), MDM_SIGNPATH_POLICY
+  # (signing policy slug, default release-signing), secret MDM_SIGNPATH_API_TOKEN.
+  msi-signpath:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.MDM_CODESIGN_PROVIDER == 'signpath'
+    needs: [packages]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: agent-packages-*
+          merge-multiple: true
+          path: all
+      - run: mkdir msi && mv all/*.msi msi/ && ls -l msi
+      - id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: msi-unsigned
+          path: msi/*.msi
+      - uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.MDM_SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.MDM_SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.MDM_SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ vars.MDM_SIGNPATH_POLICY || 'release-signing' }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 18000
+          output-artifact-directory: signed
+      - run: ls -l signed
+      # release.yml takes these in place of the unsigned MSIs of agent-packages-*.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msi-signed
+          path: signed/*.msi
+
+  # Release tags: Windows checks every MSI and the programs in it (agent/packaging/check-signatures.ps1).
+  # With a provider set, anything not Valid and timestamped fails the run, so no release goes out
+  # with a broken signature; without one, the unsigned files are only listed.
+  msi-signatures:
+    if: >-
+      always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      needs.packages.result == 'success' && needs.msi-signpath.result != 'failure' && needs.msi-signpath.result != 'cancelled'
+    needs: [packages, msi-signpath]
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: agent-packages-*
+          merge-multiple: true
+          path: dist
+      - if: vars.MDM_CODESIGN_PROVIDER == 'signpath'
+        uses: actions/download-artifact@v4
+        with:
+          name: msi-signed
+          path: dist
+      - name: Authenticode signatures of the MSIs and the programs inside
+        shell: pwsh
+        env:
+          PROVIDER: ${{ vars.MDM_CODESIGN_PROVIDER || (secrets.MDM_CODESIGN_P12 != '' && 'p12' || '') }}
+        run: |
+          Get-ChildItem dist -Exclude *.msi | Remove-Item -Recurse
+          if ($env:PROVIDER) { & powershell -NoProfile -ExecutionPolicy Bypass -File agent/packaging/check-signatures.ps1 -Path dist -Require }
+          else { & powershell -NoProfile -ExecutionPolicy Bypass -File agent/packaging/check-signatures.ps1 -Path dist }
+          exit $LASTEXITCODE
 
   image:
     # The one mdm image (supervisor, services, console): built on every run, started against

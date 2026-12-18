@@ -8,7 +8,7 @@
 import { GraduationCap } from "lucide-react";
 import { api } from "./api";
 import { fail, useLoad, type Flash } from "./pages";
-import { Empty, Note, Section, Status } from "./ui";
+import { InnerLink, Empty, Note, Section, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import { usePaged } from "./readable";
 
@@ -175,9 +175,9 @@ export function LearntVersions({ listId, rules, onChange }: { listId: string; ru
                 return (
                   <tr key={v.id}>
                     <td>
-                      <a href={`#/app/${v.app_id}`}>
+                      <InnerLink href={`#/app/${v.app_id}`}>
                         <strong>{v.app_name}</strong>
-                      </a>{" "}
+                      </InnerLink>{" "}
                       {v.version}
                     </td>
                     <td>

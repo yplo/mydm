@@ -89,6 +89,38 @@ pub async fn store_report(
     Ok(true)
 }
 
+/// A profile result that is neither compliant nor non-compliant (an error, not applicable): the
+/// summary's `unknown` and the results list's `state=unknown`, so a number opens its own list.
+pub const UNKNOWN_SQL: &str = "c.state NOT IN ('compliant', 'non_compliant')";
+
+/// A live Windows, Linux or FreeBSD device without any compliance profile result (older agents, no
+/// profile assigned): the summary's `not_reporting` and the device list's `profile_results=none`.
+/// Never a failure.
+pub const NO_RESULTS_SQL: &str =
+    "devices.status <> 'retired' AND devices.platform IN ('windows', 'linux', 'freebsd')
+            AND NOT EXISTS (SELECT 1 FROM device_compliance c WHERE c.device_id = devices.id)";
+
+/// The filter of [`devices`] and [`count_devices`]: tenant `$1`, scope `$2`, device `$3`,
+/// profile `$4`, state `$5` (`unknown` also matches [`UNKNOWN_SQL`]), platform `$6`.
+const RESULTS_FILTER: &str = "c.tenant_id = $1
+            AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))
+            AND ($3::uuid IS NULL OR c.device_id = $3)
+            -- Retired devices only when asked for by ID.
+            AND ($3::uuid IS NOT NULL OR d.status <> 'retired')
+            AND ($4::text IS NULL OR c.profile_id = $4)
+            AND ($5::text IS NULL OR c.state = $5
+                 OR ($5 = 'unknown' AND c.state NOT IN ('compliant', 'non_compliant')))
+            AND ($6::text IS NULL OR d.platform = $6)";
+
+/// What [`devices`] and [`count_devices`] match.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ResultsFilter<'a> {
+    pub device_id: Option<Uuid>,
+    pub profile_id: Option<&'a str>,
+    pub state: Option<&'a str>,
+    pub platform: Option<&'a str>,
+}
+
 /// One profile across the fleet.
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct ProfileSummary {
@@ -110,18 +142,18 @@ pub async fn summary(
     groups: Option<&[Uuid]>,
     group_id: Option<Uuid>,
 ) -> sqlx::Result<Vec<ProfileSummary>> {
-    sqlx::query_as(
+    sqlx::query_as(&format!(
         "SELECT c.profile_id, d.platform, count(*) AS devices,
                 count(*) FILTER (WHERE c.state = 'compliant') AS compliant,
                 count(*) FILTER (WHERE c.state = 'non_compliant') AS non_compliant,
-                count(*) FILTER (WHERE c.state NOT IN ('compliant', 'non_compliant')) AS unknown,
+                count(*) FILTER (WHERE {UNKNOWN_SQL}) AS unknown,
                 avg(c.score)::float8 AS average_score, max(c.checked_at) AS last_checked_at
            FROM device_compliance c JOIN devices d ON d.id = c.device_id
           WHERE c.tenant_id = $1 AND d.status <> 'retired'
             AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))
             AND ($3::uuid IS NULL OR d.device_group_id = $3)
-          GROUP BY 1, 2 ORDER BY 1, 2",
-    )
+          GROUP BY 1, 2 ORDER BY 1, 2"
+    ))
     .bind(tenant_id)
     .bind(groups)
     .bind(group_id)
@@ -137,14 +169,13 @@ pub async fn not_reporting(
     groups: Option<&[Uuid]>,
     group_id: Option<Uuid>,
 ) -> sqlx::Result<Vec<(String, i64)>> {
-    sqlx::query_as(
-        "SELECT d.platform, count(*) FROM devices d
-          WHERE d.tenant_id = $1 AND d.status <> 'retired' AND d.platform IN ('windows', 'linux', 'freebsd')
-            AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))
-            AND ($3::uuid IS NULL OR d.device_group_id = $3)
-            AND NOT EXISTS (SELECT 1 FROM device_compliance c WHERE c.device_id = d.id)
-          GROUP BY 1 ORDER BY 1",
-    )
+    sqlx::query_as(&format!(
+        "SELECT devices.platform, count(*) FROM devices
+          WHERE devices.tenant_id = $1 AND {NO_RESULTS_SQL}
+            AND ($2::uuid[] IS NULL OR devices.device_group_id = ANY($2))
+            AND ($3::uuid IS NULL OR devices.device_group_id = $3)
+          GROUP BY 1 ORDER BY 1"
+    ))
     .bind(tenant_id)
     .bind(groups)
     .bind(group_id)
@@ -164,6 +195,9 @@ pub struct DeviceCompliance {
     pub counts: serde_json::Value,
     pub checked_at: DateTime<Utc>,
     pub received_at: DateTime<Utc>,
+    /// The device's name and platform (added 17 Dec 2026), so a list names its devices.
+    pub hostname: Option<String>,
+    pub platform: Option<String>,
 }
 
 /// Latest results per device and setting (in scope), newest first; retired devices only when
@@ -172,31 +206,45 @@ pub async fn devices(
     pool: &PgPool,
     tenant_id: Uuid,
     groups: Option<&[Uuid]>,
-    device_id: Option<Uuid>,
-    profile_id: Option<&str>,
-    state: Option<&str>,
+    f: ResultsFilter<'_>,
     limit: i64,
 ) -> sqlx::Result<Vec<DeviceCompliance>> {
-    sqlx::query_as(
+    sqlx::query_as(&format!(
         "SELECT c.device_id, c.setting_id, c.profile_id, c.profile_version, c.state, c.score,
-                c.counts, c.checked_at, c.received_at
+                c.counts, c.checked_at, c.received_at, d.hostname, d.platform
            FROM device_compliance c JOIN devices d ON d.id = c.device_id
-          WHERE c.tenant_id = $1
-            AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))
-            AND ($3::uuid IS NULL OR c.device_id = $3)
-            -- Retired devices only when asked for by ID.
-            AND ($3::uuid IS NOT NULL OR d.status <> 'retired')
-            AND ($4::text IS NULL OR c.profile_id = $4)
-            AND ($5::text IS NULL OR c.state = $5)
-          ORDER BY c.checked_at DESC LIMIT $6",
-    )
+          WHERE {RESULTS_FILTER}
+          ORDER BY c.checked_at DESC LIMIT $7"
+    ))
     .bind(tenant_id)
     .bind(groups)
-    .bind(device_id)
-    .bind(profile_id)
-    .bind(state)
+    .bind(f.device_id)
+    .bind(f.profile_id)
+    .bind(f.state)
+    .bind(f.platform)
     .bind(limit)
     .fetch_all(pool)
+    .await
+}
+
+/// How many results [`devices`] would list without its limit.
+pub async fn count_devices(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    groups: Option<&[Uuid]>,
+    f: ResultsFilter<'_>,
+) -> sqlx::Result<i64> {
+    sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM device_compliance c JOIN devices d ON d.id = c.device_id
+          WHERE {RESULTS_FILTER}"
+    ))
+    .bind(tenant_id)
+    .bind(groups)
+    .bind(f.device_id)
+    .bind(f.profile_id)
+    .bind(f.state)
+    .bind(f.platform)
+    .fetch_one(pool)
     .await
 }
 

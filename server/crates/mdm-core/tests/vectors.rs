@@ -844,6 +844,19 @@ fn server_trust() {
         json!([entry(new, "active"), entry(old, "retiring")]),
     ));
     let retired = sign(&list(me, 4, json!([entry(new, "active")])));
+    // §50.1 `revoked`: a leaked intermediate, refused in any chain from now on.
+    let leaked = sha256_hex(b"leaked intermediate certificate");
+    // §50.6: its key too, so a re-signed copy (another certificate hash) is refused as well.
+    let leaked_key = sha256_hex(b"leaked intermediate public key");
+    let with_revoked = |version: i64, revoked: Value| {
+        let mut v = list(me, version, json!([entry(new, "active")]));
+        v["revoked"] = revoked;
+        v
+    };
+    let revoking = sign(&with_revoked(
+        5,
+        json!([{"sha256": leaked.to_uppercase(), "spki_sha256": leaked_key.to_uppercase(), "later": true}]),
+    ));
     let mut wrong_hash = entry(new, "active");
     wrong_hash["sha256"] = json!(sha256_hex(old));
     let invalid = json!({
@@ -854,6 +867,9 @@ fn server_trust() {
         "no_usable_root": sign(&list(me, 5, json!([entry(new, "revoked")]))),
         "empty": sign(&list(me, 5, json!([]))),
         "version_zero": sign(&list(me, 0, json!([entry(new, "active")]))),
+        "revoked_not_a_hash": sign(&with_revoked(6, json!([{"sha256": "abc"}]))),
+        "revoked_and_trusted": sign(&with_revoked(6, json!([{"sha256": sha256_hex(new)}]))),
+        "revoked_key_not_a_hash": sign(&with_revoked(6, json!([{"sha256": leaked, "spki_sha256": "abc"}]))),
     });
     // Checked while version 3 is held.
     let while_held = json!({
@@ -875,6 +891,16 @@ fn server_trust() {
         .unwrap()
         .unwrap();
     assert_eq!(held.list.version, 3);
+    assert!(held.list.revoked.is_empty());
+    let last = accept(&store, Some(&held), &retired, now).unwrap().unwrap();
+    let last = accept(&store, Some(&last), &revoking, now)
+        .unwrap()
+        .unwrap();
+    assert_eq!(last.list.revoked_sha256(), std::slice::from_ref(&leaked));
+    assert_eq!(
+        last.list.revoked_spki_sha256(),
+        std::slice::from_ref(&leaked_key)
+    );
     for (name, env) in invalid.as_object().unwrap() {
         let env: Envelope = serde_json::from_value(env.clone()).unwrap();
         assert!(accept(&store, None, &env, now).is_err(), "{name}");
@@ -900,12 +926,13 @@ fn server_trust() {
 
     check(
         "server-trust.json",
-        &json!({"description": "server_trust@1 (docs/contracts/v1.md §50): accept the valid lists in order, each pins the hashes beside it; refuse every invalid one with nothing held, and every while_held one after `switched`. Keys as in envelopes.json. The certificates are stand-ins, not X.509.",
+        &json!({"description": "server_trust@1 (docs/contracts/v1.md §50): accept the valid lists in order, each pins the hashes beside it and refuses those in `revoked` (none when absent, lowercase) and any certificate whose key is in `revoked_keys` (§50.6, lowercase); refuse every invalid one with nothing held, and every while_held one after `switched`. Keys as in envelopes.json. The certificates are stand-ins, not X.509.",
             "tenant_id": me, "verify_at": "2026-12-01T00:00:00Z", "trust_roots": [root], "key_manifest": manifest_env,
             "valid": [
                 {"name": "announced", "version": 2, "envelope": announced, "pins": [sha256_hex(old), sha256_hex(new)]},
                 {"name": "switched", "version": 3, "envelope": switched, "pins": [sha256_hex(new), sha256_hex(old)]},
-                {"name": "retired", "version": 4, "envelope": retired, "pins": [sha256_hex(new)]}],
+                {"name": "retired", "version": 4, "envelope": retired, "pins": [sha256_hex(new)]},
+                {"name": "revoking", "version": 5, "envelope": revoking, "pins": [sha256_hex(new)], "revoked": [leaked], "revoked_keys": [leaked_key]}],
             "invalid": invalid, "while_held": while_held}),
     );
 }

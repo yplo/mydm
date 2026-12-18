@@ -10,6 +10,7 @@ Linux), hand changes are put back, and enforcement continues offline.
 **Contents**
 
 - [Enrolling (one-line install)](#enrolling-one-line-install)
+  - [When the Windows agent is not signed](#when-the-windows-agent-is-not-signed)
   - [Enrolling for the person who signs in](#enrolling-for-the-person-who-signs-in)
 - [Older Windows versions](#older-windows-versions)
 - [What users see: the MyDM tray icon](#what-users-see-the-mydm-tray-icon)
@@ -52,7 +53,8 @@ Run the matching command as administrator (Windows) or root (Linux). What it doe
    script never runs.
 2. The script detects the OS, distribution and architecture, downloads the matching agent package
    (MSI, .deb, .rpm or a static binary), **checks the package's SHA-256** against the list the
-   server wrote into the script (and, on Windows, its Authenticode signature), installs it and
+   server wrote into the script (and, on Windows, its Authenticode signature: see
+   [When the Windows agent is not signed](#when-the-windows-agent-is-not-signed)), installs it and
    enrolls with the token.
 
 Upload the agent packages first, under **Apps → Agent packages → Windows and Linux agent package**.
@@ -79,6 +81,26 @@ sequenceDiagram
 ```
 
 Logs: `%ProgramData%\MyDM\enroll.log` on Windows, `/var/log/mydm/enroll.log` on Linux.
+
+### When the Windows agent is not signed
+
+`mydm: the agent MSI is not signed and this server does not allow that` (servers up to 26.12.18:
+`agent MSI signature is not valid (NotSigned)`) means that the Windows agent package on your server
+has no Authenticode signature. Releases can come without one. The console says so under
+**Generate commands**, in place of the Windows command.
+
+![The console says that the Windows agent is not signed](images/console-enroll-unsigned.png)
+
+Either publish a signed agent package, or let the command install the unsigned one: as Owner, open
+**Settings → Devices → Enrollment and check-in**, turn on **Allow an unsigned Windows agent**, save,
+and generate a **new** command (older ones stop with `hash mismatch`). The script still checks that
+the package is exactly the file your server names (its SHA-256), prints a warning and installs it.
+Leave the setting off if your organization only runs software with a publisher's signature; Windows
+policies such as App Control or AppLocker may refuse an unsigned package as well.
+
+`signature is not valid` with another word in brackets, such as `HashMismatch` or `NotTrusted`, is
+never let through by this setting: the package has a signature, but Windows doesn't accept it. Get
+the package again, or make the computer trust its publisher.
 
 ### Enrolling for the person who signs in
 

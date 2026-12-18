@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 /** Replace device (docs/contracts/v1.md §43): preview, start (token, QR or serial), cancel. */
+import type { WindowsAgent } from "./oneLiners";
+import { UnsignedAgentNote } from "./unsignedAgent";
 import { useEffect, useState } from "react";
 import { ArrowLeftRight, Copy, Eye, EyeOff } from "lucide-react";
 import { api } from "./api";
@@ -30,6 +32,7 @@ interface Started {
   token?: string;
   qr_svg?: string;
   commands?: Record<string, string>;
+  windows_agent?: WindowsAgent;
 }
 
 /** The request body: only what the form changed from the server's defaults. */
@@ -160,6 +163,7 @@ export function ReplacePanel({ deviceId, platform, onDone, onCancel }: { deviceI
             </div>
           )}
           {started.token && !started.qr_svg && !started.commands && <pre className="secret">{mask(started.token)}</pre>}
+          {started.commands && <UnsignedAgentNote agent={started.windows_agent} />}
           {Object.entries(started.commands ?? {}).map(([k, v]) => (
             <div key={k} className="oneliner">
               <div className="oneliner-head">

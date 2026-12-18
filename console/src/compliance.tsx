@@ -5,11 +5,12 @@
 // summary, rules failing most, XCCDF/OVAL import into a new policy, and one device's per-rule
 // results. Devices whose agent can't test profiles are "not reporting", never "non-compliant"
 // (owner rule: new features never break older agents).
-import { Fragment, useState } from "react";
-import { ClipboardCheck, FileUp, ListChecks, Play, ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-react";
-import { api, type Device, type Policy } from "./api";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { ClipboardCheck, FileUp, ListChecks, Play, ShieldAlert, ShieldCheck, ShieldQuestion, X } from "lucide-react";
+import { devicesHref } from "./deviceFilters";
+import { api, type Policy } from "./api";
 import { fail, type Flash, Msg, useLoad } from "./pages";
-import { Empty, Note, PlatformIcon, platformLabel, Section, Stat, Status } from "./ui";
+import { Empty, InnerLink, LinkStat, Note, ObjLink, PlatformIcon, platformLabel, Section, Stat, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import { Paged } from "./readable";
 import { rulePlatforms } from "./settingPlatforms";
@@ -18,6 +19,7 @@ import { ServicesFleet } from "./services";
 import { Evidence } from "./evidence";
 import { ComplianceActions } from "./complianceActions";
 import { FailingRulesReport } from "./failingRules";
+import { ComplianceTrend } from "./complianceTrend";
 
 type Go = (route: string) => void;
 
@@ -49,6 +51,9 @@ interface DeviceResult {
   counts: Record<string, number>;
   checked_at: string;
   received_at: string;
+  /** Added 17 Dec 2026; missing from older servers. */
+  hostname?: string | null;
+  platform?: string | null;
 }
 
 interface RuleRow {
@@ -247,10 +252,12 @@ function FailingRules({ profileId }: { profileId: string }) {
 /** Compliance, at `#/compliance/<part>` (navTree.ts lists the parts in the sidebar): profiles (rate per
  * profile and platform, rules failing most), by framework (with export for review), Windows services,
  * signed evidence reports, actions and import (Microsoft baselines, XCCDF/OVAL). */
-export function CompliancePage({ part, go, can }: { part?: string; go: Go; can: (perm: string) => boolean }) {
+export function CompliancePage({ part, args = [], query, go, can }: { part?: string; args?: string[]; query?: string; go: Go; can: (perm: string) => boolean }) {
   switch (part) {
     case "failing-rules":
       return <FailingRulesReport go={go} />;
+    case "trend":
+      return <ComplianceTrend />;
     case "frameworks":
       return <Frameworks />;
     case "services":
@@ -266,27 +273,92 @@ export function CompliancePage({ part, go, can }: { part?: string; go: Go; can: 
           <Import go={go} />
         </>
       );
+    case "profile":
+      // `#/compliance/profile/<profile id>/<platform>` (the home page's rows): that profile's row open.
+      return <Profiles go={go} opened={args.length === 2 ? profileKey(decodeURIComponent(args[0]), args[1]) : undefined} />;
     default:
-      return <Profiles go={go} />;
+      return <Profiles go={go} filter={parseResultFilter(query)} />;
   }
 }
 
-function Profiles({ go }: { go: Go }) {
+/** What the results list on the Profiles page shows, from the address (`#/compliance?profile=…`):
+ * a profile, a platform and a state (`unknown`: neither compliant nor not, as the summary counts). */
+export interface ResultFilter {
+  profile?: string;
+  platform?: string;
+  state?: string;
+}
+
+const RESULT_STATES = ["compliant", "non_compliant", "unknown"];
+const RESULT_PLATFORMS = ["windows", "linux", "freebsd", "android"];
+
+/** The address of the Profiles page with its results list filtered. */
+export function resultsHref(f: ResultFilter): string {
+  const q = new URLSearchParams();
+  if (f.profile) q.set("profile", f.profile);
+  if (f.platform) q.set("platform", f.platform);
+  if (f.state) q.set("state", f.state);
+  const s = q.toString();
+  return s ? `#/compliance?${s}` : "#/compliance";
+}
+
+/** The filter in the address; values the list doesn't know are dropped. */
+export function parseResultFilter(query?: string): ResultFilter {
+  const q = new URLSearchParams(query ?? "");
+  const f: ResultFilter = {};
+  const profile = q.get("profile");
+  if (profile) f.profile = profile;
+  const platform = q.get("platform");
+  if (platform && RESULT_PLATFORMS.includes(platform)) f.platform = platform;
+  const state = q.get("state");
+  if (state && RESULT_STATES.includes(state)) f.state = state;
+  return f;
+}
+
+function resultStateLabel(s: string): string {
+  return s === "compliant" ? t("Compliant") : s === "non_compliant" ? t("Not compliant") : t("Could not check");
+}
+
+function profileKey(profileId: string, platform: string): string {
+  return `${profileId}|${platform}`;
+}
+
+/** The address of a compliance profile's results on one platform, with its failing rules open. */
+export function profileHref(profileId: string, platform: string): string {
+  return `#/compliance/profile/${encodeURIComponent(profileId)}/${encodeURIComponent(platform)}`;
+}
+
+function Profiles({ go, opened, filter = {} }: { go: Go; opened?: string; filter?: ResultFilter }) {
   const [s, err] = useLoad<Summary>("/compliance/summary");
-  const [open, setOpen] = useState<string | null>(null);
-  const [bad] = useLoad<{ items: DeviceResult[] }>("/compliance/results?state=non_compliant&limit=50");
-  const [devs] = useLoad<{ items: Device[] }>(bad?.items.length ? "/devices?limit=200&hide_retired=true" : null, [bad?.items.length]);
-  const name = (id: string) => devs?.items.find((d) => d.id === id)?.hostname ?? id;
+  const [open, setOpen] = useState<string | null>(opened ?? null);
+  useEffect(() => setOpen(opened ?? null), [opened]);
+  // Bring the opened row into view once the table is there.
+  useEffect(() => {
+    if (opened && s) document.getElementById(`profile-${opened}`)?.scrollIntoView({ block: "start" });
+  }, [opened, s]);
+  // The results list: filtered from the address, the devices not compliant otherwise.
+  const filtered = !!(filter.profile || filter.platform || filter.state);
+  const listed: ResultFilter = filtered ? filter : { state: "non_compliant" };
+  const q = new URLSearchParams({ limit: "1000" });
+  if (listed.profile) q.set("profile_id", listed.profile);
+  if (listed.platform) q.set("platform", listed.platform);
+  if (listed.state) q.set("state", listed.state);
+  const [bad] = useLoad<{ items: DeviceResult[]; total?: number | null }>(`/compliance/results?${q}`, [q.toString()]);
   const sum = (f: (p: ProfileSummary) => number) => s?.profiles.reduce((n, p) => n + f(p), 0) ?? 0;
   const tested = sum((p) => p.devices);
   const notReporting = s?.not_reporting.reduce((n, x) => n + x.devices, 0) ?? 0;
+  const chips: { key: keyof ResultFilter; label: string }[] = [];
+  if (filter.profile) chips.push({ key: "profile", label: `${t("Profile")}: ${filter.profile}` });
+  if (filter.platform) chips.push({ key: "platform", label: `${t("Platform")}: ${platformLabel(filter.platform)}` });
+  if (filter.state) chips.push({ key: "state", label: `${t("State")}: ${resultStateLabel(filter.state)}` });
+  const cell = (p: ProfileSummary, state: string, value: ReactNode) => <InnerLink href={resultsHref({ profile: p.profile_id, platform: p.platform, state })}>{value}</InnerLink>;
   return (
     <>
       {err && <Note tone="bad">{err}</Note>}
       <div className="stats">
         <Stat icon={ShieldCheck} label={t("Compliant (device and profile)")} value={s ? rate(sum((p) => p.compliant), tested) : "…"} tone="ok" />
-        <Stat icon={ShieldAlert} label={t("Not compliant")} value={s ? sum((p) => p.non_compliant) : "…"} tone={sum((p) => p.non_compliant) ? "bad" : "ok"} />
-        <Stat icon={ShieldQuestion} label={t("Windows and Linux devices without results")} value={s ? notReporting : "…"} />
+        <LinkStat href={resultsHref({ state: "non_compliant" })} icon={ShieldAlert} label={t("Not compliant")} value={s ? sum((p) => p.non_compliant) : "…"} tone={sum((p) => p.non_compliant) ? "bad" : "ok"} />
+        <LinkStat href={devicesHref({ noProfileResults: true })} icon={ShieldQuestion} label={t("Windows and Linux devices without results")} value={s ? notReporting : "…"} />
       </div>
       {notReporting > 0 && (
         <Note>
@@ -315,17 +387,17 @@ function Profiles({ go }: { go: Go }) {
             </thead>
             <tbody>
               {s?.profiles.map((p) => {
-                const key = `${p.profile_id}|${p.platform}`;
+                const key = profileKey(p.profile_id, p.platform);
                 return (
                   <Fragment key={key}>
-                    <tr className="click" onClick={() => setOpen(open === key ? null : key)}>
+                    <tr id={`profile-${key}`} className={`click${opened === key ? " selected" : ""}`} onClick={() => setOpen(open === key ? null : key)}>
                       <td className="mono">{p.profile_id}</td>
                       <td>
                         <PlatformIcon platform={p.platform} /> {platformLabel(p.platform)}
                       </td>
-                      <td>{rate(p.compliant, p.devices)}</td>
-                      <td>{p.non_compliant ? <Status value="non_compliant" label={String(p.non_compliant)} /> : 0}</td>
-                      <td>{p.unknown}</td>
+                      <td>{cell(p, "compliant", rate(p.compliant, p.devices))}</td>
+                      <td>{cell(p, "non_compliant", p.non_compliant ? <Status value="non_compliant" label={String(p.non_compliant)} /> : 0)}</td>
+                      <td>{cell(p, "unknown", p.unknown)}</td>
                       <td>{p.average_score === null || p.average_score === undefined ? "—" : `${Math.floor(p.average_score)} %`}</td>
                       <td>{when(p.last_checked_at)}</td>
                     </tr>
@@ -343,8 +415,33 @@ function Profiles({ go }: { go: Go }) {
           </table>
         )}
       </Section>
-      {bad && bad.items.length > 0 && (
-        <Section title={t("Devices not compliant")} icon={ShieldAlert}>
+      {bad && (filtered || bad.items.length > 0) && (
+        <Section title={filtered ? t("Profile results") : t("Devices not compliant")} icon={ShieldAlert}>
+          {chips.length > 0 && (
+            <div className="chips" aria-label={t("Filters")}>
+              {chips.map((c) => {
+                const rest = { ...filter };
+                delete rest[c.key];
+                return (
+                  <span key={c.key} className="chip">
+                    {c.label}
+                    <a href={resultsHref(rest)} aria-label={t("Clear filter: {name}", { name: c.label })} title={t("Clear this filter")}>
+                      <X size={14} aria-hidden="true" />
+                    </a>
+                  </span>
+                );
+              })}
+              {chips.length > 1 && <a href="#/compliance">{t("Clear all filters")}</a>}
+            </div>
+          )}
+          {typeof bad.total === "number" && bad.total > bad.items.length && (
+            <Note>{t("Showing the newest {shown} of {total} results.", { shown: bad.items.length, total: bad.total })}</Note>
+          )}
+          {bad.items.length === 0 ? (
+            <Empty icon={ShieldCheck}>
+              {t("No result matches these filters.")} <a href="#/compliance">{t("Show the devices not compliant")}</a>
+            </Empty>
+          ) : (
           <Paged rows={bad.items} list="complianceFailing">
 {(page) => (
 <table>
@@ -352,6 +449,7 @@ function Profiles({ go }: { go: Go }) {
               <tr>
                 <th>{t("Device")}</th>
                 <th>{t("Profile")}</th>
+                <th>{t("State")}</th>
                 <th>{t("Score")}</th>
                 <th>{t("Failing")}</th>
                 <th>{t("Last test")}</th>
@@ -360,8 +458,16 @@ function Profiles({ go }: { go: Go }) {
             <tbody>
               {page.map((d) => (
                 <tr key={d.device_id + d.setting_id} className="click" onClick={() => go(`device/${d.device_id}`)}>
-                  <td>{name(d.device_id)}</td>
+                  <td>
+                    {d.platform && <PlatformIcon platform={d.platform} />}{" "}
+                    <ObjLink kind="device" id={d.device_id}>
+                      {d.hostname ?? d.device_id.slice(0, 8)}
+                    </ObjLink>
+                  </td>
                   <td className="mono">{d.profile_id}</td>
+                  <td>
+                    <Status value={d.state} />
+                  </td>
                   <td>{d.score ?? "—"}</td>
                   <td>{d.counts.fail ?? 0}</td>
                   <td>{when(d.checked_at)}</td>
@@ -371,6 +477,7 @@ function Profiles({ go }: { go: Go }) {
           </table>
 )}
 </Paged>
+          )}
         </Section>
       )}
     </>

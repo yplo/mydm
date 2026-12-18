@@ -189,6 +189,16 @@ impl KeyType {
     }
 }
 
+/// SHA-256 (lowercase hex) of a certificate's SubjectPublicKeyInfo, as encoded in the certificate.
+/// Unlike the certificate's own hash it is the same for every certificate of that key: a re-signed
+/// copy (another valid ECDSA signature over the same contents) has another hash but this one
+/// (contract §50.6).
+pub fn spki_sha256(cert_der: &[u8]) -> Result<String, PkiError> {
+    let (_, c) = x509_parser::parse_x509_certificate(cert_der)
+        .map_err(|e| PkiError::Parse(e.to_string()))?;
+    Ok(sha256_hex(c.tbs_certificate.subject_pki.raw))
+}
+
 /// The family of a CA certificate's key (ECDSA of any size, or RSA of any size).
 pub fn family_of(cert_der: &[u8]) -> Result<KeyFamily, PkiError> {
     use x509_parser::oid_registry as o;

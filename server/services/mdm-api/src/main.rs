@@ -215,6 +215,7 @@ async fn main() -> anyhow::Result<()> {
     }
     // Nightly cleanup (replaced update approvals, old app versions, unused files).
     mdm_api::cleanup::spawn(state.clone());
+    mdm_api::compliance_trend::spawn(state.clone());
     mdm_api::sso::spawn(state.clone());
     mdm_api::storage::spawn(state.clone());
     // SAML identity provider metadata, fetched again daily.

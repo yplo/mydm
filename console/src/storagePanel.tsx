@@ -13,7 +13,7 @@ import { HardDrive, Laptop, Play, RefreshCw } from "lucide-react";
 import { api } from "./api";
 import { useServerPage } from "./pages";
 import { formatBytes } from "./readable";
-import { Note, PlatformIcon, Section, Status } from "./ui";
+import { InnerLink, PlatformIcon, Note, Section, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 
 export interface StorageCheck {
@@ -319,7 +319,7 @@ export function DeviceStoragePanel() {
                     return (
                       <tr key={d.device_id}>
                         <td>
-                          <PlatformIcon platform={d.platform} size={14} /> <a href={`#/device/${d.device_id}`}>{d.hostname ?? d.device_id.slice(0, 8)}</a>
+                          <PlatformIcon platform={d.platform} size={14} /> <InnerLink href={`#/device/${d.device_id}`}>{d.hostname ?? d.device_id.slice(0, 8)}</InnerLink>
                         </td>
                         <td>{formatBytes(d.own_bytes)}</td>
                         <td>{formatBytes(d.cache_bytes)}</td>

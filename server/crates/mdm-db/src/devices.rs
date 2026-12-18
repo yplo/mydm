@@ -103,11 +103,51 @@ pub struct DeviceFilter<'a> {
     /// Only devices whose downloads wait (contract §45.4): held items or a running pause.
     /// Devices that don't report the section never match.
     pub downloads_held: bool,
+    /// Only live devices in this state of the home page ([`crate::dashboard::STATE_SQL`]):
+    /// `compliant`, `non_compliant`, `pending` or `not_reporting`. Never matches retired ones.
+    pub compliance: Option<&'a str>,
+    /// Only live devices last seen like this ([`crate::dashboard::seen_sql`]): `recent`,
+    /// `not_seen` or `never`, against `not_seen_days`. Never matches retired ones.
+    pub seen: Option<&'a str>,
+    /// The setting `devices.not_seen_days`, read only with `seen`.
+    pub not_seen_days: i32,
+    /// Only devices in these groups (the caller's device-group scope); `None`: every device.
+    pub groups: Option<&'a [Uuid]>,
+    /// Only live Windows, Linux and FreeBSD devices without any compliance profile result
+    /// ([`crate::compliance::NO_RESULTS_SQL`]), as the Compliance page counts them.
+    pub no_profile_results: bool,
+    /// Only live devices counted by this number of the Services tile
+    /// ([`crate::services::device_conditions`]): `reporting`, `finding`, `failed`,
+    /// `rolled_back` or `pending_reboot`.
+    pub services: Option<&'a str>,
+    /// Only live devices counted by this number of the security tools coverage
+    /// ([`crate::security_tools::device_conditions`]), stale signatures against `stale_cutoff`.
+    pub security: Option<&'a str>,
+    /// Signatures older than this are stale (the page's `stale_days`), read only with `security`.
+    pub stale_cutoff: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-/// The filter of [`list`] and [`counts`]: `$2`–`$12` bound by [`bind_filter`] (`$5` cursor,
-/// `$6` limit and `$12` offset are used by `list` only).
-const FILTER: &str = "tenant_id = $1
+/// The filter of [`list`] and [`counts`]: `$2`–`$20` bound by [`bind_filter`] (`$5` cursor,
+/// `$6` limit and `$12` offset are used by `list` only). The state and last-contact filters are
+/// the home page's own expressions, so a list opened from a tile counts what the tile counted.
+static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "{FILTER_BASE}
+            AND ($13::text IS NULL OR (status <> 'retired' AND {} = $13))
+            AND ($14::text IS NULL OR (status <> 'retired' AND {} = $14))
+            AND ($16::uuid[] IS NULL OR device_group_id = ANY($16))
+            AND (NOT $17 OR ({}))
+            AND {}
+            AND {}",
+        crate::dashboard::STATE_SQL,
+        crate::dashboard::seen_sql("$15"),
+        crate::compliance::NO_RESULTS_SQL,
+        crate::services::device_filter_sql("$18"),
+        crate::security_tools::device_filter_sql("$19", "$20"),
+    )
+});
+
+const FILTER_BASE: &str = "tenant_id = $1
             AND ($2::text IS NULL OR platform = $2)
             AND ($3::text IS NULL OR status = $3)
             AND ($4::uuid IS NULL OR device_group_id = $4)
@@ -141,6 +181,14 @@ fn bind_filter<'q, O>(
         .bind(f.unassigned)
         .bind(f.downloads_held)
         .bind(f.offset)
+        .bind(f.compliance)
+        .bind(f.seen)
+        .bind(f.not_seen_days)
+        .bind(f.groups)
+        .bind(f.no_profile_results)
+        .bind(f.services)
+        .bind(f.security)
+        .bind(f.stale_cutoff)
 }
 
 pub async fn list(
@@ -149,7 +197,8 @@ pub async fn list(
     f: &DeviceFilter<'_>,
 ) -> sqlx::Result<Vec<Device>> {
     let sql = format!(
-        "SELECT {COLS} FROM devices WHERE {FILTER} AND ($5::uuid IS NULL OR id > $5) ORDER BY id LIMIT $6 OFFSET $12"
+        "SELECT {COLS} FROM devices WHERE {} AND ($5::uuid IS NULL OR id > $5) ORDER BY id LIMIT $6 OFFSET $12",
+        *FILTER
     );
     bind_filter(sqlx::query_as(&sql), tenant_id, f)
         .fetch_all(pool)
@@ -165,6 +214,10 @@ pub struct DeviceCounts {
     pub non_compliant: i64,
     /// Not seen in the last 24 hours (or never).
     pub not_seen_day: i64,
+    /// Live devices last seen longer ago than the setting `devices.not_seen_days` (never seen
+    /// ones not included): what `seen=not_seen` lists, so the console's tile opens exactly them.
+    /// Added 17 Dec 2026; 0 when the caller didn't ask for counts with the setting.
+    pub not_seen: i64,
 }
 
 pub async fn counts(
@@ -176,10 +229,13 @@ pub async fn counts(
         "SELECT count(*) AS total,
                 count(*) FILTER (WHERE compliance = 'compliant') AS compliant,
                 count(*) FILTER (WHERE compliance = 'non_compliant') AS non_compliant,
-                count(*) FILTER (WHERE last_seen IS NULL OR last_seen < now() - interval '1 day') AS not_seen_day
+                count(*) FILTER (WHERE last_seen IS NULL OR last_seen < now() - interval '1 day') AS not_seen_day,
+                count(*) FILTER (WHERE status <> 'retired' AND {} = 'not_seen') AS not_seen
            FROM devices
-          WHERE {FILTER} AND ($5::uuid IS NULL OR TRUE) AND ($6::bigint IS NULL OR TRUE)
-                AND ($12::bigint IS NULL OR TRUE)"
+          WHERE {} AND ($5::uuid IS NULL OR TRUE) AND ($6::bigint IS NULL OR TRUE)
+                AND ($12::bigint IS NULL OR TRUE)",
+        crate::dashboard::seen_sql("$15"),
+        *FILTER
     );
     bind_filter(sqlx::query_as(&sql), tenant_id, f)
         .fetch_one(pool)

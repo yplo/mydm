@@ -1,0 +1,474 @@
+// SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+// SPDX-License-Identifier: LGPL-3.0-only
+// Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+//! The console's numbers that open lists (feature/console-links): each number a page shows and
+//! the list its link opens must agree, for the whole fleet and for a caller limited to a device
+//! group. Devices that report nothing are counted as not reporting, never as failing.
+
+use axum::{
+    body::Body,
+    http::{header, Method, Request, StatusCode},
+    Router,
+};
+use http_body_util::BodyExt;
+use mdm_core::DEFAULT_TENANT_ID;
+use serde_json::{json, Value};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+const ADMIN: &str = "test-admin-token-0123456789abcdef0123456789";
+
+async fn call(
+    app: &Router,
+    m: Method,
+    uri: &str,
+    token: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut r = Request::builder()
+        .method(m)
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"));
+    if body.is_some() {
+        r = r.header(header::CONTENT_TYPE, "application/json");
+    }
+    let r = r
+        .body(body.map_or(Body::empty(), |b| Body::from(b.to_string())))
+        .unwrap();
+    let resp = app.clone().oneshot(r).await.unwrap();
+    let s = resp.status();
+    let b = resp.into_body().collect().await.unwrap().to_bytes();
+    (s, serde_json::from_slice(&b).unwrap_or(Value::Null))
+}
+
+async fn get(app: &Router, uri: &str, token: &str) -> Value {
+    let (s, v) = call(app, Method::GET, uri, token, None).await;
+    assert_eq!(s, StatusCode::OK, "{uri}: {v}");
+    v
+}
+
+async fn group(pool: &PgPool, name: &str) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO device_groups (id, tenant_id, name) VALUES ($1, $2, $3)")
+        .bind(id)
+        .bind(DEFAULT_TENANT_ID)
+        .bind(name)
+        .execute(pool)
+        .await
+        .unwrap();
+    id
+}
+
+async fn device(pool: &PgPool, platform: &str, group: Uuid) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO devices (id, tenant_id, platform, hostname, serial, device_group_id, last_seen)
+         VALUES ($1, $2, $3, $4, $4, $5, now())",
+    )
+    .bind(id)
+    .bind(DEFAULT_TENANT_ID)
+    .bind(platform)
+    .bind(id.to_string())
+    .bind(group)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+async fn retire(pool: &PgPool, dev: Uuid) {
+    sqlx::query("UPDATE devices SET status = 'retired' WHERE id = $1")
+        .bind(dev)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn profile_result(pool: &PgPool, dev: Uuid, profile: &str, state: &str) {
+    sqlx::query(
+        "INSERT INTO device_compliance (device_id, tenant_id, setting_id, profile_id, profile_version,
+             state, score, counts, results_sha256, checked_at, received_at)
+         VALUES ($1, $2, $3, $3, 1, $4, 50, '{}', $5, now(), now())",
+    )
+    .bind(dev)
+    .bind(DEFAULT_TENANT_ID)
+    .bind(profile)
+    .bind(state)
+    .bind("ab".repeat(32))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn token(app: &Router, role: &str, groups: Option<Vec<Uuid>>) -> String {
+    let mut body = json!({"name": role, "role": role});
+    if let Some(g) = groups {
+        body["device_group_ids"] = json!(g);
+    }
+    let (s, t) = call(app, Method::POST, "/api/v1/api-tokens", ADMIN, Some(body)).await;
+    assert_eq!(s, StatusCode::CREATED, "{t}");
+    t["token"].as_str().unwrap().to_string()
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn each_compliance_number_opens_a_list_with_that_many_results(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let api = mdm_api::router(mdm_api::AppState::new(
+        pool.clone(),
+        DEFAULT_TENANT_ID,
+        &[ADMIN.to_string()],
+    ));
+    let lab = mdm_db::tenant_scope::scope(DEFAULT_TENANT_ID, async {
+        let office = group(&pool, "Office").await;
+        let lab = group(&pool, "Lab").await;
+        for g in [office, lab] {
+            for (platform, profile, state) in [
+                ("windows", "cis-windows", "compliant"),
+                ("windows", "cis-windows", "non_compliant"),
+                ("windows", "cis-windows", "error"),
+                ("linux", "cis-linux", "non_compliant"),
+                ("linux", "cis-windows", "compliant"),
+            ] {
+                let d = device(&pool, platform, g).await;
+                profile_result(&pool, d, profile, state).await;
+            }
+            // Two profiles on one PC count once per profile.
+            let d = device(&pool, "windows", g).await;
+            profile_result(&pool, d, "cis-windows", "non_compliant").await;
+            profile_result(&pool, d, "cis-linux", "unknown").await;
+            // No results: counted as not reporting (Android never is), never as failing.
+            device(&pool, "windows", g).await;
+            device(&pool, "freebsd", g).await;
+            device(&pool, "android", g).await;
+            // Retired devices count nowhere, whatever they reported.
+            let gone = device(&pool, "windows", g).await;
+            profile_result(&pool, gone, "cis-windows", "non_compliant").await;
+            retire(&pool, gone).await;
+            retire(&pool, device(&pool, "linux", g).await).await;
+        }
+        lab
+    })
+    .await;
+
+    let lab_token = token(&api, "helpdesk", Some(vec![lab])).await;
+    for (who, caller) in [("owner", ADMIN), ("lab helpdesk", lab_token.as_str())] {
+        let s = get(&api, "/api/v1/compliance/summary", caller).await;
+        let profiles = s["profiles"].as_array().unwrap();
+        assert!(!profiles.is_empty(), "{who}: {s}");
+        let mut non_compliant = 0;
+        for p in profiles {
+            let (id, platform) = (
+                p["profile_id"].as_str().unwrap(),
+                p["platform"].as_str().unwrap(),
+            );
+            for state in ["compliant", "non_compliant", "unknown"] {
+                let uri = format!("/api/v1/compliance/results?limit=1000&profile_id={id}&platform={platform}&state={state}");
+                let l = get(&api, &uri, caller).await;
+                assert_eq!(l["total"], p[state], "{who} {uri}: {l}");
+                assert_eq!(
+                    l["items"].as_array().unwrap().len() as i64,
+                    p[state].as_i64().unwrap(),
+                    "{who} {uri}"
+                );
+            }
+            non_compliant += p["non_compliant"].as_i64().unwrap();
+        }
+        // The "Not compliant" tile: every profile.
+        let l = get(
+            &api,
+            "/api/v1/compliance/results?limit=1000&state=non_compliant",
+            caller,
+        )
+        .await;
+        assert_eq!(l["total"], non_compliant, "{who}: {l}");
+        // "Devices without results" opens the device list filtered the same way.
+        let not_reporting: i64 = s["not_reporting"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["devices"].as_i64().unwrap())
+            .sum();
+        let l = get(
+            &api,
+            "/api/v1/devices?hide_retired=true&counts=true&limit=500&profile_results=none",
+            caller,
+        )
+        .await;
+        assert_eq!(l["counts"]["total"], not_reporting, "{who}: {l}");
+        assert_eq!(
+            l["items"].as_array().unwrap().len() as i64,
+            not_reporting,
+            "{who}"
+        );
+        assert!(
+            l["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|d| d["platform"] != "android"),
+            "{l}"
+        );
+        // Results name their device.
+        let l = get(&api, "/api/v1/compliance/results?limit=1", caller).await;
+        assert!(l["items"][0]["hostname"].is_string(), "{l}");
+    }
+    // The lab helpdesk sees half of the owner's not reporting devices.
+    let l = get(
+        &api,
+        "/api/v1/devices?counts=true&profile_results=none",
+        &lab_token,
+    )
+    .await;
+    assert_eq!(l["counts"]["total"], 2, "{l}");
+
+    // Unknown values of the new filters are refused, not ignored.
+    for uri in [
+        "/api/v1/compliance/results?platform=amiga",
+        "/api/v1/devices?profile_results=some",
+    ] {
+        let (s, v) = call(&api, Method::GET, uri, ADMIN, None).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{uri}: {v}");
+    }
+}
+
+async fn services(pool: &PgPool, dev: Uuid, findings: &[&str]) {
+    sqlx::query(
+        "INSERT INTO device_inventory (device_id, section, data, sha256, observed_at)
+         VALUES ($1, 'services', $2, 'x', now())",
+    )
+    .bind(dev)
+    .bind(json!({"items": [{"name": "Spooler", "startup": "automatic", "state": "running", "findings": findings}]}))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// A report: `old` first, then `new` (the latest), each a `windows.service@1` result.
+async fn reports(pool: &PgPool, dev: Uuid, old: (&str, &str), new: (&str, &str)) {
+    for ((state, detail), ago) in [(old, "2 hours"), (new, "1 hour")] {
+        sqlx::query(&format!(
+            "INSERT INTO device_reports (tenant_id, device_id, observed_at, received_at, settings, events)
+             VALUES ($1, $2, now() - interval '{ago}', now(), $3, '[]')"
+        ))
+        .bind(DEFAULT_TENANT_ID)
+        .bind(dev)
+        .bind(json!([{"type": "windows.service@1", "id": "s", "state": state, "detail": detail}]))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn each_services_number_opens_a_list_with_that_many_devices(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let api = mdm_api::router(mdm_api::AppState::new(
+        pool.clone(),
+        DEFAULT_TENANT_ID,
+        &[ADMIN.to_string()],
+    ));
+    let lab = mdm_db::tenant_scope::scope(DEFAULT_TENANT_ID, async {
+        let office = group(&pool, "Office").await;
+        let lab = group(&pool, "Lab").await;
+        for g in [office, lab] {
+            let a = device(&pool, "windows", g).await;
+            services(&pool, a, &["unquoted_path"]).await;
+            reports(&pool, a, ("failed", ""), ("applied", "")).await; // fixed since
+            let b = device(&pool, "windows", g).await;
+            services(&pool, b, &[]).await;
+            reports(&pool, b, ("applied", ""), ("failed", "")).await;
+            let c = device(&pool, "windows", g).await;
+            services(&pool, c, &["writable_folder"]).await;
+            reports(
+                &pool,
+                c,
+                ("applied", ""),
+                ("failed", "rolled_back: no answer"),
+            )
+            .await;
+            let d = device(&pool, "windows", g).await;
+            reports(&pool, d, ("applied", ""), ("pending", "pending_reboot")).await;
+            // An older agent without the section: in no number (rule 5).
+            device(&pool, "windows", g).await;
+            let gone = device(&pool, "windows", g).await;
+            services(&pool, gone, &["unquoted_path"]).await;
+            reports(&pool, gone, ("applied", ""), ("failed", "")).await;
+            retire(&pool, gone).await;
+        }
+        lab
+    })
+    .await;
+
+    let lab_token = token(&api, "helpdesk", Some(vec![lab])).await;
+    for (who, caller, half) in [("owner", ADMIN, 2), ("lab helpdesk", lab_token.as_str(), 1)] {
+        let s = get(&api, "/api/v1/services?limit=1", caller).await["summary"].clone();
+        for (field, kind, want) in [
+            ("devices_reporting", "reporting", 3),
+            ("devices_with_findings", "finding", 2),
+            ("devices_failed", "failed", 2),
+            ("devices_rolled_back", "rolled_back", 1),
+            ("devices_pending_reboot", "pending_reboot", 1),
+        ] {
+            assert_eq!(s[field], want * half, "{who} {field}: {s}");
+            let uri =
+                format!("/api/v1/devices?hide_retired=true&counts=true&limit=500&services={kind}");
+            let l = get(&api, &uri, caller).await;
+            assert_eq!(l["counts"]["total"], s[field], "{who} {uri}: {l}");
+            assert_eq!(
+                l["items"].as_array().unwrap().len() as i64,
+                s[field].as_i64().unwrap(),
+                "{who} {uri}"
+            );
+        }
+    }
+    let (s, v) = call(
+        &api,
+        Method::GET,
+        "/api/v1/devices?services=broken",
+        ADMIN,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+}
+
+/// A product on a device: `cats`, running or not, signatures `age` days old.
+async fn tool(pool: &PgPool, dev: Uuid, key: &str, cats: &[&str], running: bool, age: i64) {
+    sqlx::query(&format!(
+        "INSERT INTO device_security_tools (device_id, product_key, name, categories, running, enabled,
+             sig_updated_at, first_seen, last_seen)
+         VALUES ($1, $2, $2, $3, $4, true, now() - interval '{age} days', now(), now())"
+    ))
+    .bind(dev)
+    .bind(key)
+    .bind(cats.iter().map(|c| c.to_string()).collect::<Vec<_>>())
+    .bind(running)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn reports_tools(pool: &PgPool, dev: Uuid) {
+    sqlx::query(
+        "INSERT INTO device_inventory (device_id, section, data, sha256, observed_at)
+         VALUES ($1, 'security_tools', '{\"products\": []}', 'x', now())",
+    )
+    .bind(dev)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[sqlx::test(migrator = "mdm_db::MIGRATOR")]
+async fn each_security_tools_number_opens_a_list_with_that_many_devices(
+    opts: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = mdm_db::tenant_scope::guard(opts)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let api = mdm_api::router(mdm_api::AppState::new(
+        pool.clone(),
+        DEFAULT_TENANT_ID,
+        &[ADMIN.to_string()],
+    ));
+    let lab = mdm_db::tenant_scope::scope(DEFAULT_TENANT_ID, async {
+        let office = group(&pool, "Office").await;
+        let lab = group(&pool, "Lab").await;
+        for g in [office, lab] {
+            let a = device(&pool, "windows", g).await;
+            reports_tools(&pool, a).await;
+            tool(&pool, a, "defender", &["antimalware"], true, 1).await;
+            tool(&pool, a, "wazuh", &["siem"], true, 0).await;
+            let b = device(&pool, "windows", g).await;
+            reports_tools(&pool, b).await;
+            tool(&pool, b, "defender", &["antimalware"], true, 20).await; // stale after 7 days
+            let c = device(&pool, "linux", g).await;
+            reports_tools(&pool, c).await;
+            tool(&pool, c, "clamav", &["antimalware"], false, 3).await; // stopped: not running
+            let d = device(&pool, "linux", g).await;
+            reports_tools(&pool, d).await;
+            // An older agent: no section, never a gap (rule 5).
+            device(&pool, "windows", g).await;
+            let gone = device(&pool, "windows", g).await;
+            reports_tools(&pool, gone).await;
+            retire(&pool, gone).await;
+        }
+        lab
+    })
+    .await;
+
+    let lab_token = token(&api, "helpdesk", Some(vec![lab])).await;
+    for (who, caller) in [("owner", ADMIN), ("lab helpdesk", lab_token.as_str())] {
+        for days in [7, 30] {
+            let o = get(
+                &api,
+                &format!("/api/v1/security-tools?stale_days={days}"),
+                caller,
+            )
+            .await;
+            let coverage = o["coverage"].as_array().unwrap();
+            let sum = |f: &str| coverage.iter().map(|c| c[f].as_i64().unwrap()).sum::<i64>();
+            let mut checks: Vec<(String, i64)> = vec![
+                ("security=reporting".into(), sum("reporting")),
+                (
+                    format!("security=stale&stale_days={days}"),
+                    sum("stale_signatures"),
+                ),
+            ];
+            for c in coverage {
+                let p = c["platform"].as_str().unwrap();
+                let (reporting, n) = (
+                    c["reporting"].as_i64().unwrap(),
+                    c["antimalware"].as_i64().unwrap(),
+                );
+                checks.push((format!("platform={p}&security=with_antimalware"), n));
+                checks.push((
+                    format!("platform={p}&security=without_antimalware"),
+                    reporting - n,
+                ));
+                checks.push((
+                    format!("platform={p}&security=without_edr"),
+                    reporting - c["edr"].as_i64().unwrap(),
+                ));
+            }
+            for (q, want) in checks {
+                let uri = format!("/api/v1/devices?hide_retired=true&counts=true&limit=500&{q}");
+                let l = get(&api, &uri, caller).await;
+                assert_eq!(l["counts"]["total"], want, "{who} {uri}: {l}");
+                assert_eq!(
+                    l["items"].as_array().unwrap().len() as i64,
+                    want,
+                    "{who} {uri}"
+                );
+            }
+        }
+    }
+    // One stale PC per group at 7 days, none at 30.
+    let l = get(&api, "/api/v1/devices?counts=true&security=stale", ADMIN).await;
+    assert_eq!(l["counts"]["total"], 2, "{l}");
+    let (s, v) = call(
+        &api,
+        Method::GET,
+        "/api/v1/devices?security=with_firewall",
+        ADMIN,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+}

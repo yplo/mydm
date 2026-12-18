@@ -11,6 +11,11 @@
 //! Linux: one PEM file per certificate in the distribution's anchor directory, then
 //! `update-ca-certificates` (Debian, Ubuntu, SUSE) or `update-ca-trust extract` (RHEL family) when
 //! a file changed. The files are the drift check.
+//!
+//! FreeBSD: the same with `/usr/local/share/certs` and `certctl rehash`. That folder is the one
+//! local trust folder both certctl(8) versions read: the 14.x shell script also reads
+//! `/usr/local/etc/ssl/certs`, but 15.0's rewrite in C no longer does. On 15 certctl also rebuilds
+//! the bundle `/etc/ssl/cert.pem`.
 
 use super::conf;
 use super::{Applied, Plugin};
@@ -465,7 +470,8 @@ mod tests {
     #[test]
     fn freebsd_uses_certctl() {
         let sys = FakeSys::new(Platform::Freebsd);
-        let a = CaCertificates.apply(&sys, "corp", &value(&[&ca_der("Corp Root", true)]), None);
+        let root = ca_der("Corp Root", true);
+        let a = CaCertificates.apply(&sys, "corp", &value(&[&root]), None);
         assert_eq!(
             a.state,
             mdm_core::policy::SettingState::Applied,
@@ -479,6 +485,16 @@ mod tests {
             "{f}"
         );
         assert!(sys.ran().contains(&"certctl rehash".to_string()));
+        // Deleted by hand: written again and rehashed.
+        sys.remove(Path::new(f)).unwrap();
+        let again = CaCertificates.apply(&sys, "corp", &value(&[&root]), Some(&rec));
+        assert_eq!(again.state, SettingState::Applied);
+        assert!(sys.file(f).is_some());
+        // Undo: the file goes and certctl rebuilds /etc/ssl/certs without it.
+        let before = sys.ran().len();
+        CaCertificates.remove(&sys, &rec).unwrap();
+        assert!(sys.file(f).is_none());
+        assert!(sys.ran()[before..].contains(&"certctl rehash".to_string()));
     }
 
     #[test]

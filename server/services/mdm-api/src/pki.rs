@@ -101,6 +101,71 @@ pub struct RootIn {
     cross_certificate_pem: Option<String>,
 }
 
+/// Key hashes (SubjectPublicKeyInfo, `mdm_pki::spki_sha256`) of a tenant's CAs whose status is in
+/// `statuses`, except `except`.
+async fn keys_of(
+    pool: &sqlx::PgPool,
+    t: Uuid,
+    statuses: &[&str],
+    except: Option<Uuid>,
+) -> sqlx::Result<Vec<String>> {
+    Ok(pki::list(pool, t)
+        .await?
+        .into_iter()
+        .filter(|c| statuses.contains(&c.status.as_str()) && Some(c.id) != except)
+        .filter_map(|c| mdm_pki::pem_to_der(c.cert_pem.as_deref()?).ok())
+        .filter_map(|d| mdm_pki::spki_sha256(&d).ok())
+        .collect())
+}
+
+/// Keys of the CAs devices must keep trusting: roots `active`, `next` or `retiring` and
+/// intermediates in use. Never listed as revoked (contract §50.6).
+pub async fn keys_in_use(
+    pool: &sqlx::PgPool,
+    t: Uuid,
+    except: Option<Uuid>,
+) -> sqlx::Result<Vec<String>> {
+    keys_of(pool, t, &["active", "next", "retiring"], except).await
+}
+
+/// Refuse a CA certificate whose key was revoked as leaked: devices refuse every certificate of
+/// that key (contract §50.6), so it could never be used.
+async fn refuse_revoked_key(st: &AppState, der: &[u8]) -> ApiResult<()> {
+    let key = mdm_pki::spki_sha256(der).map_err(bad)?;
+    if keys_of(&st.pool, st.tenant_id, &["revoked"], None)
+        .await?
+        .contains(&key)
+    {
+        return Err(ApiError::Conflict(
+            "this certificate's key was revoked as leaked and can't be used again: make a new key"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse to revoke a CA whose key another CA in use holds: devices would refuse that one too.
+async fn refuse_key_in_use(st: &AppState, ca: &pki::Ca, id: Uuid) -> ApiResult<()> {
+    let Some(der) = ca
+        .cert_pem
+        .as_deref()
+        .and_then(|p| mdm_pki::pem_to_der(p).ok())
+    else {
+        return Ok(());
+    };
+    let key = mdm_pki::spki_sha256(&der).map_err(bad)?;
+    if keys_in_use(&st.pool, st.tenant_id, Some(id))
+        .await?
+        .contains(&key)
+    {
+        return Err(ApiError::Conflict(
+            "a CA in use has the same key: devices would refuse it too. Replace that one first"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Register the public half of an offline root (`mdm-keytool ca-root-new`). Its SHA-256 is the pin
 /// devices check at first contact (`MDM_CA_SHA256`, QR `ca_sha256`). A later root becomes the next
 /// one and is announced to devices; registering it again adds a missing cross-signed certificate.
@@ -125,6 +190,7 @@ pub async fn add_root(
         .map(mdm_pki::pem_to_der)
         .transpose()
         .map_err(bad)?;
+    refuse_revoked_key(&st, &der).await?;
     // Its key family's chain: an RSA root rotates beside the ECDSA one, never into it.
     let family = mdm_pki::family_of(&der).map_err(bad)?;
     let sha = mdm_pki::sha256_hex(&der);
@@ -384,6 +450,9 @@ pub async fn retire_root(
         other => return Err(ApiError::Conflict(format!("this root is already {other}"))),
     }
     let to = if b.compromised { "revoked" } else { "retired" };
+    if b.compromised {
+        refuse_key_in_use(&st, root, id).await?;
+    }
     let was = root.status.clone();
     let ca = pki::end_root(&mut tx, st.tenant_id, id, to).await?;
     audit::append(
@@ -523,6 +592,7 @@ pub async fn upload_intermediate(
     if !info.is_ca {
         return Err(bad("the certificate is not a CA certificate"));
     }
+    refuse_revoked_key(&st, &der).await?;
     // It must be signed by a root in use of its own chain and carry the key we generated.
     let roots = pki::all_roots_in(&st.pool, st.tenant_id, &ca.key_family).await?;
     match signer_of_der(&der, &roots).map(|r| r.status.as_str()) {
@@ -584,7 +654,7 @@ pub async fn upload_intermediate(
 }
 
 /// One certificate authority's end date (docs/design/root-ca-rotation.md, "Certificate health").
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct CaHealth {
     id: Uuid,
     role: String,
@@ -605,7 +675,7 @@ pub struct CaHealth {
 
 /// Certificate health: when the CAs end, and how the certificates issued to devices, edges and
 /// staging machines stand.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct PkiHealth {
     /// Setting `pki.ca_warn_days`: CAs ending within this many days are `ending_soon`.
     ca_warn_days: i64,
@@ -619,6 +689,28 @@ pub struct PkiHealth {
     /// Server certificates made from the server TLS CA (`MDM_TLS_NAMES`) aren't stored: each
     /// service renews its own this many days before it ends, and whenever the CA changes.
     server_renew_days: i64,
+    /// Setting `pki.key_warn_days`: signing keys ending within this many days are `ending_soon`.
+    key_warn_days: i64,
+    /// Signing keys in use or announced (`active`, `next`), ending first. The same states as the
+    /// CAs' (`ca_state`), from `valid_until`.
+    keys: Vec<KeyHealth>,
+}
+
+/// One signing key's end date.
+#[derive(Debug, Serialize)]
+pub struct KeyHealth {
+    kid: String,
+    role: String,
+    algorithm: String,
+    status: String,
+    valid_until: chrono::DateTime<chrono::Utc>,
+    /// Whole days until it ends; negative once it has ended.
+    days_left: i64,
+    /// `ok`, `ending_soon` (within `key_warn_days`) or `ended`.
+    state: &'static str,
+    /// Admins are warned about it: an active key that ends soon or has ended (a next key that
+    /// ends soon is announced but not signing yet, so its replacement isn't urgent).
+    warn: bool,
 }
 
 /// A CA's state on `now`, given its end date and the warning time.
@@ -642,11 +734,19 @@ pub fn ca_state(
     (state, Some(days))
 }
 
-/// When the certificate authorities end and how many issued certificates end soon or have ended.
+/// When the certificate authorities and signing keys end and how many issued certificates end
+/// soon or have ended.
 pub async fn health(State(st): State<AppState>) -> ApiResult<Json<PkiHealth>> {
+    Ok(Json(load_health(&st).await?))
+}
+
+/// The certificate health answer, for the route and the home page (`dashboard.rs`), so both
+/// count the same things.
+pub async fn load_health(st: &AppState) -> ApiResult<PkiHealth> {
     let v = st.settings.get(&st.pool, st.tenant_id).await?;
     let ca_warn_days = v.int("pki.ca_warn_days");
     let cert_warn_days = v.int("pki.cert_warn_days");
+    let key_warn_days = v.int("pki.key_warn_days");
     let now = chrono::Utc::now();
     let mut authorities: Vec<CaHealth> = pki::list(&st.pool, st.tenant_id)
         .await?
@@ -682,13 +782,34 @@ pub async fn health(State(st): State<AppState>) -> ApiResult<Json<PkiHealth>> {
         i32::try_from(cert_warn_days).unwrap_or(i32::MAX),
     )
     .await?;
-    Ok(Json(PkiHealth {
+    let mut keys: Vec<KeyHealth> = mdm_db::keys::list(&st.pool, st.tenant_id)
+        .await?
+        .into_iter()
+        .filter(|k| matches!(k.status.as_str(), "active" | "next"))
+        .map(|k| {
+            let (state, days_left) = ca_state(Some(k.valid_until), now, key_warn_days);
+            KeyHealth {
+                warn: k.status == "active" && matches!(state, "ending_soon" | "ended"),
+                kid: k.kid,
+                role: k.role,
+                algorithm: k.algorithm,
+                status: k.status,
+                valid_until: k.valid_until,
+                days_left: days_left.unwrap_or_default(),
+                state,
+            }
+        })
+        .collect();
+    keys.sort_by_key(|k| k.valid_until);
+    Ok(PkiHealth {
         ca_warn_days,
         cert_warn_days,
         authorities,
         issued,
         server_renew_days: mdm_http::tls::SERVER_RENEW_BEFORE_DAYS,
-    }))
+        key_warn_days,
+        keys,
+    })
 }
 
 #[cfg(test)]
@@ -766,6 +887,7 @@ pub async fn withdraw_intermediate(
         (other, _) => return Err(ApiError::Conflict(format!("this intermediate is already {other}"))),
     };
     if to == "revoked" {
+        refuse_key_in_use(&st, &ca, id).await?;
         // Devices whose certificate it issued lose their connection and have to be enrolled
         // again: say how many, and go on only once that number is confirmed.
         devices = pki::devices_with_live_certs(&mut tx, st.tenant_id, id).await?;
@@ -795,5 +917,9 @@ pub async fn withdraw_intermediate(
     )
     .await?;
     tx.commit().await?;
+    if to == "revoked" {
+        // Devices refuse it once they take the signed list that names it (contract §50.1).
+        server_trust::publish_now(&st).await;
+    }
     Ok(Json(ended))
 }

@@ -24,6 +24,7 @@ pub const WINDOWS_PATH_V1: &str = "/mdm/v1/install.ps1";
 
 const LINUX_SLOT: &str = "MDM_PACKAGES=\"\"";
 const WINDOWS_SLOT: &str = "$Packages = @{}";
+const WINDOWS_UNSIGNED_SLOT: &str = "$AllowUnsigned = $false";
 
 /// The scripts as served, with the SHA-256 of every current agent package written in, so a
 /// script only ever installs a package it knows by hash (PLAN.md, One-line enrollment scripts).
@@ -78,7 +79,14 @@ pub fn is_desktop_addon(k: &str) -> bool {
 }
 
 /// Render both scripts for `packages` (package key → SHA-256 hex). Invalid entries are skipped.
-pub fn render(packages: &std::collections::BTreeMap<String, String>) -> Scripts {
+/// `allow_unsigned_msi`: install.ps1 takes an MSI without an Authenticode signature, with a
+/// warning; its hash must match in any case, and a signature that isn't valid is always refused.
+/// Services don't call this themselves but `mdm_db::apps::install_scripts`: the one-liner's hash
+/// (mdm-api) and the served script (mdm-device) must come from the same inputs.
+pub fn render(
+    packages: &std::collections::BTreeMap<String, String>,
+    allow_unsigned_msi: bool,
+) -> Scripts {
     let ok = |k: &String, v: &String| {
         is_package_key(k) && v.len() == 64 && v.chars().all(|c| c.is_ascii_hexdigit())
     };
@@ -98,11 +106,21 @@ pub fn render(packages: &std::collections::BTreeMap<String, String>) -> Scripts 
             &format!("MDM_PACKAGES=\"{}\"", linux.join(" ")),
             1,
         ),
-        windows: WINDOWS_SCRIPT.replacen(
-            WINDOWS_SLOT,
-            &format!("$Packages = @{{ {} }}", windows.join("; ")),
-            1,
-        ),
+        windows: WINDOWS_SCRIPT
+            .replacen(
+                WINDOWS_SLOT,
+                &format!("$Packages = @{{ {} }}", windows.join("; ")),
+                1,
+            )
+            .replacen(
+                WINDOWS_UNSIGNED_SLOT,
+                if allow_unsigned_msi {
+                    "$AllowUnsigned = $true"
+                } else {
+                    WINDOWS_UNSIGNED_SLOT
+                },
+                1,
+            ),
     }
 }
 
@@ -229,7 +247,7 @@ mod tests {
 
     #[test]
     fn builds_hash_checked_one_liners() {
-        let scripts = render(&Default::default());
+        let scripts = render(&Default::default(), false);
         let c = install_commands(
             "http://mdm.lan/",
             "https://mdm.lan",
@@ -287,7 +305,7 @@ mod tests {
             "https://x.lan",
             "t",
             None,
-            &render(&Default::default())
+            &render(&Default::default(), false)
         )
         .is_err());
         assert!(install_commands(
@@ -295,7 +313,7 @@ mod tests {
             "https://x.lan",
             "t",
             None,
-            &render(&Default::default())
+            &render(&Default::default(), false)
         )
         .is_err());
         assert!(install_commands(
@@ -303,7 +321,7 @@ mod tests {
             "https://x.lan",
             "t'; evil",
             None,
-            &render(&Default::default())
+            &render(&Default::default(), false)
         )
         .is_err());
         assert!(install_commands(
@@ -311,7 +329,7 @@ mod tests {
             "https://x.lan",
             "t",
             Some("zz"),
-            &render(&Default::default())
+            &render(&Default::default(), false)
         )
         .is_err());
     }
@@ -353,7 +371,7 @@ mod tests {
         p.insert("msi-aarch64".to_string(), "d".repeat(64));
         p.insert("deb-i686".to_string(), "e".repeat(64));
         p.insert("deb-desktop-i686".to_string(), "f".repeat(64));
-        let s = render(&p);
+        let s = render(&p, false);
         assert!(s
             .windows
             .contains(&format!("'msi-i686' = '{}'", "c".repeat(64))));
@@ -369,7 +387,7 @@ mod tests {
 
     #[test]
     fn scripts_carry_package_hashes() {
-        let empty = render(&Default::default());
+        let empty = render(&Default::default(), false);
         assert!(empty.linux.contains("\nMDM_PACKAGES=\"\"\n"));
         assert!(empty.windows.contains("\n$Packages = @{  }\n"));
         let mut p = std::collections::BTreeMap::new();
@@ -377,7 +395,7 @@ mod tests {
         p.insert("msi-x86_64".to_string(), "b".repeat(64));
         p.insert("exe-x86_64".to_string(), "c".repeat(64)); // unknown package type: skipped
         p.insert("rpm-x86_64".to_string(), "nothex".into());
-        let s = render(&p);
+        let s = render(&p, false);
         assert!(s.linux.contains(&format!(
             "\nMDM_PACKAGES=\"deb-x86_64={}\"\n",
             "a".repeat(64)
@@ -391,7 +409,14 @@ mod tests {
             empty.linux_sha256(),
             "a new release changes the script hash"
         );
+        // An unsigned MSI only where the server says so, and that changes the script's hash.
+        assert!(s.windows.contains("\n$AllowUnsigned = $false\n"));
+        let u = render(&p, true);
+        assert!(u.windows.contains("\n$AllowUnsigned = $true\n"));
+        assert_ne!(u.windows_sha256(), s.windows_sha256());
+        assert_eq!(u.linux, s.linux);
         // Exactly one slot in each template.
+        assert_eq!(WINDOWS_SCRIPT.matches(WINDOWS_UNSIGNED_SLOT).count(), 1);
         assert_eq!(LINUX_SCRIPT.matches(LINUX_SLOT).count(), 1);
         assert_eq!(WINDOWS_SCRIPT.matches(WINDOWS_SLOT).count(), 1);
     }

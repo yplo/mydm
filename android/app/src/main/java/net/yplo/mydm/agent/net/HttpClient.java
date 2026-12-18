@@ -110,6 +110,26 @@ public final class HttpClient implements SyncEngine.Http {
         void update(long done, long total);
     }
 
+    /**
+     * SHA-256 (lowercase hex) of revoked CA certificates from the signed list of roots
+     * (docs/contracts/v1.md §50.1): a chain that presents one is refused. Set at start and by the sync.
+     */
+    private static volatile java.util.Set<String> revoked = java.util.Collections.emptySet();
+    /** The same CAs' keys: SHA-256 of their SubjectPublicKeyInfo (§50.6). */
+    private static volatile java.util.Set<String> revokedKeys = java.util.Collections.emptySet();
+
+    /** Revoked CA certificates and their keys, as SHA-256 hex. */
+    public static void setRevoked(java.util.Collection<String> certs, java.util.Collection<String> keys) {
+        revoked = lower(certs);
+        revokedKeys = lower(keys);
+    }
+
+    private static java.util.Set<String> lower(java.util.Collection<String> list) {
+        java.util.Set<String> s = new java.util.HashSet<>();
+        for (String h : list) s.add(h.toLowerCase(java.util.Locale.ROOT));
+        return java.util.Collections.unmodifiableSet(s);
+    }
+
     /** Branch edges to try before the server ({@code mdm.content_sources@1}), set by the sync. */
     private static volatile java.util.List<String> edges = java.util.Collections.emptyList();
 
@@ -322,7 +342,10 @@ public final class HttpClient implements SyncEngine.Http {
         return new SyncEngine.Response(status, body, etag, retryAfter);
     }
 
-    /** Accepts a chain only if one of its certificates hashes to a pin. */
+    /**
+     * Accepts a chain only if one of its certificates hashes to a pin, and none of the certificates
+     * the server sent is revoked (every one counts, needed for the path or not).
+     */
     static final class PinnedTrust implements X509TrustManager {
         private final java.util.List<String> pins;
         private final boolean ignoreDates;
@@ -340,6 +363,19 @@ public final class HttpClient implements SyncEngine.Http {
         @Override
         public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
             if (chain == null || chain.length == 0) throw new CertificateException("empty chain");
+            // A certificate counts as revoked by its own hash or by its key's: whoever holds a
+            // leaked key can re-sign the certificate into a valid copy with another hash (an ECDSA
+            // signature (r, s) is as valid as (r, n - s)), never with another key.
+            java.util.Set<String> refused = revoked, refusedKeys = revokedKeys;
+            if (!refused.isEmpty() || !refusedKeys.isEmpty()) {
+                for (X509Certificate c : chain) {
+                    String h = B64.sha256Hex(c.getEncoded());
+                    if (refused.contains(h)) throw new CertificateException("revoked CA certificate in the server's chain: " + h);
+                    if (!refusedKeys.isEmpty() && refusedKeys.contains(B64.sha256Hex(c.getPublicKey().getEncoded()))) {
+                        throw new CertificateException("certificate with a revoked CA key in the server's chain: " + h);
+                    }
+                }
+            }
             // Every link up to the pinned certificate must be signed by the next one, so a chain
             // that merely includes a copy of the CA certificate can't pass.
             for (int i = 0; i < chain.length; i++) {

@@ -130,6 +130,62 @@ pub async fn groups_with(
         .await
 }
 
+/// A device's `services` inventory items (empty when it doesn't send the section).
+const DEVICE_ITEMS: &str = "SELECT e FROM device_inventory i
+            CROSS JOIN LATERAL jsonb_array_elements(COALESCE(i.data->'items', '[]'::jsonb)) e
+           WHERE i.device_id = devices.id AND i.section = 'services'";
+
+/// The `windows.service@1` results of a device's latest report.
+const DEVICE_RESULTS: &str = "SELECT x->>'state' AS state, COALESCE(x->>'detail', '') AS detail
+       FROM (SELECT r.settings FROM device_reports r
+              WHERE r.device_id = devices.id AND r.tenant_id = devices.tenant_id
+              ORDER BY r.observed_at DESC, r.id DESC LIMIT 1) l
+       CROSS JOIN LATERAL jsonb_array_elements(l.settings) x
+      WHERE x->>'type' LIKE 'windows.service@%'";
+
+/// What each number of the Services tile counts, as a condition on a row of `devices`: the
+/// summary counts the devices that meet it, and the device list's `?services=` lists them, so a
+/// tile opens exactly its devices. Devices that don't report services meet none (rule 5).
+pub fn device_conditions() -> [(&'static str, String); 5] {
+    [
+        ("reporting", format!("EXISTS ({DEVICE_ITEMS})")),
+        (
+            "finding",
+            format!("EXISTS ({DEVICE_ITEMS} AND jsonb_array_length(COALESCE(e->'findings', '[]'::jsonb)) > 0)"),
+        ),
+        ("failed", format!("EXISTS ({DEVICE_RESULTS} AND x->>'state' = 'failed')")),
+        (
+            "rolled_back",
+            format!("EXISTS ({DEVICE_RESULTS} AND COALESCE(x->>'detail', '') LIKE 'rolled_back%')"),
+        ),
+        (
+            "pending_reboot",
+            format!(
+                "EXISTS ({DEVICE_RESULTS} AND x->>'state' = 'pending' AND COALESCE(x->>'detail', '') LIKE 'pending_reboot%')"
+            ),
+        ),
+    ]
+}
+
+/// Every value of the device list's `?services=`.
+pub const DEVICE_STATES: &[&str] = &[
+    "reporting",
+    "finding",
+    "failed",
+    "rolled_back",
+    "pending_reboot",
+];
+
+/// The device list's `?services=` as a condition on `devices`, with the value bound as `param`.
+pub fn device_filter_sql(param: &str) -> String {
+    let any = device_conditions()
+        .iter()
+        .map(|(k, c)| format!("({param} = '{k}' AND {c})"))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    format!("({param}::text IS NULL OR (devices.status <> 'retired' AND ({any})))")
+}
+
 /// Fleet totals for the console's Services tile: from each device's latest report, devices with a
 /// `windows.service@1` setting failed, rolled back by safe apply or waiting for a restart; from
 /// the inventory, devices reporting services and devices with a privilege-escalation finding.
@@ -147,24 +203,16 @@ pub async fn summary(
     tenant_id: Uuid,
     groups: Option<&[Uuid]>,
 ) -> sqlx::Result<Summary> {
+    let [reporting, finding, failed, rolled_back, pending] = device_conditions().map(|(_, c)| c);
     let sql = format!(
-        "WITH s AS ({ITEMS}),
-              inv AS (SELECT count(DISTINCT device_id) AS devices_reporting,
-                             count(DISTINCT device_id) FILTER (WHERE jsonb_array_length(findings) > 0) AS devices_with_findings
-                        FROM s),
-              latest AS (SELECT DISTINCT ON (r.device_id) r.device_id, r.settings
-                           FROM device_reports r JOIN devices d ON d.id = r.device_id
-                          WHERE r.tenant_id = $1 AND d.status <> 'retired'
-                            AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))
-                          ORDER BY r.device_id, r.observed_at DESC, r.id DESC),
-              st AS (SELECT l.device_id, x->>'state' AS state, COALESCE(x->>'detail', '') AS detail
-                       FROM latest l CROSS JOIN LATERAL jsonb_array_elements(l.settings) x
-                      WHERE x->>'type' LIKE 'windows.service@%'),
-              rep AS (SELECT count(DISTINCT device_id) FILTER (WHERE state = 'failed') AS devices_failed,
-                             count(DISTINCT device_id) FILTER (WHERE detail LIKE 'rolled_back%') AS devices_rolled_back,
-                             count(DISTINCT device_id) FILTER (WHERE state = 'pending' AND detail LIKE 'pending_reboot%') AS devices_pending_reboot
-                        FROM st)
-         SELECT inv.*, rep.* FROM inv, rep"
+        "SELECT count(*) FILTER (WHERE {reporting}) AS devices_reporting,
+                count(*) FILTER (WHERE {finding}) AS devices_with_findings,
+                count(*) FILTER (WHERE {failed}) AS devices_failed,
+                count(*) FILTER (WHERE {rolled_back}) AS devices_rolled_back,
+                count(*) FILTER (WHERE {pending}) AS devices_pending_reboot
+           FROM devices
+          WHERE devices.tenant_id = $1 AND devices.status <> 'retired'
+            AND ($2::uuid[] IS NULL OR devices.device_group_id = ANY($2))"
     );
     sqlx::query_as(&sql)
         .bind(tenant_id)

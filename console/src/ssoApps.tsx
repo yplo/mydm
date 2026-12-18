@@ -11,7 +11,7 @@ import { useState } from "react";
 import { AppWindow, Copy, KeyRound, LogOut, Pencil, Plus, RefreshCw, Save, ShieldAlert, Trash2 } from "lucide-react";
 import { api } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Empty, Note, Section, Status } from "./ui";
+import { InnerLink, Empty, Note, Section, Status } from "./ui";
 import { usePaged } from "./readable";
 import { DurationInput } from "./duration";
 import { fmtDateTime, t, tn } from "./i18n";
@@ -815,7 +815,7 @@ export function SsoSessions({ userId, canEnd }: { userId: string; canEnd: boolea
               {devices.map((s) => (
                 <tr key={s.id}>
                   <td>
-                    <a href={`#/device/${s.device_id}`}>{s.hostname || s.device_id}</a>
+                    <InnerLink href={`#/device/${s.device_id}`}>{s.hostname || s.device_id}</InnerLink>
                   </td>
                   <td>{s.account}</td>
                   <td>{signedInWith(s, true)}</td>

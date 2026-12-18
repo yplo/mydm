@@ -410,14 +410,61 @@ that never synced, which is normal right after an enrollment and not a fault. Be
 by their last report, and each compliance profile's rate per platform and per device group; Windows,
 Linux and FreeBSD devices that report no profile result are named apart. Everything counts only the
 devices in your device groups, and the page needs the permission to view devices. The trend over
-time is not there yet.
+time is under **Compliance → Over time** (see [Compliance](#compliance)).
+
+Every figure opens what it counts. A device tile (also one showing 0), a platform row and a row of
+**Last policy report** (Pending too) open **All devices** filtered to exactly those devices, so the
+list's total is the number you clicked: the server applies the same rules as the home page. A
+compliance profile row opens **Compliance → Profiles** with that profile's row for that platform
+open, showing its failing rules. The whole tile or row is the link: click or tap anywhere on it, or
+reach it with Tab and press Enter.
+
+**Needs attention** sits under the figures. Each tile opens the page that lists the same items, and
+each shows only when you may open that page: a tile you don't see is not yours to see, not zero.
+Password views and settings changes wait for a second admin only while **Four-eyes approval for
+viewing** or **Two-admin approval for security settings** is on; with the rule off their tile shows
+only while something asked before still waits.
+
+- **Certificates and keys** (permission to view keys): certificate authorities in use that end
+  within **Warn before a certificate authority ends**, active signing keys that end within **Warn
+  before a signing key ends** (default 60 days), and device, edge and staging certificates ending
+  soon or ended. They come from the same certificate health as **Settings → Certificate
+  authorities** and **Signing keys**.
+- **Approvals waiting**, one tile per kind, each with the permission of its own list: admin rights
+  requests (**People → Admin rights**), password views waiting for a second admin (**Devices →
+  Password views to approve**, permission to view admin passwords), App Store requests (**Apps →
+  Updates**), app control requests (**Apps → App control → Requests**), settings changes waiting for
+  a second Owner (top of **Settings**) and script versions waiting for a second admin (**Scripts**,
+  permission to approve scripts). Requests bound to a device count only devices in your groups.
+- **Commands failed** within **Settings → Enrollment and devices → Failed commands shown for**
+  (default 7 days): commands a device ran and that failed, or refused. Commands an older agent
+  doesn't know are unsupported and never counted. **Devices → Failed commands** lists them, newest
+  first (`mydmctl devices failed-commands`).
 
 ### Devices
 
 The figures at the top count all devices, the compliant and non-compliant ones, and those not seen
 for a day. Below them, all enrolled devices with serial number, asset tag, platform, group, management mode, compliance and
 last check-in. Search by name, serial, asset tag or IMEI. Retired devices (unenrolled, wiped or
-replaced by a new enrollment of the same hardware) are hidden. The device page shows the serial
+replaced by a new enrollment of the same hardware) are hidden.
+
+Filter the list by **Group**, **Platform**, **Last policy report** (Compliant, Not compliant, Pending, or Not
+reporting when the device sent none), **Last seen** (within or beyond **Settings → Enrollment and
+devices → Not seen for**, or never), devices without a user, devices whose downloads wait and devices
+without compliance profile results. The
+filters are part of the page's address (for example `#/devices?compliance=non_compliant&platform=windows`),
+so a link, a bookmark, a reload and **Back** keep them. Each active filter is named above the list
+with a **×** that clears it; the figures at the top then count only the filtered devices. Those
+figures open the list too: **Compliant**, **Not compliant** and **Not seen for** add their own filter
+to the ones set (**Not seen for** uses the same setting as the home page). Other pages open the list
+with filters of their own (the Services and Security tools figures below); they are named and
+cleared the same way.
+
+Across the console a number that counts devices, results or other things opens the list of exactly
+those things, and the name of a device, group, policy, app, person or script opens its page. A name
+or number stays plain text where your role can't open that page, and for something deleted. In a
+table whose rows open something when clicked, the name is a real link too, so Tab, Enter, a middle
+click and **Open in new tab** work. The device page shows the serial
 number, IMEIs (every SIM slot) and the asset tag: read from the device's firmware where set, or
 typed in by an admin (**Edit**), which then wins.
 
@@ -540,7 +587,12 @@ device of the policy or only listed devices. Devices test after every policy cha
 
 The **Compliance** page shows, per profile and platform, how many devices pass, the average score
 and the last test; click a profile for the rules failing on the most devices. **Devices not
-compliant** lists them with their score. **Import a benchmark** converts XCCDF with OVAL (or one SCAP
+compliant** lists them with their score. The figures open what they count: **Not compliant** and a
+profile's **Compliant**, **Not compliant** and **Could not check** numbers open the results list
+filtered to that profile, platform and state (named above the list, each with a **×**, and kept in
+the address, such as `#/compliance?profile=cis-windows11-l1&platform=windows&state=non_compliant`);
+**Windows and Linux devices without results** opens **All devices** with those devices. The same
+filters are in `mydmctl compliance results` (`--profile`, `--platform`, `--state`). **Import a benchmark** converts XCCDF with OVAL (or one SCAP
 data stream), optionally one XCCDF profile such as CIS Level 1, into a profile; rules whose checks
 can't be converted are listed with the reason. **Create a policy with this profile** publishes it in
 audit mode; nothing reaches devices until you assign the policy to a group. Devices whose agent can't
@@ -555,6 +607,17 @@ Narrow it to one profile, device group or platform. Click a rule for the devices
 value each found; click a device to open it. Devices that report no compliance results are named in
 a note above the list and are never counted as failing. **Export** saves the list (with the scope
 and the devices not reporting) as an Excel file, and **Export devices** a rule's devices.
+
+**Compliance → Over time** shows the compliant share per day: of the devices' last policy report, or
+of one compliance profile, for all your groups or one, one platform or all, over the last 30, 90 or
+365 days, as a line (point at a day for its numbers; dots mark the days on the 30-day range) and as a
+table. Only devices that reported count in the share; those that didn't are listed apart and never
+counted as failing. Devices that reported another state (pending, or a test that ended in an error)
+are in the **Unknown** column and lower the share, as on the home page, which shows the same share
+for today. The server writes one
+summary a day, after the cleanup hour (**Settings → Cleanup**), so the trend starts on the day this
+release was installed, empty until then. It keeps two years (**Keep the compliance trend for**).
+`mydmctl compliance trend` gives the same numbers.
 
 The device page has a **Compliance** section with each profile's state, score, passes and failures;
 click one for every rule's result and the value found.
@@ -647,7 +710,10 @@ Which anti-malware, EDR, SIEM and log agents, vulnerability scanners and network
 run on the fleet, and how fresh their signatures are. The figures count devices that report security
 tools, devices running anti-malware and devices with stale signatures. **Coverage** shows, per platform,
 how many reporting devices run an active product of each kind; pick when signatures count as stale
-(default 7 days) and click **Devices without** a kind to list them. **Products found** lists each
+(default 7 days) and click **Devices without** a kind to list them. Every figure opens **All devices**
+with exactly the devices it counts: the tiles, each coverage count (the devices running that kind on
+that platform), its **n without** line (those reporting but lacking it) and **Stale signatures** (at
+the staleness you picked). **Products found** lists each
 product with its versions, how many copies run, and current or stale signatures; click one for its
 devices. A device whose agent doesn't report security tools yet (an older release, or the last release
 for an older OS) is counted apart and never as unprotected. On Windows, Defender running in passive
@@ -1040,8 +1106,8 @@ an upgraded one at the first start of the new release (see [Upgrading](UPGRADING
 #### MyDM roots on every device
 
 The built-in policy **MyDM roots** puts MyDM's root certificates, every root in use of both key
-families, into the trust store of Windows and Linux devices (`desktop.ca_certificates@1`, the
-machine's root store) and Android devices (`android.ca_certificate@1`, the user CA store), so
+families, into the trust store of Windows, Linux and FreeBSD devices (`desktop.ca_certificates@1`,
+the machine's root store) and Android devices (`android.ca_certificate@1`, the user CA store), so
 browsers, Wi-Fi and VPN clients trust MyDM's servers. MyDM keeps it current: when a root is
 registered, switched to or retired, it publishes a new version, and devices add or remove the root
 at their next sync.
@@ -1083,7 +1149,9 @@ options) are the setting **Security settings (Windows)**.
 ### Enrollment
 
 Android QR codes (with optional Wi-Fi) and one-line install commands for Windows and Linux. Tokens are
-masked unless you tick **show token**; treat both as secrets.
+masked unless you tick **show token**; treat both as secrets. When the Windows agent on the server has
+no signature, an error stands in place of the Windows command, since the install script would refuse
+it: [When the Windows agent is not signed](WINDOWS-LINUX.md#when-the-windows-agent-is-not-signed).
 
 ![Android QR](images/console-enroll-qr.png)
 ![One-line install](images/console-enroll-oneliner.png)
@@ -1648,8 +1716,8 @@ server. On an older one, make an RSA root offline with
 `mydmctl keytool ca-root-new --key-type rsa-4096`, register it under **Register a root**, then create
 a **Server TLS** intermediate with key **RSA 4096** and sign it with that root. The **Key** column
 shows each CA's type, and the upgrade check **Certificate authorities use ECDSA P-384 and RSA 4096**
-lists what is left. Every root in use goes into the trust store of every Windows, Linux and Android
-device through the built-in **MyDM roots** policy (see
+lists what is left. Every root in use goes into the trust store of every Windows, Linux, FreeBSD
+and Android device through the built-in **MyDM roots** policy (see
 [MyDM roots on every device](#mydm-roots-on-every-device)), which gets a new version by itself
 whenever a root is added, switched to or retired.
 
@@ -1665,10 +1733,13 @@ withdrawn without a replacement, so no device is locked out by accident:
   certificate it issued (they go on its revocation list). The console says how many devices hold
   such a certificate and asks you to confirm that number: those devices lose their connection and
   must be enrolled again. This stops the certificates the intermediate issued from being accepted
-  by the server. It does **not** stop someone with a leaked **server TLS** key from posing as the
-  server: agents check that the server's certificate chains to the root, but don't fetch revocation
-  lists. After a server TLS key leaks, also replace the root (the rotation steps above) and retire
-  the old one as **Its key leaked**; devices then stop trusting anything under it.
+  by the server. For a leaked **server TLS** (or edge) key it also stops anyone posing as the server:
+  the revoked intermediate and its key go into the signed list of roots, and agents of this release
+  refuse any server that presents it, or any other certificate with its key, from their next sync,
+  without a new root. A leaked key can't be used again: a root or intermediate with that key is
+  refused, and a CA can't be revoked while another one in use has the same key. Older agents and other clients
+  don't fetch revocation lists: until every device runs an updated agent, also replace the root
+  (the rotation steps above) and retire the old one as **Its key leaked**.
 - Roots: an ECDSA root is retired after switching to its successor (see the rotation steps above).
   The RSA root, which agents don't rely on, can be withdrawn once its intermediates are; devices
   drop it from their trust store with the next version of the **MyDM roots** policy.
@@ -1767,7 +1838,8 @@ releases can add fields and values, so clients must ignore the ones they don't k
 
 ### Audit
 
-Every admin and device action, newest first, and whether the hash chain still verifies. **Details**
+Every admin and device action, newest first, and whether the hash chain still verifies. A target
+that is a device, a device group or a policy opens it while it still exists. **Details**
 opens what was recorded for an entry as a readable list or table, with **View as JSON**. The list is
 paged like the other long lists. The same readable view with **View as JSON** is used wherever the
 console shows a policy value, such as after uploading an APK or a desktop package and on the App

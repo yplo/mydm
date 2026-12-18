@@ -784,10 +784,7 @@ async fn issue_token(
         Some(p) => Some(p.clone()),
         None => mdm_http::tls::root_pin(&st.pool, c.tenant_id).await?,
     };
-    let scripts = {
-        let p = mdm_db::apps::current_desktop_packages(&st.pool, c.tenant_id).await?;
-        mdm_core::install::render(&p)
-    };
+    let scripts = mdm_db::apps::install_scripts(&st.pool, c.tenant_id).await?;
     mdm_core::install::install_commands(
         &c.bootstrap_url,
         &c.server_url,

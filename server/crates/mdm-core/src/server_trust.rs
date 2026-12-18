@@ -6,6 +6,12 @@
 //! brings a new root to devices before the server uses it and is the only way to drop an old one.
 //! This module checks a list; the agents add its roots at once and drop others only after a
 //! connection with the listed ones alone has worked. Java twin: `core/ServerTrust`.
+//!
+//! The list also names revoked CA certificates (§50.1 `revoked`): an intermediate whose key may be
+//! in other hands. Agents refuse every server chain that presents one, from the moment they take
+//! the list, so a leaked intermediate stops working without a root rotation. Each is named by its
+//! certificate's hash and its key's (SubjectPublicKeyInfo) hash, since whoever holds the leaked key
+//! can re-sign the certificate into a valid copy with another hash.
 
 use crate::envelope::{parse_payload, unb64, Envelope, TrustStore, VerifyError};
 use crate::keys::PayloadType;
@@ -37,6 +43,19 @@ pub struct TrustedRoot {
     pub status: RootStatus,
 }
 
+/// A CA certificate devices refuse in any chain the server presents (§50.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevokedCa {
+    /// SHA-256 (hex) of the DER certificate.
+    pub sha256: String,
+    /// SHA-256 (hex) of its SubjectPublicKeyInfo (mdm_pki::spki_sha256): every certificate of
+    /// that key is refused, so a copy re-signed with the leaked key (another valid ECDSA
+    /// signature, another certificate hash) is too. Optional for readers; the server always sends
+    /// it (§50.6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spki_sha256: Option<String>,
+}
+
 /// The signed payload. Readers ignore unknown fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerTrust {
@@ -45,6 +64,10 @@ pub struct ServerTrust {
     pub version: i64,
     pub issued_at: DateTime<Utc>,
     pub roots: Vec<TrustedRoot>,
+    /// Revoked CA certificates. Left out while there are none, so lists without revocations are
+    /// signed as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revoked: Vec<RevokedCa>,
 }
 
 impl ServerTrust {
@@ -54,6 +77,28 @@ impl ServerTrust {
             .iter()
             .filter(|r| r.status != RootStatus::Unknown)
     }
+
+    /// The revoked certificates' hashes, lowercase.
+    pub fn revoked_sha256(&self) -> Vec<String> {
+        self.revoked
+            .iter()
+            .map(|r| r.sha256.to_ascii_lowercase())
+            .collect()
+    }
+
+    /// The revoked certificates' key hashes (SubjectPublicKeyInfo), lowercase.
+    pub fn revoked_spki_sha256(&self) -> Vec<String> {
+        self.revoked
+            .iter()
+            .filter_map(|r| r.spki_sha256.as_ref())
+            .map(|h| h.to_ascii_lowercase())
+            .collect()
+    }
+}
+
+/// Whether `s` is a SHA-256 in hex.
+fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// A list a device took, with what tells a changed list of the same version apart.
@@ -130,6 +175,26 @@ pub fn accept(
         if der.is_none_or(|d| !sha256_hex(&d).eq_ignore_ascii_case(&r.sha256)) {
             return Err(VerifyError::Payload(
                 "a root's hash is not that of its certificate".into(),
+            ));
+        }
+    }
+    for r in &list.revoked {
+        if !is_sha256(&r.sha256) {
+            return Err(VerifyError::Payload(
+                "a revoked certificate's hash is not a SHA-256".into(),
+            ));
+        }
+        if r.spki_sha256.as_deref().is_some_and(|h| !is_sha256(h)) {
+            return Err(VerifyError::Payload(
+                "a revoked key's hash is not a SHA-256".into(),
+            ));
+        }
+        if list
+            .trusted()
+            .any(|t| t.sha256.eq_ignore_ascii_case(&r.sha256))
+        {
+            return Err(VerifyError::Payload(
+                "a root is both trusted and revoked".into(),
             ));
         }
     }

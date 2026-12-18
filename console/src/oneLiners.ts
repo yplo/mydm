@@ -12,6 +12,17 @@ export type OneLinerCommands = {
   windows_script_sha256: string;
 };
 
+/** `windows_agent` of the same answer (absent on older servers): whether the Windows MSIs the
+ * server holds are signed, and whether install.ps1 would refuse them. */
+export type WindowsAgent = { unsigned: string[]; unsigned_allowed: boolean; refused: boolean };
+
+/** What to show with the Windows command: `refused` (an error instead of the command, which would
+ * stop), `partly` (some architectures would stop), `allowed` (installs with a warning) or null. */
+export function unsignedState(w?: WindowsAgent): "refused" | "partly" | "allowed" | null {
+  if (!w?.unsigned.length) return null;
+  return w.refused ? "refused" : w.unsigned_allowed ? "allowed" : "partly";
+}
+
 /** One block per operating system, each command with the hash of the script it runs: this
  * computer's system first, then the other, then FreeBSD (it runs the Linux script). The hashes
  * are shown under their command, never as commands of their own. */

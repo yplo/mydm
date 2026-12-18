@@ -41,6 +41,7 @@ pub mod cleanup;
 pub mod codesign;
 pub mod compliance;
 pub mod compliance_actions;
+pub mod compliance_trend;
 pub mod dashboard;
 pub mod default_policies;
 pub mod demo_traces;
@@ -104,6 +105,7 @@ pub mod web_app_detect;
 mod web_app_icons;
 pub mod web_apps;
 pub mod webauthn;
+pub mod windows_agent;
 pub mod windows_update;
 pub mod wizard;
 pub mod work_profile_sweep;
@@ -302,7 +304,7 @@ impl AppState {
             server_url,
             "check",
             ca_sha256,
-            &mdm_core::install::render(&Default::default()),
+            &mdm_core::install::render(&Default::default(), false),
         )?;
         self.install = Some(InstallConfig {
             bootstrap_url: bootstrap_url.trim_end_matches('/').to_string(),
@@ -1015,7 +1017,9 @@ fn v1(state: AppState) -> Router<AppState> {
             post(compliance::import).layer(DefaultBodyLimit::max(compliance::MAX_IMPORT_BODY)),
         )
         .route("/dashboard", get(dashboard::get))
+        .route("/commands/failed", get(dashboard::commands_failed))
         .route("/compliance/summary", get(compliance::summary))
+        .route("/compliance/trend", get(compliance_trend::get))
         .route("/compliance/results", get(compliance::results))
         .route("/compliance/failing-rules", get(compliance::failing_rules))
         .route(
@@ -1469,15 +1473,21 @@ async fn require_admin(
                 return Err(ApiError::NotFound);
             }
         } else if path == "/api/v1/devices" {
+            // Without a group the list holds every device of the caller's groups (the handler
+            // filters by `rbac::scope`), so it counts what the home page counts; a named group
+            // must be one of them.
             let q = req.uri().query().unwrap_or("");
-            let ok = q
+            let named: Vec<&str> = q
                 .split('&')
                 .filter_map(|kv| kv.strip_prefix("device_group_id="))
-                .any(|g| g.parse::<Uuid>().is_ok_and(|g| groups.contains(&g)));
+                .collect();
+            let ok = named
+                .iter()
+                .all(|g| g.parse::<Uuid>().is_ok_and(|g| groups.contains(&g)));
             if !ok {
                 return Err(ApiError::Forbidden {
                     code: "scope",
-                    message: "a scoped token must filter devices by one of its device groups",
+                    message: "a scoped token can only filter devices by one of its device groups",
                 });
             }
         }

@@ -557,6 +557,14 @@ pub const HISTORY: &[HistoryRule] = &[
         child: None,
         key: "id",
     },
+    HistoryRule {
+        // The daily compliance summary (compliance_trend.rs): whole days before the cutoff.
+        table: "compliance_daily",
+        setting: "history.compliance_trend_days",
+        cond: "t.day < ($2::timestamptz AT TIME ZONE 'UTC')::date",
+        child: None,
+        key: "day",
+    },
 ];
 
 /// Rows of `rule` the cleanup would delete for this cutoff (the preview).

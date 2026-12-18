@@ -14,6 +14,7 @@ import { AppIcon } from "./appIcon";
 import { AgentPackagesPage } from "./agentPackages";
 import { ApkUpload, DesktopPackages, fail, InstalledApps, LinkPanel, Msg, useLoad, type Flash, type InstalledApp } from "./pages";
 import { Empty, Note, PlatformIcon, platformLabel, Section, Status } from "./ui";
+import { mayOpen } from "./navTree";
 import { t, tj, tn } from "./i18n";
 import { appCategoryKey, appCategoryLabel, categoryCounts } from "./packageCategories";
 import { usePaged } from "./readable";
@@ -115,20 +116,26 @@ export function PolicyLinks({ list, go }: { list?: PolicyRef[]; go: Go }) {
   if (!list?.length) return <span className="muted">{t("No policy")}</span>;
   return (
     <span className="chips">
-      {list.map((p) => (
-        <a
-          key={p.id}
-          className="chip"
-          href={`#/policy/${p.id}`}
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            go(`policy/${p.id}`);
-          }}
-        >
-          <FileSliders size={12} aria-hidden="true" /> {p.name}
-        </a>
-      ))}
+      {list.map((p) =>
+        mayOpen(`#/policy/${p.id}`) ? (
+          <a
+            key={p.id}
+            className="chip"
+            href={`#/policy/${p.id}`}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              go(`policy/${p.id}`);
+            }}
+          >
+            <FileSliders size={12} aria-hidden="true" /> {p.name}
+          </a>
+        ) : (
+          <span key={p.id} className="chip">
+            <FileSliders size={12} aria-hidden="true" /> {p.name}
+          </span>
+        ),
+      )}
     </span>
   );
 }

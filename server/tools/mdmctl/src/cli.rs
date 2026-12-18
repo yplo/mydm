@@ -299,8 +299,43 @@ enum DevicesCmd {
         /// Leave out retired devices.
         #[arg(long)]
         hide_retired: bool,
+        /// Only live devices in this state of their last policy report, as the console's home
+        /// page counts them.
+        #[arg(long, value_parser = ["compliant", "non_compliant", "pending", "not_reporting"])]
+        compliance: Option<String>,
+        /// Only live devices last seen like this, as the home page counts them: `not_seen` is
+        /// longer ago than the setting `devices.not_seen_days`.
+        #[arg(long, value_parser = ["recent", "not_seen", "never"])]
+        seen: Option<String>,
+        /// `none`: only live Windows, Linux and FreeBSD devices without any compliance profile
+        /// result, as the Compliance page counts them.
+        #[arg(long, value_parser = ["none"])]
+        profile_results: Option<String>,
+        /// Only devices counted by this number of the Compliance page's Services tile.
+        #[arg(long, value_parser = ["reporting", "finding", "failed", "rolled_back", "pending_reboot"])]
+        services: Option<String>,
+        /// Only devices counted by this number of the Security tools page: `reporting`, `stale`,
+        /// `with_<category>` or `without_<category>` (antimalware, edr, siem, nac, vulnerability).
+        #[arg(long)]
+        security: Option<String>,
+        /// With `--security stale`: signatures older than this many days (default 7).
+        #[arg(long)]
+        stale_days: Option<u32>,
         #[command(flatten)]
         paging: Paging,
+    },
+    /// Commands devices ran or refused that failed within the setting
+    /// `devices.failed_commands_days`, newest first (devices in your groups only).
+    FailedCommands {
+        /// Only this command type (`lock`, `reboot`, …).
+        #[arg(long = "type")]
+        kind: Option<String>,
+        /// Rows per page.
+        #[arg(long)]
+        limit: Option<u32>,
+        /// Rows to skip.
+        #[arg(long)]
+        offset: Option<u32>,
     },
     /// Show one device.
     Get { id: String },
@@ -2611,12 +2646,44 @@ enum ComplianceCmd {
     Results {
         #[arg(long)]
         device: Option<String>,
+        /// Only results of this compliance profile.
+        #[arg(long)]
+        profile: Option<String>,
+        /// Only devices of this platform.
+        #[arg(long, value_parser = ["windows", "linux", "freebsd", "android"])]
+        platform: Option<String>,
+        /// Only results in this state, as the Compliance page counts them (`unknown`: neither
+        /// compliant nor not compliant).
+        #[arg(long, value_parser = ["compliant", "non_compliant", "unknown"])]
+        state: Option<String>,
+        /// At most this many results (1–1000, default 100); the answer's `total` counts them all.
+        #[arg(long)]
+        limit: Option<u32>,
     },
     /// Rules failing on the most devices across the fleet; devices that report no compliance
     /// results are counted as not reporting, never as failing.
     FailingRules {
         #[command(flatten)]
         scope: FailingScope,
+    },
+    /// Compliance per day (the daily summary; it starts on the first day a server with this
+    /// release wrote one). The rate counts only devices that reported.
+    Trend {
+        /// Days back from today.
+        #[arg(long, default_value_t = 90)]
+        days: i64,
+        /// Devices of one group (name or ID).
+        #[arg(long)]
+        group: Option<String>,
+        /// Devices of one platform: windows, linux, freebsd or android.
+        #[arg(long)]
+        platform: Option<String>,
+        /// One compliance profile (default all, and the policy report).
+        #[arg(long, conflicts_with = "policy_report")]
+        profile: Option<String>,
+        /// Only the devices' last policy report.
+        #[arg(long)]
+        policy_report: bool,
     },
     /// The devices whose latest result of a rule is a failure, with the value each found.
     FailingDevices {
@@ -3235,6 +3302,17 @@ pub async fn run(cli: Cli) -> Result<()> {
                             v["ca_warn_days"]
                         );
                     }
+                    for k in v["keys"].as_array().into_iter().flatten() {
+                        if k["warn"] == json!(true) {
+                            eprintln!(
+                                "warning: {} key {} ends {} ({} days); replace it",
+                                k["role"].as_str().unwrap_or("?"),
+                                k["kid"].as_str().unwrap_or("?"),
+                                k["valid_until"].as_str().unwrap_or("?"),
+                                k["days_left"]
+                            );
+                        }
+                    }
                 }
                 PkiCmd::AddRoot { file } => {
                     let v = c.post("pki/roots", &root_body(&read_text(&file)?)?).await?;
@@ -3568,6 +3646,27 @@ fn confirm(yes: bool, what: &str, word: &str) -> Result<()> {
     Ok(())
 }
 
+/// What to say about unsigned Windows agent packages under a one-liner, from the server's
+/// `windows_agent` (absent on older servers).
+fn unsigned_windows_note(w: &Value) -> Option<String> {
+    let keys: Vec<&str> = w["unsigned"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    if keys.is_empty() {
+        return None;
+    }
+    let keys = keys.join(", ");
+    Some(if w["unsigned_allowed"] == true {
+        format!("Windows: {keys} not signed; the command warns and installs, since this server allows it.")
+    } else {
+        format!(
+            "Windows: the command stops for {keys}, which is not signed. Publish a signed agent package or, as Owner, set enrollment.allow_unsigned_windows_agent to true, then make a new command."
+        )
+    })
+}
+
 /// A created secret is shown once: print it where table output would hide it.
 fn show_secret(ctx: &Ctx, v: &Value, label: &str) {
     if ctx.out.format == Format::Json {
@@ -3898,6 +3997,12 @@ async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
             unassigned,
             downloads_held,
             hide_retired,
+            compliance,
+            seen,
+            profile_results,
+            services,
+            security,
+            stale_days,
             paging,
         } => {
             let group = match group {
@@ -3917,9 +4022,43 @@ async fn devices(ctx: &Ctx, cmd: DevicesCmd) -> Result<()> {
                 ("unassigned", flag(unassigned)),
                 ("downloads_held", flag(downloads_held)),
                 ("hide_retired", flag(hide_retired)),
+                ("compliance", compliance),
+                ("seen", seen),
+                ("profile_results", profile_results),
+                ("services", services),
+                ("security", security),
+                ("stale_days", stale_days.map(|n| n.to_string())),
             ]);
             let v = paged(&c, "devices", q, &paging).await?;
             ctx.out.list(&v, None, DEVICE_COLS);
+        }
+        DevicesCmd::FailedCommands {
+            kind,
+            limit,
+            offset,
+        } => {
+            let q = params(&[
+                ("type", kind),
+                ("limit", limit.map(|n| n.to_string())),
+                ("offset", offset.map(|n| n.to_string())),
+            ]);
+            let v = c.get("commands/failed", &q).await?;
+            ctx.out.list(
+                &v,
+                Some("items"),
+                &[
+                    "result_at",
+                    "hostname",
+                    "type",
+                    "status",
+                    "result_detail",
+                    "created_by",
+                ],
+            );
+            eprintln!(
+                "{} failed within {} days (setting devices.failed_commands_days)",
+                v["total"], v["days"]
+            );
         }
         DevicesCmd::Get { id } => {
             let v = c.get(&format!("devices/{}", seg(&id)), &[]).await?;
@@ -4994,6 +5133,9 @@ async fn enroll(ctx: &Ctx, cmd: EnrollCmd) -> Result<()> {
                     "{}",
                     v["commands"]["windows_powershell"].as_str().unwrap_or("-")
                 );
+                if let Some(note) = unsigned_windows_note(&v["windows_agent"]) {
+                    eprintln!("\n{note}");
+                }
                 if let Some(id) = v["enrollment_token"]["id"].as_str() {
                     eprintln!("\nToken {id}; revoke it with `mydmctl enroll revoke-token {id}`.");
                 }
@@ -7371,10 +7513,21 @@ async fn compliance(ctx: &Ctx, cmd: ComplianceCmd) -> Result<()> {
             let v = c.get("compliance/summary", &[]).await?;
             ctx.out.object(&v);
         }
-        ComplianceCmd::Results { device } => {
-            let v = c
-                .get("compliance/results", &params(&[("device_id", device)]))
-                .await?;
+        ComplianceCmd::Results {
+            device,
+            profile,
+            platform,
+            state,
+            limit,
+        } => {
+            let q = params(&[
+                ("device_id", device),
+                ("profile_id", profile),
+                ("platform", platform),
+                ("state", state),
+                ("limit", limit.map(|n| n.to_string())),
+            ]);
+            let v = c.get("compliance/results", &q).await?;
             ctx.out.list(&v, None, &[]);
         }
         ComplianceCmd::FailingRules { scope } => {
@@ -7392,6 +7545,57 @@ async fn compliance(ctx: &Ctx, cmd: ComplianceCmd) -> Result<()> {
                 Some("items"),
                 &["profile_id", "rule_id", "title", "devices", "reporting"],
             );
+        }
+        ComplianceCmd::Trend {
+            days,
+            group,
+            platform,
+            profile,
+            policy_report,
+        } => {
+            let group = match group {
+                Some(g) => Some(group_id(&c, &g).await?),
+                None => None,
+            };
+            let profile = if policy_report {
+                Some(String::new())
+            } else {
+                profile
+            };
+            let q = params(&[
+                ("days", Some(days.to_string())),
+                ("group_id", group),
+                ("platform", platform),
+                ("profile_id", profile),
+            ]);
+            let mut v = c.get("compliance/trend", &q).await?;
+            // The policy report has no profile id; name it in the table only, so `-o json`
+            // prints the answer as the server sent it.
+            if ctx.out.format != Format::Json {
+                for p in v["points"].as_array_mut().into_iter().flatten() {
+                    if p["profile_id"] == json!("") {
+                        p["profile_id"] = json!("(policy report)");
+                    }
+                }
+            }
+            ctx.out.list(
+                &v,
+                Some("points"),
+                &[
+                    "day",
+                    "profile_id",
+                    "devices",
+                    "compliant",
+                    "non_compliant",
+                    "unknown",
+                    "not_reporting",
+                    "rate",
+                ],
+            );
+            match v["first_day"].as_str() {
+                Some(d) => eprintln!("trend since {d}; devices not reporting are not in the rate"),
+                None => eprintln!("no day written yet: the trend starts after the first daily run"),
+            }
         }
         ComplianceCmd::FailingDevices { rule_id, scope } => {
             let mut q = scope.query(&c).await?;
@@ -7646,6 +7850,17 @@ async fn api(ctx: &Ctx, a: ApiArgs) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_when_the_windows_command_stops() {
+        let n = |v: Value| unsigned_windows_note(&v);
+        assert_eq!(n(Value::Null), None);
+        assert_eq!(n(json!({"unsigned": [], "unsigned_allowed": false})), None);
+        let refused = n(json!({"unsigned": ["msi-x86_64"], "unsigned_allowed": false})).unwrap();
+        assert!(refused.contains("stops for msi-x86_64"));
+        let allowed = n(json!({"unsigned": ["msi-x86_64"], "unsigned_allowed": true})).unwrap();
+        assert!(allowed.contains("warns and installs"));
+    }
 
     #[test]
     fn durations_for_training() {

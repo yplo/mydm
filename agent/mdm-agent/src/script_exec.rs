@@ -182,6 +182,8 @@ mod imp {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
+        // Files a script makes get the rights they would get from an administrator's shell.
+        crate::public_files::ordinary_umask(&mut cmd);
         cmd.env("PATH", SYSTEM_PATH).env("LANG", "C.UTF-8");
         match s.user {
             None => {

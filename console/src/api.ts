@@ -338,6 +338,8 @@ export interface DeviceCounts {
   compliant: number;
   non_compliant: number;
   not_seen_day: number;
+  /** Not seen for longer than the setting `devices.not_seen_days` (17 Dec 2026; missing from older servers). */
+  not_seen?: number;
 }
 
 export interface Policy {

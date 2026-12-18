@@ -6,12 +6,23 @@
 //! docs/design/compliance-configuration.md, "Fleet dashboard"). Everything here is over the live
 //! devices in the caller's device-group scope, and needs `device.view`. Devices that send no
 //! compliance report are counted as not reporting, never as failing (AGENTS.md rule 5).
+//!
+//! What needs attention comes with it, each part only for a caller who may see the same items
+//! on its own page (the route itself needs only `device.view`): certificates and signing keys
+//! ending (`key.view`, from `pki::load_health`), approvals waiting (per kind the permission of
+//! its list, devices in the caller's groups only) and recently failed commands (`commands_failed`,
+//! also `GET /api/v1/commands/failed`). A part left out is not the caller's to see, never zero,
+//! with one exception: an approval kind whose two-admin rule is off (`vault.approval_required`,
+//! `settings.two_admin`) is left out while nothing of that kind waits.
 
 use crate::AppState;
-use axum::{extract::State, Json};
+use axum::{
+    extract::{Query, State},
+    Json,
+};
 use mdm_db::{compliance, dashboard as db};
 use mdm_http::ApiResult;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -58,6 +69,58 @@ pub struct Dashboard {
     pub not_seen_days: i64,
     pub devices: Devices,
     pub compliance: Compliance,
+    /// Certificate health as `GET /api/v1/pki/health` gives it: CAs, signing keys and issued
+    /// certificates ending. Only with `key.view`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub certificates: Option<crate::pki::PkiHealth>,
+    /// Approvals waiting, one entry per kind the caller may see on its own page (each kind's
+    /// list permission, `APPROVAL_PERMISSIONS`); device-bound kinds count only the caller's
+    /// groups. A kind left out is not the caller's to see, or its two-admin rule is off and
+    /// nothing waits (`switched_off`). Absent when no kind is left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approvals: Option<Vec<db::Waiting>>,
+    /// Commands that failed recently on devices in the caller's groups.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed_commands: Option<FailedCommands>,
+}
+
+/// Commands devices ran or refused within `days` that failed (`failed`, `rejected`).
+#[derive(Debug, Serialize)]
+pub struct FailedCommands {
+    /// Setting `devices.failed_commands_days`.
+    pub days: i64,
+    pub commands: i64,
+    pub by_type: Vec<db::FailedType>,
+}
+
+/// The permission each approval kind's own list needs (`rbac.rs`): the home page shows a kind
+/// only to a caller holding it.
+pub const APPROVAL_PERMISSIONS: &[(&str, &str)] = &[
+    ("admin_access", "device.view"),
+    ("credential_view", "secret.view_admin_password"),
+    ("store", "app.view"),
+    ("app_control", "app_control.view"),
+    ("settings", "setting.view"),
+    ("script", "script.approve"),
+];
+
+/// Approval kinds that only exist while a two-admin rule is on: with the rule off nothing new
+/// arrives, so the kind is left out unless something still waits from before.
+pub fn switched_off(kind: &str, v: &mdm_db::settings::Values) -> bool {
+    match kind {
+        "credential_view" => !v.bool("vault.approval_required"),
+        "settings" => !v.bool("settings.two_admin"),
+        _ => false,
+    }
+}
+
+/// The approval kinds a caller holding `has` may see.
+pub fn visible_kinds(has: impl Fn(&str) -> bool) -> Vec<&'static str> {
+    APPROVAL_PERMISSIONS
+        .iter()
+        .filter(|(_, perm)| has(perm))
+        .map(|(kind, _)| *kind)
+        .collect()
 }
 
 fn caller_groups() -> Option<Vec<Uuid>> {
@@ -110,7 +173,7 @@ pub async fn get(State(st): State<AppState>) -> ApiResult<Json<Dashboard>> {
     let groups = groups.as_deref();
     let v = st.settings.get(&st.pool, st.tenant_id).await?;
     let not_seen_days = v.int("devices.not_seen_days");
-    let days = i32::try_from(not_seen_days).unwrap_or(i32::MAX);
+    let days = days_i32(not_seen_days);
     let rows = db::device_counts(&st.pool, st.tenant_id, groups, days).await?;
     let by_profile = compliance::summary(&st.pool, st.tenant_id, groups, None).await?;
     let by_group = db::compliance_by_group(&st.pool, st.tenant_id, groups).await?;
@@ -119,6 +182,17 @@ pub async fn get(State(st): State<AppState>) -> ApiResult<Json<Dashboard>> {
         .into_iter()
         .map(|(platform, devices)| PlatformCount { platform, devices })
         .collect();
+    let certificates = if crate::rbac::grants("key.view") {
+        Some(crate::pki::load_health(&st).await?)
+    } else {
+        None
+    };
+    let kinds = visible_kinds(crate::rbac::grants);
+    let mut approvals = db::waiting(&st.pool, st.tenant_id, groups, &kinds).await?;
+    approvals.retain(|w| w.waiting > 0 || !switched_off(&w.kind, &v));
+    let approvals = (!approvals.is_empty()).then_some(approvals);
+    let failed_days = v.int("devices.failed_commands_days");
+    let by_type = db::failed_by_type(&st.pool, st.tenant_id, groups, days_i32(failed_days)).await?;
     Ok(Json(Dashboard {
         not_seen_days,
         devices: sum_devices(&rows),
@@ -127,12 +201,97 @@ pub async fn get(State(st): State<AppState>) -> ApiResult<Json<Dashboard>> {
             by_group,
             not_reporting,
         },
+        certificates,
+        approvals,
+        failed_commands: Some(FailedCommands {
+            days: failed_days,
+            commands: by_type.iter().map(|t| t.commands).sum(),
+            by_type,
+        }),
     }))
+}
+
+pub(crate) fn days_i32(d: i64) -> i32 {
+    i32::try_from(d).unwrap_or(i32::MAX)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FailedQuery {
+    /// Only this command type.
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub limit: Option<i64>,
+    #[serde(default)]
+    pub offset: Option<i64>,
+}
+
+/// Recently failed commands, newest first.
+#[derive(Debug, Serialize)]
+pub struct FailedAnswer {
+    /// Setting `devices.failed_commands_days`.
+    pub days: i64,
+    pub items: Vec<db::FailedCommand>,
+    pub total: i64,
+}
+
+/// Commands that failed on devices in the caller's groups within `devices.failed_commands_days`:
+/// the home page's failed commands, one by one.
+pub async fn commands_failed(
+    State(st): State<AppState>,
+    Query(q): Query<FailedQuery>,
+) -> ApiResult<Json<FailedAnswer>> {
+    mdm_http::check_len("type", q.kind.as_deref(), 64)?;
+    let groups = caller_groups();
+    let v = st.settings.get(&st.pool, st.tenant_id).await?;
+    let days = v.int("devices.failed_commands_days");
+    let (items, total) = db::failed_commands(
+        &st.pool,
+        st.tenant_id,
+        groups.as_deref(),
+        days_i32(days),
+        q.kind.as_deref(),
+        mdm_http::page_limit(q.limit),
+        mdm_http::page_offset(q.offset),
+    )
+    .await?;
+    Ok(Json(FailedAnswer { days, items, total }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rbac::Role;
+
+    #[test]
+    fn each_approval_kind_needs_the_permission_of_its_own_list() {
+        for (kind, perm) in APPROVAL_PERMISSIONS {
+            assert!(
+                db::APPROVAL_KINDS.iter().any(|(k, _)| k == kind),
+                "{kind} has no count"
+            );
+            assert!(
+                crate::roles::PERMISSIONS.iter().any(|(p, _, _)| p == perm),
+                "{perm} is not a permission"
+            );
+        }
+        assert_eq!(db::APPROVAL_KINDS.len(), APPROVAL_PERMISSIONS.len());
+        assert_eq!(
+            visible_kinds(|p| Role::ReadOnly.grants(p)),
+            ["admin_access", "store", "app_control", "settings"]
+        );
+        assert_eq!(
+            visible_kinds(|p| Role::Helpdesk.grants(p)),
+            [
+                "admin_access",
+                "credential_view",
+                "store",
+                "app_control",
+                "settings"
+            ]
+        );
+        assert_eq!(visible_kinds(|p| Role::Owner.grants(p)).len(), 6);
+    }
 
     fn row(platform: &str, compliance: Option<&str>, seen: &str, devices: i64) -> db::DeviceCount {
         db::DeviceCount {

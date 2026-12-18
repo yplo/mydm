@@ -115,7 +115,7 @@ windows and, on a laptop, while it runs on its battery, up to the deadline set t
 | --- | --- |
 | Passwords (`desktop.password@1`) | The `default` class of `/etc/login.conf`: minimum length, mixed case, maximum age. FreeBSD has no password history, minimum age or lockout: a policy that asks for one reports `failed` with the reason |
 | Time (`desktop.time@1`) | `server` lines in `/etc/ntp.conf`, `ntpd` enabled and restarted, the time zone with `tzsetup` |
-| Trusted CA certificates (`desktop.ca_certificates@1`) | `/usr/local/share/certs`, then `certctl rehash` |
+| Trusted CA certificates (`desktop.ca_certificates@1`) | One `.crt` file per certificate in `/usr/local/share/certs`, then `certctl rehash`, which links it into `/etc/ssl/certs` (and, on FreeBSD 15, adds it to the bundle `/etc/ssl/cert.pem`). A file deleted by hand is written again at the next sync; undo deletes the files and rehashes. The built-in policy **MyDM roots** puts MyDM's roots there, so OpenSSL, `fetch` and `pkg` trust the server |
 | Local admin passwords (`desktop.credential_rotation@1`) | `pw` creates the account (in group `wheel`) if needed and sets the password from standard input, after it is escrowed in the vault |
 | Compliance profiles (`desktop.compliance_profile@1`) | File, rc.d service, `sysctl`, `pkg`, mount (`mount -p`) and kernel module (`kldstat`) checks |
 

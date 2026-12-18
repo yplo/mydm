@@ -225,12 +225,18 @@ async fn roles_scopes_and_revocation(opts: PgPoolOptions, connect: PgConnectOpti
         .0,
         StatusCode::FORBIDDEN
     );
-    assert_eq!(
-        call(&admin, Method::GET, "/api/v1/devices", &hd, None)
-            .await
-            .0,
-        StatusCode::FORBIDDEN
-    );
+    // Without a group the list holds the devices of the caller's groups only (the home page's
+    // counts are over the same devices).
+    let (s, v) = call(&admin, Method::GET, "/api/v1/devices", &hd, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let ids: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&dids[0].as_str()), "{v}");
+    assert!(!ids.contains(&dids[1].as_str()), "{v}");
     assert_eq!(
         call(
             &admin,

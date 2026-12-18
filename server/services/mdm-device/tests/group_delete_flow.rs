@@ -230,7 +230,7 @@ async fn device_list_pages_and_counts_the_whole_filter(
     assert_eq!(p1["items"].as_array().unwrap().len(), 1);
     assert_eq!(
         p1["counts"],
-        json!({"total": 2, "compliant": 1, "non_compliant": 0, "not_seen_day": 1})
+        json!({"total": 2, "compliant": 1, "non_compliant": 0, "not_seen_day": 1, "not_seen": 0})
     );
     let cursor = p1["next_cursor"].as_str().unwrap();
     let (_, p2) = call(

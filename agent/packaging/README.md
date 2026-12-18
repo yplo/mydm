@@ -6,6 +6,8 @@ Scripts that build every desktop agent package in containers, for x86_64, aarch6
 **Contents**
 
 - [Build](#build)
+- [Windows 7 import check](#windows-7-import-check)
+- [Signing the Windows agent](#signing-the-windows-agent)
 - [See also](#see-also)
 - [Modules](#modules)
 <!-- toc:end -->
@@ -18,6 +20,43 @@ sh agent/packaging/build.sh windows    # cross-built exes and unsigned MSIs
 ```
 
 `MDM_AGENT_VERSION` sets the version (CI sets it from the release tag); `MDM_BUILD_JOBS` limits the build (default 4).
+
+## Windows 7 import check
+
+`build-win7.ps1` checks each program it builds with `win7-imports.ps1`: every function in the import
+table (and the delay-load table) must be in `win7-exports.txt`, the exports of Windows 7 SP1's
+system DLLs. Otherwise the build fails and names the function. A program that imports a function
+from a later Windows (`IsProcessCritical`, Windows 8.1) links fine but doesn't start on Windows 7;
+look such a function up at run time with `GetProcAddress` instead
+(`agent/mdm-agent/src/ransomware/windows.rs`). Check any file by hand with
+`powershell -ExecutionPolicy Bypass -File agent\packaging\win7-imports.ps1 <exe or dll> ...`.
+
+**Updating the list.** A build that imports from a DLL the list doesn't have yet fails with "DLL not
+in the Windows 7 list". The list was made on 16 Dec 2026 from Microsoft's own downloads, for the
+64-bit and 32-bit (WOW64) DLLs: the last public monthly rollup (KB4534310, January 2020) and
+Windows 7 SP1 (KB976932), both from the Microsoft Update Catalog, and for the DLLs neither replaced
+since Windows 7 came out (dwmapi, hid, powrprof, psapi, uxtheme) the import libraries of the
+Windows 7 SDK 7.1 (`GRMSDKX_EN_DVD.iso`) and WDK 7.1 (`GRMWDK_EN_7600_1.ISO`, `hid.lib`). To add a
+DLL that exists on Windows 7, put its DLL (or its `.lib`) in a folder with the others and run:
+
+```powershell
+expand.exe -F:<name>.dll <package>.cab <folder>      # from the rollup's or SP1's cab; handles the rollup's deltas
+powershell -ExecutionPolicy Bypass -File agent\packaging\win7-imports.ps1 -Generate <folder> -Dlls <name>.dll
+```
+
+`-Generate` rewrites the whole list from the folder, for the DLLs it already names plus `-Dlls`, so
+the folder needs all of them. A DLL found as a `.dll` there is read from it; `.lib` files only
+fill in DLLs the folder has no copy of. Or use `System32` and `SysWOW64` of a Windows 7 SP1 machine.
+
+## Signing the Windows agent
+
+`build-msi.sh` signs the programs it puts into the MSI and then the MSI, with the provider in
+`SIGN_PROVIDER` (`p12` through osslsigncode, `azure` through jsign; the script's header lists the
+variables). SignPath signs the finished MSIs in CI instead (`signpath/agent-msi.xml`). Check a
+result on Windows with `powershell -ExecutionPolicy Bypass -File check-signatures.ps1 -Path <folder>
+-Require`. To try the Azure path without an account, sign with the lab certificate through the same
+jsign command: `SIGN_PROVIDER=azure SIGN_JSIGN_STORETYPE=PKCS12 SIGN_P12=… SIGN_PASS_FILE=…`.
+Design: [Release signing](../../docs/design/key-inventory-and-rotation.md#signing-the-windows-agent).
 
 ## See also
 
@@ -44,7 +83,9 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `tray-fake-agent.py` | Lab only: answers agent_local@1 on a Unix socket with a fixed, enrolled status, so the tray can be shown on a desktop container without an enrolled agent (agent/packaging/tray-desktop.sh). |
 | `tray-menu.py` | Lab only: list the tray's dbusmenu items, or click one by label (python3 menu.py [label]). |
 | `build-win7.ps1` | Build the Windows 7, 8 and 8.1 agent and tray (PLAN.md "Windows 7, 8 and 8.1 agent"). |
+| `check-signatures.ps1` | Checks the Authenticode signatures of agent MSIs and of the programs inside them, the way the Windows install script and Windows itself see them (docs/design/key-inventory-and-rotation.md, "Release signing"). |
 | `tray-fake-agent.ps1` | Lab only: the Windows twin of tray-fake-agent.py. |
+| `win7-imports.ps1` | Check that the Windows 7, 8 and 8.1 build imports only what Windows 7 SP1 has (PLAN.md "Windows 7, 8 and 8.1 agent"; TODO.md "Windows 7 build"). |
 | `linux-desktop.Containerfile` | Lab only: a Linux "PC" for the guides' pictures: systemd as PID 1, a desktop on a virtual screen and a browser for the tray's pages, ready for the real agent packages (server/deploy/lab-linux-tour.py). |
 | `systemd-rocky.Containerfile` | A throwaway Rocky Linux 9 "machine" with systemd as PID 1, for the container deployment test (deploy/container-test.sh), like systemd-test.Containerfile for Debian. |
 | `systemd-test.Containerfile` | A throwaway Linux "machine" with systemd as PID 1, for testing the one-line install and the agent service without a VM: podman build -f agent/packaging/systemd-test.Containerfile -t mydm/systemd-debian . podman run -d --name mdm-it … |

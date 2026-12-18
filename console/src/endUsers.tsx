@@ -3,14 +3,14 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 // Device users (PLAN.md, Device users): the people who use the devices, not console accounts.
 // Devices enroll without one; here an admin creates users (or imports a CSV) and assigns devices.
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { SsoSessions } from "./ssoApps";
 import { EndUserSync } from "./userSync";
 import { Ban, CircleCheck, Contact, FileUp, KeyRound, Laptop, Link2, LogIn, RotateCcw, Save, Search, ShieldCheck, Trash2, Unlink, UserPlus, Users as UsersIcon } from "lucide-react";
 import { api, type Device, type EndUser } from "./api";
 import { getAssertion } from "./webauthn";
 import { fail, Msg, useServerPage, useLoad, type Flash } from "./pages";
-import { Empty, nice, Note, PlatformIcon, Section, Status } from "./ui";
+import { InnerLink, PlatformIcon, Empty, nice, Note, ObjLink, Section, Status } from "./ui";
 import { usersFromCsv, type UserRow } from "./endUsersCsv";
 import { t, tn } from "./i18n";
 
@@ -148,7 +148,11 @@ export function EndUsers({ go, canImportTokens = false, canManageTokens = false 
               {rows.map((u) => (
                 <tr key={u.id} className="click" onClick={() => go(`end-user/${u.id}`)}>
                   <td>
-                    <strong>{userLabel(u)}</strong>
+                    <strong>
+                      <ObjLink kind="end-user" id={u.id}>
+                        {userLabel(u)}
+                      </ObjLink>
+                    </strong>
                     {u.display_name && <div className="muted small-text mono">{u.username}</div>}
                   </td>
                   <td>{u.email ?? "—"}</td>
@@ -268,7 +272,7 @@ export function DeviceOwner({ device, canManage, onSaved }: { device: Device; ca
   };
   return (
     <>
-      {device.primary_user_id ? <a href={`#/end-user/${device.primary_user_id}`}>{device.primary_user_name}</a> : <span className="muted">{t("Not assigned")}</span>}{" "}
+      {device.primary_user_id ? <InnerLink href={`#/end-user/${device.primary_user_id}`}>{device.primary_user_name}</InnerLink> : <span className="muted">{t("Not assigned")}</span>}{" "}
       {canManage && !pick && (
         <>
           <button className="link" onClick={() => setPick(true)}>
@@ -391,7 +395,7 @@ export function EndUserDetail({ id, go, canManage, canResetFactors = false, canS
                   <td>
                     <div className="device-cell">
                       <PlatformIcon platform={d.platform} size={18} />
-                      <a href={`#/device/${d.id}`}>{d.hostname ?? d.id.slice(0, 8)}</a>
+                      <InnerLink href={`#/device/${d.id}`}>{d.hostname ?? d.id.slice(0, 8)}</InnerLink>
                     </div>
                   </td>
                   <td className="mono small-text">
@@ -738,7 +742,19 @@ function SigninFactors({ id, canReset }: { id: string; canReset: boolean }) {
               </>
             )}
             <dt>{t("Accounts covered")}</dt>
-            <dd>{d.devices.length ? d.devices.map((b) => `${b.account} @ ${b.hostname ?? b.device_id}`).join(", ") : "—"}</dd>
+            <dd>
+              {d.devices.length
+                ? d.devices.map((b, i) => (
+                    <Fragment key={`${b.device_id} ${b.account}`}>
+                      {i > 0 && ", "}
+                      {b.account} @{" "}
+                      <ObjLink kind="device" id={b.device_id}>
+                        {b.hostname ?? b.device_id}
+                      </ObjLink>
+                    </Fragment>
+                  ))
+                : "—"}
+            </dd>
           </dl>
         </>
       )}
@@ -778,7 +794,7 @@ export function DeviceSigninFactors({ deviceId, canReset }: { deviceId: string; 
         return (
           <div key={h.holder_id}>
             <h4>
-              {h.accounts.join(", ")} {h.end_user_id ? <a href={`#/end-user/${h.end_user_id}`}>{t("device user")}</a> : <span className="muted">{t("local account")}</span>}
+              {h.accounts.join(", ")} {h.end_user_id ? <InnerLink href={`#/end-user/${h.end_user_id}`}>{t("device user")}</InnerLink> : <span className="muted">{t("local account")}</span>}
             </h4>
             <FactorTable factors={h.factors} onRemove={canReset ? (fid) => setResetting({ holder_id: h.holder_id, factor_id: fid }) : undefined} />
             <p className="muted">
@@ -840,7 +856,7 @@ export function DeviceSignin({ deviceId }: { deviceId: string }) {
             {d.accounts.map((a) => (
               <tr key={a.end_user_id}>
                 <td>
-                  <a href={`#/end-user/${a.end_user_id}`}>{a.username ?? a.end_user_id.slice(0, 8)}</a>
+                  <InnerLink href={`#/end-user/${a.end_user_id}`}>{a.username ?? a.end_user_id.slice(0, 8)}</InnerLink>
                 </td>
                 <td className="mono">{a.account_name}</td>
                 <td>{nice(a.account_type)}</td>
@@ -985,7 +1001,7 @@ function HardwareTokens({ canImport, canManage }: { canImport: boolean; canManag
                   <Status value={tk.state} label={tokenState(tk.state)} />
                   {tk.retired_reason && <div className="muted small-text">{tk.retired_reason}</div>}
                 </td>
-                <td>{tk.end_user_id ? <a href={`#/end-user/${tk.end_user_id}`}>{tk.display_name || tk.username}</a> : "—"}</td>
+                <td>{tk.end_user_id ? <InnerLink href={`#/end-user/${tk.end_user_id}`}>{tk.display_name || tk.username}</InnerLink> : "—"}</td>
                 {canManage && (
                   <td>
                     {tk.state === "available" && (

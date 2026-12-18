@@ -5,10 +5,11 @@
 // states and the light/dark theme. Icons come from lucide-react (ISC), bundled at build time, so the
 // console needs no network for them (offline first, AGENTS.md §3).
 
-import { useEffect, useState, type ReactNode, type SVGProps } from "react";
+import { Fragment, useEffect, useState, type ReactNode, type SVGProps } from "react";
 import { CircleAlert, CircleCheck, CircleDashed, CircleX, Clock, Info, Languages, Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
 
 import { chooseLanguage, LANGUAGES, savedChoice, t } from "./i18n";
+import { mayOpen, objectHref, type Openable } from "./navTree";
 // ---- platforms ----
 
 type Glyph = (p: SVGProps<SVGSVGElement>) => ReactNode;
@@ -258,6 +259,76 @@ export function Stat({ icon: I, label, value, tone }: { icon: LucideIcon; label:
         <div className="stat-label">{label}</div>
       </div>
     </div>
+  );
+}
+
+/** A figure that opens the list of exactly what it counts (0 too). Plain when the caller may not open
+ * that page (navTree.ts `mayOpen`). */
+export function LinkStat({ href, icon, label, value, tone }: { href: string; icon: LucideIcon; label: string; value: ReactNode; tone?: Tone }) {
+  const stat = <Stat icon={icon} label={label} value={value} tone={tone} />;
+  if (!mayOpen(href)) return stat;
+  return (
+    <a className="stat-link" href={href}>
+      {stat}
+    </a>
+  );
+}
+
+/** A table row that opens `href` wherever it is clicked: each cell is the same link, and only the
+ * first takes keyboard focus, so a screen reader and Tab meet the row once. A plain row when the
+ * caller may not open the page. */
+export function LinkRow({ href, label, cells }: { href: string; label: string; cells: ReactNode[] }) {
+  if (!mayOpen(href))
+    return (
+      <tr>
+        {cells.map((c, i) => (
+          <td key={i}>{c}</td>
+        ))}
+      </tr>
+    );
+  return (
+    <tr className="row-link">
+      {cells.map((c, i) => (
+        <td key={i}>
+          <a href={href} tabIndex={i ? -1 : undefined} aria-hidden={i ? true : undefined} aria-label={i ? undefined : label}>
+            {c}
+          </a>
+        </td>
+      ))}
+    </tr>
+  );
+}
+
+/** A link inside a row that is itself clickable: the click opens the link and goes no further. */
+export function InnerLink({ href, children, className, title }: { href: string; children: ReactNode; className?: string; title?: string }) {
+  if (!mayOpen(href)) return className ? <span className={className} title={title}>{children}</span> : <>{children}</>;
+  return (
+    <a href={href} className={className} title={title} onClick={(e) => e.stopPropagation()}>
+      {children}
+    </a>
+  );
+}
+
+/** The name of a device, group, policy, app, person or script, opening it. Plain text when there is no
+ * id, the thing was deleted, or the caller may not open its page. */
+export function ObjLink({ kind, id, deleted, children }: { kind: Openable; id?: string | null; deleted?: boolean; children: ReactNode }) {
+  if (!id || deleted) return <>{children}</>;
+  return <InnerLink href={objectHref(kind, id)}>{children}</InnerLink>;
+}
+
+/** Several names, each opening its page, separated by commas. */
+export function ObjLinks({ kind, items }: { kind: Openable; items: { id?: string | null; name: string }[] }) {
+  return (
+    <>
+      {items.map((x, i) => (
+        <Fragment key={x.id ?? `${i}`}>
+          {i > 0 && ", "}
+          <ObjLink kind={kind} id={x.id}>
+            {x.name}
+          </ObjLink>
+        </Fragment>
+      ))}
+    </>
   );
 }
 

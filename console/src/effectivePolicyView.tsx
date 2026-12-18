@@ -16,7 +16,7 @@ import { fmtDateTime, t, tn } from "./i18n";
 import { Err, useLoad } from "./pages";
 import { flatten } from "./policyMerge";
 import { saveSheets } from "./sheet";
-import { Empty, Note, PlatformIcon, platformLabel, Section, Stat, Status } from "./ui";
+import { InnerLink, PlatformIcon, platformLabel, Empty, Note, Section, Stat, Status } from "./ui";
 
 const PLATFORMS = ["windows", "linux", "android"];
 
@@ -24,7 +24,7 @@ const PLATFORMS = ["windows", "linux", "android"];
 function SourceLink({ s }: { s: EffSource }) {
   return (
     <span>
-      <a href={`#/policy/${s.policy_id}`}>{sourceLabel(s)}</a>
+      <InnerLink href={`#/policy/${s.policy_id}`}>{sourceLabel(s)}</InnerLink>
       <span className="muted small-text">
         {" · "}
         {t("priority {n}", { n: s.priority })}
@@ -133,9 +133,9 @@ function DevicesHolding({ h }: { h: Holding }) {
                         {x.devices.map((d, i) => (
                           <Fragment key={d.id}>
                             {i > 0 && ", "}
-                            <a href={`#/device/${d.id}`} title={d.last_report_at ? t("Last report {when}", { when: fmtDateTime(d.last_report_at) }) : undefined}>
+                            <InnerLink title={d.last_report_at ? t("Last report {when}", { when: fmtDateTime(d.last_report_at) }) : undefined} href={`#/device/${d.id}`}>
                               {d.hostname ?? d.id.slice(0, 8)}
-                            </a>
+                            </InnerLink>
                           </Fragment>
                         ))}
                         {x.count > x.devices.length && <span className="muted"> {t("and {n} more", { n: x.count - x.devices.length })}</span>}
@@ -221,7 +221,7 @@ export function EffectivePolicyView({ deviceId, groupId, canSetup = false }: { d
                 {eff.policies.map((p) => (
                   <tr key={p.policy_id}>
                     <td>
-                      <a href={`#/policy/${p.policy_id}`}>{sourceLabel(p)}</a>
+                      <InnerLink href={`#/policy/${p.policy_id}`}>{sourceLabel(p)}</InnerLink>
                       {p.managed && <span className="muted small-text"> · {t("group settings")}</span>}
                       {p.latest_version && p.latest_version > p.version && <div className="muted small-text">{t("latest is v{v}", { v: p.latest_version })}</div>}
                     </td>

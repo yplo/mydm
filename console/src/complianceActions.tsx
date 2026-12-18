@@ -9,7 +9,7 @@ import { useState } from "react";
 import { Bell, Lock, Network, Play, Plus, ShieldOff, Trash2, Unlock } from "lucide-react";
 import { api, type Group } from "./api";
 import { fail, type Flash, Msg, useLoad } from "./pages";
-import { Empty, Note, Section } from "./ui";
+import { Empty, Note, ObjLink, Section } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import { Paged } from "./readable";
 
@@ -242,8 +242,16 @@ export function ComplianceActions() {
                 <tbody>
                   {page.map((d) => (
                     <tr key={d.device_id}>
-                      <td>{d.hostname ?? d.device_id}</td>
-                      <td>{groupName(d.device_group_id)}</td>
+                      <td>
+                        <ObjLink kind="device" id={d.device_id}>
+                          {d.hostname ?? d.device_id}
+                        </ObjLink>
+                      </td>
+                      <td>
+                        <ObjLink kind="group" id={groups?.some((g) => g.id === d.device_group_id) ? d.device_group_id : null}>
+                          {groupName(d.device_group_id)}
+                        </ObjLink>
+                      </td>
                       <td>{d.since ? fmtDateTime(d.since) : "—"}</td>
                       <td>
                         {d.quarantined_at

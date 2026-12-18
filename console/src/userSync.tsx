@@ -11,7 +11,7 @@ import { api, type Group } from "./api";
 import { UserPicker } from "./endUsers";
 import { fail, Msg, useLoad, type Flash } from "./pages";
 import { formatBytes } from "./readable";
-import { Empty, Note, Section, Stat, Status } from "./ui";
+import { InnerLink, Empty, Note, Section, Stat, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 
 export type SyncSummary = {
@@ -73,7 +73,7 @@ function LimitBox({ value, onSave }: { value: number | null | undefined; onSave:
 }
 
 /** The Settings sync page: totals, people, group limits and app definitions. */
-export function UserSyncPage({ go, canManage, canManageApps }: { go: (r: string) => void; canManage: boolean; canManageApps: boolean }) {
+export function UserSyncPage({ canManage, canManageApps }: { go?: (r: string) => void; canManage: boolean; canManageApps: boolean }) {
   const [data, err, reload] = useLoad<{ items: SyncSummary[]; totals: Totals; group_limits: GroupLimit[] }>("/user-sync");
   const [msg, setMsg] = useState<Flash>(null);
   const tot = data?.totals;
@@ -106,9 +106,9 @@ export function UserSyncPage({ go, canManage, canManageApps }: { go: (r: string)
               {data.items.map((s) => (
                 <tr key={s.end_user_id}>
                   <td>
-                    <a href={`#/end-user/${s.end_user_id}`} onClick={(e) => (e.preventDefault(), go(`end-user/${s.end_user_id}`))}>
+                    <InnerLink href={`#/end-user/${s.end_user_id}`}>
                       {s.display_name || s.username}
-                    </a>
+                    </InnerLink>
                     <div className="muted small-text">{s.username}</div>
                   </td>
                   <td>{s.devices}</td>
@@ -333,7 +333,7 @@ export function EndUserSync({ id, canManage }: { id: string; canManage: boolean 
             {d.links.map((l) => (
               <tr key={l.device_id + l.os_account}>
                 <td>
-                  <a href={`#/device/${l.device_id}`}>{l.device_id.slice(0, 8)}</a>
+                  <InnerLink href={`#/device/${l.device_id}`}>{l.device_id.slice(0, 8)}</InnerLink>
                 </td>
                 <td className="mono">{l.os_account}</td>
                 <td className="small-text">
@@ -437,7 +437,7 @@ export function DeviceSyncLinks({ deviceId, canManage }: { deviceId: string; can
               <tr key={l.os_account}>
                 <td className="mono">{l.os_account}</td>
                 <td>
-                  <a href={`#/end-user/${l.end_user_id}`}>{l.username}</a>
+                  <InnerLink href={`#/end-user/${l.end_user_id}`}>{l.username}</InnerLink>
                   <div className="muted small-text">{l.linked_by}</div>
                 </td>
                 <td>{l.last_sync_at ? fmtDateTime(l.last_sync_at) : "—"}</td>

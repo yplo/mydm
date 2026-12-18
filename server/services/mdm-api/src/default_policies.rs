@@ -17,11 +17,10 @@
 //! new key is involved.
 //!
 //! They also carry MyDM's own root CAs (both key families' roots in use, next or retiring) for the
-//! machine trust store on Windows and Linux (`desktop.ca_certificates@1`) and Android
+//! machine trust store on Windows, Linux and FreeBSD (`desktop.ca_certificates@1`) and Android
 //! (`android.ca_certificate@1`), so browsers, Wi-Fi and VPN clients trust the server
 //! (owner, 16 Dec 2026). [`sync_roots`] keeps them current after every root change; it leaves a
-//! default policy alone once an admin published a version of it without them. FreeBSD has no
-//! trust store plugin yet.
+//! default policy alone once an admin published a version of it without them.
 //!
 //! Run by the setup step `default_policies` (`setup::run_pending`), on new installations and on
 //! upgrade alike, once a policy signing key is active (a migration can't sign). The defaults
@@ -234,11 +233,11 @@ fn b64(der: &[u8]) -> String {
 /// Name and description of the roots policy and of the group for devices without a group.
 pub const ROOT_POLICY_NAME: &str = "MyDM roots";
 pub const UNGROUPED_GROUP_NAME: &str = "Devices without a group";
-const ROOT_DESCRIPTION: &str = "Built-in: MyDM's root certificates for the trust stores of Windows, Linux and Android devices. The server keeps it current and assigns it to every device group below any other policy; it can't be edited or deleted.";
+const ROOT_DESCRIPTION: &str = "Built-in: MyDM's root certificates for the trust stores of Windows, Linux, FreeBSD and Android devices. The server keeps it current and assigns it to every device group below any other policy; it can't be edited or deleted.";
 
-/// The trust store settings for MyDM's roots: one `desktop.ca_certificates@1` for Windows and
-/// Linux, one `android.ca_certificate@1` per root for Android; none without roots. FreeBSD has
-/// no trust store plugin yet.
+/// The trust store settings for MyDM's roots: one `desktop.ca_certificates@1` for Windows, Linux
+/// and FreeBSD (`/usr/local/share/certs` and `certctl rehash`), one `android.ca_certificate@1` per
+/// root for Android; none without roots.
 pub fn root_settings(roots: &[TrustRoot]) -> Vec<Value> {
     if roots.is_empty() {
         return vec![];
@@ -246,7 +245,7 @@ pub fn root_settings(roots: &[TrustRoot]) -> Vec<Value> {
     let mut out = vec![json!({
         "type": "desktop.ca_certificates@1",
         "id": ROOTS_ID,
-        "platforms": ["windows", "linux"],
+        "platforms": ["windows", "linux", "freebsd"],
         "value": {"certificates": roots.iter().map(|r| json!({
             "name": r.name,
             "x509": b64(&r.der),
@@ -512,10 +511,14 @@ async fn latest_version(
     .await
 }
 
-/// The certificates (base64) of MyDM's root settings among `settings`.
+/// The certificates (base64) of MyDM's root settings among `settings`, and the platforms each
+/// setting names (so a platform added to them, like FreeBSD on 16 Dec 2026, publishes a version).
 fn root_certs(settings: &[Setting]) -> std::collections::BTreeSet<String> {
     let mut out = std::collections::BTreeSet::new();
     for x in settings.iter().filter(|x| is_root_setting(&x.id)) {
+        for p in &x.platforms {
+            out.insert(format!("{}:{}", x.id, p.as_str()));
+        }
         if let Some(c) = x.value["certificates"].as_array() {
             out.extend(
                 c.iter()

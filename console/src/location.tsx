@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 import { Crosshair, MapPinned, Siren, Trash2 } from "lucide-react";
 import { api } from "./api";
-import { Empty, Note, Section } from "./ui";
+import { InnerLink, Empty, Note, Section } from "./ui";
 import { t } from "./i18n";
 
 export interface LocationRow {
@@ -240,7 +240,7 @@ export function Locations({ canManage }: { canManage: boolean }) {
               {rows?.map((r) => (
                 <tr key={r.device_id}>
                   <td>
-                    <a href={`#/device/${r.device_id}`}>{r.hostname ?? r.device_id.slice(0, 8)}</a>
+                    <InnerLink href={`#/device/${r.device_id}`}>{r.hostname ?? r.device_id.slice(0, 8)}</InnerLink>
                   </td>
                   <td>{placeText(r)}</td>
                   <td>{new Date(r.at).toLocaleString()}</td>

@@ -3,6 +3,8 @@
 // Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
 import { BreakGlassWarning } from "./breakGlass";
 import { DashboardPage } from "./dashboard";
+import { FailedCommandsPage } from "./failedCommands";
+import { CredentialRequestsPage } from "./credentialRequests";
 import { UpgradeBanner } from "./upgradeWizard";
 import { CertHealthBanner } from "./certAuthorities";
 import { RansomwarePage, RansomwareWarning } from "./ransomware";
@@ -26,7 +28,7 @@ import { AdminRights } from "./adminAccess";
 import { ScriptDetail, ScriptsPage, type ScriptPerms } from "./scripts";
 import { NetBoot } from "./netboot";
 import { Locations } from "./location";
-import { NAV, navPath, pageInfo, pageKey, visibleNav } from "./navTree";
+import { NAV, navPath, pageInfo, pageKey, visibleNav, setLinkPermissions } from "./navTree";
 import { settingsRedirect } from "./settingsTree";
 import { NavTree, PartStrip } from "./sidebar";
 import { SignIn } from "./signin";
@@ -149,7 +151,10 @@ function App() {
     history.replaceState(null, "", `#/${moved}`);
     route = moved;
   }
-  const [page, arg] = route.split("/");
+  // Links on every page go only where this account may go (navTree.ts `mayOpen`).
+  setLinkPermissions(me?.permissions ?? null);
+  // `devices?compliance=…`: the query is the page's own (deviceFilters.ts), not part of its name.
+  const [page, arg] = route.split("?")[0].split("/");
   let body;
   switch (page) {
     case "account":
@@ -235,7 +240,7 @@ function App() {
       body = <DriverUpdates />;
       break;
     case "compliance":
-      body = <CompliancePage part={arg} go={go} can={(p) => can(me, p)} />;
+      body = <CompliancePage part={arg} args={route.split("?")[0].split("/").slice(2)} query={route.split("?")[1]} go={go} can={(p) => can(me, p)} />;
       break;
     case "ransomware":
       body = <RansomwarePage canManage={can(me, "ransomware.manage")} />;
@@ -249,11 +254,17 @@ function App() {
     case "dashboard":
       body = <DashboardPage canView={can(me, "device.view")} go={go} />;
       break;
+    case "failed-commands":
+      body = <FailedCommandsPage />;
+      break;
+    case "credential-requests":
+      body = <CredentialRequestsPage />;
+      break;
     case "settings":
       body = <SettingsPage section={arg} go={go} can={(p) => can(me, p)} />;
       break;
     default:
-      body = <Devices go={go} />;
+      body = <Devices go={go} route={route} />;
   }
   const nav = visibleNav(NAV, (p) => can(me, p));
   const path = page === "about" || page === "account" ? [] : navPath(nav, route);

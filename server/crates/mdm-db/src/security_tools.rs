@@ -104,32 +104,88 @@ pub struct Coverage {
     pub stale_signatures: i64,
 }
 
+/// The product categories coverage counts.
+pub const CATEGORIES: &[&str] = &["antimalware", "edr", "siem", "nac", "vulnerability"];
+
+/// A row of `devices` whose agent reports the security tools section.
+fn reporting_sql() -> String {
+    format!("EXISTS (SELECT 1 FROM device_inventory i WHERE i.device_id = devices.id AND i.section = '{SECTION}')")
+}
+
+/// A row of `devices` running an active product of a category (a literal from [`CATEGORIES`]).
+fn has_sql(cat: &str) -> String {
+    format!("EXISTS (SELECT 1 FROM device_security_tools t WHERE t.device_id = devices.id AND '{cat}' = ANY(t.categories) AND {ACTIVE})")
+}
+
+/// A row of `devices` with a product whose signatures are older than the cutoff `param`.
+fn stale_sql(param: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM device_security_tools t WHERE t.device_id = devices.id AND {})",
+        cutoff(STALE, param)
+    )
+}
+
+/// What each number of the coverage counts, as a condition on a row of `devices`, so the device
+/// list's `?security=` lists exactly those devices: `reporting`, `stale` (against the cutoff
+/// `param`), `with_<category>` and `without_<category>` (reporting devices only: no data is not
+/// a gap, rule 5).
+pub fn device_conditions(param: &str) -> Vec<(String, String)> {
+    let mut out = vec![
+        ("reporting".to_string(), reporting_sql()),
+        ("stale".to_string(), stale_sql(param)),
+    ];
+    for cat in CATEGORIES {
+        out.push((format!("with_{cat}"), has_sql(cat)));
+        out.push((
+            format!("without_{cat}"),
+            format!("({} AND NOT {})", reporting_sql(), has_sql(cat)),
+        ));
+    }
+    out
+}
+
+/// Every value of the device list's `?security=`.
+pub fn device_states() -> Vec<String> {
+    device_conditions("$0")
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect()
+}
+
+/// The device list's `?security=` as a condition on `devices`, the value bound as `param` and the
+/// signature cutoff as `cutoff_param`.
+pub fn device_filter_sql(param: &str, cutoff_param: &str) -> String {
+    let any = device_conditions(cutoff_param)
+        .iter()
+        .map(|(k, c)| format!("({param} = '{k}' AND {c})"))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    format!("({param}::text IS NULL OR (devices.status <> 'retired' AND ({any})))")
+}
+
 pub async fn coverage(
     pool: &PgPool,
     tenant_id: Uuid,
     groups: Option<&[Uuid]>,
     stale_cutoff: DateTime<Utc>,
 ) -> sqlx::Result<Vec<Coverage>> {
-    let has = |cat: &str| {
-        format!(
-            "count(*) FILTER (WHERE EXISTS (SELECT 1 FROM device_security_tools t WHERE t.device_id = d.id AND '{cat}' = ANY(t.categories) AND {ACTIVE})) AS {cat}"
-        )
-    };
+    let has = |cat: &str| format!("count(*) FILTER (WHERE {}) AS {cat}", has_sql(cat));
     let sql = format!(
-        "SELECT d.platform, count(*) AS devices,
-                count(*) FILTER (WHERE EXISTS (SELECT 1 FROM device_inventory i WHERE i.device_id = d.id AND i.section = '{SECTION}')) AS reporting,
+        "SELECT devices.platform, count(*) AS devices,
+                count(*) FILTER (WHERE {reporting}) AS reporting,
                 {am}, {edr}, {siem}, {nac}, {vuln},
-                count(*) FILTER (WHERE EXISTS (SELECT 1 FROM device_security_tools t WHERE t.device_id = d.id AND {stale})) AS stale_signatures
-           FROM devices d
-          WHERE d.tenant_id = $1 AND d.status <> 'retired'
-            AND ($2::uuid[] IS NULL OR d.device_group_id = ANY($2))
-          GROUP BY d.platform ORDER BY d.platform",
+                count(*) FILTER (WHERE {stale}) AS stale_signatures
+           FROM devices
+          WHERE devices.tenant_id = $1 AND devices.status <> 'retired'
+            AND ($2::uuid[] IS NULL OR devices.device_group_id = ANY($2))
+          GROUP BY devices.platform ORDER BY devices.platform",
+        reporting = reporting_sql(),
         am = has("antimalware"),
         edr = has("edr"),
         siem = has("siem"),
         nac = has("nac"),
         vuln = has("vulnerability"),
-        stale = cutoff(STALE, "$3"),
+        stale = stale_sql("$3"),
     );
     sqlx::query_as(&sql)
         .bind(tenant_id)

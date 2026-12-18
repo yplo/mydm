@@ -10,7 +10,7 @@ import { useState, type FormEvent } from "react";
 import { Ban, Check, Eye, GraduationCap, Inbox, ListChecks, Play, RefreshCw, Send, ShieldBan, Square, Trash2, VolumeX } from "lucide-react";
 import { api } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Empty, Note, PlatformIcon, Section, Status, platformLabel } from "./ui";
+import { InnerLink, PlatformIcon, platformLabel, Empty, Note, ObjLink, Section, Status } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import { usePaged } from "./readable";
 import { appCategoryKey, appCategoryLabel, categoryCounts, ofCategory } from "./packageCategories";
@@ -500,7 +500,7 @@ function Entries({ list, entries, onChange }: { list: AppList; entries: EntryRow
                     {e.action === "block" && list.kind === "allow" && <Status value="failed" label={t("blocked")} />}
                     {e.rule.app_id ? (
                       <div className="small-text">
-                        <a href={`#/app/${e.rule.app_id}`}>{t("App in the catalog")}</a>
+                        <InnerLink href={`#/app/${e.rule.app_id}`}>{t("App in the catalog")}</InnerLink>
                       </div>
                     ) : e.app_source_id ? (
                       <div className="small-text">
@@ -887,7 +887,12 @@ function Replay({ list }: { list: AppList }) {
           </Note>
           {res.devices.slice(0, 50).map((d) => (
             <div key={d.device_id} className="small-text">
-              <strong>{d.hostname ?? d.device_id.slice(0, 8)}</strong>: {d.blocked.map((b) => b.name).join(", ")}
+              <strong>
+                <ObjLink kind="device" id={d.device_id}>
+                  {d.hostname ?? d.device_id.slice(0, 8)}
+                </ObjLink>
+              </strong>
+              : {d.blocked.map((b) => b.name).join(", ")}
             </div>
           ))}
         </>
@@ -1044,11 +1049,11 @@ function QuietReporting({ go }: { go: (r: string) => void }) {
   );
 }
 
-function DeviceLink({ id, name, go }: { id: string; name?: string; go: (r: string) => void }) {
+function DeviceLink({ id, name }: { id: string; name?: string; go?: (r: string) => void }) {
   return (
-    <a href={`#/device/${id}`} onClick={(e) => (e.preventDefault(), go(`device/${id}`))}>
+    <InnerLink href={`#/device/${id}`}>
       {name ?? id.slice(0, 8)}
-    </a>
+    </InnerLink>
   );
 }
 

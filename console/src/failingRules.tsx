@@ -10,7 +10,7 @@ import { type ReactNode, useState } from "react";
 import { Download, ListX, ShieldQuestion } from "lucide-react";
 import { api, type Group } from "./api";
 import { fail, type Flash, Msg, useLoad } from "./pages";
-import { Empty, Note, PlatformIcon, platformLabel, Section } from "./ui";
+import { Empty, Note, ObjLink, PlatformIcon, platformLabel, Section } from "./ui";
 import { fmtDateTime, t, tn } from "./i18n";
 import { Paged } from "./readable";
 import { saveSheets, type Sheet } from "./sheet";
@@ -134,9 +134,16 @@ function RuleDevices({ rule, filters, go }: { rule: FailingRule; filters: Filter
               {page.map((d) => (
                 <tr key={d.device_id} className="click" onClick={() => go(`device/${d.device_id}`)}>
                   <td>
-                    <PlatformIcon platform={d.platform} /> {d.hostname ?? d.device_id}
+                    <PlatformIcon platform={d.platform} />{" "}
+                    <ObjLink kind="device" id={d.device_id}>
+                      {d.hostname ?? d.device_id}
+                    </ObjLink>
                   </td>
-                  <td>{d.group_name ?? "—"}</td>
+                  <td>
+                    <ObjLink kind="group" id={d.group_id}>
+                      {d.group_name ?? "—"}
+                    </ObjLink>
+                  </td>
                   <td className="mono" style={{ overflowWrap: "anywhere" }}>
                     {d.actual ?? "—"}
                     {d.detail && <div className="muted">{d.detail}</div>}

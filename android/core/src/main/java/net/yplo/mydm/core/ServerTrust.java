@@ -15,7 +15,8 @@ import java.util.List;
 /**
  * The signed list of root CAs a device trusts its server by ({@code server_trust@1},
  * docs/contracts/v1.md §50), the Java twin of {@code mdm_core::server_trust}. The agent trusts the
- * listed roots at once, and drops others only after a connection with the listed ones alone.
+ * listed roots at once, and drops others only after a connection with the listed ones alone. It
+ * refuses every server chain that presents one of the list's revoked CA certificates (§50.1).
  */
 public final class ServerTrust {
     public static final String FORMAT = "server_trust@1";
@@ -24,11 +25,20 @@ public final class ServerTrust {
     public final String payloadSha256;
     /** SHA-256 (lowercase hex) of the roots to trust, as listed. */
     public final List<String> pins;
+    /** SHA-256 (lowercase hex) of revoked CA certificates: refused in any chain the server presents. */
+    public final List<String> revoked;
+    /**
+     * SHA-256 (lowercase hex) of the revoked CAs' keys (SubjectPublicKeyInfo, §50.6): every
+     * certificate of such a key is refused, so a copy re-signed with the leaked key is too.
+     */
+    public final List<String> revokedKeys;
 
-    private ServerTrust(long version, String payloadSha256, List<String> pins) {
+    private ServerTrust(long version, String payloadSha256, List<String> pins, List<String> revoked, List<String> revokedKeys) {
         this.version = version;
         this.payloadSha256 = payloadSha256;
         this.pins = Collections.unmodifiableList(pins);
+        this.revoked = Collections.unmodifiableList(revoked);
+        this.revokedKeys = Collections.unmodifiableList(revokedKeys);
     }
 
     /** Check a list against the held key manifest and the list held now; null when it is that one. */
@@ -57,7 +67,24 @@ public final class ServerTrust {
             if ("active".equals(status) || "next".equals(status) || "retiring".equals(status)) pins.add(pin);
         }
         if (pins.isEmpty()) throw new VerifyException(VerifyException.Code.PAYLOAD, "the list names no usable root");
-        return new ServerTrust(version, sha, pins);
+        List<String> revoked = new ArrayList<>();
+        List<String> revokedKeys = new ArrayList<>();
+        for (JSONObject r : SyncEngine.objects(p.optJSONArray("revoked"))) {
+            String h = r.optString("sha256").toLowerCase(java.util.Locale.ROOT);
+            if (!h.matches("[0-9a-f]{64}")) {
+                throw new VerifyException(VerifyException.Code.PAYLOAD, "a revoked certificate's hash is not a SHA-256");
+            }
+            if (pins.contains(h)) throw new VerifyException(VerifyException.Code.PAYLOAD, "a root is both trusted and revoked");
+            revoked.add(h);
+            if (r.has("spki_sha256") && !r.isNull("spki_sha256")) {
+                String k = r.optString("spki_sha256").toLowerCase(java.util.Locale.ROOT);
+                if (!k.matches("[0-9a-f]{64}")) {
+                    throw new VerifyException(VerifyException.Code.PAYLOAD, "a revoked key's hash is not a SHA-256");
+                }
+                revokedKeys.add(k);
+            }
+        }
+        return new ServerTrust(version, sha, pins, revoked, revokedKeys);
     }
 
     private static String pemSha256(String pem) {
@@ -104,6 +131,8 @@ public final class ServerTrust {
         o.put("version", version);
         o.put("payload_sha256", payloadSha256);
         o.put("pins", new JSONArray(pins));
+        o.put("revoked", new JSONArray(revoked));
+        o.put("revoked_keys", new JSONArray(revokedKeys));
         return o;
     }
 
@@ -112,6 +141,13 @@ public final class ServerTrust {
         List<String> pins = new ArrayList<>();
         JSONArray a = o.getJSONArray("pins");
         for (int i = 0; i < a.length(); i++) pins.add(a.getString(i));
-        return new ServerTrust(o.getLong("version"), o.getString("payload_sha256"), pins);
+        // Absent in a list stored by an agent before revocation (contract §50.1).
+        List<String> revoked = new ArrayList<>();
+        JSONArray r = o.optJSONArray("revoked");
+        if (r != null) for (int i = 0; i < r.length(); i++) revoked.add(r.getString(i));
+        List<String> revokedKeys = new ArrayList<>();
+        JSONArray k = o.optJSONArray("revoked_keys");
+        if (k != null) for (int i = 0; i < k.length(); i++) revokedKeys.add(k.getString(i));
+        return new ServerTrust(o.getLong("version"), o.getString("payload_sha256"), pins, revoked, revokedKeys);
     }
 }

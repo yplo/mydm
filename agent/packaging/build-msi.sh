@@ -7,11 +7,21 @@
 #   EXE=<mdm-agent.exe as cargo builds it>  ARCH=x86_64|i686|aarch64 (default x86_64)
 #   VARIANT=win7 for the Windows 7/8/8.1 build (*-win7-windows-msvc exes; x86_64 and i686 only):
 #     named mydm-agent-<version>-win7-<arch>.msi, package key msi-win7_<arch> (the credential provider DLL goes in when built for win7)
-#   SIGN_P12=<code-signing .p12>  SIGN_PASS_FILE=<file with its password>
-#   SIGN_TIMESTAMP_URL=<RFC 3161 timestamp server> (release builds; e.g. http://timestamp.digicert.com)
+#   Signing (docs/design/key-inventory-and-rotation.md, "Release signing"); SIGN_PROVIDER picks one:
+#   - p12 (also when only SIGN_P12 is set): SIGN_P12=<code-signing .p12>  SIGN_PASS_FILE=<its password>,
+#     signed with osslsigncode
+#   - azure: Azure Artifact Signing (formerly Trusted Signing) through jsign: SIGN_AZURE_ENDPOINT
+#     (e.g. weu.codesigning.azure.net), SIGN_AZURE_ACCOUNT, SIGN_AZURE_PROFILE and
+#     SIGN_AZURE_CREDENTIAL_FILE (a file holding an access token, as CI gets it through OpenID Connect
+#     with `az account get-access-token --resource https://codesigning.azure.net`, or
+#     "<tenant id>|<client id>|<client secret>"). Lab only: SIGN_JSIGN_STORETYPE=PKCS12 with SIGN_P12 and SIGN_PASS_FILE runs the
+#     same jsign command with a .p12, to test this path without an Azure account
+#   - unset: no signature (SignPath signs the finished MSI in a CI job of its own)
+#   SIGN_TIMESTAMP_URL=<RFC 3161 timestamp server> (default: Microsoft's for azure; release builds
+#   set one for p12, e.g. http://timestamp.digicert.com)
 #   STORE_DIR=<the App Store folder> (default: store/ next to the agent; built on Windows with
 #   `powershell -File ui/mdm-store/build.ps1 -Platform x64|Win32|ARM64`, output ui/mdm-store/dist/<platform>)
-# Output: dist/mydm-agent-<version>-<arch>.msi (signed when SIGN_P12 is set).
+# Output: dist/mydm-agent-<version>-<arch>.msi (signed when a provider is set).
 # cargo names the binaries mdm-agent.exe, mdm-tray.exe and mdm_credprov.dll; the MSI installs them
 # as mydm-agent.exe, mydm-tray.exe and mydm-credprov.dll (AGENTS.md "Names on devices").
 # wixl knows x86 and x64 only: the arm64 MSI is laid out as x64 (64-bit components in Program
@@ -106,20 +116,60 @@ else
   echo "note: no App Store app ($STORE_DIR); the tray opens the web store" >&2
   sed -i '/store-begin/,/store-end/d' "$stage/mdm-agent.wxs"
 fi
-# Release builds add an RFC 3161 timestamp (SIGN_TIMESTAMP_URL), so signatures stay valid after
-# the signing certificate expires (docs/design/key-inventory-and-rotation.md, "Release signing").
-ts=""
-[ -n "${SIGN_TIMESTAMP_URL:-}" ] && ts="-ts $SIGN_TIMESTAMP_URL"
+# Signatures carry an RFC 3161 timestamp, so they stay valid after the signing certificate expires
+# (Artifact Signing's certificates live three days).
+SIGN_PROVIDER=${SIGN_PROVIDER:-}
+[ -n "$SIGN_PROVIDER" ] || [ -z "${SIGN_P12:-}" ] || SIGN_PROVIDER=p12
+case "$SIGN_PROVIDER" in
+  "" | p12) ;;
+  azure)
+    [ -n "${SIGN_JSIGN_STORETYPE:-}" ] || : "${SIGN_AZURE_ENDPOINT:?}" "${SIGN_AZURE_ACCOUNT:?}" "${SIGN_AZURE_PROFILE:?}" "${SIGN_AZURE_CREDENTIAL_FILE:?}"
+    SIGN_TIMESTAMP_URL=${SIGN_TIMESTAMP_URL:-http://timestamp.acs.microsoft.com}
+    # jsign, pinned to its release's SHA-256 (as GitHub lists it for jsign-7.7.jar).
+    jsign=/opt/jsign-7.7.jar
+    if [ ! -f "$jsign" ]; then
+      command -v java >/dev/null && command -v curl >/dev/null ||
+        { apt-get update -qq && apt-get install -y -qq default-jre-headless curl ca-certificates >/dev/null; }
+      curl -fsSL -o "$jsign.part" https://github.com/ebourg/jsign/releases/download/7.7/jsign-7.7.jar
+      echo "61045bff112a523422fc0a8aa90b45c3606666608ad07b180809adc25dea4db1  $jsign.part" | sha256sum -c - >/dev/null
+      mv "$jsign.part" "$jsign"
+    fi
+    ;;
+  *) echo "SIGN_PROVIDER must be p12 or azure (SignPath signs in CI, after this script)" >&2; exit 2 ;;
+esac
+# Sign files in place, all in one call where the provider allows (each Artifact Signing call fetches
+# the certificate chain again).
+sign_files() {
+  case "$SIGN_PROVIDER" in
+    "") return 0 ;;
+    p12)
+      pass=""
+      [ -n "${SIGN_PASS_FILE:-}" ] && pass=$(cat "$SIGN_PASS_FILE")
+      ts=""
+      [ -n "${SIGN_TIMESTAMP_URL:-}" ] && ts="-ts $SIGN_TIMESTAMP_URL"
+      for f; do
+        osslsigncode sign -pkcs12 "$SIGN_P12" -pass "$pass" -n "MyDM Agent" -h sha256 $ts -in "$f" -out "$f.signed"
+        mv "$f.signed" "$f"
+      done
+      ;;
+    azure)
+      if [ -n "${SIGN_JSIGN_STORETYPE:-}" ]; then
+        set -- --storetype "$SIGN_JSIGN_STORETYPE" --keystore "$SIGN_P12" --storepass "$(cat "$SIGN_PASS_FILE")" "$@"
+      else
+        set -- --storetype TRUSTEDSIGNING --keystore "$SIGN_AZURE_ENDPOINT" --alias "$SIGN_AZURE_ACCOUNT/$SIGN_AZURE_PROFILE" \
+          --storepass "$(cat "$SIGN_AZURE_CREDENTIAL_FILE")" "$@"
+      fi
+      java -jar "$jsign" -n "MyDM Agent" -d SHA-256 --tsaurl "$SIGN_TIMESTAMP_URL" --tsmode RFC3161 --replace "$@"
+      ;;
+  esac
+}
 # Sign the binaries inside the MSI too (agent service, tray, sync, tile), not only the MSI itself.
-if [ -n "${SIGN_P12:-}" ]; then
-  bpass=""
-  [ -n "${SIGN_PASS_FILE:-}" ] && bpass=$(cat "$SIGN_PASS_FILE")
-  for exe in "$stage/mydm-agent.exe" "$stage/mydm-tray.exe" "$stage/mydm-sync.exe" "$stage/mydm-credprov.dll" "$stage/store/MyDM.Store.exe"; do
-    [ -f "$exe" ] || continue
-    osslsigncode sign -pkcs12 "$SIGN_P12" -pass "$bpass" -n "MyDM Agent" -h sha256 $ts -in "$exe" -out "$exe.signed"
-    mv "$exe.signed" "$exe"
-  done
-fi
+inner=""
+for exe in "$stage/mydm-agent.exe" "$stage/mydm-tray.exe" "$stage/mydm-sync.exe" "$stage/mydm-credprov.dll" "$stage/store/MyDM.Store.exe"; do
+  [ -f "$exe" ] && inner="$inner $exe"
+done
+# shellcheck disable=SC2086 # the stage path has no spaces (mktemp)
+sign_files $inner
 for exe in "$stage/mydm-agent.exe" "$stage/mydm-tray.exe" "$stage/mydm-sync.exe" "$stage/mydm-credprov.dll" "$stage/store/MyDM.Store.exe"; do
   [ -f "$exe" ] || continue
   got=$(pe_machine "$exe")
@@ -155,15 +205,11 @@ fi
 msiinfo suminfo "$stage/agent.msi" | grep '^Template'
 mv "$stage/agent.msi" "$msi.unsigned"
 rm -rf "$stage"
-if [ -n "${SIGN_P12:-}" ]; then
-  pass=""
-  [ -n "${SIGN_PASS_FILE:-}" ] && pass=$(cat "$SIGN_PASS_FILE")
-  osslsigncode sign -pkcs12 "$SIGN_P12" -pass "$pass" -n "MyDM Agent" -h sha256 $ts \
-    -in "$msi.unsigned" -out "$msi"
-  rm -f "$msi.unsigned"
+mv "$msi.unsigned" "$msi"
+if [ -n "$SIGN_PROVIDER" ]; then
+  sign_files "$msi"
   osslsigncode verify -in "$msi" >/dev/null 2>&1 || echo "note: signature made; verification needs the signing CA trusted"
 else
-  mv "$msi.unsigned" "$msi"
-  echo "warning: MSI is not signed; /mdm/install.ps1 refuses unsigned packages" >&2
+  echo "warning: MSI is not signed; /mdm/install.ps1 refuses it unless the server setting enrollment.allow_unsigned_windows_agent is on" >&2
 fi
 ls -l "$msi"

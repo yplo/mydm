@@ -296,7 +296,7 @@ export function CertAuthorities({ canManage }: { canManage: boolean }) {
                         {t("Withdraw")}
                       </button>
                     ) : (
-                      <button key={w} className="danger" onClick={() => confirm(t("Revoke this intermediate because its key leaked? Every certificate it issued is revoked.") + (c.role === "server_tls" ? `\n\n${t("Agents don't check revocation lists, so this doesn't stop someone with the leaked key from posing as the server. Replace the root too, then retire the old one as leaked.")}` : "")) && void withdraw(c, true, t("Intermediate revoked"))}>
+                      <button key={w} className="danger" onClick={() => confirm(t("Revoke this intermediate because its key leaked? Every certificate it issued is revoked.") + (c.role === "server_tls" ? `\n\n${t("Updated agents refuse it from their next sync. Older agents, and clients that don't check revocation lists, don't: until every device runs an updated agent, replace the root as well.")}` : "")) && void withdraw(c, true, t("Intermediate revoked"))}>
                         {t("Its key leaked")}
                       </button>
                     ),

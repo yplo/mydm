@@ -12,7 +12,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Archive, ArrowLeftRight, Download, Gauge, Globe, History, KeyRound, Languages, LifeBuoy, Lock, LogIn, Palette, RefreshCw, RotateCcw, Save, Server, Settings as SettingsIcon, Timer, Trash2, Boxes, Search, ShieldCheck, ShieldBan, Check, X, Clock, Smartphone, Undo2, Upload, Vault, Cpu, HardDrive, MapPin, type LucideIcon } from "lucide-react";
 import { api, ApiError } from "./api";
 import { loadBranding } from "./branding";
-import { Note, Section } from "./ui";
+import { Note, ObjLink, Section } from "./ui";
 import { t, tj, tn } from "./i18n";
 import { CleanupReport } from "./cleanup";
 import { BackupsPanel } from "./backupsPanel";
@@ -828,7 +828,20 @@ function DeviceLevels({ stamp, refresh }: { stamp: number; refresh: () => void }
       {dev && (
         <>
           <p>
-            <strong>{dev.device?.hostname || dev.device?.id}</strong> {dev.group ? tj("is in the group {group}.", { group: dev.group.name }) : t("is in no group: its agent uses its own defaults.")}
+            <strong>
+              <ObjLink kind="device" id={dev.device?.id}>
+                {dev.device?.hostname || dev.device?.id}
+              </ObjLink>
+            </strong>{" "}
+            {dev.group
+              ? tj("is in the group {group}.", {
+                  group: (
+                    <ObjLink kind="group" id={dev.group.id}>
+                      {dev.group.name}
+                    </ObjLink>
+                  ),
+                })
+              : t("is in no group: its agent uses its own defaults.")}
           </p>
           <LevelTable view={dev} editable={false} />
         </>

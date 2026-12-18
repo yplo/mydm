@@ -49,6 +49,7 @@ Generated from each file's own doc comment by `python3 scripts/doc-tables.py --w
 | `compliance.rs` | Compliance profile results (PLAN.md, Compliance configuration; docs/contracts/v1.md §20). |
 | `compliance_actions.rs` | Compliance actions (docs/design/compliance-configuration.md, "Actions when a device isn't compliant"): each device group's plan of steps, every device's current non-compliance and quarantine, and the lookups network access control systems … |
 | `compliance_refs.rs` | Compliance by framework (PLAN.md, "Compliance configuration", Microsoft security baselines): the framework controls each rule of a published `desktop.compliance_profile@1` serves (its `references`, e.g. |
+| `compliance_trend.rs` | Compliance over time (docs/design/compliance-configuration.md, "Fleet dashboard"): a daily summary per device group, platform and profile in `compliance_daily`, written once a day and never changed, so the trend survives the pruning of the … |
 | `content_access.rs` | What a device may download from the content store (`/device/v1/content/{sha256}`): only content that something sent to that device names. |
 | `custom_roles.rs` | Custom console roles and their insert-only history (docs/design/role-based-access-control-for-admins.md, "Build spec: custom roles"). |
 | `dashboard.rs` | The console's home page (docs/design/console-look-and-feel-icons-and-layout.md, "Dashboard home"; docs/design/compliance-configuration.md, "Fleet dashboard"): read-only counts over the live devices in the caller's device-group scope. |

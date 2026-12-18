@@ -9,7 +9,7 @@ import { Ban, ClipboardList, CircleAlert, FileCode2, Gavel, Trash2, Hourglass, L
 import { api } from "./api";
 import { AppIcon } from "./appIcon";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Empty, Note, Section, Stat, Status } from "./ui";
+import { Empty, Note, ObjLink, Section, Stat, Status } from "./ui";
 import { t, tj, tn } from "./i18n";
 import { approvable, AppsMissingNeeds, MissingLine, NeedsSection, useDependencies, type VersionNeeds } from "./appDependencies";
 import { Pager } from "./pager";
@@ -994,7 +994,11 @@ function GroupRow({ sid, g, approved, onDone }: { sid: string; g: GroupState; ap
   return (
     <tr>
       <td>
-        <strong>{g.group_name}</strong>
+        <strong>
+          <ObjLink kind="group" id={g.group_id}>
+            {g.group_name}
+          </ObjLink>
+        </strong>
         <div className="muted small-text">{t("policy version {version}", { version: g.policy_version })}</div>
       </td>
       <td>{g.current_version ?? "—"}</td>

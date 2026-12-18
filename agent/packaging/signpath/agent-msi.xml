@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: 2026 MyDM contributors <https://github.com/yplo/mydm>
+     SPDX-License-Identifier: LGPL-3.0-only
+     Additional terms apply under GPL-3.0 section 7(b) (attribution); see NOTICE.
+     SignPath artifact configuration for the release MSIs (docs/design/key-inventory-and-rotation.md,
+     "Release signing"): paste it into the SignPath project as its artifact configuration. The CI job
+     msi-signpath uploads every agent MSI of a release in one ZIP; SignPath signs our programs inside
+     each MSI, packs them in again and signs the MSI. Microsoft's own runtime files of the App Store
+     are left as they are. Product name and version are checked, as the SignPath Foundation asks. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <msi-file-set>
+      <include path="mydm-agent-*.msi" min-matches="1" max-matches="unbounded" />
+      <for-each>
+        <pe-file-set>
+          <include path="mydm-agent.exe" />
+          <include path="mydm-tray.exe" min-matches="0" />
+          <include path="mydm-sync.exe" min-matches="0" />
+          <include path="mydm-credprov.dll" min-matches="0" />
+          <include path="MyDM.Store.exe" min-matches="0" />
+          <for-each>
+            <authenticode-sign />
+          </for-each>
+        </pe-file-set>
+        <authenticode-sign />
+      </for-each>
+    </msi-file-set>
+  </zip-file>
+</artifact-configuration>

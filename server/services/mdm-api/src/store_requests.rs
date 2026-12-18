@@ -4,7 +4,8 @@
 //! App store requests for unapproved apps (PLAN.md, "App lifecycle and internal app store":
 //! full-screen store, unapproved apps; `mdm_db::store`).
 //!
-//! - `GET /api/v1/store-requests?state=&device_id=` (`app.view`)
+//! - `GET /api/v1/store-requests?state=&device_id=` (`app.view`); a caller limited to device
+//!   groups sees only their devices' requests.
 //! - `POST /api/v1/store-requests/{id}/approve` (`app.feed.manage`): tracks the package (the same
 //!   as picking it in the Package browser, with the `updates.*` defaults), so a version goes
 //!   through quarantine and approval and is then offered with **Add to a policy**. Every pending
@@ -51,6 +52,7 @@ pub async fn list(
             st.tenant_id,
             q.state.as_deref(),
             q.device_id,
+            crate::rbac::scope().as_deref(),
             limit,
         )
         .await?,

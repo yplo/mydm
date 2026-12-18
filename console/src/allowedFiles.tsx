@@ -8,7 +8,7 @@ import { useState } from "react";
 import { FileCheck, FolderCheck } from "lucide-react";
 import { api } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Empty, Note, Section, Status } from "./ui";
+import { InnerLink, Empty, Note, Section, Status } from "./ui";
 import { t, tn } from "./i18n";
 import { usePaged } from "./readable";
 import { signerText } from "./provenance";
@@ -137,9 +137,9 @@ function Files({ list }: { list: ListRow }) {
                 <tr key={e.app_id ? e.app_id + e.action : `${e.name} ${n}`}>
                   <td>
                     {e.app_id ? (
-                      <a href={`#/app/${e.app_id}`}>
+                      <InnerLink href={`#/app/${e.app_id}`}>
                         <strong>{e.name}</strong>
-                      </a>
+                      </InnerLink>
                     ) : (
                       <strong>{e.name}</strong>
                     )}

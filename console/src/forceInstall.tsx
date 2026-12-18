@@ -8,7 +8,7 @@ import { useState } from "react";
 import { Undo2, Zap } from "lucide-react";
 import { api } from "./api";
 import { fail, Msg, useLoad, type Flash } from "./pages";
-import { Note, Section, Status } from "./ui";
+import { Note, ObjLink, Section, Status } from "./ui";
 import { t, tn } from "./i18n";
 
 export interface ForcedItem {
@@ -98,7 +98,11 @@ export function ForceInstall({ appId, name }: { appId: string; name: string }) {
           <tbody>
             {d.items.map((i) => (
               <tr key={`${i.group_id} ${i.policy_id}`}>
-                <td>{i.group_name}</td>
+                <td>
+                  <ObjLink kind="group" id={i.group_id}>
+                    {i.group_name}
+                  </ObjLink>
+                </td>
                 <td>{i.version_code ?? "—"}</td>
                 <td>
                   <State item={i} />

@@ -81,8 +81,10 @@ async fn connect_and_listen(store: &Store, nudge: &Notify) -> Result<()> {
         bail!("push needs an https server and a device certificate");
     }
     let host = url.host_str().context("no host")?.to_string();
+    let revoked = net::revoked_of(&st);
     let (cfg, _) = net::tls_config(&Tls {
         roots: &st.root_cas,
+        revoked: &revoked,
         identity: Some((&st.cert_chain, &key)),
     })?;
     let tcp = tokio::time::timeout(Duration::from_secs(20), async {

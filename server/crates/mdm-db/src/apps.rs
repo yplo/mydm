@@ -407,6 +407,20 @@ pub async fn current_desktop_packages(
     Ok(map)
 }
 
+/// The install scripts as served and as hashed into the one-liners: the current packages and the
+/// setting for unsigned MSIs, both read from the database now (never from a per-process cache), so
+/// mdm-api's hash and the script mdm-device serves agree as soon as a change is stored.
+pub async fn install_scripts(
+    pool: &PgPool,
+    tenant_id: Uuid,
+) -> sqlx::Result<mdm_core::install::Scripts> {
+    let packages = current_desktop_packages(pool, tenant_id).await?;
+    let allow_unsigned = crate::settings::load(pool, tenant_id)
+        .await?
+        .bool(crate::settings::ALLOW_UNSIGNED_WINDOWS_AGENT);
+    Ok(mdm_core::install::render(&packages, allow_unsigned))
+}
+
 /// The Android agent release whose APK hash starts with `prefix` (at least 12 hex), for the short
 /// download link in provisioning QR codes.
 pub async fn android_release_by_prefix(

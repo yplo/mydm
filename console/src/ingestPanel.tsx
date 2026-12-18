@@ -9,7 +9,7 @@
 import { useEffect, useState } from "react";
 import { Inbox, RefreshCw, RotateCcw } from "lucide-react";
 import { api } from "./api";
-import { Note, Section } from "./ui";
+import { InnerLink, Note, Section } from "./ui";
 import { fmtDateTime, fmtNumber, t, tn } from "./i18n";
 
 export interface IngestFailed {
@@ -123,7 +123,7 @@ export function IngestPanel({ canEdit }: { canEdit: boolean }) {
                     {state.failed_items.map((f) => (
                       <tr key={f.id}>
                         <td>
-                          <a href={`#/device/${f.device_id}`}>{f.hostname || f.serial || f.device_id}</a>
+                          <InnerLink href={`#/device/${f.device_id}`}>{f.hostname || f.serial || f.device_id}</InnerLink>
                         </td>
                         <td>{ingestKind(f.kind)}</td>
                         <td>{fmtDateTime(f.received_at)}</td>
